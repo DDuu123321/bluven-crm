@@ -11,12 +11,17 @@ customer is written to automatically at three points; operations send an order b
 when they cannot sort something out themselves.
 
 **Status (13 December 2026):** the flow agreed in November is built; the system is not in use yet.
-A meeting on 1 December asked for changes to everything from the deposit onwards (a deposit that
-counts only once the money has arrived, ordering and stock, the balance asked for after the
-compliance certificate is on file). None of them is built, and they still await the owner's
-confirmation: [docs/meeting-2026-12-01.md](docs/meeting-2026-12-01.md). What is built and tested is
-the whole November flow: sales, operations up to the closed job, customer e-mail through Zoho Mail,
-the AI assistant, document retention, the report and e-mail templates. Pylon has been checked
+A meeting on 1 December asked for changes to everything from the deposit onwards. The ones that
+leave the agreed rules as they are, are built: whether a job comes with a rebate (asked at the push)
+and what is noted about the rebate, a list of electricians, an installation date confirmed with the
+customer, a reminder to apply for the connection approval, the certificate of compliance filed on
+its own and announced to the salesperson, a welcome text per state, and operations writing to the
+customer from the order through a mailbox of their own. The ones that change a rule are not built
+and await the owner's confirmation (a deposit that counts only once the money has arrived, ordering
+and stock, the balance asked for after the compliance certificate is on file, what sales sees after
+the hand-over): [docs/meeting-2026-12-01.md](docs/meeting-2026-12-01.md). What is built and tested
+is the whole November flow with these additions: sales, operations up to the closed job, customer
+e-mail through Zoho Mail, the AI assistant, document retention, the report and e-mail templates. Pylon has been checked
 read-only against the real account; its webhook and gateway payments have not been seen there yet.
 Zoho Mail (including the automatic e-mails to customers), the assistant, the website's lead feed and
 the notification mail relay have only been run against local stand-ins, never against the real
