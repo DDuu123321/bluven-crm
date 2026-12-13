@@ -75,9 +75,10 @@ export default async function NotificationsPage({ searchParams }: { searchParams
                   <span aria-hidden className={cx('mt-1.5 size-2 shrink-0 rounded-full', n.readAt ? 'bg-transparent' : 'bg-brand-500')} />
                   <div className="min-w-0 flex-1">
                     {n.href ? (
-                      <Link href={`/notifications/${n.id}`} className="block hover:opacity-80">
+                      /* A plain link: the answer is a redirect, and the browser keeps the place on the page it points to. */
+                      <a href={`/notifications/${n.id}`} className="block hover:opacity-80">
                         {body}
-                      </Link>
+                      </a>
                     ) : (
                       body
                     )}

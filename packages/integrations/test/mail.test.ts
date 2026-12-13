@@ -1,6 +1,6 @@
 import { Readable } from 'node:stream';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { assignOrders, confirmCustomerEmail, createQuote, getConfig, ingestLeads, openSecret, parseDateOnly, pushOrder, resetConfigCache, systemCtx, updateCustomer, uploadDocument, type Ctx, type Mailbox } from '@bluven/core';
+import { acceptHandoff, assignOrders, confirmCustomerEmail, confirmFinalPayment, createQuote, getConfig, ingestLeads, markJobDone, openSecret, parseDateOnly, pushOrder, resetConfigCache, systemCtx, updateCustomer, uploadDocument, type Ctx, type Mailbox } from '@bluven/core';
 import { as, docType, lead, makeUser, pdf, png, resetDb, source, stream, testDb } from '../../core/test/helpers';
 import { makeWorld, orderAt, type World } from '../../core/test/setup-order';
 import {
@@ -364,7 +364,7 @@ describe('connecting a mailbox', () => {
     expect(await db.auditLog.count({ where: { action: 'mail.connect', actorId: w.sam.id } })).toBe(1);
     expect(await getOwnMailbox(sam())).toMatchObject({ address: SAM_MAIL, needsReconnect: false });
 
-    // The same mailbox cannot be claimed by a second person; other roles do not connect one at all.
+    // The same mailbox cannot be claimed by a second person; finance does not connect one at all.
     await expect(connect(w.alex)).rejects.toMatchObject({ code: 'conflict' });
     await expect(connect(w.fin)).rejects.toMatchObject({ code: 'forbidden' });
     expect((await listMailboxes(as(w.manager, w.clock))).map((m) => [m.userName, m.address])).toEqual([['Sam Sales', SAM_MAIL]]);
@@ -911,7 +911,7 @@ describe('when reading does not go smoothly', () => {
     expect(asked).toEqual(['https://accounts.zoho.com.au/oauth/v2/revoke/token', 'https://accounts.zoho.com.au/oauth/v2/revoke/token']);
     expect((await db.auditLog.findMany({ where: { action: 'mail.disconnect' }, orderBy: { summary: 'asc' } })).map((a) => a.summary)).toEqual([
       'The mailbox alex@bluven.example of Alex Sales was disconnected: their account is switched off',
-      'The mailbox sam@bluven.example of Sam Sales was disconnected: they no longer have a sales or manager role',
+      'The mailbox sam@bluven.example of Sam Sales was disconnected: they no longer have a sales, manager or operations role',
     ]);
   });
 
@@ -1041,6 +1041,81 @@ describe('writing to the customer', () => {
     await expect(sendOrderEmail(sam(), input, deps)).rejects.toMatchObject({ message: expect.stringContaining('Connect it again') });
     expect((await db.emailAccount.findFirstOrThrow()).needsReconnect).toBe(true);
     expect(await db.emailMessage.count()).toBe(0);
+  });
+});
+
+const OPS_MAIL = 'operations@bluven.example';
+async function opsMailbox(): Promise<FakeMail> {
+  const fake = new FakeMail();
+  fake.account = { accountId: 'acc_ops', primaryAddress: OPS_MAIL, addresses: [OPS_MAIL], displayName: 'Bluven Operations' };
+  await connect(w.ops, fake);
+  return fake;
+}
+
+describe('operations and the customer', () => {
+  it('lets operations connect a mailbox and write to the customer while the order is with them', async () => {
+    const early = await orderAt(w, 'OPENED', { externalId: 'early', firstName: 'Omar', email: 'omar@example.com', phone: '0400 999 888', address: '1 Else St' });
+    const { orderId } = await orderAt(w, 'ACCEPTED');
+    const opsMail = await opsMailbox();
+    const ops = as(w.ops, w.clock);
+    const deps = { apiFor: () => opsMail };
+    const photo = (await db.document.findFirstOrThrow({ where: { orderId, type: { key: 'meter_box' } } })).id;
+    const idleClock = (await db.order.findUniqueOrThrow({ where: { id: orderId } })).lastStaffActivityAt;
+    w.clock.advanceMinutes(30);
+
+    const sent = await sendOrderEmail(ops, { orderId, to: ['jane@example.com'], subject: 'Your installation', body: 'Hi Jane,\n\nIs this still your meter box?\nOlly', documentIds: [photo] }, deps);
+    expect(opsMail.sent[0]).toMatchObject({ from: OPS_MAIL, to: ['jane@example.com'], subject: 'Your installation' });
+    expect(opsMail.uploads.map((u) => u.name)).toEqual(['meter_box.png']);
+    expect(await db.emailMessage.findUniqueOrThrow({ where: { id: sent.id! } })).toMatchObject({ direction: 'OUT', orderId, sentById: w.ops.id, fromAddress: OPS_MAIL });
+    expect(await db.activity.findFirstOrThrow({ where: { orderId, type: 'EMAIL_OUT' } })).toMatchObject({ summary: 'Email to Jane Smith: Your installation', actorId: w.ops.id });
+    expect(await db.auditLog.findFirstOrThrow({ where: { action: 'mail.send' } })).toMatchObject({ actorId: w.ops.id, orderId });
+    // It is not work on the sale: the salesperson's idle clock stays where it was.
+    expect((await db.order.findUniqueOrThrow({ where: { id: orderId } })).lastStaffActivityAt).toEqual(idleClock);
+    // Whoever reads the order's mail sees who wrote it.
+    expect((await getOrderMail(sam(), orderId)).emails[0]).toMatchObject({ subject: 'Your installation', sentByName: 'Olly Ops', fromOperations: true });
+
+    // The customer's answer is on the order, and can be answered from there.
+    opsMail.add({ from: JANE, to: [who(OPS_MAIL)], subject: 'Re: Your installation', threadId: 'sent1', inReplyTo: 'unknown@mail.example' });
+    w.clock.advanceMinutes(1);
+    expect((await syncMailbox(ctx, (await db.emailAccount.findUniqueOrThrow({ where: { userId: w.ops.id } })).id, opsMail)).stored).toBe(1);
+    const answer = (await getOrderMail(ops, orderId)).emails.find((e) => e.direction === 'IN')!;
+    expect(answer).toMatchObject({ direction: 'IN', subject: 'Re: Your installation', fromOperations: false });
+    await sendOrderEmail(ops, { orderId, to: ['jane@example.com'], subject: 'Re: Your installation', body: 'Thank you.', replyToEmailId: answer.id }, deps);
+    expect(opsMail.sent[1]).toMatchObject({ subject: 'Re: Your installation', replyToMessageId: expect.any(String) });
+
+    // An order sales has not pushed is not theirs to see, let alone to write from.
+    await expect(sendOrderEmail(ops, { orderId: early.orderId, to: ['omar@example.com'], subject: 'Hello', body: 'Hi' }, deps)).rejects.toMatchObject({ code: 'not_found' });
+    // Once the job is closed, writing to the customer is for sales again.
+    await markJobDone(ops, { orderId });
+    await confirmFinalPayment(ops, { orderId, receivedOn: parseDateOnly('2026-11-10')!, amountCents: null, note: '' });
+    await expect(sendOrderEmail(ops, { orderId, to: ['jane@example.com'], subject: 'One more thing', body: 'Hi' }, deps)).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('This job is closed.') });
+    expect(opsMail.sent).toHaveLength(2);
+    await connect();
+    await sendOrderEmail(sam(), { orderId, to: ['jane@example.com'], subject: 'Thank you', body: 'Hi Jane' }, { apiFor: () => mail });
+    expect(mail.sent).toHaveLength(1);
+  });
+
+  it('keeps mail from a mailbox in operations for the customers whose order operations has accepted', async () => {
+    const { orderId } = await orderAt(w, 'PUSHED');
+    const opsMail = await opsMailbox();
+    const read = async () => syncMailbox(ctx, (await db.emailAccount.findUniqueOrThrow({ where: { userId: w.ops.id } })).id, opsMail);
+    opsMail.add({ from: JANE, to: [who(OPS_MAIL)], subject: 'Can you come earlier?' });
+    // Pushed and not accepted yet: the customer is not theirs, and the message stays in the mailbox.
+    expect(await read()).toMatchObject({ stored: 0, passedOver: 1 });
+
+    // Accepting makes the customer theirs. Recent mail is looked through again.
+    await acceptHandoff(as(w.ops, w.clock), { orderId, depositReceived: true });
+    w.clock.advanceMinutes(1);
+    expect((await read()).stored).toBe(1);
+    expect(await db.emailMessage.findFirstOrThrow()).toMatchObject({ orderId, direction: 'IN', subject: 'Can you come earlier?' });
+    // The salesperson is told as before. So is operations, whose job it is now, with the way to their own page.
+    expect(await db.notification.count({ where: { type: 'mail.received', userId: w.sam.id } })).toBe(1);
+    expect(await db.notification.findFirstOrThrow({ where: { type: 'mail.received', userId: w.ops.id } })).toMatchObject({ href: `/ops/orders/${orderId}#mail` });
+
+    // A salesperson's mailbox is read as before: only for their own customers.
+    const alexMail = await alexMailbox();
+    alexMail.add({ from: JANE, to: [who('alex@bluven.example')], subject: 'Wrong salesperson?' });
+    expect((await run(alexMail)).stored).toBe(0);
   });
 });
 

@@ -1,11 +1,16 @@
+import type { ReactNode } from 'react';
 import type { EmailView } from '@bluven/integrations';
 import { fmtDateTime } from '@/lib/fmt';
 import { Badge } from './ui';
 
 const size = (bytes: number): string => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
 
-/** The correspondence of an order for people who read it but do not take part in it (operations). */
-export function EmailList({ emails }: { emails: EmailView[] }) {
+/**
+ * The correspondence of an order as operations reads it: what sales and they themselves wrote to
+ * the customer, and what the customer wrote. `reply` gives the control for answering a message
+ * the customer sent, where the reader may write to them.
+ */
+export function EmailList({ emails, reply }: { emails: EmailView[]; reply?: (email: EmailView) => ReactNode }) {
   return (
     <ul className="divide-y divide-slate-100">
       {emails.map((email) => {
@@ -15,13 +20,15 @@ export function EmailList({ emails }: { emails: EmailView[] }) {
           <li key={email.id} className="px-4 py-3">
             <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
               <div className="min-w-0">
-                <Badge tone={!incoming ? 'slate' : email.unknownSender ? 'amber' : 'blue'}>{!incoming ? 'From sales' : email.unknownSender ? 'From an address not confirmed as the customer’s' : 'From the customer'}</Badge>
+                <Badge tone={!incoming ? 'slate' : email.unknownSender ? 'amber' : 'blue'}>
+                  {!incoming ? (email.fromOperations ? 'From operations' : 'From sales') : email.unknownSender ? 'From an address not confirmed as the customer’s' : 'From the customer'}
+                </Badge>
                 <span className="ml-2 font-medium text-slate-900">{email.subject || '(no subject)'}</span>
               </div>
               <span className="text-xs whitespace-nowrap text-slate-500">{fmtDateTime(email.sentAt)}</span>
             </div>
             <p className="mt-1 text-xs text-slate-500">
-              {incoming ? (email.fromName ? `${email.fromName} <${email.fromAddress}>` : email.fromAddress) : `${email.sentByName ?? email.fromName ?? email.fromAddress} to ${email.to.join(', ')}`}
+              {incoming ? (email.fromName ? `${email.fromName} <${email.fromAddress}>` : email.fromAddress) : `${email.sentByName ?? (email.fromName || email.fromAddress)} to ${email.to.join(', ')}`}
             </p>
             {long ? (
               <details className="mt-2">
@@ -54,6 +61,7 @@ export function EmailList({ emails }: { emails: EmailView[] }) {
                 ))}
               </ul>
             )}
+            {incoming && reply && <div className="mt-3">{reply(email)}</div>}
           </li>
         );
       })}

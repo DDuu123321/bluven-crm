@@ -12,6 +12,7 @@ import {
   addActivity,
   archiveContract,
   audit,
+  can,
   editBlockReason,
   fullName,
   getStorage,
@@ -19,11 +20,13 @@ import {
   isManager,
   isOrderStaff,
   loadOrderState,
+  lockOrder,
   lockOrderForStaff,
   markQuoteSentInTx,
   newId,
   normalizeEmailAddress,
   nowOf,
+  opsFolderBlockReason,
   replySubject,
   requireOrderView,
   requireUser,
@@ -33,6 +36,8 @@ import {
   touchStaffActivity,
   uploadDocument,
   type Ctx,
+  type OrderState,
+  type UserActor,
 } from '@bluven/core';
 import { MailApiError, type MailApi, type UploadedAttachment } from '../zoho/client';
 import { mailApiFor, type MailDeps } from './accounts';
@@ -65,8 +70,24 @@ function recipients(raw: string[], field: string, errors: FieldErrors): string[]
   return out;
 }
 
+/** In which capacity somebody writes to the customer of an order: selling it, or as operations while the order is with them. */
+export type MailRole = 'STAFF' | 'OPS';
+
 /**
- * Sends an e-mail to the customer from the salesperson's own mailbox, so it sits in their sent
+ * Who may write to the customer from an order: its salesperson and the managers at any time,
+ * and operations from the push until the job is closed, which is when they deal with the
+ * customer themselves. The same span in which they add to the order's folder.
+ */
+export function mailRoleFor(actor: UserActor, order: OrderState): MailRole {
+  if (isOrderStaff(actor, order)) return 'STAFF';
+  if (!can(actor, 'ops.handoffs')) throw new ForbiddenError('Only the salesperson for this order, a manager, or operations while the order is with them can write to the customer.');
+  const reason = opsFolderBlockReason(order);
+  if (reason) throw new ConflictError(`${reason} Operations write to the customer while the order is with them.`);
+  return 'OPS';
+}
+
+/**
+ * Sends an e-mail to the customer from the writer's own mailbox, so it sits in their sent
  * folder like any other, and records it on the order. Attaching the file of a quote version
  * records that version as sent.
  */
@@ -74,7 +95,7 @@ export async function sendOrderEmail(ctx: Ctx, input: SendEmailInput, deps: Mail
   const actor = requireUser(ctx);
   const db = ctx.db;
   const { order } = await requireOrderView(db, ctx, input.orderId);
-  if (!isOrderStaff(actor, order)) throw new ForbiddenError('Only the salesperson for this order or a manager can write to the customer.');
+  const role = mailRoleFor(actor, order);
   if (!order.openedAt) throw new ConflictError('Open the job first. Until then it is only a lead.');
 
   const errors = new FieldErrors();
@@ -142,7 +163,8 @@ export async function sendOrderEmail(ctx: Ctx, input: SendEmailInput, deps: Mail
   // folder puts it on the timeline anyway.
   try {
     const id = await inTx(db, async (tx) => {
-      const locked = await lockOrderForStaff(tx, ctx, order.id);
+      // Operations was let through above. The message is out: it is recorded whatever has happened to the order since.
+      const locked = role === 'STAFF' ? await lockOrderForStaff(tx, ctx, order.id) : (await lockOrder(tx, order.id), (await loadOrderState(tx, order.id))!);
       const now = nowOf(ctx);
       const emailId = newId('eml');
       const customer = await tx.customer.findUniqueOrThrow({ where: { id: locked.customerId }, select: { firstName: true, lastName: true } });
@@ -188,11 +210,12 @@ export async function sendOrderEmail(ctx: Ctx, input: SendEmailInput, deps: Mail
         await tx.emailAttachment.create({ data: { id: newId('ema'), messageId: emailId, fileName: doc.fileName, mimeType: doc.mimeType, sizeBytes: doc.sizeBytes, documentId: doc.id, createdAt: now } });
       }
       if (!locked.firstContactedAt) await tx.order.update({ where: { id: locked.id }, data: { firstContactedAt: now } });
-      // Sending the file of a quote version is sending that version.
-      if (documents.length && !editBlockReason(locked)) {
+      // Sending the file of a quote version is sending that version, when it is sales who sends it.
+      if (role === 'STAFF' && documents.length && !editBlockReason(locked)) {
         const quotes = await tx.quote.findMany({ where: { orderId: locked.id, documentId: { in: documents.map((d) => d.id) }, sentAt: null }, select: { id: true } });
         for (const quote of quotes) await markQuoteSentInTx(tx, ctx, locked, quote.id, { sentAt: now, via: 'EMAIL' });
       }
+      // Work on the sale, when sales writes. A message from operations does not reset the salesperson's idle clock.
       await touchStaffActivity(tx, ctx, locked);
       await syncOrderStage(tx, ctx, locked.id);
       await audit(tx, ctx, {
@@ -250,8 +273,10 @@ export interface EmailView {
   bodyText: string;
   hasHtml: boolean;
   orderId: string | null;
-  /** The salesperson who wrote it in the CRM, when that is how it was sent. */
+  /** Who wrote it in the CRM, when that is how it was sent. */
   sentByName: string | null;
+  /** Sent by operations: written by one of them in the CRM, or sent from a mailbox of theirs. */
+  fromOperations: boolean;
   /** A sender whose address is not, or not confirmed to be, the customer's. */
   unknownSender: string | null;
   /** That address is on the customer's record, waiting for someone to confirm it. */
@@ -259,8 +284,11 @@ export interface EmailView {
   attachments: EmailAttachmentView[];
 }
 
-const emailInclude = { sentBy: { select: { name: true } }, attachments: { orderBy: { createdAt: 'asc' }, include: { document: { select: { deletedAt: true, type: { select: { label: true } } } } } } } satisfies Prisma.EmailMessageInclude;
+const emailInclude = { sentBy: { select: { name: true, roles: true } }, account: { select: { user: { select: { roles: true } } } }, attachments: { orderBy: { createdAt: 'asc' }, include: { document: { select: { deletedAt: true, type: { select: { label: true } } } } } } } satisfies Prisma.EmailMessageInclude;
 type EmailRow = Prisma.EmailMessageGetPayload<{ include: typeof emailInclude }>;
+
+/** Somebody who is in operations and does not sell: what they send is operations' mail. */
+const isOperationsOnly = (roles: readonly string[]): boolean => roles.includes('OPS') && !roles.includes('SALES') && !roles.includes('MANAGER') && !roles.includes('ADMIN');
 
 const toView = (m: EmailRow, unconfirmed: ReadonlySet<string> = new Set()): EmailView => ({
   id: m.id,
@@ -275,6 +303,7 @@ const toView = (m: EmailRow, unconfirmed: ReadonlySet<string> = new Set()): Emai
   hasHtml: !!m.bodyHtml,
   orderId: m.orderId,
   sentByName: m.sentBy?.name ?? null,
+  fromOperations: m.direction === 'OUT' && isOperationsOnly(m.sentBy?.roles ?? m.account?.user.roles ?? []),
   unknownSender: m.unknownSender,
   senderAwaitsConfirmation: !!m.unknownSender && unconfirmed.has(m.unknownSender),
   attachments: m.attachments.map((a) => ({

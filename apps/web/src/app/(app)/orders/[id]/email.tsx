@@ -1,24 +1,13 @@
 import Link from 'next/link';
 import { CURRENT_DOCUMENT, fullName, replySubject, type Ctx, type OrderHeader } from '@bluven/core';
-import { NO_FOLDER, assistantConfigured, getOrderMail, getOwnMailbox, templatesForOrder, zohoSettings, type EmailAttachmentView, type EmailView, type FilledTemplate } from '@bluven/integrations';
-import { AiDraft } from '@/components/ai-draft';
+import { NO_FOLDER, assistantConfigured, getOrderMail, getOwnMailbox, templatesForOrder, zohoSettings, type EmailAttachmentView, type EmailView } from '@bluven/integrations';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
-import { TemplatePicker } from '@/components/template-picker';
-import { Alert, Badge, Card, CardBody, CardHeader, EmptyState, Input, Label, Select, Textarea, buttonClass } from '@/components/ui';
+import { Compose, type ComposeData } from '@/components/mail-compose';
+import { Alert, Badge, Card, CardBody, CardHeader, EmptyState, Input, Label, Select, buttonClass } from '@/components/ui';
 import { fmtDateTime, inputDate } from '@/lib/fmt';
 import { addSenderAction, archiveAttachmentAction, draftReplyAction, fileAttachmentAction, placeEmailAction, sendEmailAction } from './actions';
 
 const size = (bytes: number): string => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
-
-interface ComposeData {
-  orderId: string;
-  to: string;
-  documents: { id: string; fileName: string; label: string; sizeBytes: number }[];
-  /** Whether a draft can be asked for. */
-  assistant: boolean;
-  /** Ready-made texts, with this order's details filled in. */
-  templates: FilledTemplate[];
-}
 
 interface Filing {
   types: { id: string; key: string; label: string }[];
@@ -39,64 +28,6 @@ function suggestionFor(a: EmailAttachmentView, labels: Map<string, string>, fili
   const sure = a.suggestedConfidence !== 'low';
   const folder = filing?.types.find((t) => t.key === a.suggestedKind);
   return { text: `${sure ? 'Looks like' : 'Might be'}: ${label}`, typeId: sure && folder ? folder.id : null, contract: a.suggestedKind === 'signed_contract' };
-}
-
-/** The form for writing to the customer. Used for a new message and, with a subject and a message to answer, for a reply. */
-function Compose({ data, idPrefix, subject = '', replyTo }: { data: ComposeData; idPrefix: string; subject?: string; replyTo?: string }) {
-  return (
-    <ActionForm action={sendEmailAction.bind(null, data.orderId)} className="space-y-4">
-      {replyTo && <input type="hidden" name="replyTo" value={replyTo} />}
-      <div className="grid gap-4 sm:grid-cols-2">
-        <div>
-          <Label htmlFor={`${idPrefix}-to`}>To</Label>
-          <Input id={`${idPrefix}-to`} name="to" defaultValue={data.to} autoComplete="off" />
-          <FieldError name="to" />
-        </div>
-        <div>
-          <Label htmlFor={`${idPrefix}-cc`} optional>
-            Copy to
-          </Label>
-          <Input id={`${idPrefix}-cc`} name="cc" autoComplete="off" />
-          <FieldError name="cc" />
-        </div>
-      </div>
-      <div>
-        <Label htmlFor={`${idPrefix}-subject`}>Subject</Label>
-        <Input id={`${idPrefix}-subject`} name="subject" defaultValue={subject} maxLength={300} />
-        <FieldError name="subject" />
-      </div>
-      <TemplatePicker templates={data.templates} subjectId={`${idPrefix}-subject`} bodyId={`${idPrefix}-body`} keepSubject={!!replyTo} />
-      {data.assistant && <AiDraft action={draftReplyAction.bind(null, data.orderId)} replyTo={replyTo} subjectId={`${idPrefix}-subject`} bodyId={`${idPrefix}-body`} needsWords={!replyTo} />}
-      <div>
-        <Label htmlFor={`${idPrefix}-body`}>Message</Label>
-        <Textarea id={`${idPrefix}-body`} name="body" rows={10} />
-        <FieldError name="body" />
-      </div>
-      {data.documents.length > 0 && (
-        <fieldset>
-          <legend className="mb-1 text-sm font-medium text-slate-700">Attach files of this order</legend>
-          <div className="max-h-40 space-y-1 overflow-y-auto rounded-md border border-slate-200 p-2">
-            {data.documents.map((d) => (
-              <label key={d.id} className="flex items-center gap-2 text-sm text-slate-700">
-                <input type="checkbox" name="documentIds" value={d.id} className="size-4 rounded border-slate-300" />
-                <span className="min-w-0 truncate">{d.fileName}</span>
-                <span className="shrink-0 text-xs text-slate-400">
-                  {d.label} · {size(d.sizeBytes)}
-                </span>
-              </label>
-            ))}
-          </div>
-          <p className="mt-1 text-xs text-slate-500">Attaching the file of a quote version records that version as sent to the customer.</p>
-          <FieldError name="documentIds" />
-        </fieldset>
-      )}
-      <FormMessage />
-      <div className="flex justify-end gap-2">
-        <CancelButton />
-        <SubmitButton pendingLabel="Sending…">Send</SubmitButton>
-      </div>
-    </ActionForm>
-  );
 }
 
 function Message({ email, compose, filing, labels }: { email: EmailView; compose: ComposeData | null; filing: Filing | null; labels: Map<string, string> }) {
@@ -256,7 +187,14 @@ export async function EmailTab({ ctx, header, staff, editable }: { ctx: Ctx; hea
   ]);
   const canSend = staff && !!mailbox && !mailbox.needsReconnect;
   const compose: ComposeData | null = canSend
-    ? { orderId: order.id, to: order.customer.emails[0]?.email ?? '', documents: documents.map((d) => ({ id: d.id, fileName: d.fileName, label: d.type.label, sizeBytes: d.sizeBytes })), assistant: assistantConfigured(), templates }
+    ? {
+        send: sendEmailAction.bind(null, order.id),
+        draft: assistantConfigured() ? draftReplyAction.bind(null, order.id) : undefined,
+        to: order.customer.emails[0]?.email ?? '',
+        documents: documents.map((d) => ({ id: d.id, fileName: d.fileName, label: d.type.label, sizeBytes: d.sizeBytes })),
+        templates,
+        attachNote: 'Attaching the file of a quote version records that version as sent to the customer.',
+      }
     : null;
   const labels = new Map(types.map((t) => [t.key, t.label]));
   const filing: Filing | null = editable
@@ -307,7 +245,7 @@ export async function EmailTab({ ctx, header, staff, editable }: { ctx: Ctx; hea
       <Card>
         <CardHeader
           title="Email with the customer"
-          description="Read from the salesperson’s own mailbox. Only mail to or from this customer is kept."
+          description="Read from the mailboxes of the people who work on this order. Only mail to or from this customer is kept."
           actions={
             compose ? (
               <Modal trigger="Write an email" title={`Write to ${fullName(order.customer)}`} variant="primary" description={`Sent from ${mailbox!.address}. It also appears in your own sent folder.`}>
@@ -330,7 +268,7 @@ export async function EmailTab({ ctx, header, staff, editable }: { ctx: Ctx; hea
           </ul>
         )}
       </Card>
-      {staff && mail.emails.length > 0 && <CardBody className="px-0 py-0 text-xs text-slate-500">Operations see this correspondence once the order has been pushed to them. Finance does not.</CardBody>}
+      {staff && mail.emails.length > 0 && <CardBody className="px-0 py-0 text-xs text-slate-500">Operations see this correspondence once the order has been pushed to them, and write to the customer themselves while they have it. Finance does not see it.</CardBody>}
     </div>
   );
 }

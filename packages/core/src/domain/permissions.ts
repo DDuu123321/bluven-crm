@@ -41,6 +41,7 @@ export type Capability =
   | 'config.manage' // checklist, lost reasons
   | 'finance.deposits'
   | 'ops.handoffs'
+  | 'mail.connect' // writes to customers: sales, managers, and operations for the orders they have
   | 'admin.users'
   | 'admin.leadSources'
   | 'admin.settings'
@@ -62,6 +63,8 @@ export function can(u: Principal, capability: Capability): boolean {
       return hasRole(u, 'FINANCE');
     case 'ops.handoffs':
       return hasRole(u, 'OPS');
+    case 'mail.connect':
+      return hasRole(u, 'SALES') || isManager(u) || hasRole(u, 'OPS');
     case 'admin.users':
     case 'admin.leadSources':
     case 'admin.settings':

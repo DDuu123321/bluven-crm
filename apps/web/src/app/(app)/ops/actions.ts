@@ -18,6 +18,7 @@ import {
   updateInstaller,
   updateOpsJob,
 } from '@bluven/core';
+import { sendOrderEmail } from '@bluven/integrations';
 import { INVALID_REQUEST, runAction, validArgs } from '@/lib/action';
 import type { ActionResult } from '@/lib/action-types';
 import { bool, dateOnly, list, money, str } from '@/lib/form';
@@ -93,6 +94,23 @@ export async function updateInstallerAction(installerId: string, formData: FormD
   return runAction(async (ctx) => {
     await updateInstaller(ctx, { installerId, name: str(formData, 'name'), contact: str(formData, 'contact'), licence: str(formData, 'licence'), isActive: bool(formData, 'isActive') });
     return { message: 'Saved.' };
+  });
+}
+
+/** Operations writes to the customer from the order, from their own connected mailbox. */
+export async function sendCustomerEmailAction(orderId: string, formData: FormData): Promise<ActionResult> {
+  if (!validArgs(orderId, formData)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    const sent = await sendOrderEmail(ctx, {
+      orderId,
+      to: [str(formData, 'to')],
+      cc: [str(formData, 'cc')],
+      subject: str(formData, 'subject'),
+      body: str(formData, 'body'),
+      documentIds: list(formData, 'documentIds'),
+      replyToEmailId: str(formData, 'replyTo') || null,
+    });
+    return { message: sent.id ? 'Sent.' : 'Sent. It will appear here within a few minutes.' };
   });
 }
 

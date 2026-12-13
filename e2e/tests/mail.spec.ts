@@ -211,7 +211,7 @@ test('the owner decides how much of a mailbox is kept, and an address from the w
   await page.getByRole('button', { name: 'Keep e-mail with every customer' }).click();
   await expect(page.getByText('Now: Every customer in the CRM.')).toBeVisible();
   page.once('dialog', (dialog) => void dialog.accept());
-  await page.getByRole('button', { name: 'Keep only e-mail with my own customers' }).click();
+  await page.getByRole('button', { name: 'Keep only e-mail with the customers I work with' }).click();
   await expect(page.getByText('Now: Customers I work with.')).toBeVisible();
 
   // Someone fills in the website form with Mia's phone number and an address of their own.

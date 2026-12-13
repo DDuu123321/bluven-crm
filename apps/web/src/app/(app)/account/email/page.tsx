@@ -12,7 +12,7 @@ export const metadata: Metadata = { title: 'Your mailbox' };
 
 const PROBLEMS: Record<string, string> = {
   setup: 'E-mail is not set up on this server yet. An administrator has to add the Zoho client id and secret first.',
-  role: 'Only salespeople and managers connect a mailbox.',
+  role: 'Only sales, managers and operations connect a mailbox.',
   state: 'The answer from Zoho did not match a request from this browser. Please try again.',
   declined: 'Zoho did not grant access. Nothing was connected.',
   taken: 'That mailbox is already connected by another user of the CRM.',
@@ -27,7 +27,8 @@ export default async function EmailAccountPage({ searchParams }: { searchParams:
   const { user, ctx } = await requireSession();
   const sp = await searchParams;
   const configured = !!zohoSettings();
-  const allowed = can(user, 'orders.work');
+  const allowed = can(user, 'mail.connect');
+  const operations = can(user, 'ops.handoffs');
   // Whatever the person's role is now: a mailbox that is still connected is theirs to see and to disconnect.
   const mailbox = await getOwnMailbox(ctx);
   const problem = PROBLEMS[one(sp.problem) ?? ''];
@@ -94,8 +95,10 @@ export default async function EmailAccountPage({ searchParams }: { searchParams:
             <p>
               <span className="font-medium text-slate-900">Now: {MAILBOX_SCOPE_LABEL[mailbox.scope]}.</span>{' '}
               {mailbox.scope === 'OWN'
-                ? 'Only e-mail with customers whose orders are or were yours, or whom you have written to from the CRM. E-mail with other salespeople’s customers stays in your mailbox.'
-                : 'E-mail with anyone who is on a customer’s record, including customers of other salespeople. This is meant for a mailbox several people share.'}
+                ? operations
+                  ? 'Only e-mail with customers whose order operations has accepted, or whom you have written to from the CRM. E-mail with anyone else stays in your mailbox.'
+                  : 'Only e-mail with customers whose orders are or were yours, or whom you have written to from the CRM. E-mail with other salespeople’s customers stays in your mailbox.'
+                : 'E-mail with anyone who is on a customer’s record, including customers other people work with. This is meant for a mailbox several people share.'}
             </p>
             {mailbox.scope === 'OWN' ? (
               <ActionButton
@@ -107,8 +110,8 @@ export default async function EmailAccountPage({ searchParams }: { searchParams:
                 Keep e-mail with every customer
               </ActionButton>
             ) : (
-              <ActionButton action={setMailboxScopeAction.bind(null, 'OWN')} variant="secondary" size="sm" confirm="Keep only e-mail with your own customers from now on? What is already on other customers’ orders stays there.">
-                Keep only e-mail with my own customers
+              <ActionButton action={setMailboxScopeAction.bind(null, 'OWN')} variant="secondary" size="sm" confirm="Keep only e-mail with the customers you work with from now on? What is already on other customers’ orders stays there.">
+                Keep only e-mail with the customers I work with
               </ActionButton>
             )}
           </CardBody>

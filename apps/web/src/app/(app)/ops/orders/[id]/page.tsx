@@ -33,19 +33,21 @@ import {
   opsFolderBlockReason,
   parseDateOnly,
   rebateApplies,
+  replySubject,
   type HandoffSnapshot,
   type LeadDetails,
   type OrderHeader,
 } from '@bluven/core';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
-import { assistantConfigured, getAssistantSettings, getOrderBills, getOrderMail, getOrderSummary, storedBrief } from '@bluven/integrations';
+import { assistantConfigured, getAssistantSettings, getOrderBills, getOrderMail, getOrderSummary, getOwnMailbox, storedBrief, zohoSettings } from '@bluven/integrations';
 import { BillsCard, BriefCard, SummaryCard } from '@/components/assistant';
 import { DocTile } from '@/components/doc-tile';
 import { EmailList } from '@/components/email-list';
+import { Compose, type ComposeData } from '@/components/mail-compose';
 import { AfterInstallation, NoticeList, OpsItemList, OpsNotes } from '@/components/operations';
 import { Timeline } from '@/components/timeline';
 import { Uploader } from '@/components/uploader';
-import { Alert, Badge, Card, CardBody, CardHeader, Checkbox, Dl, Input, Label, PageHeader, Select, StageBadge, Textarea } from '@/components/ui';
+import { Alert, Badge, Card, CardBody, CardHeader, Checkbox, Dl, EmptyState, Input, Label, PageHeader, Select, StageBadge, Textarea, buttonClass } from '@/components/ui';
 import { fmtDateTime, inputDate } from '@/lib/fmt';
 import { requireSession } from '@/lib/session';
 import { cancelOrderAction, confirmEmailAction, deleteDocumentAction, writeBriefAction } from '../../../orders/[id]/actions';
@@ -63,6 +65,7 @@ import {
   rebateReceivedAction,
   retryNoticeAction,
   returnHandoffAction,
+  sendCustomerEmailAction,
   sendScheduleNoticeAction,
   updateOpsJobAction,
 } from '../../actions';
@@ -123,6 +126,18 @@ export default async function OpsOrderPage({ params }: { params: Promise<{ id: s
   // The e-mails that go to the customer by themselves need an address somebody has confirmed.
   const addresses = order.customer.emails;
   const noConfirmedAddress = !addresses.some((a) => !a.unconfirmed);
+  // While the order is with them, operations write to the customer themselves, from their own mailbox.
+  const mailSetUp = !!zohoSettings();
+  const mailbox = canAddFiles && mailSetUp ? await getOwnMailbox(ctx) : null;
+  const compose: ComposeData | null =
+    mailbox && !mailbox.needsReconnect
+      ? {
+          send: sendCustomerEmailAction.bind(null, order.id),
+          to: addresses.find((a) => !a.unconfirmed)?.email ?? '',
+          documents: documents.map((d) => ({ id: d.id, fileName: d.fileName, label: types.find((t) => t.id === d.typeId)?.label ?? '', sizeBytes: d.sizeBytes })),
+          templates: [],
+        }
+      : null;
   const today = inputDate(new Date());
   const lead = snap.order.leadDetails as LeadDetails;
   const earlierReturns = packages.filter((p) => p.decision === 'RETURNED' && p.id !== latest.id);
@@ -755,10 +770,49 @@ export default async function OpsOrderPage({ params }: { params: Promise<{ id: s
               {documents.length === 0 && !canAddFiles && <p className="text-sm text-slate-500">No files.</p>}
             </CardBody>
           </Card>
-          {mail.emails.length > 0 && (
-            <Card>
-              <CardHeader title="Email with the customer" description="What sales and the customer wrote to each other, newest first." />
-              <EmailList emails={mail.emails} />
+          {(mail.emails.length > 0 || (canAddFiles && mailSetUp)) && (
+            <Card id="mail">
+              <CardHeader
+                title="Email with the customer"
+                description="What sales, you and the customer wrote to each other, newest first. While the order is with you, you write to the customer from here and their answers arrive here."
+                actions={
+                  compose ? (
+                    <Modal trigger="Write an email" title={`Write to ${snap.customer.name}`} variant="primary" size="sm" description={`Sent from ${mailbox!.address}. It also appears in that mailbox’s sent folder.`}>
+                      <Compose data={compose} idPrefix="ops-mail" />
+                    </Modal>
+                  ) : canAddFiles && mailSetUp && !mailbox ? (
+                    <Link href="/account/email" className={buttonClass('secondary', 'sm')}>
+                      Connect your mailbox
+                    </Link>
+                  ) : null
+                }
+              />
+              {mailbox?.needsReconnect && (
+                <div className="px-4 pt-3">
+                  <Alert tone="red" title="Your mailbox has to be connected again">
+                    You cannot write from here and new e-mails are not arriving.{' '}
+                    <Link href="/account/email" className="font-medium underline">
+                      Connect it again
+                    </Link>
+                  </Alert>
+                </div>
+              )}
+              {mail.emails.length === 0 ? (
+                <EmptyState title="No email yet">{mailbox ? 'Messages to and from this customer appear here within a minute or two of being sent or received.' : 'Connect your mailbox to write to the customer from here.'}</EmptyState>
+              ) : (
+                <EmailList
+                  emails={mail.emails}
+                  reply={
+                    compose
+                      ? (email) => (
+                          <Modal trigger="Reply" title={`Reply to ${email.fromName || email.fromAddress}`} size="sm" variant="secondary">
+                            <Compose data={{ ...compose, to: email.unknownSender ? compose.to : email.fromAddress }} idPrefix={`reply-${email.id}`} subject={replySubject(email.subject)} replyTo={email.id} />
+                          </Modal>
+                        )
+                      : undefined
+                  }
+                />
+              )}
             </Card>
           )}
           <Card>

@@ -3,6 +3,7 @@
 import { Prisma, type Db, type EmailAccount, type EmailDirection } from '@bluven/db';
 import {
   addActivity,
+  can,
   cleanFileName,
   detectContentType,
   emailSnippet,
@@ -25,8 +26,10 @@ import {
   syncOrderStage,
   systemCtx,
   userCtx,
+  userIdsWithRoles,
   withJobLock,
   type Ctx,
+  type Role,
   type TempFile,
 } from '@bluven/core';
 import { MailApiError, type MailApi, type MailFolder, type MailListItem } from '../zoho/client';
@@ -141,21 +144,32 @@ async function internalAddresses(db: Db): Promise<Set<string>> {
   return new Set([...users.map((u) => u.email.toLowerCase()), ...mailboxes.flatMap((m) => m.addresses)]);
 }
 
+/** Whether the mailbox belongs to somebody in operations. */
+const inOperations = (user: { id: string; roles: string[] }): boolean => can({ id: user.id, roles: user.roles as Role[] }, 'ops.handoffs');
+
 /**
  * The customers a mailbox's owner works with or worked with: they own or owned one of the
- * customer's orders, or wrote to the customer from the CRM. Only mail with these customers is
- * kept from the owner's mailbox, unless the owner chose to share all of it. Without this rule
- * anyone able to put an address on a customer's record could have a colleague's mail with that
- * address filed where they can read it.
+ * customer's orders, or wrote to the customer from the CRM. Operations works the accepted
+ * orders as a team, so for somebody in operations these are the customers whose order
+ * operations has accepted. Only mail with these customers is kept from the owner's mailbox,
+ * unless the owner chose to share all of it. Without this rule anyone able to put an address on
+ * a customer's record could have a colleague's mail with that address filed where they can read
+ * it. Once operations has an order, sales no longer changes the customer's addresses.
  */
-const involvedWith = (userId: string): Prisma.CustomerWhereInput => ({
-  OR: [{ orders: { some: { ownerId: userId } } }, { activities: { some: { type: 'ASSIGNMENT', payload: { path: ['to'], equals: userId } } } }, { emailMessages: { some: { sentById: userId } } }],
+const involvedWith = (user: { id: string; roles: string[] }): Prisma.CustomerWhereInput => ({
+  OR: [
+    { orders: { some: { ownerId: user.id } } },
+    { activities: { some: { type: 'ASSIGNMENT', payload: { path: ['to'], equals: user.id } } } },
+    { emailMessages: { some: { sentById: user.id } } },
+    ...(inOperations(user) ? [{ orders: { some: { handedOverAt: { not: null } } } }] : []),
+  ],
 });
 
 /**
  * Changes whenever recent mail in this mailbox may newly belong to someone: an address was added
- * to a customer the mailbox is read for, the owner was given an order, or the owner changed how
- * much of the mailbox is kept. Folders remember the value they were last looked through for.
+ * to a customer the mailbox is read for, the owner was given an order, operations accepted one
+ * (for a mailbox in operations), or the owner changed how much of the mailbox is kept. Folders
+ * remember the value they were last looked through for.
  */
 async function relationWatermark(db: Db, account: SyncAccount): Promise<string> {
   let newest = account.scopeChangedAt?.getTime() ?? 0;
@@ -168,6 +182,12 @@ async function relationWatermark(db: Db, account: SyncAccount): Promise<string> 
       Prisma.sql`SELECT max(e."createdAt") AS "address", max(o."assignedAt") AS "assigned" FROM "Order" o LEFT JOIN "CustomerEmail" e ON e."customerId" = o."customerId" WHERE o."ownerId" = ${account.userId}`,
     );
     newest = Math.max(newest, row?.address?.getTime() ?? 0, row?.assigned?.getTime() ?? 0);
+    if (inOperations(account.user)) {
+      const [accepted] = await db.$queryRaw<{ address: Date | null; accepted: Date | null }[]>(
+        Prisma.sql`SELECT max(e."createdAt") AS "address", max(o."handedOverAt") AS "accepted" FROM "Order" o LEFT JOIN "CustomerEmail" e ON e."customerId" = o."customerId" WHERE o."handedOverAt" IS NOT NULL`,
+      );
+      newest = Math.max(newest, accepted?.address?.getTime() ?? 0, accepted?.accepted?.getTime() ?? 0);
+    }
   }
   return newest ? new Date(newest).toISOString() : '';
 }
@@ -441,7 +461,7 @@ async function storeMessage(ctx: Ctx, api: MailApi, account: SyncAccount, item: 
         }
         return;
       }
-      const order = await tx.order.findUniqueOrThrow({ where: { id: orderId }, select: { id: true, orderNo: true, ownerId: true, leadCreatedAt: true, firstContactedAt: true, lastStaffActivityAt: true } });
+      const order = await tx.order.findUniqueOrThrow({ where: { id: orderId }, select: { id: true, orderNo: true, ownerId: true, stage: true, sideState: true, leadCreatedAt: true, firstContactedAt: true, lastStaffActivityAt: true } });
       if (direction === 'OUT') {
         // Writing to the customer is contact, and it is work on the deal: counted from when the
         // message was sent, so that old mail read in later earns nobody a fresh idle clock.
@@ -465,6 +485,18 @@ async function storeMessage(ctx: Ctx, api: MailApi, account: SyncAccount, item: 
           orderId,
           inAppOnly: true,
         });
+        // While operations arranges the job they are the ones dealing with the customer, whoever the customer wrote to.
+        if (order.sideState === 'NONE' && (order.stage === 'IN_PROGRESS' || order.stage === 'INSTALLED')) {
+          const operations = (await userIdsWithRoles(tx, ['OPS'])).filter((id) => id !== order.ownerId);
+          await notifyUsers(tx, actor, operations, {
+            type: 'mail.received',
+            title: `${order.orderNo}: email from ${who}`,
+            body: `${subject}\n${emailSnippet(shown, 200)}`,
+            href: `/ops/orders/${orderId}#mail`,
+            orderId,
+            inAppOnly: true,
+          });
+        }
       }
     });
   } catch (e) {
@@ -565,7 +597,7 @@ export async function syncMailbox(ctx: Ctx, accountId: string, api: MailApi, opt
   const involved = new Map<string, boolean>();
   const isInvolved = async (customerId: string): Promise<boolean> => {
     if (account.scope === 'ALL') return true;
-    if (!involved.has(customerId)) involved.set(customerId, (await db.customer.count({ where: { id: customerId, ...involvedWith(account.userId) } })) > 0);
+    if (!involved.has(customerId)) involved.set(customerId, (await db.customer.count({ where: { id: customerId, ...involvedWith(account.user) } })) > 0);
     return involved.get(customerId)!;
   };
   const saveProblems = () => {

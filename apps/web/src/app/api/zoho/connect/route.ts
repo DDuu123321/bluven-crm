@@ -16,7 +16,7 @@ export async function GET(): Promise<Response> {
   const user = await getCurrentUser();
   if (!user) return Response.redirect(`${base}/login`, 303);
   const settings = zohoSettings();
-  if (!settings || !can(user, 'orders.work')) return Response.redirect(`${base}/account/email?problem=${settings ? 'role' : 'setup'}`, 303);
+  if (!settings || !can(user, 'mail.connect')) return Response.redirect(`${base}/account/email?problem=${settings ? 'role' : 'setup'}`, 303);
 
   const state = randomBytes(24).toString('base64url');
   (await cookies()).set(ZOHO_STATE_COOKIE, `${state}.${user.id}`, {

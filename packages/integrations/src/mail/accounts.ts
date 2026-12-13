@@ -79,7 +79,7 @@ export function mailApiFor(db: Db, account: Pick<EmailAccount, 'id'>, deps: Mail
  */
 export async function connectMailbox(ctx: Ctx, input: { code: string }, deps: MailDeps = {}): Promise<{ address: string }> {
   const actor = requireUser(ctx);
-  if (!can(actor, 'orders.work')) throw new ForbiddenError('Only salespeople and managers connect a mailbox.');
+  if (!can(actor, 'mail.connect')) throw new ForbiddenError('Only sales, managers and operations connect a mailbox.');
   const settings = requireSettings();
   const now = nowOf(ctx);
 
@@ -171,20 +171,21 @@ export async function disconnectMailbox(ctx: Ctx, input: { userId?: string } = {
 
 /**
  * Removes the mailboxes of people who may no longer have one: someone whose account was switched
- * off, or who no longer sells. Reading their mail stops at once and the permission is withdrawn.
+ * off, or who no longer sells or works in operations. Reading their mail stops at once and the
+ * permission is withdrawn.
  * Returns how many were removed.
  */
 export async function removeOrphanedMailboxes(ctx: Ctx, deps: MailDeps = {}): Promise<number> {
   const accounts = await ctx.db.emailAccount.findMany({ include: { user: { select: { id: true, name: true, roles: true, isActive: true } } } });
   let removed = 0;
   for (const account of accounts) {
-    if (account.user.isActive && can({ id: account.user.id, roles: account.user.roles }, 'orders.work')) continue;
+    if (account.user.isActive && can({ id: account.user.id, roles: account.user.roles }, 'mail.connect')) continue;
     const revoked = await forget(ctx.db, account, deps);
     await audit(ctx.db, ctx, {
       action: 'mail.disconnect',
       entityType: 'User',
       entityId: account.userId,
-      summary: `The mailbox ${account.address} of ${account.user.name} was disconnected: ${account.user.isActive ? 'they no longer have a sales or manager role' : 'their account is switched off'}`,
+      summary: `The mailbox ${account.address} of ${account.user.name} was disconnected: ${account.user.isActive ? 'they no longer have a sales, manager or operations role' : 'their account is switched off'}`,
       before: { address: account.address },
       meta: { revokedAtProvider: revoked },
     });
