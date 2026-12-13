@@ -10,8 +10,12 @@ deposit), arrange the installation and mark the job as done → final payment, j
 customer is written to automatically at three points; operations send an order back to sales only
 when they cannot sort something out themselves.
 
-**Status (18 November 2026):** development is complete; the system is not in use yet. The whole
-flow is built and tested: sales, operations up to the closed job, customer e-mail through Zoho Mail,
+**Status (13 December 2026):** the flow agreed in November is built; the system is not in use yet.
+A meeting on 1 December asked for changes to everything from the deposit onwards (a deposit that
+counts only once the money has arrived, ordering and stock, the balance asked for after the
+compliance certificate is on file). None of them is built, and they still await the owner's
+confirmation: [docs/meeting-2026-12-01.md](docs/meeting-2026-12-01.md). What is built and tested is
+the whole November flow: sales, operations up to the closed job, customer e-mail through Zoho Mail,
 the AI assistant, document retention, the report and e-mail templates. Pylon has been checked
 read-only against the real account; its webhook and gateway payments have not been seen there yet.
 Zoho Mail (including the automatic e-mails to customers), the assistant, the website's lead feed and
@@ -26,6 +30,7 @@ go-live, and who does it: [docs/project-status.md](docs/project-status.md).
 | Document | For | Language |
 |---|---|---|
 | [docs/project-status.md](docs/project-status.md) | Everyone: where the project stands and what comes before go-live | 中文 |
+| [docs/meeting-2026-12-01.md](docs/meeting-2026-12-01.md) | Everyone: the changes asked for at the meeting of 1 December 2026, what is still open, and how incoming payments can be checked. Not built yet | 中文 |
 | [docs/sales-process-guide.md](docs/sales-process-guide.md) | Sales, managers, operations, finance: how an order goes from lead to closed job | 中文 |
 | [docs/deployment-guide.md](docs/deployment-guide.md) | Whoever installs and runs the system | 中文 |
 | [docs/bluven-lead-forwarding-spec.md](docs/bluven-lead-forwarding-spec.md) | Whoever maintains the Bluven website: how its leads reach the CRM | 中文 |
