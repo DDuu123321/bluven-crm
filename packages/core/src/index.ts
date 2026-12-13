@@ -29,6 +29,7 @@ export * from './services/deposits';
 export * from './services/handoff';
 export * from './services/notices';
 export * from './services/operations';
+export * from './services/installers';
 export * from './services/customers';
 export * from './services/admin';
 export * from './services/jobs';

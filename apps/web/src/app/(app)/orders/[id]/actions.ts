@@ -453,16 +453,19 @@ export async function writeBriefAction(orderId: string): Promise<ActionResult> {
 
 // ---- handoff
 
-/** One form, two buttons: save the notes for operations, or push the order with them. */
+/** One form, two buttons: save what operations should know (the notes, whether there is a rebate), or push the order with it. */
 export async function handoffAction(orderId: string, formData: FormData): Promise<ActionResult> {
   if (!validArgs(orderId, formData)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
     const notes = str(formData, 'notes');
+    // Whether the job comes with a rebate travels with the notes. Left open, it stays as it was.
+    const rebate = str(formData, 'hasRebate');
+    const hasRebate = rebate === 'yes' ? true : rebate === 'no' ? false : undefined;
     if (str(formData, 'intent') === 'save') {
-      await updateHandoffNotes(ctx, { orderId, notes });
-      return { message: 'Notes saved.' };
+      await updateHandoffNotes(ctx, { orderId, notes, hasRebate });
+      return { message: 'Saved.' };
     }
-    await pushOrder(ctx, { orderId, notes });
+    await pushOrder(ctx, { orderId, notes, hasRebate });
     return { message: 'Sent to operations.' };
   });
 }

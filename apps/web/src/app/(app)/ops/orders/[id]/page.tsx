@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import type { Metadata } from 'next';
+import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import {
   BEST_TIME_LABEL,
@@ -11,6 +12,8 @@ import {
   NotFoundError,
   PURCHASE_STATUSES,
   PURCHASE_STATUS_LABEL,
+  REBATE_METHODS,
+  REBATE_METHOD_LABEL,
   REFUND_LABEL,
   STC_PLATFORMS,
   STC_PLATFORM_LABEL,
@@ -26,8 +29,10 @@ import {
   getOrderHandoff,
   getOrderHeader,
   getOrderTimeline,
+  listInstallers,
   opsFolderBlockReason,
   parseDateOnly,
+  rebateApplies,
   type HandoffSnapshot,
   type LeadDetails,
   type OrderHeader,
@@ -46,11 +51,16 @@ import { requireSession } from '@/lib/session';
 import { cancelOrderAction, confirmEmailAction, deleteDocumentAction, writeBriefAction } from '../../../orders/[id]/actions';
 import {
   acceptHandoffAction,
+  addInstallerToJobAction,
   addOpsNoteAction,
   chaseBalanceAction,
+  confirmInstallDateAction,
   finalPaymentAction,
+  hasRebateAction,
   markJobDoneAction,
-  rebateAction,
+  rebateAppliedAction,
+  rebateNotAppliedAction,
+  rebateReceivedAction,
   retryNoticeAction,
   returnHandoffAction,
   sendScheduleNoticeAction,
@@ -94,7 +104,13 @@ export default async function OpsOrderPage({ params }: { params: Promise<{ id: s
   const canAddFiles = opsFolderBlockReason(order) === null;
   const job = view?.job;
   const openItems = view ? view.items.filter((i) => !i.done) : [];
-  const datesSettled = !!view && view.items.every((i) => (i.key !== 'installDate' && i.key !== 'delivery') || i.done);
+  const datesSettled = !!view && view.datesSettled;
+  // The electricians to choose from. One who was switched off since stays a choice on the job that has them.
+  const installers = canChange ? await listInstallers(ctx.db) : [];
+  const chosen = job?.installerId && !installers.some((i) => i.id === job.installerId) ? { id: job.installerId, name: `${view!.items.find((i) => i.key === 'installer')!.detail} (no longer on the list)` } : null;
+  // Sales says before the push whether the job comes with a rebate. Operations can correct it while the order is with them.
+  const hasRebate = order.hasRebate;
+  const withRebate = rebateApplies(hasRebate);
   const dep = snap.deposit;
   const depositProof = snap.documents.find((d) => d.typeKey === 'deposit_proof');
   const depositLine = dep
@@ -340,17 +356,22 @@ export default async function OpsOrderPage({ params }: { params: Promise<{ id: s
                       </div>
                       <div>
                         <Label htmlFor="job-installer">Installer</Label>
-                        <Input id="job-installer" name="installerName" defaultValue={job.installerName} maxLength={100} />
-                        <FieldError name="installerName" />
-                      </div>
-                      <div>
-                        <Label htmlFor="job-licence">Electrician licence number</Label>
-                        <Input id="job-licence" name="electricianLicence" defaultValue={job.electricianLicence} maxLength={50} />
-                        <FieldError name="electricianLicence" />
+                        {/* Remounted when the record changes, so that an electrician added from the dialog below shows as chosen. */}
+                        <Select key={job.installerId ?? ''} id="job-installer" name="installerId" defaultValue={job.installerId ?? ''}>
+                          <option value="">Not chosen yet</option>
+                          {chosen && <option value={chosen.id}>{chosen.name}</option>}
+                          {installers.map((i) => (
+                            <option key={i.id} value={i.id}>
+                              {i.name}
+                            </option>
+                          ))}
+                        </Select>
+                        <FieldError name="installerId" />
                       </div>
                       <div>
                         <Label htmlFor="job-date">Installation date</Label>
                         <Input id="job-date" name="installDate" type="date" defaultValue={dateOnlyString(job.installDate)} />
+                        <p className="mt-1 text-xs text-slate-500">Once the customer has agreed to it, say so below. A date that moves has to be agreed again.</p>
                         <FieldError name="installDate" />
                       </div>
                       <div>
@@ -388,6 +409,56 @@ export default async function OpsOrderPage({ params }: { params: Promise<{ id: s
                     <FormMessage />
                     <SubmitButton pendingLabel="Saving…">Save</SubmitButton>
                   </ActionForm>
+                  <div className="mt-4 space-y-3 border-t border-slate-100 pt-3">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-slate-700">
+                      <span>The electrician is not on the list?</span>
+                      <Modal trigger="Add an electrician" title="Add an electrician" size="sm" description="They go onto the list for every job, and onto this job. Save what you have changed above first.">
+                        <ActionForm action={addInstallerToJobAction.bind(null, order.id)} className="space-y-4">
+                          <div>
+                            <Label htmlFor="new-installer-name">Name</Label>
+                            <Input id="new-installer-name" name="name" required maxLength={100} />
+                            <FieldError name="name" />
+                          </div>
+                          <div>
+                            <Label htmlFor="new-installer-contact" optional>
+                              Phone or e-mail
+                            </Label>
+                            <Input id="new-installer-contact" name="contact" maxLength={200} />
+                            <FieldError name="contact" />
+                          </div>
+                          <FormMessage />
+                          <div className="flex justify-end gap-2">
+                            <CancelButton />
+                            <SubmitButton pendingLabel="Adding…">Add to the list and to this job</SubmitButton>
+                          </div>
+                        </ActionForm>
+                      </Modal>
+                      <Link href="/ops/installers" className="font-medium text-brand-700 hover:underline">
+                        The list of electricians
+                      </Link>
+                    </div>
+                    {job.installDate && (
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-slate-700">
+                        {view.installDateConfirmedAt ? (
+                          <>
+                            <span>
+                              The customer agreed to {formatDateOnly(job.installDate)} <span className="text-slate-500">({fmtDateTime(view.installDateConfirmedAt)})</span>.
+                            </span>
+                            <ActionButton action={confirmInstallDateAction.bind(null, order.id, 'no')} size="sm" confirm="Mark the installation date as not confirmed with the customer?">
+                              Not confirmed after all
+                            </ActionButton>
+                          </>
+                        ) : (
+                          <>
+                            <span>Has the customer agreed to {formatDateOnly(job.installDate)}?</span>
+                            <ActionButton action={confirmInstallDateAction.bind(null, order.id, 'yes')} size="sm" variant="primary">
+                              The customer has confirmed the date
+                            </ActionButton>
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 </CardBody>
               ) : (
                 <OpsItemList items={view.items} />
@@ -415,18 +486,67 @@ export default async function OpsOrderPage({ params }: { params: Promise<{ id: s
           )}
           {view && view.jobDoneAt && (
             <Card id="after">
-              <CardHeader title="After the installation" description="You are reminded to apply for the rebate, and to look whether the balance has come in. Sales cannot see the account: ask them to chase only once you have looked." />
+              <CardHeader
+                title="After the installation"
+                description={`${withRebate ? 'You are reminded to apply for the rebate, and to look whether the balance has come in.' : 'This job comes without a rebate. You are reminded to look whether the balance has come in.'} Sales cannot see the account: ask them to chase only once you have looked.`}
+              />
               <CardBody className="space-y-3">
                 <AfterInstallation view={view} />
                 {active && (
                   <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-3">
-                    {view.rebate.appliedAt ? (
-                      <ActionButton action={rebateAction.bind(null, order.id, 'no')} size="sm" confirm="Mark the rebate as not applied for yet?">
-                        Rebate not applied for after all
+                    {withRebate && (
+                      <Modal
+                        trigger={view.rebate.appliedAt ? 'Rebate details' : 'Rebate applied for'}
+                        title={view.rebate.appliedAt ? 'What was applied for' : 'The rebate has been applied for'}
+                        size="sm"
+                        variant={view.rebate.overdue ? 'primary' : 'secondary'}
+                        description="The application itself is made on the platform. Here you note that it is done, and what you want to keep about it."
+                      >
+                        <ActionForm action={rebateAppliedAction.bind(null, order.id)} className="space-y-4">
+                          <div className="grid gap-3 sm:grid-cols-2">
+                            <div>
+                              <Label htmlFor="rebate-amount" optional>
+                                Amount ($)
+                              </Label>
+                              <Input id="rebate-amount" name="amount" inputMode="decimal" defaultValue={view.rebate.amountCents !== null ? (view.rebate.amountCents / 100).toFixed(2) : ''} />
+                              <FieldError name="amount" />
+                            </div>
+                            <div>
+                              <Label htmlFor="rebate-method" optional>
+                                Applied for
+                              </Label>
+                              <Select id="rebate-method" name="method" defaultValue={view.rebate.method ?? ''}>
+                                <option value="">Not noted</option>
+                                {REBATE_METHODS.map((m) => (
+                                  <option key={m} value={m}>
+                                    {REBATE_METHOD_LABEL[m]}
+                                  </option>
+                                ))}
+                              </Select>
+                              <FieldError name="method" />
+                            </div>
+                          </div>
+                          <FormMessage />
+                          <div className="flex justify-end gap-2">
+                            <CancelButton />
+                            <SubmitButton>{view.rebate.appliedAt ? 'Save' : 'Rebate applied for'}</SubmitButton>
+                          </div>
+                        </ActionForm>
+                      </Modal>
+                    )}
+                    {view.rebate.appliedAt && !view.rebate.receivedAt && (
+                      <ActionButton action={rebateReceivedAction.bind(null, order.id, 'yes')} size="sm">
+                        Rebate received
                       </ActionButton>
-                    ) : (
-                      <ActionButton action={rebateAction.bind(null, order.id, 'yes')} size="sm" variant={view.rebate.overdue ? 'primary' : 'secondary'}>
-                        Rebate applied for
+                    )}
+                    {view.rebate.receivedAt && (
+                      <ActionButton action={rebateReceivedAction.bind(null, order.id, 'no')} size="sm" confirm="Mark the rebate as not received yet?">
+                        Rebate not received after all
+                      </ActionButton>
+                    )}
+                    {view.rebate.appliedAt && (
+                      <ActionButton action={rebateNotAppliedAction.bind(null, order.id)} size="sm" confirm="Mark the rebate as not applied for yet?">
+                        Rebate not applied for after all
                       </ActionButton>
                     )}
                     {installed && (
@@ -556,6 +676,21 @@ export default async function OpsOrderPage({ params }: { params: Promise<{ id: s
                   ],
                   ...(dep?.note ? ([['Note on the deposit', <span key="n" className="whitespace-pre-wrap">{dep.note}</span>]] as [string, ReactNode][]) : []),
                   ['Balance to collect', snap.quote?.totalCents != null && dep ? formatCents(Math.max(0, snap.quote.totalCents - dep.amountCents), snap.quote.currency) : null],
+                  [
+                    'Rebate',
+                    <span key="r" className="flex flex-wrap items-center gap-2">
+                      {hasRebate === null ? 'Sales did not say. Handled as a job with a rebate.' : hasRebate ? 'The job comes with a rebate' : 'No rebate on this job'}
+                      {canAddFiles && !view?.rebate.appliedAt && (
+                        <ActionButton
+                          action={hasRebateAction.bind(null, order.id, hasRebate === false ? 'yes' : 'no')}
+                          variant="link"
+                          confirm={hasRebate === false ? 'Change this job to one with a rebate? You will be reminded to apply for it after the installation.' : 'Change this job to one without a rebate? The step of applying for it is left out.'}
+                        >
+                          {hasRebate === false ? 'There is one after all' : 'There is none'}
+                        </ActionButton>
+                      )}
+                    </span>,
+                  ],
                 ]}
               />
             </CardBody>

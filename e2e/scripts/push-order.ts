@@ -33,6 +33,6 @@ for (const item of (await getHandoffChecklist(db, orderId)).items.filter((i) => 
   const name = item.key.replace('doc:', '');
   await uploadDocument(sam, { orderId, typeId: item.typeId!, fileName: `${name}.pdf`, body: Readable.from([pdf(`${name} ${orderId}`)]) });
 }
-const pushed = await pushOrder(sam, { orderId, notes: 'Dog in the yard. Please call before coming.' });
+const pushed = await pushOrder(sam, { orderId, notes: 'Dog in the yard. Please call before coming.', hasRebate: true });
 console.log(JSON.stringify(pushed));
 await db.$disconnect();

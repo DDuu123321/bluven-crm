@@ -108,7 +108,7 @@ export async function GET(request: Request): Promise<Response> {
                 day(o.handedOverAt),
                 // The installation date and the days money arrived are calendar dates as entered.
                 dateOnlyString(o.opsJob?.installDate),
-                o.opsJob?.installerName ?? '',
+                o.opsJob?.installer?.name ?? '',
                 day(o.jobDoneAt),
                 day(o.completedAt),
                 o.sideState === 'LOST' ? day(o.lostAt) : '',

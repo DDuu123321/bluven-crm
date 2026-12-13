@@ -436,6 +436,9 @@ model Order {
 
   // ---- handoff
   handoffNotes String @default("")
+  /// Whether the job comes with a rebate. Sales says so before the push, and operations can correct
+  /// it. Null on orders from before the question was asked: they are handled as jobs with a rebate.
+  hasRebate    Boolean?
 
   // ---- Pylon
   pylonProjectId  String?
@@ -764,9 +767,13 @@ model OpsJob {
   /// Where the job was assigned for the certificates: "formbay", "greendeal", "bridgeselect" or "other". Null: not assigned yet.
   stcPlatform        String?
   stcReference       String    @default("")
-  installerName      String    @default("")
-  electricianLicence String    @default("")
+  /// The electrician who does the installation, chosen from the list operations keeps.
+  installerId        String?
+  installer          Installer? @relation(fields: [installerId], references: [id])
   installDate        DateTime? @db.Date
+  /// When the customer agreed to the installation date as it stands. Cleared when the date changes.
+  installDateConfirmedAt   DateTime?
+  installDateConfirmedById String?
   /// "DELIVERY" (with the expected day in deliveryEta) or "PICKUP" by the installer. Null: not arranged yet.
   deliveryMode       String?
   deliveryEta        DateTime? @db.Date
@@ -776,6 +783,13 @@ model OpsJob {
   // ---- after the installation
   rebateAppliedAt       DateTime?
   rebateAppliedById     String?
+  /// What was applied for, where operations noted it.
+  rebateAmountCents     Int?
+  /// How it was applied for: "STANDARD" or "NEXT_DAY". Null: not noted.
+  rebateMethod          String?
+  /// When operations marked the rebate as received.
+  rebateReceivedAt      DateTime?
+  rebateReceivedById    String?
   /// When operations was reminded to apply for the rebate, and that the balance is still open.
   rebateRemindedAt      DateTime?
   balanceRemindedAt     DateTime?
@@ -791,6 +805,23 @@ model OpsJob {
   updatedById String?
 
   @@index([installDate])
+  @@index([installerId])
+}
+
+/// An electrician operations books for installations. Operations keeps the list and adds to it
+/// from a job. One that is no longer used is switched off, and stays on the jobs that had it.
+model Installer {
+  id          String   @id
+  name        String
+  /// Phone number or e-mail address, as operations wrote it. May be empty.
+  contact     String   @default("")
+  /// Licence number, for those operations wants to keep it for. May be empty.
+  licence     String   @default("")
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  createdById String?
+
+  jobs OpsJob[]
 }
 
 /// An e-mail the CRM sends to the customer by itself at a fixed point: the welcome when operations

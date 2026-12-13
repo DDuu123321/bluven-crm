@@ -6,6 +6,8 @@ import {
   assignOrders,
   confirmCustomerEmail,
   confirmFinalPayment,
+  confirmInstallDate,
+  createInstaller,
   createQuote,
   createTask,
   getHandoffChecklist,
@@ -23,7 +25,9 @@ import {
   returnHandoff,
   sendScheduleNotice,
   setIntent,
+  setHasRebate,
   setRebateApplied,
+  setRebateReceived,
   submitDeposit,
   systemCtx,
   updateOpsJob,
@@ -123,7 +127,7 @@ describe('the journey from a lead to a closed job', () => {
     // ---- pushing without the deposit is refused, and says what is missing
     await expect(pushOrder(as(sam, clock), { orderId })).rejects.toMatchObject({
       code: 'validation',
-      message: 'Not ready to push yet. Still missing: Proposal the customer accepted, Proof of the deposit, Electricity bill, Installation location photos, Meter box / switchboard photos.',
+      message: 'Not ready to push yet. Still missing: Proposal the customer accepted, Proof of the deposit, Rebate, Electricity bill, Installation location photos, Meter box / switchboard photos.',
     });
 
     // ---- the deposit: sales files the proof, no contract is asked for, nobody has to confirm anything yet
@@ -141,6 +145,7 @@ describe('the journey from a lead to a closed job', () => {
       ['address', true],
       ['quote', true],
       ['deposit', true],
+      ['rebate', false],
       ['doc:electricity_bill', false],
       ['doc:install_location', false],
       ['doc:meter_box', false],
@@ -149,14 +154,22 @@ describe('the journey from a lead to a closed job', () => {
       const file = name.endsWith('.pdf') ? pdf(key) : await png(n);
       await uploadDocument(as(sam, clock), { orderId, typeId: (await docType(key)).id, fileName: name, body: stream(file) });
     }
+    // Everything is on file. What is left is to say whether the job comes with a rebate, and the push can carry that.
     checklist = await getHandoffChecklist(db, orderId);
-    expect(checklist.complete).toBe(true);
+    expect(checklist.items.filter((i) => !i.ok).map((i) => i.key)).toEqual(['rebate']);
+    // The one answer that is given in the form that pushes: the message sits on its field.
+    await expect(pushOrder(as(sam, clock), { orderId })).rejects.toMatchObject({ code: 'validation', message: 'Say whether this job comes with a rebate.', fieldErrors: { hasRebate: expect.stringContaining('Choose one.') } });
 
     // ---- operations sees nothing until the push
     await expect(requireOrderView(db, as(ops), orderId)).rejects.toMatchObject({ code: 'not_found' });
-    await expect(pushOrder(as(alex, clock), { orderId })).rejects.toMatchObject({ code: 'not_found' });
-    const pushed = await pushOrder(as(sam, clock), { orderId, notes: 'Customer prefers mornings. Dog in the yard.' });
+    await expect(pushOrder(as(alex, clock), { orderId, hasRebate: true })).rejects.toMatchObject({ code: 'not_found' });
+    await expect(setHasRebate(as(ops, clock), { orderId, hasRebate: true })).rejects.toMatchObject({ code: 'not_found' });
+    const pushed = await pushOrder(as(sam, clock), { orderId, notes: 'Customer prefers mornings. Dog in the yard.', hasRebate: true });
     expect(pushed.version).toBe(1);
+    expect((await getHandoffChecklist(db, orderId)).complete).toBe(true);
+    const sent = (await db.handoffPackage.findFirstOrThrow({ where: { orderId } })).snapshot as unknown as HandoffSnapshot;
+    expect(sent.order.hasRebate).toBe(true);
+    expect(sent.checklist.find((i) => i.key === 'rebate')).toMatchObject({ ok: true, detail: 'The job comes with a rebate.' });
     expect(await stageOf()).toBe('PUSHED');
     expect((await requireOrderView(db, as(ops), orderId)).view).toBe('OPS');
     expect(await db.notification.count({ where: { userId: ops.id, type: 'handoff.pushed' } })).toBe(1);
@@ -212,7 +225,10 @@ describe('the journey from a lead to a closed job', () => {
     const accepted = await db.order.findUniqueOrThrow({ where: { id: orderId }, include: { opsJob: true } });
     expect(accepted.handedOverAt).not.toBeNull();
     expect(accepted.returnCount).toBe(1);
-    expect(accepted.opsJob).toMatchObject({ caStatus: 'TODO', purchaseStatus: 'UNDECIDED', installDate: null });
+    expect(accepted.opsJob).toMatchObject({ caStatus: 'TODO', purchaseStatus: 'UNDECIDED', installDate: null, installerId: null });
+    // The first thing to do with a new job: the person who accepted is reminded too, in the CRM only.
+    expect(await db.notification.findFirstOrThrow({ where: { userId: ops.id, type: 'ops.ca_due' } })).toMatchObject({ title: expect.stringContaining('apply for the connection approval'), emailStatus: 'NONE', href: `/ops/orders/${orderId}#job` });
+    expect(await db.notification.count({ where: { type: 'ops.ca_due' } })).toBe(1);
     expect(await db.deposit.findUniqueOrThrow({ where: { id: deposit.id } })).toMatchObject({ status: 'CONFIRMED', decidedById: ops.id, receivedAmountCents: 185_000 });
     expect(await db.notification.count({ where: { type: 'handoff.accepted', userId: { in: [sam.id, manager.id] } } })).toBe(2);
     expect(await db.notification.findFirstOrThrow({ where: { userId: fin.id } })).toMatchObject({ type: 'deposit.received', title: expect.stringContaining('$1,850.00') });
@@ -236,7 +252,7 @@ describe('the journey from a lead to a closed job', () => {
     await logActivity(as(sam, clock), { orderId, type: 'CALL', body: 'Customer asked about the install date; referred to ops.', outcome: 'connected', direction: 'inbound' });
 
     // ---- operations arranges the job, in whatever order things fall into place
-    const job: OpsJobInput = { orderId, caStatus: 'APPLIED', caReference: 'AUSGRID-7781', stcPlatform: '', stcReference: '', installerName: '', electricianLicence: '', installDate: null, deliveryMode: '', deliveryEta: null, purchaseStatus: 'TO_ORDER' };
+    const job: OpsJobInput = { orderId, caStatus: 'APPLIED', caReference: 'AUSGRID-7781', stcPlatform: '', stcReference: '', installerId: '', installDate: null, deliveryMode: '', deliveryEta: null, purchaseStatus: 'TO_ORDER' };
     await expect(updateOpsJob(as(sam, clock), job)).rejects.toMatchObject({ code: 'forbidden' });
     await expect(updateOpsJob(as(manager, clock), job)).rejects.toMatchObject({ code: 'forbidden' });
     await expect(updateOpsJob(as(ops, clock), { ...job, caStatus: 'MAYBE' })).rejects.toMatchObject({ fieldErrors: { caStatus: expect.any(String) } });
@@ -249,9 +265,21 @@ describe('the journey from a lead to a closed job', () => {
 
     // The dates e-mail says the day and how the equipment arrives, so it waits for both.
     await expect(sendScheduleNotice(as(ops, clock), { orderId })).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('installation date and the delivery') });
-    const booked: OpsJobInput = { ...job, caStatus: 'APPROVED', stcPlatform: 'greendeal', installerName: 'Joe Volt', electricianLicence: 'EC 12345', installDate: parseDateOnly('2026-12-12'), deliveryMode: 'DELIVERY', deliveryEta: parseDateOnly('2026-12-10'), purchaseStatus: 'ORDERED' };
+    // The electrician comes from the list operations keeps; one who is not on it yet is added on the spot.
+    await expect(createInstaller(as(sam, clock), { name: 'Joe Volt' })).rejects.toMatchObject({ code: 'forbidden' });
+    const joe = await createInstaller(as(ops, clock), { name: 'Joe Volt' });
+    await expect(updateOpsJob(as(ops, clock), { ...job, installerId: 'ins_nobody' })).rejects.toMatchObject({ fieldErrors: { installerId: expect.any(String) } });
+    const booked: OpsJobInput = { ...job, caStatus: 'APPROVED', stcPlatform: 'greendeal', installerId: joe.id, installDate: parseDateOnly('2026-12-12'), deliveryMode: 'DELIVERY', deliveryEta: parseDateOnly('2026-12-10'), purchaseStatus: 'ORDERED' };
     await updateOpsJob(as(ops, clock), booked);
-    expect((await getOperationsView(as(ops, clock), orderId))!.items.every((i) => i.done)).toBe(true);
+    // The date is booked. It is settled when the customer has agreed to it.
+    let arranged = (await getOperationsView(as(ops, clock), orderId))!;
+    expect(arranged.items.filter((i) => !i.done).map((i) => [i.key, i.detail])).toEqual([['installDate', '12 Dec 2026, not confirmed with the customer yet']]);
+    expect(arranged.datesSettled).toBe(true);
+    await expect(confirmInstallDate(as(sam, clock), { orderId, confirmed: true })).rejects.toMatchObject({ code: 'forbidden' });
+    await confirmInstallDate(as(ops, clock), { orderId, confirmed: true });
+    arranged = (await getOperationsView(as(ops, clock), orderId))!;
+    expect(arranged.items.every((i) => i.done)).toBe(true);
+    expect(arranged.items.find((i) => i.key === 'installer')!.detail).toBe('Joe Volt');
     // The salesperson hears about the date: the customer will ask them.
     expect(await db.notification.findFirstOrThrow({ where: { userId: sam.id, type: 'ops.install_date' } })).toMatchObject({ title: expect.stringContaining('booked for 12 Dec 2026') });
     // Saving the same again changes nothing and says nothing.
@@ -268,7 +296,11 @@ describe('the journey from a lead to a closed job', () => {
     await expect(sendScheduleNotice(as(ops, clock), { orderId })).rejects.toMatchObject({ code: 'conflict', message: 'The dates e-mail is already waiting to be sent.' });
     // A date that moves makes the e-mail out of date, for operations to send again.
     await updateOpsJob(as(ops, clock), { ...booked, installDate: parseDateOnly('2026-12-15') });
-    expect((await getOperationsView(as(ops, clock), orderId))!.scheduleUpToDate).toBe(false);
+    arranged = (await getOperationsView(as(ops, clock), orderId))!;
+    expect(arranged.scheduleUpToDate).toBe(false);
+    // And the customer has not agreed to the new one yet.
+    expect(arranged.items.find((i) => i.key === 'installDate')).toMatchObject({ done: false, detail: '15 Dec 2026, not confirmed with the customer yet' });
+    await confirmInstallDate(as(ops, clock), { orderId, confirmed: true });
     await addOpsNote(as(ops, clock), { orderId, body: 'Installer asked for the side gate to be unlocked.' });
     await expect(addOpsNote(as(sam, clock), { orderId, body: 'x' })).rejects.toMatchObject({ code: 'forbidden' });
 
@@ -287,8 +319,20 @@ describe('the journey from a lead to a closed job', () => {
     await expect(returnHandoff(as(ops, clock), { orderId, reason: 'too late' })).rejects.toMatchObject({ code: 'conflict' });
 
     // ---- the rebate, and the balance that has not come in
+    await expect(setRebateReceived(as(ops, clock), { orderId, received: true })).rejects.toMatchObject({ code: 'conflict', message: 'Mark the rebate as applied for first.' });
+    await expect(setRebateApplied(as(ops, clock), { orderId, applied: true, amountCents: -5, method: 'SOMEDAY' })).rejects.toMatchObject({ fieldErrors: { amount: expect.any(String), method: expect.any(String) } });
     await setRebateApplied(as(ops, clock), { orderId, applied: true });
+    expect((await getOperationsView(as(ops, clock), orderId))!.rebate).toMatchObject({ applies: true, amountCents: null, method: null, receivedAt: null });
     expect((await getOperationsView(as(ops, clock), orderId))!.rebate.appliedAt).not.toBeNull();
+    // What was applied for, and how, can be noted then or later.
+    await setRebateApplied(as(ops, clock), { orderId, applied: true, amountCents: 228_000, method: 'NEXT_DAY' });
+    expect(await db.activity.findFirstOrThrow({ where: { orderId, summary: 'Rebate details updated' } })).toMatchObject({ body: 'Amount: $2,280.00\nApplied for: Next day' });
+    // With an application on record the job cannot be turned into one without a rebate.
+    await expect(setHasRebate(as(ops, clock), { orderId, hasRebate: false })).rejects.toMatchObject({ code: 'conflict' });
+    await expect(setRebateReceived(as(sam, clock), { orderId, received: true })).rejects.toMatchObject({ code: 'forbidden' });
+    await setRebateReceived(as(ops, clock), { orderId, received: true });
+    expect((await getOperationsView(as(sam, clock), orderId))!.rebate).toMatchObject({ amountCents: 228_000, method: 'NEXT_DAY' });
+    expect((await getOperationsView(as(sam, clock), orderId))!.rebate.receivedAt).not.toBeNull();
     await expect(askSalesToChaseBalance(as(sam, clock), { orderId })).rejects.toMatchObject({ code: 'forbidden' });
     await askSalesToChaseBalance(as(ops, clock), { orderId, note: 'Nothing in the account as of this morning.' });
     const chase = await db.task.findFirstOrThrow({ where: { orderId, kind: 'BALANCE' } });
@@ -329,7 +373,7 @@ describe('the journey from a lead to a closed job', () => {
 
     // ---- and every step left an audit record with its actor
     const actions = (await db.auditLog.findMany({ where: { orderId }, orderBy: { at: 'asc' } })).map((a) => a.action);
-    for (const expected of ['order.create', 'order.assign', 'order.open', 'order.intent', 'activity.log', 'task.create', 'quote.create', 'quote.sent', 'quote.accept', 'deposit.submit', 'document.upload', 'handoff.push', 'handoff.return', 'handoff.accept', 'deposit.confirm', 'ops.update', 'notice.queue', 'ops.job_done', 'ops.rebate', 'ops.balance_chase', 'ops.final_payment', 'order.stage']) {
+    for (const expected of ['order.create', 'order.assign', 'order.open', 'order.intent', 'activity.log', 'task.create', 'quote.create', 'quote.sent', 'quote.accept', 'deposit.submit', 'document.upload', 'handoff.push', 'handoff.return', 'handoff.accept', 'deposit.confirm', 'order.has_rebate', 'ops.update', 'ops.install_date_confirm', 'notice.queue', 'ops.job_done', 'ops.rebate', 'ops.rebate_received', 'ops.balance_chase', 'ops.final_payment', 'order.stage']) {
       expect(actions, expected).toContain(expected);
     }
     const confirm = await db.auditLog.findFirstOrThrow({ where: { orderId, action: 'deposit.confirm' } });

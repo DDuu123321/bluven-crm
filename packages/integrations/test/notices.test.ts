@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
   acceptHandoff,
   cancelOrder,
+  createInstaller,
   getOperationsSettings,
   listNotices,
   markJobDone,
@@ -154,10 +155,10 @@ describe('sending the e-mails to customers', () => {
     const { orderId } = await orderAt(w, 'ACCEPTED');
     const ops = as(w.ops, w.clock);
     await send();
-    await updateOpsJob(ops, { orderId, caStatus: 'TODO', caReference: '', stcPlatform: '', stcReference: '', installerName: '', electricianLicence: '', installDate: parseDateOnly('2026-12-12'), deliveryMode: 'PICKUP', deliveryEta: null, purchaseStatus: 'UNDECIDED' });
+    await updateOpsJob(ops, { orderId, caStatus: 'TODO', caReference: '', stcPlatform: '', stcReference: '', installerId: '', installDate: parseDateOnly('2026-12-12'), deliveryMode: 'PICKUP', deliveryEta: null, purchaseStatus: 'UNDECIDED' });
     await sendScheduleNotice(ops, { orderId });
     // The date moves before the e-mail has gone out: what was written is what is sent, and the order shows that it is out of date.
-    await updateOpsJob(ops, { orderId, caStatus: 'TODO', caReference: '', stcPlatform: '', stcReference: '', installerName: '', electricianLicence: '', installDate: parseDateOnly('2026-12-15'), deliveryMode: 'PICKUP', deliveryEta: null, purchaseStatus: 'UNDECIDED' });
+    await updateOpsJob(ops, { orderId, caStatus: 'TODO', caReference: '', stcPlatform: '', stcReference: '', installerId: '', installDate: parseDateOnly('2026-12-15'), deliveryMode: 'PICKUP', deliveryEta: null, purchaseStatus: 'UNDECIDED' });
     expect(await send()).toEqual({ sent: 1, waiting: 0, stopped: 0 });
     expect(outbox.sent[1]).toMatchObject({ subject: 'Your Bluven installation is booked for 12 Dec 2026' });
     expect(outbox.sent[1]!.html).toContain('Your installer brings the equipment on the day.');
@@ -189,11 +190,12 @@ describe('a job that has not been opened', () => {
 describe('what the assistant is told about a job with operations', () => {
   it('includes what operations has arranged, the job done and the final payment', async () => {
     const { orderId } = await orderAt(w, 'ACCEPTED');
-    await updateOpsJob(as(w.ops, w.clock), { orderId, caStatus: 'APPROVED', caReference: 'AUS-1', stcPlatform: 'greendeal', stcReference: '', installerName: 'Joe Volt', electricianLicence: 'EC 1', installDate: parseDateOnly('2026-12-12'), deliveryMode: 'DELIVERY', deliveryEta: parseDateOnly('2026-12-10'), purchaseStatus: 'ORDERED' });
+    const joe = await createInstaller(as(w.ops, w.clock), { name: 'Joe Volt', licence: 'EC 1' });
+    await updateOpsJob(as(w.ops, w.clock), { orderId, caStatus: 'APPROVED', caReference: 'AUS-1', stcPlatform: 'greendeal', stcReference: '', installerId: joe.id, installDate: parseDateOnly('2026-12-12'), deliveryMode: 'DELIVERY', deliveryEta: parseDateOnly('2026-12-10'), purchaseStatus: 'ORDERED' });
     await markJobDone(as(w.ops, w.clock), { orderId });
     const { text } = await buildOrderContext(db, orderId);
     expect(text).toContain('Stage: Installed, balance due');
     expect(text).toContain('Deposit of $900.00 received (confirmed by operations on 10 Nov 2026).');
-    expect(text).toContain('## What operations has arranged\nConnection approval: Approved (AUS-1)\nJob assigned for the certificates: GreenDeal\nInstaller: Joe Volt, licence EC 1\nInstallation date: 12 Dec 2026\nDelivery: Expected on site 10 Dec 2026\nStock: Ordered\nJob done on 10 Nov 2026.');
+    expect(text).toContain('## What operations has arranged\nConnection approval: Approved (AUS-1)\nJob assigned for the certificates: GreenDeal\nInstaller: Joe Volt\nInstallation date: 12 Dec 2026, not confirmed with the customer yet\nDelivery: Expected on site 10 Dec 2026\nStock: Ordered\nJob done on 10 Nov 2026.');
   });
 });

@@ -1,6 +1,23 @@
 'use server';
 
-import { acceptHandoff, addOpsNote, askSalesToChaseBalance, confirmFinalPayment, markJobDone, retryNotice, returnHandoff, sendScheduleNotice, setRebateApplied, updateOpsJob } from '@bluven/core';
+import {
+  acceptHandoff,
+  addInstallerToJob,
+  addOpsNote,
+  askSalesToChaseBalance,
+  confirmFinalPayment,
+  confirmInstallDate,
+  createInstaller,
+  markJobDone,
+  retryNotice,
+  returnHandoff,
+  sendScheduleNotice,
+  setHasRebate,
+  setRebateApplied,
+  setRebateReceived,
+  updateInstaller,
+  updateOpsJob,
+} from '@bluven/core';
 import { INVALID_REQUEST, runAction, validArgs } from '@/lib/action';
 import type { ActionResult } from '@/lib/action-types';
 import { bool, dateOnly, list, money, str } from '@/lib/form';
@@ -34,13 +51,47 @@ export async function updateOpsJobAction(orderId: string, formData: FormData): P
       caReference: str(formData, 'caReference'),
       stcPlatform: str(formData, 'stcPlatform'),
       stcReference: str(formData, 'stcReference'),
-      installerName: str(formData, 'installerName'),
-      electricianLicence: str(formData, 'electricianLicence'),
+      installerId: str(formData, 'installerId'),
       installDate: dateOnly(formData, 'installDate'),
       deliveryMode: str(formData, 'deliveryMode'),
       deliveryEta: dateOnly(formData, 'deliveryEta'),
       purchaseStatus: str(formData, 'purchaseStatus'),
     });
+    return { message: 'Saved.' };
+  });
+}
+
+/** The customer has agreed to the installation date, or it turns out they have not. */
+export async function confirmInstallDateAction(orderId: string, confirmed: string): Promise<ActionResult> {
+  if (!validArgs(orderId, confirmed)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await confirmInstallDate(ctx, { orderId, confirmed: confirmed === 'yes' });
+  });
+}
+
+/** An electrician who is not on the list yet: added, and put on this job. */
+export async function addInstallerToJobAction(orderId: string, formData: FormData): Promise<ActionResult> {
+  if (!validArgs(orderId, formData)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await addInstallerToJob(ctx, { orderId, name: str(formData, 'name'), contact: str(formData, 'contact'), licence: str(formData, 'licence') });
+    return { message: 'Added, and put on this job.' };
+  });
+}
+
+// ---- the list of electricians
+
+export async function createInstallerAction(formData: FormData): Promise<ActionResult> {
+  if (!validArgs(formData)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await createInstaller(ctx, { name: str(formData, 'name'), contact: str(formData, 'contact'), licence: str(formData, 'licence') });
+    return { message: 'Added.' };
+  });
+}
+
+export async function updateInstallerAction(installerId: string, formData: FormData): Promise<ActionResult> {
+  if (!validArgs(installerId, formData)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await updateInstaller(ctx, { installerId, name: str(formData, 'name'), contact: str(formData, 'contact'), licence: str(formData, 'licence'), isActive: bool(formData, 'isActive') });
     return { message: 'Saved.' };
   });
 }
@@ -77,10 +128,33 @@ export async function markJobDoneAction(orderId: string): Promise<ActionResult> 
   });
 }
 
-export async function rebateAction(orderId: string, applied: string): Promise<ActionResult> {
-  if (!validArgs(orderId, applied)) return INVALID_REQUEST;
+/** The rebate has been applied for, with what operations wants to note about it; or the details are corrected. */
+export async function rebateAppliedAction(orderId: string, formData: FormData): Promise<ActionResult> {
+  if (!validArgs(orderId, formData)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
-    await setRebateApplied(ctx, { orderId, applied: applied === 'yes' });
+    await setRebateApplied(ctx, { orderId, applied: true, amountCents: money(formData, 'amount'), method: str(formData, 'method') || null });
+  });
+}
+
+export async function rebateNotAppliedAction(orderId: string): Promise<ActionResult> {
+  if (!validArgs(orderId)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await setRebateApplied(ctx, { orderId, applied: false });
+  });
+}
+
+export async function rebateReceivedAction(orderId: string, received: string): Promise<ActionResult> {
+  if (!validArgs(orderId, received)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await setRebateReceived(ctx, { orderId, received: received === 'yes' });
+  });
+}
+
+/** Operations corrects what sales said about the rebate: the job comes with one, or without. */
+export async function hasRebateAction(orderId: string, hasRebate: string): Promise<ActionResult> {
+  if (!validArgs(orderId, hasRebate)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await setHasRebate(ctx, { orderId, hasRebate: hasRebate === 'yes' });
   });
 }
 

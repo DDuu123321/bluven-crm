@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import { can, formatAddress, formatDateOnly, fullName, listHandoffs, listOpsJobs, opsJobCounts, relativeTime } from '@bluven/core';
+import { can, formatAddress, formatDateOnly, fullName, listHandoffs, listOpsJobs, opsJobCounts, relativeTime, type OpsJobRow } from '@bluven/core';
 import { Badge, Card, EmptyState, LinkButton, PageHeader, Table, Tabs, Td } from '@/components/ui';
 import { fmtDate, fmtDateTime } from '@/lib/fmt';
 import { one } from '@/lib/params';
@@ -10,6 +10,15 @@ export const metadata: Metadata = { title: 'Operations' };
 
 const TABS = ['incoming', 'jobs', 'installed', 'returned', 'closed'] as const;
 type Tab = (typeof TABS)[number];
+
+/** Where the rebate of a finished job stands. On a closed job, one that was never applied for stands out. */
+function rebateBadge(j: OpsJobRow, closed = false) {
+  if (!j.rebateApplies) return <span className="text-xs text-slate-500">No rebate</span>;
+  if (j.rebateReceived) return <Badge tone="green">Received</Badge>;
+  if (j.rebateApplied) return <Badge tone="blue">Applied for</Badge>;
+  if (closed) return <Badge tone="amber">Not applied for</Badge>;
+  return j.rebateOverdue ? <Badge tone="amber">Apply now</Badge> : <Badge>Not yet</Badge>;
+}
 
 export default async function OpsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const { user, ctx } = await requireSession();
@@ -27,6 +36,11 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
       <PageHeader
         title="Operations"
         description="Orders arrive here when sales pushes them. Accepting one confirms that the deposit is in the account, welcomes the customer and makes the job yours until the final payment has arrived."
+        actions={
+          <LinkButton href="/ops/installers" variant="secondary" size="sm">
+            Electricians
+          </LinkButton>
+        }
       />
       <Tabs
         current={tab}
@@ -135,7 +149,7 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
                     </div>
                     {j.chaseAskedAt && <div className="text-xs text-slate-500">Sales asked to chase {fmtDate(j.chaseAskedAt)}</div>}
                   </Td>
-                  <Td>{j.rebateApplied ? <Badge tone="green">Applied for</Badge> : j.rebateOverdue ? <Badge tone="amber">Apply now</Badge> : <Badge>Not yet</Badge>}</Td>
+                  <Td>{rebateBadge(j)}</Td>
                   <Td className="text-right">
                     <LinkButton href={`/ops/orders/${j.orderId}`} size="sm">
                       Open
@@ -164,7 +178,7 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
                   <Td className="text-slate-600">{j.salesperson}</Td>
                   <Td className="text-slate-700">{fmtDate(j.jobDoneAt)}</Td>
                   <Td className="text-slate-700">{fmtDate(j.completedAt)}</Td>
-                  <Td>{j.rebateApplied ? <Badge tone="green">Applied for</Badge> : <Badge tone="amber">Not applied for</Badge>}</Td>
+                  <Td>{rebateBadge(j, true)}</Td>
                   <Td className="text-right">
                     <LinkButton href={`/ops/orders/${j.orderId}`} size="sm">
                       Open

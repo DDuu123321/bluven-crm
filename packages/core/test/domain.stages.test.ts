@@ -202,7 +202,7 @@ describe('evaluateIdle', () => {
 });
 
 describe('what operations arranges', () => {
-  const nothing: OpsJobFacts = { caStatus: 'TODO', caReference: '', stcPlatform: null, stcReference: '', installerName: '', electricianLicence: '', installDate: null, deliveryMode: null, deliveryEta: null, purchaseStatus: 'UNDECIDED' };
+  const nothing: OpsJobFacts = { caStatus: 'TODO', caReference: '', stcPlatform: null, stcReference: '', installerName: '', installDate: null, installDateConfirmed: false, deliveryMode: null, deliveryEta: null, purchaseStatus: 'UNDECIDED' };
   const done = (job: OpsJobFacts) => Object.fromEntries(opsItems(job).map((i) => [i.key, i.done]));
 
   it('starts with six open items', () => {
@@ -216,10 +216,13 @@ describe('what operations arranges', () => {
     expect(done({ ...nothing, caStatus: 'APPROVED' }).ca).toBe(true);
     expect(done({ ...nothing, caStatus: 'APPLIED' }).ca).toBe(false);
     expect(done({ ...nothing, stcPlatform: 'greendeal' }).stc).toBe(true);
-    // The installer counts once the licence number is there too.
-    expect(done({ ...nothing, installerName: 'Joe Volt' }).installer).toBe(false);
-    expect(done({ ...nothing, installerName: 'Joe Volt', electricianLicence: 'EC 12345' }).installer).toBe(true);
-    expect(done({ ...nothing, installDate: new Date('2026-12-12T00:00:00Z') }).installDate).toBe(true);
+    // An electrician chosen from the list is all the installer needs.
+    expect(done({ ...nothing, installerName: ' ' }).installer).toBe(false);
+    expect(done({ ...nothing, installerName: 'Joe Volt' }).installer).toBe(true);
+    // A date is settled once the customer has agreed to it.
+    expect(done({ ...nothing, installDate: new Date('2026-12-12T00:00:00Z') }).installDate).toBe(false);
+    expect(done({ ...nothing, installDate: new Date('2026-12-12T00:00:00Z'), installDateConfirmed: true }).installDate).toBe(true);
+    expect(done({ ...nothing, installDateConfirmed: true }).installDate).toBe(false);
     // A delivery needs its day; a pickup by the installer does not.
     expect(done({ ...nothing, deliveryMode: 'DELIVERY' }).delivery).toBe(false);
     expect(done({ ...nothing, deliveryMode: 'DELIVERY', deliveryEta: new Date('2026-12-10T00:00:00Z') }).delivery).toBe(true);
@@ -231,8 +234,9 @@ describe('what operations arranges', () => {
   });
 
   it('says what is on record in words', () => {
-    const items = opsItems({ ...nothing, caStatus: 'APPLIED', caReference: 'AUS-991', stcPlatform: 'formbay', installerName: 'Joe Volt', electricianLicence: 'EC 12345', installDate: new Date('2026-12-12T00:00:00Z'), deliveryMode: 'DELIVERY', deliveryEta: new Date('2026-12-10T00:00:00Z'), purchaseStatus: 'ORDERED' });
-    expect(items.map((i) => i.detail)).toEqual(['Applied for (AUS-991)', 'Formbay', 'Joe Volt, licence EC 12345', '12 Dec 2026', 'Expected on site 10 Dec 2026', 'Ordered']);
+    const items = opsItems({ ...nothing, caStatus: 'APPLIED', caReference: 'AUS-991', stcPlatform: 'formbay', installerName: 'Joe Volt', installDate: new Date('2026-12-12T00:00:00Z'), deliveryMode: 'DELIVERY', deliveryEta: new Date('2026-12-10T00:00:00Z'), purchaseStatus: 'ORDERED' });
+    expect(items.map((i) => i.detail)).toEqual(['Applied for (AUS-991)', 'Formbay', 'Joe Volt', '12 Dec 2026, not confirmed with the customer yet', 'Expected on site 10 Dec 2026', 'Ordered']);
+    expect(opsItems({ ...nothing, installDate: new Date('2026-12-12T00:00:00Z'), installDateConfirmed: true })[3]!.detail).toBe('12 Dec 2026, confirmed with the customer');
     // A value nobody recognises is shown as not done rather than believed.
     expect(opsItems({ ...nothing, caStatus: 'DONE', stcPlatform: 'somewhere', purchaseStatus: 'YES' }).every((i) => !i.done)).toBe(true);
   });

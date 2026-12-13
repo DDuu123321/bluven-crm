@@ -43,9 +43,11 @@ export interface OpsJobFacts {
   caReference: string;
   stcPlatform: string | null;
   stcReference: string;
+  /** The electrician chosen from the list, by name. Empty: nobody chosen yet. */
   installerName: string;
-  electricianLicence: string;
   installDate: Date | null;
+  /** Whether the customer has agreed to the installation date as it stands. */
+  installDateConfirmed: boolean;
   deliveryMode: string | null;
   deliveryEta: Date | null;
   purchaseStatus: string;
@@ -77,7 +79,6 @@ export function opsItems(job: OpsJobFacts): OpsItem[] {
   const delivery = isOneOf(DELIVERY_MODES, job.deliveryMode) ? job.deliveryMode : null;
   const purchase = isOneOf(PURCHASE_STATUSES, job.purchaseStatus) ? job.purchaseStatus : 'UNDECIDED';
   const installer = job.installerName.trim();
-  const licence = job.electricianLicence.trim();
   return [
     {
       key: 'ca',
@@ -94,14 +95,15 @@ export function opsItems(job: OpsJobFacts): OpsItem[] {
     {
       key: 'installer',
       label: 'Installer',
-      done: !!installer && !!licence,
-      detail: installer ? `${installer}${licence ? `, licence ${licence}` : ', licence number missing'}` : 'Not chosen yet',
+      done: !!installer,
+      detail: installer || 'Not chosen yet',
     },
     {
+      // A date is settled once the customer has agreed to it: until then it may still move.
       key: 'installDate',
       label: 'Installation date',
-      done: !!job.installDate,
-      detail: job.installDate ? dateOnly(job.installDate) : 'Not booked yet',
+      done: !!job.installDate && job.installDateConfirmed,
+      detail: job.installDate ? `${dateOnly(job.installDate)}, ${job.installDateConfirmed ? 'confirmed with the customer' : 'not confirmed with the customer yet'}` : 'Not booked yet',
     },
     {
       key: 'delivery',
@@ -123,6 +125,23 @@ export function opsItems(job: OpsJobFacts): OpsItem[] {
       detail: PURCHASE_STATUS_LABEL[purchase],
     },
   ];
+}
+
+/** How a rebate is applied for: the usual way, or the quicker one that costs more. */
+export const REBATE_METHODS = ['STANDARD', 'NEXT_DAY'] as const;
+export type RebateMethod = (typeof REBATE_METHODS)[number];
+export const REBATE_METHOD_LABEL: Record<RebateMethod, string> = {
+  STANDARD: 'Standard',
+  NEXT_DAY: 'Next day',
+};
+
+/**
+ * Whether a job comes with a rebate. Sales says so before the push. An order from before the
+ * question was asked says nothing, and is handled as one with a rebate, so that no rebate is
+ * forgotten.
+ */
+export function rebateApplies(hasRebate: boolean | null | undefined): boolean {
+  return hasRebate !== false;
 }
 
 /** The automatic e-mails to the customer, in the order they go out. */

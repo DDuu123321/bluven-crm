@@ -2,7 +2,7 @@
 // order or, as the exception, sending it back.
 import type { DbOrTx, Prisma, Tx } from '@bluven/db';
 import { inTx, nowOf, type Ctx } from '../context';
-import { STAGE_LABEL, can, formatAddress, formatCents, fullName, isWithOperations } from '../domain';
+import { STAGE_LABEL, can, formatAddress, formatCents, fullName, isOrderStaff, isWithOperations } from '../domain';
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../errors';
 import { newId } from '../ids';
 import { addActivity } from './activity';
@@ -10,12 +10,12 @@ import { audit } from './audit';
 import { confirmDepositReceived } from './deposits';
 import { queueNotice } from './notices';
 import { managerIds, notifyRoles, notifyUsers } from './notify';
-import { lockOrder, lockOrderForStaff, lockOrderForWork, loadOrderState, orderHref, syncOrderStage, touchStaffActivity } from './orders';
+import { lockOrder, lockOrderForStaff, lockOrderForWork, loadOrderState, opsFolderBlockReason, orderHref, syncOrderStage, touchStaffActivity, workBlockReason } from './orders';
 import { CURRENT_DOCUMENT } from './reference';
 import { completeSystemTasks } from './timeline';
 
 export interface ChecklistItem {
-  /** Stable key: "address", "quote", "deposit" or "doc:<type key>". */
+  /** Stable key: "address", "quote", "deposit", "rebate" or "doc:<type key>". */
   key: string;
   label: string;
   ok: boolean;
@@ -32,14 +32,16 @@ export interface Checklist {
 
 /**
  * Everything that has to be on file before an order can be pushed: the address, the proposal the
- * customer accepted, the proof of the deposit, and a file in each folder that is marked as
- * required (out of the box the electricity bill, the photos of where the system goes and the
- * photos of the switchboard). Which folders are required is the managers' to set.
+ * customer accepted, the proof of the deposit, whether the job comes with a rebate, and a file
+ * in each folder that is marked as required (out of the box the electricity bill, the photos of
+ * where the system goes and the photos of the switchboard). Which folders are required is the
+ * managers' to set.
  */
 export async function getHandoffChecklist(db: DbOrTx, orderId: string): Promise<Checklist> {
   const order = await db.order.findUniqueOrThrow({
     where: { id: orderId },
     select: {
+      hasRebate: true,
       property: true,
       quotes: { orderBy: { version: 'desc' }, select: { version: true, isAccepted: true, totalCents: true, currency: true, documentId: true, webProposalUrl: true } },
       deposits: { where: { status: { in: ['PENDING', 'CONFIRMED'] } }, orderBy: { submittedAt: 'desc' }, select: { status: true, amountCents: true, method: true, currency: true } },
@@ -81,6 +83,14 @@ export async function getHandoffChecklist(db: DbOrTx, orderId: string): Promise<
       : 'Not recorded yet.',
   });
 
+  // Operations plans the time after the installation by it: with a rebate there is an application to make.
+  items.push({
+    key: 'rebate',
+    label: 'Rebate',
+    ok: order.hasRebate !== null,
+    detail: order.hasRebate === null ? 'Say whether this job comes with a rebate.' : order.hasRebate ? 'The job comes with a rebate.' : 'No rebate on this job.',
+  });
+
   const requiredTypes = await db.documentType.findMany({
     where: { isActive: true, isRequiredForHandoff: true, isSystem: false },
     orderBy: { sortOrder: 'asc' },
@@ -103,7 +113,8 @@ export async function getHandoffChecklist(db: DbOrTx, orderId: string): Promise<
 /** What operations receives. Stored with the package so later edits do not rewrite history. */
 export interface HandoffSnapshot {
   generatedAt: string;
-  order: { id: string; orderNo: string; source: string; leadDetails: unknown; notes: string };
+  /** `hasRebate` is missing on packages from before the question was asked. */
+  order: { id: string; orderNo: string; source: string; leadDetails: unknown; notes: string; hasRebate?: boolean | null };
   owner: { id: string; name: string; email: string } | null;
   customer: { name: string; emails: string[]; phones: string[]; notes: string };
   property: {
@@ -150,7 +161,7 @@ async function buildSnapshot(tx: Tx, orderId: string, notes: string, now: Date):
   const p = o.property;
   return {
     generatedAt: now.toISOString(),
-    order: { id: o.id, orderNo: o.orderNo, source: o.source.name, leadDetails: o.leadDetails, notes },
+    order: { id: o.id, orderNo: o.orderNo, source: o.source.name, leadDetails: o.leadDetails, notes, hasRebate: o.hasRebate },
     owner: o.owner,
     customer: { name: fullName(o.customer), emails: o.customer.emails.map((e) => e.email), phones: o.customer.phones.map((ph) => ph.raw), notes: o.customer.notes },
     property: {
@@ -197,11 +208,38 @@ async function buildSnapshot(tx: Tx, orderId: string, notes: string, now: Date):
   };
 }
 
-/** Saves the notes sales wants operations to read. They travel with the next push. */
-export async function updateHandoffNotes(ctx: Ctx, input: { orderId: string; notes: string }): Promise<void> {
+const rebateWords = (hasRebate: boolean): string => (hasRebate ? 'the job comes with a rebate' : 'no rebate on this job');
+
+/** Records whether the job comes with a rebate, inside the caller's transaction. Says nothing when it was already so. */
+async function writeHasRebate(tx: Tx, ctx: Ctx, order: { id: string; orderNo: string; customerId: string }, hasRebate: boolean): Promise<void> {
+  const current = await tx.order.findUniqueOrThrow({ where: { id: order.id }, select: { hasRebate: true } });
+  if (current.hasRebate === hasRebate) return;
+  await tx.order.update({ where: { id: order.id }, data: { hasRebate } });
+  // The first answer is part of filling in the hand-over. A changed one is news for whoever read the old one.
+  if (current.hasRebate !== null) {
+    await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'HANDOFF', summary: `Rebate changed: ${rebateWords(hasRebate)}` });
+  }
+  await audit(tx, ctx, {
+    action: 'order.has_rebate',
+    entityType: 'Order',
+    entityId: order.id,
+    orderId: order.id,
+    customerId: order.customerId,
+    summary: `${order.orderNo}: ${rebateWords(hasRebate)}`,
+    before: { hasRebate: current.hasRebate },
+    after: { hasRebate },
+  });
+}
+
+/**
+ * Saves what sales wants operations to know before the push: the notes, and whether the job
+ * comes with a rebate. Both travel with the next push. Leaving `hasRebate` out keeps it as it is.
+ */
+export async function updateHandoffNotes(ctx: Ctx, input: { orderId: string; notes: string; hasRebate?: boolean }): Promise<void> {
   const notes = input.notes.trim().slice(0, 5000);
   await inTx(ctx.db, async (tx) => {
     const order = await lockOrderForWork(tx, ctx, input.orderId);
+    if (input.hasRebate !== undefined) await writeHasRebate(tx, ctx, order, input.hasRebate);
     const current = await tx.order.findUniqueOrThrow({ where: { id: order.id }, select: { handoffNotes: true } });
     if (current.handoffNotes === notes) return;
     await tx.order.update({ where: { id: order.id }, data: { handoffNotes: notes } });
@@ -218,18 +256,49 @@ export async function updateHandoffNotes(ctx: Ctx, input: { orderId: string; not
   });
 }
 
-/** Sends the order to operations. Requires the deposit to be on record and the folder to be complete. */
-export async function pushOrder(ctx: Ctx, input: { orderId: string; notes?: string }): Promise<{ version: number }> {
+/**
+ * Corrects whether the job comes with a rebate: the salesperson or a manager while the order is
+ * theirs to work on, operations while it is with them. What follows the installation goes by
+ * it. Once a rebate is marked as applied for, that has to be taken back first.
+ */
+export async function setHasRebate(ctx: Ctx, input: { orderId: string; hasRebate: boolean }): Promise<void> {
+  await inTx(ctx.db, async (tx) => {
+    await lockOrder(tx, input.orderId);
+    const order = await loadOrderState(tx, input.orderId);
+    if (!order) throw new NotFoundError('Order not found.');
+    if (ctx.actor.kind === 'user') {
+      const staff = isOrderStaff(ctx.actor, order);
+      const ops = can(ctx.actor, 'ops.handoffs') && !!order.firstPushedAt;
+      if (!staff && !ops) throw new NotFoundError('Order not found.');
+      const staffReason = staff ? workBlockReason(order) : null;
+      const opsReason = ops ? opsFolderBlockReason(order) : null;
+      if (!(staff && !staffReason) && !(ops && !opsReason)) throw new ConflictError((staff ? staffReason : opsReason)!);
+    }
+    if (!input.hasRebate && (await tx.opsJob.findFirst({ where: { orderId: order.id, rebateAppliedAt: { not: null } }, select: { orderId: true } }))) {
+      throw new ConflictError('The rebate for this job is marked as applied for. Take that back first.');
+    }
+    await writeHasRebate(tx, ctx, order, input.hasRebate);
+  });
+}
+
+/**
+ * Sends the order to operations. Requires the deposit to be on record and the folder to be
+ * complete. Whether the job comes with a rebate can be said with the push itself.
+ */
+export async function pushOrder(ctx: Ctx, input: { orderId: string; notes?: string; hasRebate?: boolean }): Promise<{ version: number }> {
   return inTx(ctx.db, async (tx) => {
     const order = await lockOrderForStaff(tx, ctx, input.orderId);
     if (order.sideState === 'ON_HOLD') throw new ConflictError('Take the order off hold before pushing it to operations.');
     if (order.sideState !== 'NONE') throw new ConflictError(`This order is ${order.sideState === 'LOST' ? 'marked as lost' : 'cancelled'}.`);
     if (order.stage === 'PUSHED') throw new ConflictError('This order is already with operations.');
     if (isWithOperations(order.stage)) throw new ConflictError('Operations has already accepted this order.');
+    if (input.hasRebate !== undefined) await writeHasRebate(tx, ctx, order, input.hasRebate);
     const checklist = await getHandoffChecklist(tx, order.id);
     if (!checklist.complete) {
-      const missing = checklist.items.filter((i) => !i.ok).map((i) => i.label);
-      throw new ValidationError(`Not ready to push yet. Still missing: ${missing.join(', ')}.`);
+      const open = checklist.items.filter((i) => !i.ok);
+      // The one thing that is answered in the form that pushes: the message belongs on its field.
+      if (open.length === 1 && open[0]!.key === 'rebate') throw new ValidationError('Say whether this job comes with a rebate.', { hasRebate: 'Choose one. Operations plans what follows the installation by it.' });
+      throw new ValidationError(`Not ready to push yet. Still missing: ${open.map((i) => i.label).join(', ')}.`);
     }
     if (order.stage !== 'DEPOSIT_PAID' && order.stage !== 'RETURNED') {
       throw new ConflictError(`An order in stage “${STAGE_LABEL[order.stage]}” cannot be pushed.`);
@@ -270,7 +339,7 @@ export async function pushOrder(ctx: Ctx, input: { orderId: string; notes?: stri
       orderId: order.id,
       customerId: order.customerId,
       summary: `${order.orderNo}: ${summary.charAt(0).toLowerCase()}${summary.slice(1)}`,
-      after: { version, notes, documents: snapshot.documents.length },
+      after: { version, notes, hasRebate: snapshot.order.hasRebate ?? null, documents: snapshot.documents.length },
     });
     await notifyRoles(tx, ctx, ['OPS'], {
       type: 'handoff.pushed',
@@ -335,7 +404,20 @@ export async function acceptHandoff(ctx: Ctx, input: { orderId: string; depositR
       orderId: order.id,
     });
     // Once per order: a customer whose order came back and was accepted again has been welcomed.
-    if (first) await queueNotice(tx, ctx, order.id, 'WELCOME');
+    if (first) {
+      await queueNotice(tx, ctx, order.id, 'WELCOME');
+      // The first thing to do with a new job, and the one with the longest wait. Shown in the CRM
+      // only, and to the person who accepted as well: it is their reminder as much as anyone's.
+      await notifyRoles(tx, ctx, ['OPS'], {
+        type: 'ops.ca_due',
+        title: `${order.orderNo}: apply for the connection approval`,
+        body: 'The order is accepted. Apply to the network, or mark on the job that this one does not need it.',
+        href: `/ops/orders/${order.id}#job`,
+        orderId: order.id,
+        inAppOnly: true,
+        includeActor: true,
+      });
+    }
   });
 }
 

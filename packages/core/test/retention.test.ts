@@ -764,8 +764,8 @@ describe('a database that was seeded before the built-in types followed the sett
 
       await migrate();
       expect((await getOrderRetention(as(w.sam, w.clock), orderId))!.deadline).toEqual(addYears(lostAt, 3));
-      // The two types for operations' paperwork came later and never had a period of their own.
-      expect(await years()).toEqual({ signed_contract: null, deposit_proof: null, quote: null, electricity_bill: null, install_location: null, roof_photos: 2, meter_box: 2, additional_photos: null, approvals: null, installation_photos: null, other: 5 });
+      // The types for operations' paperwork came later and never had a period of their own.
+      expect(await years()).toEqual({ signed_contract: null, deposit_proof: null, quote: null, electricity_bill: null, install_location: null, roof_photos: 2, meter_box: 2, additional_photos: null, approvals: null, compliance_certificate: null, installation_photos: null, other: 5 });
       expect(await columnDefault()).toBeNull();
       // Run a second time, as it would be on a database that never had the problem, it changes nothing.
       await migrate();

@@ -4,9 +4,13 @@ import type { Db } from '@bluven/db';
 import {
   BEST_TIME_LABEL,
   CURRENT_DOCUMENT,
+  OPS_JOB_WITH_INSTALLER,
+  REBATE_METHOD_LABEL,
   SIDE_STATE_LABEL,
   STAGE_LABEL,
   opsItems,
+  opsJobFacts,
+  rebateApplies,
   TIMELINE_LABEL,
   formatAddress,
   formatCents,
@@ -19,6 +23,7 @@ import {
   getConfig,
   readFieldSources,
   type LeadDetails,
+  type RebateMethod,
   type SourcedPropertyField,
 } from '@bluven/core';
 
@@ -192,7 +197,7 @@ export async function buildOrderContext(db: Db, orderId: string): Promise<OrderC
       source: { select: { name: true } },
       leadOrigin: { select: { label: true } },
       lostReason: { select: { label: true } },
-      opsJob: true,
+      opsJob: { include: OPS_JOB_WITH_INSTALLER },
       customer: true,
       property: true,
       quotes: { orderBy: { version: 'asc' } },
@@ -279,9 +284,13 @@ export async function buildOrderContext(db: Db, orderId: string): Promise<OrderC
       'What operations has arranged',
       o.opsJob
         ? [
-            ...opsItems(o.opsJob).map((i) => `${i.label}: ${i.detail}`),
+            ...opsItems(opsJobFacts(o.opsJob)).map((i) => `${i.label}: ${i.detail}`),
             o.jobDoneAt ? `Job done on ${formatDate(o.jobDoneAt, tz)}.` : null,
-            o.opsJob.rebateAppliedAt ? `Rebate applied for on ${formatDate(o.opsJob.rebateAppliedAt, tz)}.` : null,
+            !rebateApplies(o.hasRebate) ? 'This job comes without a rebate.' : null,
+            o.opsJob.rebateAppliedAt
+              ? `Rebate applied for on ${formatDate(o.opsJob.rebateAppliedAt, tz)}${o.opsJob.rebateAmountCents !== null ? ` (${formatCents(o.opsJob.rebateAmountCents)})` : ''}${o.opsJob.rebateMethod ? `, ${(REBATE_METHOD_LABEL[o.opsJob.rebateMethod as RebateMethod] ?? o.opsJob.rebateMethod).toLowerCase()}` : ''}.`
+              : null,
+            o.opsJob.rebateReceivedAt ? `Rebate received on ${formatDate(o.opsJob.rebateReceivedAt, tz)}.` : null,
             o.completedAt ? `Final payment received${o.opsJob.finalAmountCents !== null ? ` (${formatCents(o.opsJob.finalAmountCents)})` : ''}: job closed on ${formatDate(o.completedAt, tz)}.` : null,
           ]
         : [],

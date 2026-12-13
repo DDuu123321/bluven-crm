@@ -269,10 +269,10 @@ describe('configuration', () => {
     const w = await makeWorld();
     const { orderId } = await orderAt(w, 'OPENED');
     const keys = async () => (await getHandoffChecklist(db, orderId)).items.map((i) => i.key);
-    expect(await keys()).toEqual(['address', 'quote', 'deposit', 'doc:electricity_bill', 'doc:install_location', 'doc:meter_box']);
+    expect(await keys()).toEqual(['address', 'quote', 'deposit', 'rebate', 'doc:electricity_bill', 'doc:install_location', 'doc:meter_box']);
 
     const roof = await createDocumentType(as(w.manager), { label: 'Roof photos', description: '', scope: 'PROPERTY', isRequiredForHandoff: true, retentionYears: 2, neverAutoDelete: false, sortOrder: 55, isActive: true });
-    expect(await keys()).toEqual(['address', 'quote', 'deposit', 'doc:electricity_bill', 'doc:install_location', 'doc:roof_photos', 'doc:meter_box']);
+    expect(await keys()).toEqual(['address', 'quote', 'deposit', 'rebate', 'doc:electricity_bill', 'doc:install_location', 'doc:roof_photos', 'doc:meter_box']);
     await updateDocumentType(as(w.manager), { typeId: roof.id, label: 'Roof photos', description: '', scope: 'PROPERTY', isRequiredForHandoff: false, retentionYears: 2, neverAutoDelete: false, sortOrder: 55, isActive: true });
     expect(await keys()).not.toContain('doc:roof_photos');
 

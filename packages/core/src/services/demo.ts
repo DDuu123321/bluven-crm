@@ -13,8 +13,9 @@ import { hashPassword } from './auth';
 import { submitDeposit } from './deposits';
 import { stageUpload, uploadDocument } from './documents';
 import { acceptHandoff, pushOrder } from './handoff';
+import { createInstaller } from './installers';
 import { ingestLeads } from './intake';
-import { addOpsNote, confirmFinalPayment, markJobDone, setRebateApplied, updateOpsJob } from './operations';
+import { addOpsNote, confirmFinalPayment, confirmInstallDate, markJobDone, setRebateApplied, setRebateReceived, updateOpsJob } from './operations';
 import { openJob, setIntent } from './pipeline';
 import { createQuote, markQuoteSent } from './quotes';
 import { BILL_DOC_TYPE, SOURCE_KEY, ensureReferenceData } from './reference';
@@ -152,8 +153,13 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
     await quote(orderId, who, ago(days.quoted, 3), q);
     await deposit(orderId, who, ago(days.paid, 3), q.total / 10, customer);
     await siteFiles(orderId, who, ago(days.files, 3));
-    await pushOrder(as(who, ago(days.pushed, 4)), { orderId, notes });
+    // Solar with or without a battery: these jobs come with a rebate.
+    await pushOrder(as(who, ago(days.pushed, 4)), { orderId, notes, hasRebate: true });
   };
+
+  // The electricians operations books, on their list before the first job that has them.
+  const voltline = (await createInstaller(as('ops', ago(50, 4)), { name: 'Voltline Electrical', contact: '0491 575 301', licence: '318552C' })).id;
+  const sunrise = (await createInstaller(as('ops', ago(50, 3)), { name: 'Sunrise Solar Installs', contact: 'jobs@sunrisesolar.example' })).id;
 
   // In the pool, nobody's yet.
   await enquiry(ago(0, 2), { firstName: 'Olivia', lastName: 'Brown', phone: '0491 570 006', email: 'olivia.brown@example.com', address: '4 Wattle Ave', suburb: 'Blacktown', postcode: '2148', components: ['Solar', 'Battery'], monthlyBill: 420, timeline: 'asap', notes: 'Bills have doubled since we got an EV.' });
@@ -229,8 +235,7 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
     caReference: 'Endeavour Energy 2026-118833',
     stcPlatform: 'greendeal',
     stcReference: '',
-    installerName: 'Voltline Electrical',
-    electricianLicence: '318552C',
+    installerId: voltline,
     installDate: dateOnly(new Date(today.getTime() + 9 * DAY_MS)),
     deliveryMode: 'DELIVERY',
     deliveryEta: dateOnly(new Date(today.getTime() + 6 * DAY_MS)),
@@ -244,9 +249,10 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
   await call(ava, 'alex', ago(39, 2), 'Straightforward single-storey job. Wants it done before the school holidays.');
   await sell(ava, 'alex', 'Ava Mitchell', { title: '8 kW solar', kw: 8, kwh: null, total: 8_900 }, { quoted: 37, paid: 33, files: 31, pushed: 30 }, 'Dog in the back yard. Park on the street.');
   await acceptHandoff(as('ops', ago(29, 2)), { orderId: ava, depositReceived: true });
-  await updateOpsJob(as('ops', ago(25, 2)), { orderId: ava, caStatus: 'NOT_REQUIRED', caReference: '', stcPlatform: 'formbay', stcReference: 'FB-204471', installerName: 'Voltline Electrical', electricianLicence: '318552C', installDate: dateOnly(ago(9)), deliveryMode: 'PICKUP', deliveryEta: null, purchaseStatus: 'IN_STOCK' });
+  await updateOpsJob(as('ops', ago(25, 2)), { orderId: ava, caStatus: 'NOT_REQUIRED', caReference: '', stcPlatform: 'formbay', stcReference: 'FB-204471', installerId: voltline, installDate: dateOnly(ago(9)), deliveryMode: 'PICKUP', deliveryEta: null, purchaseStatus: 'IN_STOCK' });
+  await confirmInstallDate(as('ops', ago(24, 2)), { orderId: ava, confirmed: true });
   await markJobDone(as('ops', ago(9, 1)), { orderId: ava });
-  await setRebateApplied(as('ops', ago(7, 3)), { orderId: ava, applied: true });
+  await setRebateApplied(as('ops', ago(7, 3)), { orderId: ava, applied: true, amountCents: 228_000, method: 'STANDARD' });
 
   // All the way through: installed, paid, closed.
   const oliver = await enquiry(ago(60, 2), { firstName: 'Oliver', lastName: 'King', phone: '0491 574 902', email: 'oliver.king@example.com', address: '8 Scribbly Gum Pl', suburb: 'Baulkham Hills', postcode: '2153', components: ['Solar', 'Battery'], monthlyBill: 480 });
@@ -254,9 +260,11 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
   await call(oliver, 'sam', ago(59, 2), 'Wants backup power for the home office.');
   await sell(oliver, 'sam', 'Oliver King', { title: '10 kW solar with 13.5 kWh battery', kw: 10, kwh: 13.5, total: 22_900 }, { quoted: 56, paid: 52, files: 50, pushed: 49 }, 'Backup circuit for the study and the fridge.');
   await acceptHandoff(as('ops', ago(48, 2)), { orderId: oliver, depositReceived: true });
-  await updateOpsJob(as('ops', ago(45, 2)), { orderId: oliver, caStatus: 'APPROVED', caReference: 'Endeavour Energy 2026-101207', stcPlatform: 'bridgeselect', stcReference: '', installerName: 'Sunrise Solar Installs', electricianLicence: '274410C', installDate: dateOnly(ago(25)), deliveryMode: 'DELIVERY', deliveryEta: dateOnly(ago(27)), purchaseStatus: 'ORDERED' });
+  await updateOpsJob(as('ops', ago(45, 2)), { orderId: oliver, caStatus: 'APPROVED', caReference: 'Endeavour Energy 2026-101207', stcPlatform: 'bridgeselect', stcReference: '', installerId: sunrise, installDate: dateOnly(ago(25)), deliveryMode: 'DELIVERY', deliveryEta: dateOnly(ago(27)), purchaseStatus: 'ORDERED' });
+  await confirmInstallDate(as('ops', ago(44, 2)), { orderId: oliver, confirmed: true });
   await markJobDone(as('ops', ago(25, 1)), { orderId: oliver });
-  await setRebateApplied(as('ops', ago(24, 3)), { orderId: oliver, applied: true });
+  await setRebateApplied(as('ops', ago(24, 3)), { orderId: oliver, applied: true, amountCents: 285_000, method: 'NEXT_DAY' });
+  await setRebateReceived(as('ops', ago(22, 3)), { orderId: oliver, received: true });
   await confirmFinalPayment(as('finance', ago(21, 2)), { orderId: oliver, amountCents: 2_061_000, receivedOn: dateOnly(ago(21)), note: 'DEMO' });
 
   // Lost to a competitor after the proposal.

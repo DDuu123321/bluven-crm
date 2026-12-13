@@ -4,6 +4,7 @@
 import type { DbOrTx, Prisma, Tx } from '@bluven/db';
 import { actorId, inTx, nowOf, type Ctx } from '../context';
 import {
+  AU_STATES,
   DELIVERY_MODE_LABEL,
   NOTICE_FIELDS,
   NOTICE_KINDS,
@@ -18,6 +19,15 @@ import {
   type NoticeField,
   type NoticeKind,
 } from '../domain';
+
+/** The states and territories an installation address can be in. */
+export type AuState = (typeof AU_STATES)[number];
+
+/** A welcome text of its own for the customers in one state. */
+export interface StateText {
+  subject: string;
+  body: string;
+}
 import { ConflictError, FieldErrors, ForbiddenError, NotFoundError } from '../errors';
 import { newId } from '../ids';
 import { audit } from './audit';
@@ -37,6 +47,12 @@ export interface OperationsSettings {
   /** The user whose connected mailbox sends these e-mails. Null: the mailbox of whoever does the step. */
   mailboxUserId: string | null;
   notices: Record<NoticeKind, NoticeText>;
+  /**
+   * Welcome texts for single states, where what the customer should be told differs from state
+   * to state. A state that has none gets the general welcome text. Whether the welcome goes out
+   * at all is decided by the general one.
+   */
+  welcomeByState: Partial<Record<AuState, StateText>>;
 }
 
 export const DEFAULT_OPERATIONS_SETTINGS: OperationsSettings = {
@@ -91,6 +107,7 @@ Regards,
 Bluven Operations`,
     },
   },
+  welcomeByState: {},
 };
 
 const KEY = 'operations';
@@ -109,12 +126,26 @@ function sanitize(value: unknown): OperationsSettings {
       body: typeof s.body === 'string' && s.body.trim() ? s.body : d.body,
     };
   }
+  const storedByState = (typeof v.welcomeByState === 'object' && v.welcomeByState !== null ? v.welcomeByState : {}) as Partial<Record<string, Partial<StateText>>>;
+  const welcomeByState: Partial<Record<AuState, StateText>> = {};
+  for (const state of AU_STATES) {
+    const s = storedByState[state];
+    // Half a text is no text: the general one is used.
+    if (s && typeof s.subject === 'string' && s.subject.trim() && typeof s.body === 'string' && s.body.trim()) welcomeByState[state] = { subject: s.subject, body: s.body };
+  }
   return {
     rebateReminderDays: days(v.rebateReminderDays, DEFAULT_OPERATIONS_SETTINGS.rebateReminderDays),
     balanceDays: days(v.balanceDays, DEFAULT_OPERATIONS_SETTINGS.balanceDays),
     mailboxUserId: typeof v.mailboxUserId === 'string' && v.mailboxUserId ? v.mailboxUserId : null,
     notices,
+    welcomeByState,
   };
+}
+
+/** The welcome text for an installation address: the one of its state where there is one, otherwise the general one. */
+export function welcomeTextFor(settings: OperationsSettings, state: string): StateText {
+  const own = settings.welcomeByState[state.trim().toUpperCase() as AuState];
+  return own ?? settings.notices.WELCOME;
 }
 
 export async function getOperationsSettings(db: DbOrTx): Promise<OperationsSettings> {
@@ -142,6 +173,23 @@ export async function updateOperationsSettings(ctx: Ctx, next: OperationsSetting
     if (unknownInSubject.length > 0) errors.add(`${kind}.subject`, `“{{${unknownInSubject[0]}}}” is not one of the fields. See the list below the texts.`);
     if (unknownInBody.length > 0) errors.add(`${kind}.body`, `“{{${unknownInBody[0]}}}” is not one of the fields. See the list below the texts.`);
   }
+  // A state's own welcome is left empty altogether, or has both a subject and a text.
+  const byState: Partial<Record<AuState, StateText>> = {};
+  for (const state of AU_STATES) {
+    const text = next.welcomeByState?.[state];
+    const subject = (text?.subject ?? '').trim();
+    const body = (text?.body ?? '').replace(/\r\n?/g, '\n').trim();
+    if (!subject && !body) continue;
+    if (!subject) errors.add(`WELCOME.${state}.subject`, 'Enter a subject, or clear the text to use the general welcome.');
+    else if (subject.length > 200) errors.add(`WELCOME.${state}.subject`, 'Use at most 200 characters.');
+    if (!body) errors.add(`WELCOME.${state}.body`, 'Enter the text, or clear the subject to use the general welcome.');
+    else if (body.length > 10_000) errors.add(`WELCOME.${state}.body`, 'Use at most 10,000 characters.');
+    const unknownInSubject = unknownTemplateFields(subject, NOTICE_FIELDS);
+    const unknownInBody = unknownTemplateFields(body, NOTICE_FIELDS);
+    if (unknownInSubject.length > 0) errors.add(`WELCOME.${state}.subject`, `“{{${unknownInSubject[0]}}}” is not one of the fields. See the list below the texts.`);
+    if (unknownInBody.length > 0) errors.add(`WELCOME.${state}.body`, `“{{${unknownInBody[0]}}}” is not one of the fields. See the list below the texts.`);
+    byState[state] = { subject, body };
+  }
   if (next.mailboxUserId) {
     const mailbox = await ctx.db.emailAccount.findUnique({ where: { userId: next.mailboxUserId }, select: { id: true } });
     if (!mailbox) errors.add('mailboxUserId', 'This person has not connected a mailbox.');
@@ -152,6 +200,7 @@ export async function updateOperationsSettings(ctx: Ctx, next: OperationsSetting
     const before = await getOperationsSettings(tx);
     const saved = sanitize({
       ...next,
+      welcomeByState: byState,
       notices: Object.fromEntries(NOTICE_KINDS.map((kind) => [kind, { enabled: next.notices[kind].enabled, subject: next.notices[kind].subject.trim(), body: next.notices[kind].body.replace(/\r\n?/g, '\n').trim() }])),
     });
     const value = saved as unknown as Prisma.InputJsonValue;
@@ -182,12 +231,13 @@ export type QueueOutcome = 'queued' | 'off' | 'no_address' | 'incomplete';
  */
 export async function queueNotice(tx: Tx, ctx: Ctx, orderId: string, kind: NoticeKind): Promise<QueueOutcome> {
   const settings = await getOperationsSettings(tx);
-  const text = settings.notices[kind];
-  if (!text.enabled) return 'off';
+  if (!settings.notices[kind].enabled) return 'off';
   const order = await tx.order.findUniqueOrThrow({
     where: { id: orderId },
-    select: { id: true, orderNo: true, customerId: true, customer: { select: { firstName: true, lastName: true } }, property: true, owner: { select: { name: true } }, opsJob: true },
+    select: { id: true, orderNo: true, customerId: true, customer: { select: { firstName: true, lastName: true } }, property: true, owner: { select: { name: true } }, opsJob: { include: { installer: { select: { name: true } } } } },
   });
+  // The welcome can differ from state to state; the other two read the same everywhere.
+  const text = kind === 'WELCOME' ? welcomeTextFor(settings, order.property.state) : settings.notices[kind];
   const job = order.opsJob;
   const delivery =
     job?.deliveryMode === 'PICKUP'
@@ -203,7 +253,7 @@ export async function queueNotice(tx: Tx, ctx: Ctx, orderId: string, kind: Notic
     salesperson: order.owner?.name ?? 'your Bluven salesperson',
     install_date: job?.installDate ? formatDateOnly(job.installDate) : '',
     delivery,
-    installer: job?.installerName.trim() || 'one of our accredited installers',
+    installer: job?.installer?.name.trim() || 'one of our accredited installers',
     balance_days: String(settings.balanceDays),
   };
   const subject = fillTemplate(text.subject, values).slice(0, 250);

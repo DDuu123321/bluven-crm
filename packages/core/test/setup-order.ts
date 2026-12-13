@@ -1,4 +1,4 @@
-import { acceptHandoff, assignOrders, createQuote, ingestLeads, markJobDone, markQuoteSent, openJob, pushOrder, submitDeposit, systemCtx, uploadDocument } from '../src';
+import { acceptHandoff, assignOrders, createQuote, ingestLeads, markJobDone, markQuoteSent, openJob, pushOrder, submitDeposit, systemCtx, updateHandoffNotes, uploadDocument } from '../src';
 import { Clock, as, docType, lead, leadOrigin, makeUser, pdf, png, source, staged, stream, testDb, type TestUser } from './helpers';
 
 export interface World {
@@ -23,7 +23,8 @@ export async function makeWorld(): Promise<World> {
 
 /**
  * How far an order is taken: in the pool, assigned to Sam, opened by him, with a proposal sent,
- * with the deposit on record, with its folder complete, pushed, accepted by operations, installed.
+ * with the deposit on record, with its folder complete and the rebate question answered (with a
+ * rebate), pushed, accepted by operations, installed.
  */
 export type Upto = 'NEW' | 'ASSIGNED' | 'OPENED' | 'QUOTED' | 'DEPOSIT_PAID' | 'READY' | 'PUSHED' | 'ACCEPTED' | 'INSTALLED';
 
@@ -48,6 +49,7 @@ export async function orderAt(w: World, upto: Upto, over: Record<string, unknown
     n++;
     await uploadDocument(sam, { orderId, typeId: (await docType(key)).id, fileName: `${key}.png`, body: stream(await png(n * 17 + orderId.length)) });
   }
+  await updateHandoffNotes(sam, { orderId, notes: '', hasRebate: true });
   const ids = { orderId, quoteId: quote.id, depositId: deposit.id };
   if (upto === 'READY') return ids;
   await pushOrder(sam, { orderId });

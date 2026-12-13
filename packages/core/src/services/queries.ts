@@ -295,6 +295,7 @@ export async function getOrderHeader(ctx: Ctx, orderId: string): Promise<OrderHe
       leadDetails: {},
       attribution: {},
       handoffNotes: '',
+      hasRebate: null,
       lostNote: '',
       onHoldNote: '',
     };
@@ -847,7 +848,7 @@ const reportSelect = {
   lostReason: { select: { label: true } },
   quotes: { where: { isAccepted: true }, take: 1, select: { dcWatts: true, storageWh: true, totalCents: true } },
   deposits: { where: { status: { in: ['PENDING', 'CONFIRMED'] } }, orderBy: { submittedAt: 'desc' as const }, take: 1, select: { status: true, receivedAmountCents: true, amountCents: true, receivedOn: true } },
-  opsJob: { select: { installDate: true, installerName: true, finalAmountCents: true, finalReceivedOn: true } },
+  opsJob: { select: { installDate: true, installer: { select: { name: true } }, finalAmountCents: true, finalReceivedOn: true } },
 } satisfies Prisma.OrderSelect;
 
 export type ReportOrder = Prisma.OrderGetPayload<{ select: typeof reportSelect }> & { customerName: string; address: string };

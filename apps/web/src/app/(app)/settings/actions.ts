@@ -1,6 +1,7 @@
 'use server';
 
 import {
+  AU_STATES,
   NOTICE_KINDS,
   createDocumentType,
   createLeadOrigin,
@@ -139,12 +140,17 @@ export async function updateOperationsAction(formData: FormData): Promise<Action
     const notices = Object.fromEntries(
       NOTICE_KINDS.map((kind) => [kind, { enabled: bool(formData, `${kind}.enabled`), subject: str(formData, `${kind}.subject`), body: String(formData.get(`${kind}.body`) ?? '') }]),
     ) as OperationsSettings['notices'];
+    // A state whose two fields are both empty has no welcome of its own and gets the general one.
+    const welcomeByState = Object.fromEntries(
+      AU_STATES.map((state) => [state, { subject: str(formData, `WELCOME.${state}.subject`), body: String(formData.get(`WELCOME.${state}.body`) ?? '') }]),
+    ) as OperationsSettings['welcomeByState'];
     await updateOperationsSettings(ctx, {
       // An empty field is not a number: it reaches the service as one it refuses, with the message on the field.
       rebateReminderDays: int(formData, 'rebateReminderDays') ?? NaN,
       balanceDays: int(formData, 'balanceDays') ?? NaN,
       mailboxUserId: str(formData, 'mailboxUserId') || null,
       notices,
+      welcomeByState,
     });
     return { message: 'Saved.' };
   });

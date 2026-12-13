@@ -11,6 +11,9 @@ export const DOC_TYPE = {
 /** Key of the folder electricity bills are filed in. Files there are read for the meter number and usage. */
 export const BILL_DOC_TYPE = 'electricity_bill';
 
+/** Key of the folder the certificate of compliance is filed in. The salesperson is told when a file arrives there. */
+export const CERTIFICATE_DOC_TYPE = 'compliance_certificate';
+
 /** A document that counts today: not deleted, not replaced by a newer version, not superseded. */
 export const CURRENT_DOCUMENT = { deletedAt: null, supersededAt: null, replacedBy: { is: null } } as const;
 
@@ -41,7 +44,8 @@ const DOC_TYPES: DocTypeSeed[] = [
   { key: 'meter_box', label: 'Meter box / switchboard photos', description: 'Clear photos of the meter box and switchboard, door open.', scope: 'PROPERTY', isRequiredForHandoff: true, isSystem: false, neverAutoDelete: false, sortOrder: 60 },
   { key: 'additional_photos', label: 'Additional site photos', description: 'Anything else operations should see.', scope: 'PROPERTY', isRequiredForHandoff: false, isSystem: false, neverAutoDelete: false, sortOrder: 70 },
   // What operations collects once the order is theirs.
-  { key: 'approvals', label: 'Approvals and certificates', description: 'Connection approval, certificates of compliance and other paperwork for the job.', scope: 'ORDER', isRequiredForHandoff: false, isSystem: false, neverAutoDelete: true, sortOrder: 75 },
+  { key: 'approvals', label: 'Approvals and certificates', description: 'Connection approval and other paperwork for the job.', scope: 'ORDER', isRequiredForHandoff: false, isSystem: false, neverAutoDelete: true, sortOrder: 75 },
+  { key: CERTIFICATE_DOC_TYPE, label: 'Certificate of compliance', description: 'The certificate for the finished installation. The salesperson is told when it is filed, so they can pass it on to the customer.', scope: 'ORDER', isRequiredForHandoff: false, isSystem: false, neverAutoDelete: true, sortOrder: 77 },
   { key: 'installation_photos', label: 'Photos of the finished installation', description: 'Taken by the installer when the job is done.', scope: 'PROPERTY', isRequiredForHandoff: false, isSystem: false, neverAutoDelete: false, sortOrder: 80 },
   { key: 'other', label: 'Other documents', description: '', scope: 'ORDER', isRequiredForHandoff: false, isSystem: false, neverAutoDelete: false, sortOrder: 90 },
 ];

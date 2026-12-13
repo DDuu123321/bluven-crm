@@ -2,8 +2,8 @@ import Link from 'next/link';
 import { getOrderHandoff, isWithOperations, type Ctx, type OrderHeader } from '@bluven/core';
 import { assistantConfigured, getAssistantSettings, storedBrief } from '@bluven/integrations';
 import { BriefCard } from '@/components/assistant';
-import { ActionForm, FormMessage, SubmitButton } from '@/components/client';
-import { Alert, Badge, Card, CardBody, CardHeader, Label, Textarea, cx } from '@/components/ui';
+import { ActionForm, FieldError, FormMessage, SubmitButton } from '@/components/client';
+import { Alert, Badge, Card, CardBody, CardHeader, Label, Select, Textarea, cx } from '@/components/ui';
 import { fmtDateTime } from '@/lib/fmt';
 import { handoffAction, writeBriefAction } from './actions';
 
@@ -13,7 +13,9 @@ export async function HandoffTab({ ctx, header, editable, staff }: { ctx: Ctx; h
   const base = `/orders/${order.id}`;
   const accepted = isWithOperations(order.stage);
   const withOps = order.stage === 'PUSHED' || accepted;
-  const canPush = staff && editable && checklist.complete && order.sideState === 'NONE' && (order.stage === 'DEPOSIT_PAID' || order.stage === 'RETURNED');
+  // Whether the job comes with a rebate is answered in the form that pushes, so it does not hold the button back.
+  const folderComplete = checklist.items.every((i) => i.ok || i.key === 'rebate');
+  const canPush = staff && editable && folderComplete && order.sideState === 'NONE' && (order.stage === 'DEPOSIT_PAID' || order.stage === 'RETURNED');
   // The e-mails that go to the customer once operations has the order need an address somebody has confirmed.
   const addresses = withOps ? [] : await ctx.db.customerEmail.findMany({ where: { customerId: order.customerId }, select: { email: true, unconfirmed: true } });
   const noConfirmedAddress = !withOps && !addresses.some((a) => !a.unconfirmed);
@@ -29,12 +31,12 @@ export async function HandoffTab({ ctx, header, editable, staff }: { ctx: Ctx; h
       <Card>
         <CardHeader
           title="The folder"
-          description="What has to be on file before the order can go to operations: the proposal the customer accepted, the proof of the deposit, the bill and the photos."
+          description="What has to be on file before the order can go to operations: the proposal the customer accepted, the proof of the deposit, the bill and the photos. And one answer: whether the job comes with a rebate."
           actions={checklist.complete ? <Badge tone="green">Complete</Badge> : <Badge tone="amber">{checklist.items.filter((i) => !i.ok).length} to go</Badge>}
         />
         <ul className="divide-y divide-slate-100">
           {checklist.items.map((item) => {
-            const href = item.key === 'address' ? base : item.typeId ? `${base}?tab=documents#type-${item.key.replace('doc:', '')}` : `${base}?tab=deal`;
+            const href = item.key === 'address' ? base : item.key === 'rebate' ? `${base}?tab=handoff#handoff-rebate` : item.typeId ? `${base}?tab=documents#type-${item.key.replace('doc:', '')}` : `${base}?tab=deal`;
             return (
               <li key={item.key} className="flex items-start gap-3 px-4 py-3">
                 <span
@@ -86,6 +88,18 @@ export async function HandoffTab({ ctx, header, editable, staff }: { ctx: Ctx; h
               <p className="text-sm text-slate-500">This order cannot be pushed in its current state.</p>
             ) : (
               <ActionForm action={handoffAction.bind(null, order.id)} keepValues className="space-y-4">
+                <div id="handoff-rebate">
+                  <Label htmlFor="handoff-has-rebate">Does this job come with a rebate?</Label>
+                  <Select id="handoff-has-rebate" name="hasRebate" defaultValue={order.hasRebate === null ? '' : order.hasRebate ? 'yes' : 'no'}>
+                    <option value="" disabled>
+                      Choose
+                    </option>
+                    <option value="yes">Yes, there is a rebate to apply for</option>
+                    <option value="no">No rebate</option>
+                  </Select>
+                  <p className="mt-1 text-xs text-slate-500">Operations plans what follows the installation by it.</p>
+                  <FieldError name="hasRebate" />
+                </div>
                 <div>
                   <Label htmlFor="handoff-notes" optional>
                     Notes for operations
@@ -98,7 +112,7 @@ export async function HandoffTab({ ctx, header, editable, staff }: { ctx: Ctx; h
                     placeholder="Preferred install times, access, pets, anything promised to the customer, anything unusual about the site"
                   />
                 </div>
-                {!checklist.complete && <Alert tone="amber">Complete the folder to enable the push.</Alert>}
+                {!folderComplete && <Alert tone="amber">Complete the folder to enable the push.</Alert>}
                 {noConfirmedAddress && (
                   <Alert tone="amber">
                     {addresses.length > 0
@@ -106,14 +120,14 @@ export async function HandoffTab({ ctx, header, editable, staff }: { ctx: Ctx; h
                       : 'The customer has no e-mail address on record, so the welcome e-mail cannot go out when operations accepts. Add one on the Overview tab if they have one.'}
                   </Alert>
                 )}
-                {checklist.complete && order.sideState === 'ON_HOLD' && <Alert tone="amber">Take the order off hold before pushing it.</Alert>}
+                {folderComplete && order.sideState === 'ON_HOLD' && <Alert tone="amber">Take the order off hold before pushing it.</Alert>}
                 <FormMessage />
                 <div className="flex flex-wrap gap-2">
                   <SubmitButton name="intent" value="push" pendingLabel="Sending…" disabled={!canPush} title={canPush ? undefined : 'Complete the folder first'}>
                     {order.stage === 'RETURNED' ? 'Push to operations again' : 'Push to operations'}
                   </SubmitButton>
                   <SubmitButton name="intent" value="save" variant="secondary">
-                    Save notes
+                    Save without pushing
                   </SubmitButton>
                 </div>
               </ActionForm>

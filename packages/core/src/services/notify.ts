@@ -12,14 +12,17 @@ export interface NotificationInput {
   orderId?: string | null;
   /** Shown in the CRM only, never e-mailed. For news the recipient already gets by e-mail, such as a customer's e-mail. */
   inAppOnly?: boolean;
+  /** Also goes to the person whose action caused it. For a reminder of what comes next, which is theirs as much as their colleagues'. */
+  includeActor?: boolean;
 }
 
 /**
- * Creates one in-app notification per recipient. The acting user is never notified about their
- * own action. Rows start with emailStatus PENDING; the worker sends or skips the email.
+ * Creates one in-app notification per recipient. The acting user is not notified about their
+ * own action, unless the notification says it is for them too. Rows start with emailStatus
+ * PENDING; the worker sends or skips the email.
  */
 export async function notifyUsers(db: DbOrTx, ctx: Ctx, userIds: Iterable<string | null | undefined>, n: NotificationInput): Promise<number> {
-  const self = actorId(ctx);
+  const self = n.includeActor ? null : actorId(ctx);
   const recipients = [...new Set([...userIds].filter((id): id is string => !!id && id !== self))];
   if (recipients.length === 0) return 0;
   const now = nowOf(ctx);

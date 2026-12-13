@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import { NOTICE_FIELDS, NOTICE_KINDS, NOTICE_KIND_LABEL, can, getOperationsSettings, type NoticeKind } from '@bluven/core';
+import { AU_STATES, NOTICE_FIELDS, NOTICE_KINDS, NOTICE_KIND_LABEL, can, getOperationsSettings, type NoticeKind } from '@bluven/core';
 import { ActionForm, FieldError, FormMessage, SubmitButton } from '@/components/client';
 import { Alert, Card, CardBody, CardHeader, Checkbox, Input, Label, PageHeader, Select, Textarea } from '@/components/ui';
 import { requireSession } from '@/lib/session';
@@ -91,6 +91,39 @@ export default async function OperationsSettingsPage() {
                 <Textarea id={`${kind}-body`} name={`${kind}.body`} rows={12} defaultValue={settings.notices[kind].body} className="font-mono text-[13px]" />
                 <FieldError name={`${kind}.body`} />
               </div>
+              {kind === 'WELCOME' && (
+                <div id="welcome-by-state" className="border-t border-slate-100 pt-3">
+                  <p className="text-sm font-medium text-slate-900">A different welcome for one state</p>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Where customers in one state should be told something else, write that state’s own subject and text here. It is chosen by the state of the installation address. A state left empty gets the text above. To go back to the text above, clear both fields.
+                  </p>
+                  <div className="mt-2 space-y-1.5">
+                    {AU_STATES.map((state) => {
+                      const own = settings.welcomeByState[state];
+                      return (
+                        <details key={state} open={!!own} className="rounded-md border border-slate-200 px-3 py-2">
+                          <summary className="cursor-pointer text-sm text-slate-800">
+                            {state}
+                            <span className="ml-2 text-xs text-slate-500">{own ? 'Has its own text' : 'Uses the text above'}</span>
+                          </summary>
+                          <div className="mt-2 space-y-3">
+                            <div>
+                              <Label htmlFor={`welcome-${state}-subject`}>Subject for {state}</Label>
+                              <Input id={`welcome-${state}-subject`} name={`WELCOME.${state}.subject`} defaultValue={own?.subject ?? ''} maxLength={200} />
+                              <FieldError name={`WELCOME.${state}.subject`} />
+                            </div>
+                            <div>
+                              <Label htmlFor={`welcome-${state}-body`}>Text for {state}</Label>
+                              <Textarea id={`welcome-${state}-body`} name={`WELCOME.${state}.body`} rows={10} defaultValue={own?.body ?? ''} className="font-mono text-[13px]" />
+                              <FieldError name={`WELCOME.${state}.body`} />
+                            </div>
+                          </div>
+                        </details>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </CardBody>
           </Card>
         ))}

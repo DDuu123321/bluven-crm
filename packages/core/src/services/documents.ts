@@ -10,8 +10,9 @@ import { newId } from '../ids';
 import { INLINE_SAFE_TYPES, THUMBNAIL_TYPES, cleanFileName, detectContentType, getStorage, safeExtension, type TempFile } from '../storage';
 import { addActivity } from './activity';
 import { audit } from './audit';
-import { lockOrderForFolder, lockOrderForWork, requireFolderAccess, requireOrderView, touchStaffActivity, type OrderState } from './orders';
-import { CURRENT_DOCUMENT, DOC_TYPE } from './reference';
+import { notifyUsers } from './notify';
+import { lockOrderForFolder, lockOrderForWork, orderHref, requireFolderAccess, requireOrderView, touchStaffActivity, type OrderState } from './orders';
+import { CERTIFICATE_DOC_TYPE, CURRENT_DOCUMENT, DOC_TYPE } from './reference';
 
 /** A file received from the client and parked in temporary storage, not yet attached to anything. */
 export interface StagedFile extends TempFile {
@@ -192,6 +193,16 @@ export async function uploadDocument(ctx: Ctx, input: UploadDocumentInput): Prom
       }
       const created = await attachStaged(tx, ctx, order, staged, { type, note: input.note, replaces, source: input.source });
       await touchStaffActivity(tx, ctx, order);
+      // The certificate is what the salesperson hands to the customer: they are told where it is.
+      if (type.key === CERTIFICATE_DOC_TYPE) {
+        await notifyUsers(tx, ctx, [order.ownerId], {
+          type: 'ops.certificate',
+          title: `${order.orderNo}: the certificate of compliance is on file`,
+          body: `${created.fileName} is in the order’s documents, for you to pass on to the customer.`,
+          href: `${orderHref(order.id)}?tab=documents#type-${CERTIFICATE_DOC_TYPE}`,
+          orderId: order.id,
+        });
+      }
       return created;
     });
   } catch (e) {

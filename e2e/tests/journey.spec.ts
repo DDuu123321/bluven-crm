@@ -184,7 +184,7 @@ test('the salesperson opens the job and works it up to the deposit', async ({ br
 
   // ---- pushing is not possible until the folder is complete
   await openTab(page, 'Handoff');
-  await expect(page.getByText('3 to go')).toBeVisible();
+  await expect(page.getByText('4 to go')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Push to operations' })).toBeDisabled();
   await context.close();
 });
@@ -248,8 +248,12 @@ test('the salesperson completes the folder and pushes to operations', async ({ b
   await expect(folder(page, 'Meter box / switchboard photos').getByText(/already been uploaded here/)).toBeVisible();
 
   await openTab(page, 'Handoff');
-  await expect(page.getByText('Complete', { exact: true })).toBeVisible();
+  // The files are all there. One answer is still owed: whether the job comes with a rebate.
+  await expect(page.getByText('1 to go')).toBeVisible();
   await page.getByLabel('Notes for operations').fill('Customer prefers mornings. Friendly dog in the back yard.');
+  await page.getByRole('button', { name: 'Push to operations' }).click();
+  await expect(page.getByText('Choose one. Operations plans what follows the installation by it.')).toBeVisible();
+  await page.getByLabel('Does this job come with a rebate?').selectOption({ label: 'Yes, there is a rebate to apply for' });
   await shot(page, '06-handoff-ready');
   await page.getByRole('button', { name: 'Push to operations' }).click();
   await expectStage(page, 'Pushed to Ops');
@@ -336,12 +340,22 @@ test('operations accepts the order, arranges the job and marks it as done', asyn
   await job.getByLabel('Connection approval').selectOption({ label: 'Approved' });
   await job.locator('#job-ca-ref').fill('CA-2026-0042');
   await job.getByLabel('Job assigned on').selectOption({ label: 'Formbay' });
-  await job.getByLabel('Installer', { exact: true }).fill('Joe Volt');
-  await job.getByLabel('Electrician licence number').fill('EC 12345');
   await job.getByLabel('Installation date').fill('2027-01-12');
   await job.getByLabel('Stock').selectOption({ label: 'In stock, nothing to buy' });
   await job.getByLabel('Delivery').selectOption({ label: 'The installer picks it up' });
   await job.getByRole('button', { name: 'Save' }).click();
+  await expect(job.getByText('2 open')).toBeVisible();
+  // The electrician is chosen from a list. One who is not on it yet is added from the job, and is on the job at once.
+  await expect(job.getByLabel('Installer', { exact: true }).locator('option')).toHaveCount(1);
+  await job.getByRole('button', { name: 'Add an electrician' }).click();
+  const electrician = page.getByRole('dialog');
+  await electrician.locator('#new-installer-name').fill('Joe Volt');
+  await electrician.locator('#new-installer-contact').fill('0400 111 222');
+  await electrician.getByRole('button', { name: 'Add to the list and to this job' }).click();
+  await expect(job.getByLabel('Installer', { exact: true })).toHaveValue(/^ins_/);
+  await expect(job.getByText('1 open')).toBeVisible();
+  // The date counts as settled once the customer has agreed to it.
+  await job.getByRole('button', { name: 'The customer has confirmed the date' }).click();
   await expect(job.getByText('All settled')).toBeVisible();
 
   // ---- the customer is told the dates when operations says so
@@ -368,7 +382,14 @@ test('operations accepts the order, arranges the job and marks it as done', asyn
   await expectStage(page, 'Installed, balance due');
   await expect(notices.getByText('Thank you and balance')).toBeVisible();
   await page.getByRole('button', { name: 'Rebate applied for' }).click();
-  await expect(page.getByText(/^Applied for on /)).toBeVisible();
+  const rebate = page.getByRole('dialog');
+  await rebate.locator('#rebate-amount').fill('3200');
+  await rebate.locator('#rebate-method').selectOption({ label: 'Next day' });
+  await rebate.getByRole('button', { name: 'Rebate applied for' }).click();
+  await expect(page.getByText(/^Applied for on .* · \$3,200\.00 · next day/)).toBeVisible();
+  await expect(page.getByText('Not received yet', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Rebate received' }).click();
+  await expect(page.locator('#after').getByText(/^Received \d/)).toBeVisible();
 
   // ---- the balance has not come in: sales is asked to chase it
   await page.getByRole('button', { name: 'Ask sales to chase the balance' }).click();
@@ -379,7 +400,10 @@ test('operations accepts the order, arranges the job and marks it as done', asyn
 
   await page.goto('/ops?tab=installed');
   await expect(page.getByRole('cell', { name: orderNo })).toBeVisible();
-  await expect(page.getByText('Applied for', { exact: true })).toBeVisible();
+  await expect(page.getByText('Received', { exact: true })).toBeVisible();
+  // The list of electricians has the one who was added from the job.
+  await page.getByRole('link', { name: 'Electricians' }).click();
+  await expect(page.getByRole('row').filter({ hasText: 'Joe Volt' }).getByText('0400 111 222')).toBeVisible();
   await context.close();
 });
 
@@ -398,7 +422,7 @@ test('the salesperson follows the job and is asked for the balance', async ({ br
 
   // What operations has arranged is there to read, and only to read.
   await openTab(page, 'Operations');
-  await expect(page.getByText('Joe Volt, licence EC 12345')).toBeVisible();
+  await expect(page.getByText('Joe Volt', { exact: true }).first()).toBeVisible();
   await expect(page.getByText('Approved (CA-2026-0042)')).toBeVisible();
   await expect(page.getByText('Steep roof: two installers booked.')).toBeVisible();
   await expect(page.getByText('Thank you and balance')).toBeVisible();

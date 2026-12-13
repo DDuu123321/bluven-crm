@@ -1,7 +1,7 @@
 // How a job stands with operations, shown the same way to operations (who change it) and to the
 // salesperson and the managers (who read it).
 import type { ReactNode } from 'react';
-import { formatCents, formatDateOnly, type NoticeView, type OperationsView, type OpsItem } from '@bluven/core';
+import { REBATE_METHOD_LABEL, formatCents, formatDateOnly, type NoticeView, type OperationsView, type OpsItem } from '@bluven/core';
 import { ActionButton } from '@/components/client';
 import { Badge, Dl, cx, type Tone } from '@/components/ui';
 import { fmtDate, fmtDateTime } from '@/lib/fmt';
@@ -76,7 +76,7 @@ export function NoticeList({ notices, retry }: { notices: NoticeView[]; retry?: 
   );
 }
 
-/** What follows the installation: the balance the customer was asked for, and the rebate. */
+/** What follows the installation: the balance the customer was asked for, and the rebate where the job comes with one. */
 export function AfterInstallation({ view, extra }: { view: OperationsView; extra?: [label: ReactNode, value: ReactNode][] }) {
   const { balance, rebate } = view;
   return (
@@ -101,8 +101,13 @@ export function AfterInstallation({ view, extra }: { view: OperationsView; extra
         ...(balance.chaseAskedAt && !view.completedAt ? ([['Sales asked to chase', fmtDateTime(balance.chaseAskedAt)]] as [ReactNode, ReactNode][]) : []),
         [
           'Rebate',
-          rebate.appliedAt ? (
-            `Applied for on ${fmtDate(rebate.appliedAt)}`
+          !rebate.applies ? (
+            'No rebate on this job'
+          ) : rebate.appliedAt ? (
+            <span key="r" className="flex flex-wrap items-center gap-2">
+              {[`Applied for on ${fmtDate(rebate.appliedAt)}`, rebate.amountCents !== null ? formatCents(rebate.amountCents) : null, rebate.method ? REBATE_METHOD_LABEL[rebate.method].toLowerCase() : null].filter(Boolean).join(' · ')}
+              {rebate.receivedAt ? <Badge tone="green">Received {fmtDate(rebate.receivedAt)}</Badge> : <Badge>Not received yet</Badge>}
+            </span>
           ) : (
             <span key="r" className="flex flex-wrap items-center gap-2">
               Not applied for yet

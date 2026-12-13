@@ -1,17 +1,20 @@
-// Operations after acceptance: the reminders that follow a finished job, the e-mails that go to
-// the customer by themselves, the lists operations and finance work from, and who keeps the
-// list of lead sources.
+// Operations after acceptance: the reminders that follow a finished job, the rebate, the list of
+// electricians, the e-mails that go to the customer by themselves, the lists operations and
+// finance work from, and who keeps the list of lead sources.
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   DEFAULT_OPERATIONS_SETTINGS,
   acceptHandoff,
   addOpsNote,
   confirmFinalPayment,
+  confirmInstallDate,
+  createInstaller,
   createLeadOrigin,
   finalPaymentsDueCount,
   getOperationsSettings,
   getOperationsView,
   listFinalPayments,
+  listInstallers,
   listNotices,
   listOpsJobs,
   markJobDone,
@@ -22,15 +25,19 @@ import {
   returnHandoff,
   runOperationsReminders,
   sendScheduleNotice,
+  setHasRebate,
   setRebateApplied,
+  setRebateReceived,
   systemCtx,
+  updateInstaller,
   updateLeadOrigin,
   updateOperationsSettings,
+  uploadDocument,
   updateOpsJob,
   type OperationsSettings,
   type OpsJobInput,
 } from '../src';
-import { as, leadOrigin, makeUser, resetDb, testDb } from './helpers';
+import { as, docType, leadOrigin, makeUser, pdf, resetDb, stream, testDb } from './helpers';
 import { makeWorld, orderAt, type World } from './setup-order';
 
 const db = testDb();
@@ -41,11 +48,14 @@ const at = (iso: string) => {
   w.clock.current = new Date(iso);
 };
 const second = { phone: '0400 555 666', email: 'second@example.com', address: '2 Other Rd' };
-const booked = (orderId: string): OpsJobInput => ({ orderId, caStatus: 'APPROVED', caReference: '', stcPlatform: 'formbay', stcReference: '', installerName: 'Joe Volt', electricianLicence: 'EC 1', installDate: parseDateOnly('2026-12-12'), deliveryMode: 'PICKUP', deliveryEta: null, purchaseStatus: 'IN_STOCK' });
+/** An electrician on the list, for the jobs that have one. */
+let joe: string;
+const booked = (orderId: string): OpsJobInput => ({ orderId, caStatus: 'APPROVED', caReference: '', stcPlatform: 'formbay', stcReference: '', installerId: joe, installDate: parseDateOnly('2026-12-12'), deliveryMode: 'PICKUP', deliveryEta: null, purchaseStatus: 'IN_STOCK' });
 
 beforeEach(async () => {
   await resetDb();
   w = await makeWorld();
+  joe = (await createInstaller(as(w.ops, w.clock), { name: 'Joe Volt' })).id;
 });
 
 describe('after a job is done', () => {
@@ -124,6 +134,122 @@ describe('after a job is done', () => {
   });
 });
 
+describe('the rebate', () => {
+  it('is skipped altogether on a job that comes without one', async () => {
+    const { orderId } = await orderAt(w, 'READY');
+    const sam = as(w.sam, w.clock);
+    // Sales said "with a rebate" and corrects that before the push.
+    await setHasRebate(sam, { orderId, hasRebate: false });
+    const { pushOrder } = await import('../src');
+    await pushOrder(sam, { orderId });
+    // Pushed, the hand-over is no longer the salesperson's to change. Operations can, once it is with them.
+    await expect(setHasRebate(sam, { orderId, hasRebate: true })).rejects.toMatchObject({ code: 'conflict' });
+    await expect(setHasRebate(as(w.alex, w.clock), { orderId, hasRebate: true })).rejects.toMatchObject({ code: 'not_found' });
+    await expect(setHasRebate(as(w.fin, w.clock), { orderId, hasRebate: true })).rejects.toMatchObject({ code: 'not_found' });
+    const ops = as(w.ops, w.clock);
+    await acceptHandoff(ops, { orderId, depositReceived: true });
+    at('2026-11-18T23:00:00Z'); // Thursday
+    await markJobDone(as(w.ops, w.clock), { orderId });
+
+    const view = (await getOperationsView(as(w.ops, w.clock), orderId))!;
+    expect(view.rebate).toMatchObject({ applies: false, appliedAt: null, dueOn: null, overdue: false });
+    await expect(setRebateApplied(as(w.ops, w.clock), { orderId, applied: true })).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('without a rebate') });
+    // No reminder to apply for something there is nothing to apply for; the balance is asked about as always.
+    at('2026-12-20T23:00:00Z');
+    expect(await remind()).toEqual({ rebateReminders: 0, balanceReminders: 1 });
+    expect(await count(w.ops.id, 'ops.rebate_due')).toBe(0);
+    expect((await listOpsJobs(as(w.ops, w.clock), 'INSTALLED'))[0]).toMatchObject({ rebateApplies: false, rebateApplied: false, rebateOverdue: false });
+
+    // It turns out there is one after all: operations says so, and the step is back.
+    await setHasRebate(as(w.ops, w.clock), { orderId, hasRebate: true });
+    expect(await db.activity.count({ where: { orderId, summary: 'Rebate changed: the job comes with a rebate' } })).toBe(1);
+    expect((await getOperationsView(as(w.ops, w.clock), orderId))!.rebate).toMatchObject({ applies: true, overdue: true });
+    expect(await remind()).toEqual({ rebateReminders: 1, balanceReminders: 0 });
+    await setRebateApplied(as(w.ops, w.clock), { orderId, applied: true, amountCents: 150_000, method: 'STANDARD' });
+    await setRebateReceived(as(w.ops, w.clock), { orderId, received: true });
+    // Taking the application back takes the arrival with it, and keeps what was noted.
+    await setRebateApplied(as(w.ops, w.clock), { orderId, applied: false });
+    expect(await db.opsJob.findUniqueOrThrow({ where: { orderId } })).toMatchObject({ rebateAppliedAt: null, rebateReceivedAt: null, rebateAmountCents: 150_000, rebateMethod: 'STANDARD' });
+  });
+
+  it('is treated as there on an order from before the question was asked', async () => {
+    const { orderId } = await orderAt(w, 'ACCEPTED');
+    await db.order.update({ where: { id: orderId }, data: { hasRebate: null } });
+    at('2026-11-18T23:00:00Z');
+    await markJobDone(as(w.ops, w.clock), { orderId });
+    at('2026-11-22T23:00:00Z');
+    expect((await getOperationsView(as(w.ops, w.clock), orderId))!.rebate).toMatchObject({ applies: true, overdue: true });
+    expect(await remind()).toEqual({ rebateReminders: 1, balanceReminders: 0 });
+    await setRebateApplied(as(w.ops, w.clock), { orderId, applied: true });
+  });
+
+  it('does not keep looking at jobs no reminder can be due for', async () => {
+    const paid = await orderAt(w, 'ACCEPTED');
+    at('2026-11-18T23:00:00Z');
+    await markJobDone(as(w.ops, w.clock), { orderId: paid.orderId });
+    await setRebateApplied(as(w.ops, w.clock), { orderId: paid.orderId, applied: true });
+    // Paid the next day: the balance was never overdue, and the job is closed.
+    at('2026-11-19T23:00:00Z');
+    await confirmFinalPayment(as(w.ops, w.clock), { orderId: paid.orderId });
+    at('2026-12-20T23:00:00Z');
+    expect(await remind()).toEqual({ rebateReminders: 0, balanceReminders: 0 });
+    expect(await db.opsJob.findUniqueOrThrow({ where: { orderId: paid.orderId } })).toMatchObject({ rebateRemindedAt: null, balanceRemindedAt: null });
+  });
+});
+
+describe('the list of electricians', () => {
+  it('is kept by operations: a name is on it once, and one who is switched off stays on the jobs that have them', async () => {
+    const ops = as(w.ops, w.clock);
+    await expect(createInstaller(as(w.manager, w.clock), { name: 'Someone' })).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(createInstaller(ops, { name: '  ' })).rejects.toMatchObject({ fieldErrors: { name: expect.any(String) } });
+    await expect(createInstaller(ops, { name: 'joe  volt' })).rejects.toMatchObject({ fieldErrors: { name: 'Already on the list.' } });
+    // Only the name is needed. A contact and a licence number can be kept with it.
+    const sue = await createInstaller(ops, { name: ' Sue  Spark ', contact: '0400 111 222', licence: 'EC 777' });
+    expect(await listInstallers(db)).toEqual([
+      { id: joe, name: 'Joe Volt', contact: '', licence: '', isActive: true, jobs: 0 },
+      { id: sue.id, name: 'Sue Spark', contact: '0400 111 222', licence: 'EC 777', isActive: true, jobs: 0 },
+    ]);
+
+    const { orderId } = await orderAt(w, 'ACCEPTED');
+    await updateOpsJob(ops, booked(orderId));
+    expect((await getOperationsView(ops, orderId))!.items.find((i) => i.key === 'installer')).toMatchObject({ done: true, detail: 'Joe Volt' });
+    expect((await db.activity.findFirstOrThrow({ where: { orderId, summary: 'Operations updated the job' } })).body).toContain('Installer: Joe Volt');
+
+    // Switched off: no longer a choice for another job, still on this one, and this one can still be saved.
+    await expect(updateInstaller(as(w.sam, w.clock), { installerId: joe, name: 'Joe Volt', isActive: false })).rejects.toMatchObject({ code: 'forbidden' });
+    await updateInstaller(ops, { installerId: joe, name: 'Joe Volt', contact: 'joe@example.com', isActive: false });
+    expect((await listInstallers(db)).map((i) => i.name)).toEqual(['Sue Spark']);
+    expect((await listInstallers(db, { all: true })).find((i) => i.id === joe)).toMatchObject({ isActive: false, jobs: 1, contact: 'joe@example.com' });
+    await updateOpsJob(ops, { ...booked(orderId), caReference: 'AUS-2' });
+    const other = await orderAt(w, 'ACCEPTED', second);
+    await expect(updateOpsJob(ops, booked(other.orderId))).rejects.toMatchObject({ fieldErrors: { installerId: expect.any(String) } });
+    await expect(createInstaller(ops, { name: 'Joe Volt' })).rejects.toMatchObject({ fieldErrors: { name: expect.stringContaining('switched off') } });
+    // A change of electrician reads by name in the history.
+    await updateOpsJob(ops, { ...booked(orderId), caReference: 'AUS-2', installerId: sue.id });
+    expect((await db.activity.findFirstOrThrow({ where: { orderId, summary: 'Operations updated the job' }, orderBy: { id: 'desc' } })).body).toBe('Installer: Sue Spark');
+    await updateInstaller(ops, { installerId: sue.id, name: 'Sue Sparks', isActive: true });
+    await expect(updateInstaller(ops, { installerId: sue.id, name: 'JOE VOLT', isActive: true })).rejects.toMatchObject({ fieldErrors: { name: expect.any(String) } });
+    expect(await db.auditLog.count({ where: { action: { startsWith: 'installer.' } } })).toBe(4);
+  });
+});
+
+describe('the certificate of compliance', () => {
+  it('has a folder of its own, and the salesperson is told when operations files it', async () => {
+    const { orderId } = await orderAt(w, 'INSTALLED');
+    const certificate = await docType('compliance_certificate');
+    const ops = as(w.ops, w.clock);
+    // Other paperwork says nothing to anybody.
+    await uploadDocument(ops, { orderId, typeId: (await docType('approvals')).id, fileName: 'approval.pdf', body: stream(pdf('approval')) });
+    expect(await count(w.sam.id, 'ops.certificate')).toBe(0);
+    await uploadDocument(ops, { orderId, typeId: certificate.id, fileName: 'certificate.pdf', body: stream(pdf('certificate')) });
+    const note = await db.notification.findFirstOrThrow({ where: { userId: w.sam.id, type: 'ops.certificate' } });
+    expect(note).toMatchObject({ title: 'BLV-2026-00001: the certificate of compliance is on file', href: `/orders/${orderId}?tab=documents#type-compliance_certificate`, emailStatus: 'PENDING' });
+    expect(note.body).toContain('certificate.pdf');
+    // Only the salesperson of the order: it is theirs to pass on.
+    expect(await db.notification.count({ where: { type: 'ops.certificate' } })).toBe(1);
+  });
+});
+
 describe('the e-mails to the customer', () => {
   const text = (over: Partial<OperationsSettings['notices']['WELCOME']> = {}) => ({ ...DEFAULT_OPERATIONS_SETTINGS.notices.WELCOME, ...over });
 
@@ -142,6 +268,31 @@ describe('the e-mails to the customer', () => {
     expect(welcome).toMatchObject({ kind: 'WELCOME', status: 'PENDING', toAddress: 'jane@example.com', subject: 'Welcome, Jane' });
     expect(welcome!.body).toBe('Hi Jane Smith,\n\nYour order BLV-2026-00001 at 12 Sample St, Parramatta NSW 2150 is with us. Sam Sales says hello.');
     expect(await db.auditLog.count({ where: { action: 'settings.update', entityId: 'operations' } })).toBe(1);
+  });
+
+  it('welcome a customer with the text of their state, where an admin has written one', async () => {
+    const admin = await makeUser(['ADMIN']);
+    const base = await getOperationsSettings(db);
+    expect(base.welcomeByState).toEqual({});
+    const withStates = (welcomeByState: OperationsSettings['welcomeByState']): OperationsSettings => ({ ...base, welcomeByState });
+    // Half a text is refused, and so is a field nobody fills in.
+    await expect(updateOperationsSettings(as(admin), withStates({ VIC: { subject: 'Welcome', body: ' ' } }))).rejects.toMatchObject({ fieldErrors: { 'WELCOME.VIC.body': expect.any(String) } });
+    await expect(updateOperationsSettings(as(admin), withStates({ VIC: { subject: '', body: 'Hi' } }))).rejects.toMatchObject({ fieldErrors: { 'WELCOME.VIC.subject': expect.any(String) } });
+    await expect(updateOperationsSettings(as(admin), withStates({ VIC: { subject: 'Welcome', body: 'Hi {{nickname}}' } }))).rejects.toMatchObject({ fieldErrors: { 'WELCOME.VIC.body': expect.stringContaining('{{nickname}}') } });
+    const saved = await updateOperationsSettings(as(admin), withStates({ VIC: { subject: 'Welcome to Bluven in Victoria', body: 'Hi {{first_name}},\r\n\r\nYour order {{order_no}} in Victoria is with us.' }, QLD: { subject: '', body: '' } }));
+    expect(saved.welcomeByState).toEqual({ VIC: { subject: 'Welcome to Bluven in Victoria', body: 'Hi {{first_name}},\n\nYour order {{order_no}} in Victoria is with us.' } });
+
+    // New South Wales has no text of its own: the general one goes out.
+    const nsw = await orderAt(w, 'ACCEPTED');
+    expect((await listNotices(db, nsw.orderId))[0]).toMatchObject({ kind: 'WELCOME', subject: 'Welcome to Bluven: your order BLV-2026-00001' });
+    const vic = await orderAt(w, 'ACCEPTED', { ...second, suburb: 'Geelong', state: 'VIC', postcode: '3220' });
+    const [welcome] = await listNotices(db, vic.orderId);
+    expect(welcome).toMatchObject({ kind: 'WELCOME', status: 'PENDING', subject: 'Welcome to Bluven in Victoria', body: 'Hi Jane,\n\nYour order BLV-2026-00002 in Victoria is with us.' });
+
+    // Clearing the text brings the general one back. Switching the welcome off switches it off everywhere.
+    await updateOperationsSettings(as(admin), { ...saved, notices: { ...saved.notices, WELCOME: text({ enabled: false }) } });
+    const third = await orderAt(w, 'ACCEPTED', { phone: '0400 555 777', email: 'third@example.com', address: '3 Other Rd', suburb: 'Geelong', state: 'VIC', postcode: '3220' });
+    expect(await listNotices(db, third.orderId)).toEqual([]);
   });
 
   it('do not go out when they are switched off', async () => {
@@ -196,6 +347,7 @@ describe('the lists operations and finance work from', () => {
     const waiting = await orderAt(w, 'ACCEPTED', second);
     const ops = as(w.ops, w.clock);
     await updateOpsJob(ops, booked(waiting.orderId));
+    await confirmInstallDate(ops, { orderId: waiting.orderId, confirmed: true });
     await orderAt(w, 'PUSHED', { phone: '0400 555 777', email: 'third@example.com', address: '3 Other Rd' });
 
     let jobs = await listOpsJobs(ops, 'IN_PROGRESS');
@@ -211,7 +363,7 @@ describe('the lists operations and finance work from', () => {
     at('2026-11-30T23:00:00Z');
     jobs = await listOpsJobs(as(w.ops, w.clock), 'INSTALLED');
     expect(jobs).toHaveLength(1);
-    expect(jobs[0]).toMatchObject({ orderId: waiting.orderId, rebateApplied: false, rebateOverdue: true, balanceDueOn: parseDateOnly('2026-11-26'), balanceOverdue: true, chaseAskedAt: null });
+    expect(jobs[0]).toMatchObject({ orderId: waiting.orderId, rebateApplies: true, rebateApplied: false, rebateReceived: false, rebateOverdue: true, balanceDueOn: parseDateOnly('2026-11-26'), balanceOverdue: true, chaseAskedAt: null });
     expect(await opsJobCounts(db)).toEqual({ inProgress: 1, installed: 1 });
 
     // Finance sees what should still come in: the total of the accepted proposal less the deposit.

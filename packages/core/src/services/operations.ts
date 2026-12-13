@@ -1,13 +1,15 @@
 // What operations does with an order after accepting it: keeping the record of what has been
 // arranged, telling the customer the dates, marking the job as done, and closing it when the
 // final payment has arrived. Sales and managers read all of it and change none of it.
-import type { Db, OpsJob, Tx } from '@bluven/db';
+import type { Db, OpsJob, Prisma, Tx } from '@bluven/db';
 import { inTx, nowOf, systemCtx, type Ctx, type UserActor } from '../context';
 import { getConfig } from '../config';
 import {
   CA_STATUSES,
   DELIVERY_MODES,
   PURCHASE_STATUSES,
+  REBATE_METHODS,
+  REBATE_METHOD_LABEL,
   STC_PLATFORMS,
   addWorkingDays,
   can,
@@ -17,15 +19,19 @@ import {
   fullName,
   isWithOperations,
   opsItems,
+  rebateApplies,
   todayDateOnly,
   workingDaysBetween,
   type OpsItem,
+  type OpsJobFacts,
   type OrderStage,
+  type RebateMethod,
 } from '../domain';
 import { ConflictError, FieldErrors, ForbiddenError, NotFoundError, ValidationError } from '../errors';
 import { newId } from '../ids';
 import { addActivity } from './activity';
 import { audit, diff } from './audit';
+import { createInstaller, type InstallerInput } from './installers';
 import { withJobLock } from './jobs';
 import { getOperationsSettings, listNotices, queueNotice, type NoticeView, type QueueOutcome } from './notices';
 import { managerIds, notifyRoles, notifyUsers } from './notify';
@@ -65,8 +71,8 @@ export interface OpsJobInput {
   /** Empty: not assigned yet. */
   stcPlatform: string;
   stcReference: string;
-  installerName: string;
-  electricianLicence: string;
+  /** An electrician from the list. Empty: nobody chosen yet. */
+  installerId: string;
   installDate: Date | null;
   /** Empty: not arranged yet. */
   deliveryMode: string;
@@ -74,13 +80,22 @@ export interface OpsJobInput {
   purchaseStatus: string;
 }
 
-const JOB_FIELDS = ['caStatus', 'caReference', 'stcPlatform', 'stcReference', 'installerName', 'electricianLicence', 'installDate', 'deliveryMode', 'deliveryEta', 'purchaseStatus'] as const;
+const JOB_FIELDS = ['caStatus', 'caReference', 'stcPlatform', 'stcReference', 'installerId', 'installDate', 'deliveryMode', 'deliveryEta', 'purchaseStatus'] as const;
 type JobFields = Pick<OpsJob, (typeof JOB_FIELDS)[number]>;
+
+/** The record with the name of the electrician on it, which is what the items are worded from. */
+export const OPS_JOB_WITH_INSTALLER = { installer: { select: { name: true } } } satisfies Prisma.OpsJobInclude;
+type JobRow = Prisma.OpsJobGetPayload<{ include: typeof OPS_JOB_WITH_INSTALLER }>;
+
+const factsOf = (job: JobFields, installerName: string, installDateConfirmed: boolean): OpsJobFacts => ({ ...job, installerName, installDateConfirmed });
+/** What the list of items is worked out from, for a stored record. */
+export const opsJobFacts = (job: JobRow): OpsJobFacts => factsOf(job, job.installer?.name ?? '', !!job.installDateConfirmedAt);
 
 /**
  * Saves what operations has arranged for the job. The items stand side by side: any of them
  * can be filled in at any time, and saving changes only what is different. The salesperson is
- * told when the installation date is set or moved, because the customer will ask them.
+ * told when the installation date is set or moved, because the customer will ask them. A date
+ * that moves has to be agreed with the customer again.
  */
 export async function updateOpsJob(ctx: Ctx, input: OpsJobInput): Promise<void> {
   const actor = requireOps(ctx);
@@ -104,8 +119,7 @@ export async function updateOpsJob(ctx: Ctx, input: OpsJobInput): Promise<void> 
     caReference: short('caReference', input.caReference, 100),
     stcPlatform,
     stcReference: stcPlatform ? short('stcReference', input.stcReference, 100) : '',
-    installerName: short('installerName', input.installerName, 100),
-    electricianLicence: short('electricianLicence', input.electricianLicence, 50),
+    installerId: input.installerId || null,
     installDate: input.installDate,
     deliveryMode,
     // A day of arrival only means something for a delivery.
@@ -116,14 +130,22 @@ export async function updateOpsJob(ctx: Ctx, input: OpsJobInput): Promise<void> 
 
   await inTx(ctx.db, async (tx) => {
     const order = await lockForOperations(tx, input.orderId, ['IN_PROGRESS', 'INSTALLED']);
-    const job = await tx.opsJob.findUniqueOrThrow({ where: { orderId: order.id } });
+    const job = await tx.opsJob.findUniqueOrThrow({ where: { orderId: order.id }, include: OPS_JOB_WITH_INSTALLER });
     const before = Object.fromEntries(JOB_FIELDS.map((f) => [f, job[f]])) as JobFields;
-    const change = diff(before as unknown as Record<string, unknown>, next as unknown as Record<string, unknown>);
+    // Someone who has been switched off stays on the jobs that have them, and cannot be put on another.
+    const installer = next.installerId ? await tx.installer.findUnique({ where: { id: next.installerId }, select: { name: true, isActive: true } }) : null;
+    if (next.installerId && (!installer || (!installer.isActive && next.installerId !== before.installerId))) {
+      throw new ValidationError('Please correct the highlighted fields.', { installerId: 'Choose an electrician from the list.' });
+    }
+    const names = { before: job.installer?.name ?? '', after: installer?.name ?? '' };
+    const change = diff({ ...before, installer: names.before } as Record<string, unknown>, { ...next, installer: names.after } as Record<string, unknown>);
     if (!change) return;
-    await tx.opsJob.update({ where: { orderId: order.id }, data: { ...next, updatedById: actor.id } });
+    const dateChanged = (before.installDate?.getTime() ?? null) !== (next.installDate?.getTime() ?? null);
+    const confirmed = !!job.installDateConfirmedAt && !dateChanged;
+    await tx.opsJob.update({ where: { orderId: order.id }, data: { ...next, ...(dateChanged ? { installDateConfirmedAt: null, installDateConfirmedById: null } : {}), updatedById: actor.id } });
     // The timeline shows the items that read differently now, in the words the page uses.
-    const was = new Map(opsItems(before).map((i) => [i.key, i.detail]));
-    const changed = opsItems(next).filter((i) => was.get(i.key) !== i.detail);
+    const was = new Map(opsItems(opsJobFacts(job)).map((i) => [i.key, i.detail]));
+    const changed = opsItems(factsOf(next, names.after, confirmed)).filter((i) => was.get(i.key) !== i.detail);
     await addActivity(tx, ctx, {
       customerId: order.customerId,
       orderId: order.id,
@@ -133,7 +155,6 @@ export async function updateOpsJob(ctx: Ctx, input: OpsJobInput): Promise<void> 
       payload: { items: changed.map((i) => i.key) },
     });
     await audit(tx, ctx, { action: 'ops.update', entityType: 'OpsJob', entityId: order.id, orderId: order.id, customerId: order.customerId, summary: `${order.orderNo}: operations updated the job`, ...change });
-    const dateChanged = (before.installDate?.getTime() ?? null) !== (next.installDate?.getTime() ?? null);
     if (dateChanged && next.installDate) {
       await notifyUsers(tx, ctx, [order.ownerId], {
         type: 'ops.install_date',
@@ -143,6 +164,61 @@ export async function updateOpsJob(ctx: Ctx, input: OpsJobInput): Promise<void> 
         inAppOnly: true,
       });
     }
+  });
+}
+
+/**
+ * The customer has agreed to the installation date, or it turns out they have not after all.
+ * It is a note of where things stand and holds nothing up. Moving the date takes it away again.
+ */
+export async function confirmInstallDate(ctx: Ctx, input: { orderId: string; confirmed: boolean }): Promise<void> {
+  const actor = requireOps(ctx);
+  await inTx(ctx.db, async (tx) => {
+    const order = await lockForOperations(tx, input.orderId, ['IN_PROGRESS', 'INSTALLED']);
+    const job = await tx.opsJob.findUniqueOrThrow({ where: { orderId: order.id }, include: OPS_JOB_WITH_INSTALLER });
+    if (!!job.installDateConfirmedAt === input.confirmed) return;
+    if (input.confirmed && !job.installDate) throw new ConflictError('Enter the installation date first.');
+    const now = nowOf(ctx);
+    await tx.opsJob.update({ where: { orderId: order.id }, data: { installDateConfirmedAt: input.confirmed ? now : null, installDateConfirmedById: input.confirmed ? actor.id : null, updatedById: actor.id } });
+    const item = opsItems({ ...opsJobFacts(job), installDateConfirmed: input.confirmed }).find((i) => i.key === 'installDate')!;
+    await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'HANDOFF', summary: 'Operations updated the job', body: `${item.label}: ${item.detail}`, payload: { items: [item.key] } });
+    await audit(tx, ctx, {
+      action: 'ops.install_date_confirm',
+      entityType: 'OpsJob',
+      entityId: order.id,
+      orderId: order.id,
+      customerId: order.customerId,
+      summary: `${order.orderNo}: installation date ${input.confirmed ? 'confirmed with the customer' : 'marked as not confirmed with the customer'}`,
+      before: { confirmed: !input.confirmed },
+      after: { confirmed: input.confirmed, installDate: job.installDate },
+    });
+  });
+}
+
+/**
+ * The electrician for this job is not on the list yet: adds them, and puts them on the job.
+ * Everything else on the job stays as it is on record.
+ */
+export async function addInstallerToJob(ctx: Ctx, input: { orderId: string } & InstallerInput): Promise<void> {
+  requireOps(ctx);
+  // Checked before the list grows, so that a job that can no longer change does not leave a stray entry behind.
+  const order = await loadOrderState(ctx.db, input.orderId);
+  if (!order || !order.firstPushedAt) throw new NotFoundError('Order not found.');
+  if (order.sideState !== 'NONE' || (order.stage !== 'IN_PROGRESS' && order.stage !== 'INSTALLED')) throw new ConflictError(NOT_IN_STAGE[order.stage] ?? 'This order is not with operations.');
+  const job = await ctx.db.opsJob.findUnique({ where: { orderId: order.id } });
+  if (!job) throw new ConflictError('Accept the order first.');
+  const installer = await createInstaller(ctx, input);
+  await updateOpsJob(ctx, {
+    orderId: order.id,
+    caStatus: job.caStatus,
+    caReference: job.caReference,
+    stcPlatform: job.stcPlatform ?? '',
+    stcReference: job.stcReference,
+    installerId: installer.id,
+    installDate: job.installDate,
+    deliveryMode: job.deliveryMode ?? '',
+    deliveryEta: job.deliveryEta,
+    purchaseStatus: job.purchaseStatus,
   });
 }
 
@@ -169,9 +245,9 @@ export async function sendScheduleNotice(ctx: Ctx, input: { orderId: string }): 
   requireOps(ctx);
   return inTx(ctx.db, async (tx) => {
     const order = await lockForOperations(tx, input.orderId, ['IN_PROGRESS']);
-    const job = await tx.opsJob.findUniqueOrThrow({ where: { orderId: order.id } });
-    const items = opsItems(job);
-    const open = items.filter((i) => (i.key === 'installDate' || i.key === 'delivery') && !i.done);
+    const job = await tx.opsJob.findUniqueOrThrow({ where: { orderId: order.id }, include: OPS_JOB_WITH_INSTALLER });
+    // The e-mail needs the date and the delivery. Whether the customer has agreed to the date does not hold it back.
+    const open = opsItems(opsJobFacts(job)).filter((i) => (i.key === 'installDate' && !job.installDate) || (i.key === 'delivery' && !i.done));
     if (open.length > 0) throw new ConflictError(`Fill in the ${open.map((i) => i.label.toLowerCase()).join(' and the ')} first: that is what this e-mail tells the customer.`);
     if (await tx.customerNotice.findFirst({ where: { orderId: order.id, kind: 'SCHEDULE', status: 'PENDING' }, select: { id: true } })) {
       throw new ConflictError('The dates e-mail is already waiting to be sent.');
@@ -212,18 +288,69 @@ export async function markJobDone(ctx: Ctx, input: { orderId: string }): Promise
   });
 }
 
-/** Operations records that the rebate has been applied for, or takes that back. */
-export async function setRebateApplied(ctx: Ctx, input: { orderId: string; applied: boolean }): Promise<void> {
+export interface RebateInput {
+  orderId: string;
+  applied: boolean;
+  /** What was applied for. Left out: as it was. Null: not noted. */
+  amountCents?: number | null;
+  /** "STANDARD" or "NEXT_DAY". Left out: as it was. Null or empty: not noted. */
+  method?: string | null;
+}
+
+/**
+ * Operations records that the rebate has been applied for, with the amount and the way it was
+ * applied for where they want to note them, or takes that back. The application itself is made
+ * elsewhere. A job without a rebate has nothing to record here.
+ */
+export async function setRebateApplied(ctx: Ctx, input: RebateInput): Promise<void> {
+  const actor = requireOps(ctx);
+  const errors = new FieldErrors();
+  if (input.amountCents != null && (!Number.isInteger(input.amountCents) || input.amountCents <= 0)) errors.add('amount', 'Enter the amount applied for, or leave it empty.');
+  const method = input.method ? ((REBATE_METHODS as readonly string[]).includes(input.method) ? (input.method as RebateMethod) : undefined) : null;
+  if (method === undefined) errors.add('method', 'Choose one of the two.');
+  errors.throwIfAny();
+  await inTx(ctx.db, async (tx) => {
+    const order = await lockForOperations(tx, input.orderId, ['INSTALLED', 'COMPLETED']);
+    const job = await tx.opsJob.findUniqueOrThrow({ where: { orderId: order.id } });
+    const { hasRebate } = await tx.order.findUniqueOrThrow({ where: { id: order.id }, select: { hasRebate: true } });
+    const now = nowOf(ctx);
+    if (!input.applied) {
+      if (!job.rebateAppliedAt) return;
+      await tx.opsJob.update({ where: { orderId: order.id }, data: { rebateAppliedAt: null, rebateAppliedById: null, rebateReceivedAt: null, rebateReceivedById: null, updatedById: actor.id } });
+      const summary = 'Rebate marked as not applied for yet';
+      await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'HANDOFF', summary });
+      await audit(tx, ctx, { action: 'ops.rebate', entityType: 'OpsJob', entityId: order.id, orderId: order.id, customerId: order.customerId, summary: `${order.orderNo}: rebate marked as not applied for yet`, before: { applied: true, received: !!job.rebateReceivedAt }, after: { applied: false, received: false } });
+      return;
+    }
+    if (!rebateApplies(hasRebate)) throw new ConflictError('This job is marked as one without a rebate. Change that first if it has one after all.');
+    const before = { applied: !!job.rebateAppliedAt, amountCents: job.rebateAmountCents, method: job.rebateMethod };
+    const after = { applied: true, amountCents: input.amountCents === undefined ? job.rebateAmountCents : input.amountCents, method: input.method === undefined ? job.rebateMethod : (method ?? null) };
+    const change = diff(before, after);
+    if (!change) return;
+    await tx.opsJob.update({
+      where: { orderId: order.id },
+      data: { rebateAppliedAt: job.rebateAppliedAt ?? now, rebateAppliedById: job.rebateAppliedById ?? actor.id, rebateAmountCents: after.amountCents, rebateMethod: after.method, updatedById: actor.id },
+    });
+    const summary = before.applied ? 'Rebate details updated' : 'Rebate applied for';
+    const details = [after.amountCents !== null ? `Amount: ${formatCents(after.amountCents)}` : null, after.method ? `Applied for: ${REBATE_METHOD_LABEL[after.method as RebateMethod] ?? after.method}` : null].filter(Boolean).join('\n');
+    await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'HANDOFF', summary, body: details });
+    await audit(tx, ctx, { action: 'ops.rebate', entityType: 'OpsJob', entityId: order.id, orderId: order.id, customerId: order.customerId, summary: `${order.orderNo}: ${summary.charAt(0).toLowerCase()}${summary.slice(1)}`, ...change });
+  });
+}
+
+/** Operations records that the rebate has come in, or takes that back. It can come in after the job is closed. */
+export async function setRebateReceived(ctx: Ctx, input: { orderId: string; received: boolean }): Promise<void> {
   const actor = requireOps(ctx);
   await inTx(ctx.db, async (tx) => {
     const order = await lockForOperations(tx, input.orderId, ['INSTALLED', 'COMPLETED']);
     const job = await tx.opsJob.findUniqueOrThrow({ where: { orderId: order.id } });
-    if (!!job.rebateAppliedAt === input.applied) return;
+    if (!!job.rebateReceivedAt === input.received) return;
+    if (input.received && !job.rebateAppliedAt) throw new ConflictError('Mark the rebate as applied for first.');
     const now = nowOf(ctx);
-    await tx.opsJob.update({ where: { orderId: order.id }, data: { rebateAppliedAt: input.applied ? now : null, rebateAppliedById: input.applied ? actor.id : null, updatedById: actor.id } });
-    const summary = input.applied ? 'Rebate applied for' : 'Rebate marked as not applied for yet';
+    await tx.opsJob.update({ where: { orderId: order.id }, data: { rebateReceivedAt: input.received ? now : null, rebateReceivedById: input.received ? actor.id : null, updatedById: actor.id } });
+    const summary = input.received ? 'Rebate received' : 'Rebate marked as not received yet';
     await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'HANDOFF', summary });
-    await audit(tx, ctx, { action: 'ops.rebate', entityType: 'OpsJob', entityId: order.id, orderId: order.id, customerId: order.customerId, summary: `${order.orderNo}: ${summary.charAt(0).toLowerCase()}${summary.slice(1)}`, after: { applied: input.applied } });
+    await audit(tx, ctx, { action: 'ops.rebate_received', entityType: 'OpsJob', entityId: order.id, orderId: order.id, customerId: order.customerId, summary: `${order.orderNo}: ${summary.charAt(0).toLowerCase()}${summary.slice(1)}`, before: { received: !input.received }, after: { received: input.received } });
   });
 }
 
@@ -322,7 +449,20 @@ export interface OperationsView {
   acceptedAt: Date | null;
   jobDoneAt: Date | null;
   completedAt: Date | null;
-  rebate: { appliedAt: Date | null; dueOn: Date | null; overdue: boolean };
+  /** The date and the delivery are on record, so the customer can be told them. */
+  datesSettled: boolean;
+  /** When the customer agreed to the installation date as it stands. Null: not yet. */
+  installDateConfirmedAt: Date | null;
+  rebate: {
+    /** False for a job that comes without one: there is nothing to apply for. */
+    applies: boolean;
+    appliedAt: Date | null;
+    amountCents: number | null;
+    method: RebateMethod | null;
+    receivedAt: Date | null;
+    dueOn: Date | null;
+    overdue: boolean;
+  };
   balance: {
     /** The day by which the customer was asked to pay. */
     dueOn: Date | null;
@@ -346,9 +486,11 @@ export interface OperationsView {
 export async function getOperationsView(ctx: Ctx, orderId: string): Promise<OperationsView | null> {
   const { order, view } = await requireOrderView(ctx.db, ctx, orderId);
   if (view !== 'FULL' && view !== 'OPS') return null;
-  const row = await ctx.db.order.findUniqueOrThrow({ where: { id: order.id }, select: { handedOverAt: true, jobDoneAt: true, completedAt: true, opsJob: true } });
+  const row = await ctx.db.order.findUniqueOrThrow({ where: { id: order.id }, select: { handedOverAt: true, jobDoneAt: true, completedAt: true, hasRebate: true, opsJob: { include: OPS_JOB_WITH_INSTALLER } } });
   const job = row.opsJob;
   if (!job) return null;
+  const items = opsItems(opsJobFacts(job));
+  const applies = rebateApplies(row.hasRebate);
   const settings = await getOperationsSettings(ctx.db);
   const timeZone = getConfig().timeZone;
   const today = todayDateOnly(nowOf(ctx), timeZone);
@@ -366,12 +508,22 @@ export async function getOperationsView(ctx: Ctx, orderId: string): Promise<Oper
   const day = (d: Date | null) => d?.toISOString().slice(0, 10) ?? null;
   return {
     stage: order.stage,
-    items: opsItems(job),
+    items,
     job: Object.fromEntries(JOB_FIELDS.map((f) => [f, job[f]])) as JobFields,
     acceptedAt: row.handedOverAt,
     jobDoneAt: row.jobDoneAt,
     completedAt: row.completedAt,
-    rebate: { appliedAt: job.rebateAppliedAt, dueOn: rebateDue, overdue: !!rebateDue && !job.rebateAppliedAt && today >= rebateDue },
+    datesSettled: !!job.installDate && items.some((i) => i.key === 'delivery' && i.done),
+    installDateConfirmedAt: job.installDateConfirmedAt,
+    rebate: {
+      applies,
+      appliedAt: job.rebateAppliedAt,
+      amountCents: job.rebateAmountCents,
+      method: (REBATE_METHODS as readonly string[]).includes(job.rebateMethod ?? '') ? (job.rebateMethod as RebateMethod) : null,
+      receivedAt: job.rebateReceivedAt,
+      dueOn: applies ? rebateDue : null,
+      overdue: applies && !!rebateDue && !job.rebateAppliedAt && today >= rebateDue,
+    },
     balance: {
       dueOn: balanceDue,
       overdue: !!balanceDue && !row.completedAt && today >= balanceDue,
@@ -402,7 +554,10 @@ export interface OpsJobRow {
   installDate: Date | null;
   jobDoneAt: Date | null;
   completedAt: Date | null;
+  /** False for a job that comes without a rebate. */
+  rebateApplies: boolean;
   rebateApplied: boolean;
+  rebateReceived: boolean;
   rebateOverdue: boolean;
   balanceDueOn: Date | null;
   balanceOverdue: boolean;
@@ -427,7 +582,8 @@ export async function listOpsJobs(ctx: Ctx, stage: 'IN_PROGRESS' | 'INSTALLED' |
       customer: { select: { firstName: true, lastName: true } },
       property: { select: { addressLine1: true, addressLine2: true, suburb: true, state: true, postcode: true } },
       owner: { select: { name: true } },
-      opsJob: true,
+      hasRebate: true,
+      opsJob: { include: OPS_JOB_WITH_INSTALLER },
     },
     orderBy: stage === 'IN_PROGRESS' ? [{ opsJob: { installDate: { sort: 'asc', nulls: 'last' } } }, { handedOverAt: 'asc' }] : stage === 'INSTALLED' ? [{ jobDoneAt: 'asc' }] : [{ completedAt: 'desc' }],
     take: stage === 'COMPLETED' ? 100 : 500,
@@ -437,7 +593,8 @@ export async function listOpsJobs(ctx: Ctx, stage: 'IN_PROGRESS' | 'INSTALLED' |
   const today = todayDateOnly(nowOf(ctx), timeZone);
   return rows.map((o) => {
     const job = o.opsJob!;
-    const items = opsItems(job);
+    const items = opsItems(opsJobFacts(job));
+    const applies = rebateApplies(o.hasRebate);
     const doneOn = o.jobDoneAt ? todayDateOnly(o.jobDoneAt, timeZone) : null;
     const rebateDue = doneOn ? addWorkingDays(doneOn, settings.rebateReminderDays) : null;
     const balanceDue = doneOn ? addWorkingDays(doneOn, settings.balanceDays) : null;
@@ -455,8 +612,10 @@ export async function listOpsJobs(ctx: Ctx, stage: 'IN_PROGRESS' | 'INSTALLED' |
       installDate: job.installDate,
       jobDoneAt: o.jobDoneAt,
       completedAt: o.completedAt,
+      rebateApplies: applies,
       rebateApplied: !!job.rebateAppliedAt,
-      rebateOverdue: !!rebateDue && !job.rebateAppliedAt && today >= rebateDue,
+      rebateReceived: !!job.rebateReceivedAt,
+      rebateOverdue: applies && !!rebateDue && !job.rebateAppliedAt && today >= rebateDue,
       balanceDueOn: balanceDue,
       balanceOverdue: !!balanceDue && !o.completedAt && today >= balanceDue,
       chaseAskedAt: job.balanceChaseAskedAt,
@@ -553,9 +712,10 @@ export interface OperationsReminderResult {
 }
 
 /**
- * After a job is done, operations is reminded twice, each once: to apply for the rebate, and
- * that the balance has not come in by the day the customer was given. Working days are counted
- * from the day the job was done; public holidays are not known here and count as working days.
+ * After a job is done, operations is reminded twice, each once: to apply for the rebate, where
+ * the job comes with one, and that the balance has not come in by the day the customer was
+ * given. Working days are counted from the day the job was done; public holidays are not known
+ * here and count as working days.
  */
 export async function runOperationsReminders(base: Ctx | Db): Promise<OperationsReminderResult> {
   const ctx: Ctx = 'actor' in base ? base : systemCtx(base);
@@ -568,7 +728,11 @@ export async function runOperationsReminders(base: Ctx | Db): Promise<Operations
       where: {
         sideState: 'NONE',
         jobDoneAt: { not: null },
-        opsJob: { OR: [{ rebateAppliedAt: null, rebateRemindedAt: null }, { balanceRemindedAt: null }] },
+        // Only jobs a reminder can still be due for: a job without a rebate, or one that is closed, is not looked at again.
+        OR: [
+          { OR: [{ hasRebate: null }, { hasRebate: true }], opsJob: { rebateAppliedAt: null, rebateRemindedAt: null } },
+          { completedAt: null, opsJob: { balanceRemindedAt: null } },
+        ],
       },
       select: { id: true },
       orderBy: { jobDoneAt: 'asc' },
@@ -577,13 +741,13 @@ export async function runOperationsReminders(base: Ctx | Db): Promise<Operations
     for (const { id } of candidates) {
       await inTx(ctx.db, async (tx) => {
         await lockOrder(tx, id);
-        const order = await tx.order.findUniqueOrThrow({ where: { id }, select: { id: true, orderNo: true, stage: true, sideState: true, jobDoneAt: true, completedAt: true, opsJob: true, customer: { select: { firstName: true, lastName: true } } } });
+        const order = await tx.order.findUniqueOrThrow({ where: { id }, select: { id: true, orderNo: true, stage: true, sideState: true, jobDoneAt: true, completedAt: true, hasRebate: true, opsJob: true, customer: { select: { firstName: true, lastName: true } } } });
         const job = order.opsJob;
         if (!job || !order.jobDoneAt || order.sideState !== 'NONE' || !isWithOperations(order.stage)) return;
         const passed = workingDaysBetween(todayDateOnly(order.jobDoneAt, timeZone), today);
         const now = nowOf(ctx);
         const name = `${order.customer.firstName} ${order.customer.lastName}`.trim();
-        if (!job.rebateAppliedAt && !job.rebateRemindedAt && passed >= settings.rebateReminderDays) {
+        if (rebateApplies(order.hasRebate) && !job.rebateAppliedAt && !job.rebateRemindedAt && passed >= settings.rebateReminderDays) {
           await tx.opsJob.update({ where: { orderId: id }, data: { rebateRemindedAt: now } });
           await notifyRoles(tx, ctx, ['OPS'], { type: 'ops.rebate_due', title: `${order.orderNo}: apply for the rebate`, body: `The job for ${name} was done on ${formatDateOnly(todayDateOnly(order.jobDoneAt, timeZone))}.`, href: `/ops/orders/${id}`, orderId: id });
           result.rebateReminders++;
