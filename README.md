@@ -21,8 +21,8 @@ operations writing to the customer from the order through a mailbox of their own
 on 14 December, changing a rule each: the deposit is still checked by operations and ticked by hand
 (nothing verifies it automatically), operations either accept or refuse what sales pushed, the
 balance is asked for only once the certificate of compliance is on file, and after the hand-over
-sales no longer sees operations' side of the order. Still open: whether ordering, deliveries, stock
-and costs become part of this system. The detail, with the defaults chosen where nothing was said:
+sales no longer sees operations' side of the order. Also decided on 14 December, and neither
+designed nor built yet: ordering, deliveries, stock and costs become part of this system. The detail, with the defaults chosen where nothing was said:
 [docs/meeting-2026-12-01.md](docs/meeting-2026-12-01.md). What is built and tested is the whole
 flow: sales, operations up to the closed job, customer e-mail through Zoho Mail, the AI assistant,
 document retention, the report and e-mail templates. Pylon has been checked
@@ -39,7 +39,7 @@ go-live, and who does it: [docs/project-status.md](docs/project-status.md).
 | Document | For | Language |
 |---|---|---|
 | [docs/project-status.md](docs/project-status.md) | Everyone: where the project stands and what comes before go-live | 中文 |
-| [docs/meeting-2026-12-01.md](docs/meeting-2026-12-01.md) | Everyone: the changes asked for at the meeting of 1 December 2026, how each was built, and the one that is still open (ordering, stock and costs) | 中文 |
+| [docs/meeting-2026-12-01.md](docs/meeting-2026-12-01.md) | Everyone: the changes asked for at the meeting of 1 December 2026, how each was built, and the one that is decided but not started (ordering, stock and costs) | 中文 |
 | [docs/sales-process-guide.md](docs/sales-process-guide.md) | Sales, managers, operations, finance: how an order goes from lead to closed job | 中文 |
 | [docs/deployment-guide.md](docs/deployment-guide.md) | Whoever installs and runs the system | 中文 |
 | [docs/bluven-lead-forwarding-spec.md](docs/bluven-lead-forwarding-spec.md) | Whoever maintains the Bluven website: how its leads reach the CRM | 中文 |
