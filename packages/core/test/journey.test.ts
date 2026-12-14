@@ -197,7 +197,7 @@ describe('the journey from a lead to a closed job', () => {
     // Nothing operations does later is possible before they accept.
     await expect(markJobDone(as(ops, clock), { orderId })).rejects.toMatchObject({ code: 'conflict', message: 'Accept the order first.' });
 
-    // ---- the exception: back to sales, because only they can sort it out
+    // ---- operations' other answer: refused, with the reason, and back with sales
     clock.advanceDays(1);
     await returnHandoff(as(ops, clock), { orderId, reason: 'The customer does not answer and the number may be wrong. Please get hold of them.', missing: ['doc:meter_box', 'not-a-real-key'] });
     expect(await stageOf()).toBe('RETURNED');
@@ -205,7 +205,8 @@ describe('the journey from a lead to a closed job', () => {
     expect(returned.returnCount).toBe(1);
     expect((await db.handoffPackage.findFirstOrThrow({ where: { orderId, version: 1 } })).returnMissing).toEqual(['doc:meter_box']);
     const fixTask = await db.task.findFirstOrThrow({ where: { orderId, kind: 'RETURNED' } });
-    expect(fixTask).toMatchObject({ assigneeId: sam.id, status: 'OPEN', notes: expect.stringContaining('does not answer') });
+    expect(fixTask).toMatchObject({ assigneeId: sam.id, status: 'OPEN', title: 'Refused by operations: sort it out and push again', notes: expect.stringContaining('does not answer') });
+    expect((await db.handoffPackage.findFirstOrThrow({ where: { orderId, version: 1 } })).acceptedAt).toBeNull();
     expect(await db.notification.count({ where: { type: 'handoff.returned', userId: { in: [sam.id, manager.id] } } })).toBe(2);
     await expect(acceptHandoff(as(ops, clock), { orderId, depositReceived: true })).rejects.toMatchObject({ code: 'conflict' });
 

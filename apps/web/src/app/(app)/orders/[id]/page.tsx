@@ -348,7 +348,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
           </Alert>
         )}
         {order.stage === 'RETURNED' && order.sideState === 'NONE' && lastReturn && (
-          <Alert tone="red" title={`Returned by operations${lastReturn.decidedBy ? ` (${lastReturn.decidedBy.name})` : ''} on ${fmtDate(lastReturn.decidedAt)}`}>
+          <Alert tone="red" title={`${lastReturn.acceptedAt ? 'Returned' : 'Refused'} by operations${lastReturn.decidedBy ? ` (${lastReturn.decidedBy.name})` : ''} on ${fmtDate(lastReturn.decidedAt)}`}>
             <p className="whitespace-pre-wrap">{lastReturn.returnReason}</p>
             <p className="mt-1">
               Sort it out, then push again from the{' '}
@@ -359,7 +359,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
             </p>
           </Alert>
         )}
-        {order.stage === 'PUSHED' && order.sideState === 'NONE' && <Alert tone="amber">Pushed to operations on {fmtDateTime(order.pushedAt)}, who have not accepted it yet. It can be changed again if they return it.</Alert>}
+        {order.stage === 'PUSHED' && order.sideState === 'NONE' && <Alert tone="amber">Pushed to operations on {fmtDateTime(order.pushedAt)}, who have not accepted it yet. It can be changed again if they refuse it.</Alert>}
         {withOps && order.sideState === 'NONE' && (
           <Alert tone={order.stage === 'INSTALLED' ? 'amber' : 'green'}>
             {order.stage === 'IN_PROGRESS' && <>Accepted by operations on {fmtDate(order.handedOverAt)}. They are arranging the installation. </>}

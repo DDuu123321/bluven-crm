@@ -163,19 +163,25 @@ export default async function OpsOrderPage({ params }: { params: Promise<{ id: s
           <>
             {(pending || arranging) && (
               <Modal
-                trigger="Return to sales"
-                title="Return this order to sales"
+                trigger={pending ? 'Refuse' : 'Return to sales'}
+                title={pending ? 'Refuse this order' : 'Return this order to sales'}
                 variant={pending ? 'danger' : 'secondary'}
                 description={
                   arranging
                     ? 'For what you cannot settle without the salesperson, for example a customer you cannot reach. What you have arranged is kept, and the order comes back when sales pushes it again.'
-                    : 'For what you cannot settle yourself. A file that is missing is quicker to ask for directly. Sales is notified, sorts it out and pushes the order again.'
+                    : 'For an order you cannot take on as it stands. Sales is notified, sorts it out and pushes the order again, or cancels it. A file that is missing is quicker to ask for directly.'
                 }
               >
                 <ActionForm action={returnHandoffAction.bind(null, order.id)} className="space-y-4">
                   <div>
-                    <Label htmlFor="return-reason">Why is the salesperson needed?</Label>
-                    <Textarea id="return-reason" name="reason" rows={4} required placeholder="Be specific, for example: the customer does not answer calls or e-mails since Monday" />
+                    <Label htmlFor="return-reason">{pending ? 'Why do you refuse it?' : 'Why is the salesperson needed?'}</Label>
+                    <Textarea
+                      id="return-reason"
+                      name="reason"
+                      rows={4}
+                      required
+                      placeholder={pending ? 'Be specific, for example: the proposal on file is for a different address' : 'Be specific, for example: the customer does not answer calls or e-mails since Monday'}
+                    />
                     <FieldError name="reason" />
                   </div>
                   <fieldset>
@@ -189,8 +195,8 @@ export default async function OpsOrderPage({ params }: { params: Promise<{ id: s
                   <FormMessage />
                   <div className="flex justify-end gap-2">
                     <CancelButton />
-                    <SubmitButton variant="danger" pendingLabel="Returning…">
-                      Return to sales
+                    <SubmitButton variant="danger" pendingLabel={pending ? 'Refusing…' : 'Returning…'}>
+                      {pending ? 'Refuse' : 'Return to sales'}
                     </SubmitButton>
                   </div>
                 </ActionForm>
@@ -254,7 +260,7 @@ export default async function OpsOrderPage({ params }: { params: Promise<{ id: s
                     <Checkbox name="depositReceived" required defaultChecked={header.deposit === 'CONFIRMED'} label={depositLine} />
                     <FieldError name="depositReceived" />
                     <p className="mt-1 text-xs text-slate-500">
-                      {header.deposit === 'CONFIRMED' ? 'Confirmed when this order was accepted before.' : 'Check the account first. If the money is not there, leave the order waiting or return it to sales.'}
+                      {header.deposit === 'CONFIRMED' ? 'Confirmed when this order was accepted before.' : 'Check the account first. If the money is not there yet, leave the order waiting.'}
                     </p>
                   </div>
                   {noConfirmedAddress && !view && settings.notices.WELCOME.enabled && (
@@ -300,17 +306,20 @@ export default async function OpsOrderPage({ params }: { params: Promise<{ id: s
           </Alert>
         )}
         {latest.decision === 'RETURNED' && (
-          <Alert tone="amber" title={`Returned to sales ${fmtDateTime(latest.decidedAt)}${latest.decidedBy ? ` by ${latest.decidedBy.name}` : ''}`}>
+          <Alert tone="amber" title={`${latest.acceptedAt ? 'Returned to sales' : 'Refused'} ${fmtDateTime(latest.decidedAt)}${latest.decidedBy ? ` by ${latest.decidedBy.name}` : ''}`}>
             <p className="whitespace-pre-wrap">{latest.returnReason}</p>
             <p className="mt-1">It will reappear under “To accept” once sales pushes it again.</p>
           </Alert>
         )}
         {earlierReturns.length > 0 && (
-          <Alert tone="blue" title={`Returned ${earlierReturns.length} time${earlierReturns.length === 1 ? '' : 's'} before`}>
+          <Alert tone="blue" title={`Back with sales ${earlierReturns.length} time${earlierReturns.length === 1 ? '' : 's'} before`}>
             <ul className="mt-1 space-y-1">
               {earlierReturns.map((p) => (
                 <li key={p.id}>
-                  <span className="font-medium">Submission {p.version}:</span> <span className="whitespace-pre-wrap">{p.returnReason}</span>
+                  <span className="font-medium">
+                    Submission {p.version}, {p.acceptedAt ? 'returned after it was accepted' : 'refused'}:
+                  </span>{' '}
+                  <span className="whitespace-pre-wrap">{p.returnReason}</span>
                   {p.returnMissing.length > 0 && <span className="text-slate-600"> ({p.returnMissing.map((k) => labelFor.get(k) ?? k).join(', ')})</span>}
                 </li>
               ))}

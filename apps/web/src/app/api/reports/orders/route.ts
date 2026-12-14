@@ -36,7 +36,7 @@ const HEADER = [
   'Lost',
   'Lost reason',
   'Cancelled',
-  'Times returned by operations',
+  'Times refused or returned by operations',
   'Last staff activity',
   'Solar',
   'Battery',

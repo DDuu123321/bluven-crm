@@ -283,12 +283,12 @@ test('operations returns the order with a reason', async ({ browser }) => {
   expect(download.status()).toBe(200);
   expect(download.headers()['content-type']).toBe('application/pdf');
 
-  await page.getByRole('button', { name: 'Return to sales' }).click();
+  await page.getByRole('button', { name: 'Refuse' }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByLabel('Why is the salesperson needed?').fill('The customer does not answer our calls. Please check the best time and the number with her.');
+  await dialog.getByLabel('Why do you refuse it?').fill('The customer does not answer our calls. Please check the best time and the number with her.');
   await dialog.getByLabel('Meter box / switchboard photos').check();
-  await dialog.getByRole('button', { name: 'Return to sales' }).click();
-  await expect(page.getByText(/^Returned to sales /).first()).toBeVisible();
+  await dialog.getByRole('button', { name: 'Refuse' }).click();
+  await expect(page.getByText(/^Refused /).first()).toBeVisible();
   await page.goto('/ops');
   await expect(page.getByText('Nothing is waiting')).toBeVisible();
   await expect(page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name: /Back with sales\s*1/ })).toBeVisible();
@@ -300,7 +300,7 @@ test('the salesperson sorts it out and pushes the order again', async ({ browser
   await page.goto(orderUrl);
   await expectStage(page, 'Returned by Ops');
   await expect(page.getByText('The customer does not answer our calls.', { exact: false }).first()).toBeVisible();
-  await expect(page.getByText('Returned by operations: sort it out and push again').first()).toBeVisible(); // the task
+  await expect(page.getByText('Refused by operations: sort it out and push again').first()).toBeVisible(); // the task
   await shot(page, '08-returned-to-sales');
 
   await openTab(page, 'Documents');

@@ -739,6 +739,9 @@ model HandoffPackage {
   decidedById   String?
   decidedBy     User?           @relation("HandoffDecider", fields: [decidedById], references: [id])
   decidedAt     DateTime?
+  /// When operations accepted this submission. Kept when the order comes back to sales later: a
+  /// submission that came back without it was refused.
+  acceptedAt    DateTime?
   returnReason  String          @default("")
   /// Checklist item keys operations flagged as missing or unusable.
   returnMissing String[]

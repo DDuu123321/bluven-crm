@@ -38,7 +38,7 @@ export const STAGE_HINT: Record<OrderStage, string> = {
   PROPOSAL_SENT: 'The proposal is with the customer. Keep following up until the deposit is paid.',
   DEPOSIT_PAID: 'The deposit is paid. Complete the folder and push the order to operations.',
   PUSHED: 'Waiting for operations to accept the order.',
-  RETURNED: 'Operations sent the order back. See their reason, then push it again.',
+  RETURNED: 'Operations refused the order or sent it back. See their reason, then push it again.',
   IN_PROGRESS: 'Operations is arranging the installation.',
   INSTALLED: 'The job is done. Waiting for the final payment.',
   COMPLETED: 'The final payment has arrived and the job is closed.',

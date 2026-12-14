@@ -97,7 +97,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
       <div className={cx('mb-6 grid grid-cols-2 gap-3', manager ? 'lg:grid-cols-6' : 'lg:grid-cols-5')}>
         {manager && <Stat label="Unassigned leads" value={d.totals.unassigned} href="/orders/unassigned" tone={d.totals.unassigned > 0 ? 'warn' : undefined} />}
         <Stat label="Deposit paid, to push" value={d.totals.readyToPush} href="/orders?stage=DEPOSIT_PAID" hint="Complete the folder and push" />
-        <Stat label="Returned by operations" value={d.totals.returned} href="/orders?stage=RETURNED" tone={d.totals.returned > 0 ? 'bad' : undefined} />
+        <Stat label="Refused or returned by operations" value={d.totals.returned} href="/orders?stage=RETURNED" tone={d.totals.returned > 0 ? 'bad' : undefined} />
         {/* Three tiers of one count: each includes the ones to its right, and each opens exactly the orders it counts. */}
         <Stat label={`Idle ${d.idleDays[0]}+ days`} value={d.totals.idle[0]} href="/orders?idle=1" tone={d.totals.idle[0] > 0 ? 'warn' : undefined} hint="The salesperson is reminded" />
         <Stat label={`Idle ${d.idleDays[1]}+ days`} value={d.totals.idle[1]} href="/orders?idle=2" tone={d.totals.idle[1] > 0 ? 'bad' : undefined} hint="The managers are told" />

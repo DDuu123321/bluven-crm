@@ -314,6 +314,9 @@ describe('the e-mails to the customer', () => {
     // Accepted, and then it turns out that only the salesperson can sort something out.
     await returnHandoff(ops, { orderId, reason: 'The customer wants to change the system and will only talk to Sam.' });
     expect(await db.order.findUniqueOrThrow({ where: { id: orderId } })).toMatchObject({ stage: 'RETURNED', returnCount: 1 });
+    // It came back after it had been accepted: that is not a refusal, and the submission says so.
+    expect(await db.handoffPackage.findFirstOrThrow({ where: { orderId, decision: 'RETURNED' } })).toMatchObject({ acceptedAt: expect.any(Date) });
+    expect(await db.task.findFirstOrThrow({ where: { orderId, kind: 'RETURNED' } })).toMatchObject({ title: 'Returned by operations: sort it out and push again' });
     // What operations had arranged is not lost while the order is with sales.
     const { pushOrder } = await import('../src');
     await pushOrder(as(w.sam, w.clock), { orderId });

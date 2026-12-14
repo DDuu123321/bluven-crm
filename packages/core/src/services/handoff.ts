@@ -329,7 +329,7 @@ export async function pushOrder(ctx: Ctx, input: { orderId: string; notes?: stri
     const summary = version === 1 ? 'Pushed to operations' : `Pushed to operations again (submission ${version})`;
     await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'HANDOFF', summary, body: notes, payload: { handoffId: id, version } });
     await touchStaffActivity(tx, ctx, order);
-    // Pushing again is what the "returned by operations" task asked for.
+    // Pushing again is what the task from operations' refusal or return asked for.
     await completeSystemTasks(tx, ctx, order.id, ['RETURNED']);
     await syncOrderStage(tx, ctx, order.id);
     await audit(tx, ctx, {
@@ -353,7 +353,7 @@ export async function pushOrder(ctx: Ctx, input: { orderId: string; notes?: stri
 }
 
 function requireOps(ctx: Ctx) {
-  if (ctx.actor.kind !== 'user' || !can(ctx.actor, 'ops.handoffs')) throw new ForbiddenError('Only operations can accept or return an order.');
+  if (ctx.actor.kind !== 'user' || !can(ctx.actor, 'ops.handoffs')) throw new ForbiddenError('Only operations can accept or refuse an order.');
   return ctx.actor;
 }
 
@@ -366,7 +366,7 @@ function requireOps(ctx: Ctx) {
 export async function acceptHandoff(ctx: Ctx, input: { orderId: string; depositReceived: boolean }): Promise<void> {
   const actor = requireOps(ctx);
   if (!input.depositReceived) {
-    throw new ValidationError('Confirm that the deposit has arrived before you accept. If it has not, the order waits here, or goes back to sales.', {
+    throw new ValidationError('Confirm that the deposit has arrived before you accept. If it has not, the order waits here until it has.', {
       depositReceived: 'Check the account first.',
     });
   }
@@ -378,7 +378,7 @@ export async function acceptHandoff(ctx: Ctx, input: { orderId: string; depositR
     const pkg = await tx.handoffPackage.findFirst({ where: { orderId: order.id, decision: 'PENDING' } });
     if (!pkg) throw new ConflictError('This order is not waiting for a decision from operations.');
     const now = nowOf(ctx);
-    await tx.handoffPackage.update({ where: { id: pkg.id }, data: { decision: 'ACCEPTED', decidedById: actor.id, decidedAt: now } });
+    await tx.handoffPackage.update({ where: { id: pkg.id }, data: { decision: 'ACCEPTED', decidedById: actor.id, decidedAt: now, acceptedAt: now } });
     await tx.order.update({ where: { id: order.id }, data: { handedOverAt: now } });
     const first = !(await tx.opsJob.findUnique({ where: { orderId: order.id }, select: { orderId: true } }));
     if (first) await tx.opsJob.create({ data: { orderId: order.id, createdAt: now, updatedById: actor.id } });
@@ -422,15 +422,15 @@ export async function acceptHandoff(ctx: Ctx, input: { orderId: string; depositR
 }
 
 /**
- * Operations sends the order back to sales with a reason. This is for the cases operations
- * cannot settle themselves: the customer cannot be reached, or something needs the salesperson.
- * A file that is missing is asked for by operations directly. An order can come back before it
- * is accepted and after, until the installation is done.
+ * The order goes back to sales with a reason. Before it is accepted this is operations' other
+ * answer to a push: they refuse it, and sales sorts it out and pushes again, or cancels. After it
+ * is accepted, and until the installation is done, it is for the cases operations cannot settle
+ * themselves: the customer cannot be reached, or something needs the salesperson. A file that is
+ * missing is asked for by operations directly.
  */
 export async function returnHandoff(ctx: Ctx, input: { orderId: string; reason: string; missing?: string[] }): Promise<void> {
   const actor = requireOps(ctx);
   const reason = input.reason.trim().slice(0, 2000);
-  if (!reason) throw new ValidationError('Say why sales is needed.', { reason: 'Give a reason.' });
   await inTx(ctx.db, async (tx) => {
     await lockOrder(tx, input.orderId);
     const order = await loadOrderState(tx, input.orderId);
@@ -438,6 +438,7 @@ export async function returnHandoff(ctx: Ctx, input: { orderId: string; reason: 
     if (order.sideState !== 'NONE') throw new ConflictError(`This order is ${order.sideState === 'CANCELLED' ? 'cancelled' : 'not active'}.`);
     const pkg = await tx.handoffPackage.findFirst({ where: { orderId: order.id }, orderBy: { version: 'desc' } });
     const accepted = pkg?.decision === 'ACCEPTED';
+    if (!reason) throw new ValidationError(accepted ? 'Say why sales is needed.' : 'Say why the order is refused.', { reason: 'Give a reason.' });
     if (accepted && order.stage !== 'IN_PROGRESS') throw new ConflictError('The installation is done. This order can no longer go back to sales.');
     if (!pkg || (pkg.decision !== 'PENDING' && !accepted)) throw new ConflictError('This order is not with operations.');
     const now = nowOf(ctx);
@@ -457,7 +458,7 @@ export async function returnHandoff(ctx: Ctx, input: { orderId: string; reason: 
         id: newId('tsk'),
         orderId: order.id,
         assigneeId: order.ownerId,
-        title: 'Returned by operations: sort it out and push again',
+        title: `${accepted ? 'Returned' : 'Refused'} by operations: sort it out and push again`,
         notes: reason,
         dueAt: now,
         kind: 'RETURNED',
@@ -465,7 +466,7 @@ export async function returnHandoff(ctx: Ctx, input: { orderId: string; reason: 
         createdAt: now,
       },
     });
-    const summary = accepted ? 'Returned by operations after they had accepted it' : 'Returned by operations';
+    const summary = accepted ? 'Returned by operations after they had accepted it' : 'Refused by operations';
     await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'HANDOFF', summary, body: reason, payload: { handoffId: pkg.id, missing } });
     await syncOrderStage(tx, ctx, order.id);
     await audit(tx, ctx, {
@@ -480,7 +481,7 @@ export async function returnHandoff(ctx: Ctx, input: { orderId: string; reason: 
     });
     await notifyUsers(tx, ctx, [order.ownerId, ...(await managerIds(tx))], {
       type: 'handoff.returned',
-      title: `${order.orderNo} was returned by operations`,
+      title: `${order.orderNo} was ${accepted ? 'returned' : 'refused'} by operations`,
       body: reason,
       href: orderHref(order.id),
       orderId: order.id,
