@@ -13,6 +13,7 @@ import {
   archiveContract,
   audit,
   can,
+  documentsVisibleTo,
   editBlockReason,
   fullName,
   getStorage,
@@ -27,6 +28,7 @@ import {
   normalizeEmailAddress,
   nowOf,
   opsFolderBlockReason,
+  readsOpsSide,
   replySubject,
   requireOrderView,
   requireUser,
@@ -126,7 +128,7 @@ export async function sendOrderEmail(ctx: Ctx, input: SendEmailInput, deps: Mail
   }
 
   const ids = [...new Set(input.documentIds ?? [])];
-  const documents = ids.length ? await db.document.findMany({ where: { id: { in: ids }, orderId: order.id, deletedAt: null } }) : [];
+  const documents = ids.length ? await db.document.findMany({ where: { id: { in: ids }, orderId: order.id, deletedAt: null, ...documentsVisibleTo(ctx) } }) : [];
   if (documents.length !== ids.length) errors.add('documentIds', 'One of the chosen files is no longer in this order.');
   if (documents.reduce((sum, d) => sum + d.sizeBytes, 0) > MAX_ATTACHMENT_BYTES) errors.add('documentIds', `The attachments are larger than ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MB together. Send fewer or smaller files.`);
   errors.throwIfAny();
@@ -137,7 +139,7 @@ export async function sendOrderEmail(ctx: Ctx, input: SendEmailInput, deps: Mail
 
   let replyTo: { id: string; providerMessageId: string | null; providerThreadId: string | null; accountId: string | null; messageIdHeader: string | null } | null = null;
   if (input.replyToEmailId) {
-    replyTo = await db.emailMessage.findFirst({ where: { id: input.replyToEmailId, customerId: order.customerId }, select: { id: true, providerMessageId: true, providerThreadId: true, accountId: true, messageIdHeader: true } });
+    replyTo = await db.emailMessage.findFirst({ where: { id: input.replyToEmailId, customerId: order.customerId, ...mailVisibleTo(ctx) }, select: { id: true, providerMessageId: true, providerThreadId: true, accountId: true, messageIdHeader: true } });
     if (!replyTo) throw new NotFoundError('The message you are answering was not found.');
   }
 
@@ -181,6 +183,7 @@ export async function sendOrderEmail(ctx: Ctx, input: SendEmailInput, deps: Mail
         body: body.slice(0, 4000),
         occurredAt: now,
         payload: { emailId, attachments: documents.length },
+        opsSide: role === 'OPS',
       });
       await tx.emailMessage.create({
         data: {
@@ -203,6 +206,7 @@ export async function sendOrderEmail(ctx: Ctx, input: SendEmailInput, deps: Mail
           sentAt: now,
           sentById: actor.id,
           activityId,
+          opsSide: role === 'OPS',
           createdAt: now,
         },
       });
@@ -321,6 +325,15 @@ const toView = (m: EmailRow, unconfirmed: ReadonlySet<string> = new Set()): Emai
   })),
 });
 
+/**
+ * Which e-mail whoever is asking may read, as a filter on messages. What operations exchange
+ * with the customer stays on their side of the order: operations and the managers read it, the
+ * salesperson does not.
+ */
+export function mailVisibleTo(ctx: Ctx): Prisma.EmailMessageWhereInput {
+  return readsOpsSide(ctx) ? {} : { opsSide: false };
+}
+
 /** Whether the actor may read this customer's correspondence that is not tied to an order. */
 async function canSeeCustomerMail(ctx: Ctx, customerId: string): Promise<boolean> {
   if (ctx.actor.kind !== 'user') return true;
@@ -330,7 +343,8 @@ async function canSeeCustomerMail(ctx: Ctx, customerId: string): Promise<boolean
 
 /**
  * E-mail is correspondence about the sale: sales and managers read it, and operations once the
- * order has been pushed to them. Finance sees the deposit, not the letters.
+ * order has been pushed to them. Finance sees the deposit, not the letters. What operations
+ * write and receive themselves is theirs and the managers' to read.
  */
 async function requireMailView(ctx: Ctx, orderId: string): Promise<{ staff: boolean; customerId: string }> {
   const { order, view } = await requireOrderView(ctx.db, ctx, orderId);
@@ -348,8 +362,8 @@ export interface OrderMail {
 export async function getOrderMail(ctx: Ctx, orderId: string): Promise<OrderMail> {
   const { staff, customerId } = await requireMailView(ctx, orderId);
   const [emails, unplaced, waiting] = await Promise.all([
-    ctx.db.emailMessage.findMany({ where: { orderId }, orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], include: emailInclude, take: 200 }),
-    staff ? ctx.db.emailMessage.findMany({ where: { customerId, orderId: null }, orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], include: emailInclude, take: 50 }) : Promise.resolve([]),
+    ctx.db.emailMessage.findMany({ where: { orderId, ...mailVisibleTo(ctx) }, orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], include: emailInclude, take: 200 }),
+    staff ? ctx.db.emailMessage.findMany({ where: { customerId, orderId: null, ...mailVisibleTo(ctx) }, orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], include: emailInclude, take: 50 }) : Promise.resolve([]),
     ctx.db.customerEmail.findMany({ where: { customerId, unconfirmed: true }, select: { email: true } }),
   ]);
   const unconfirmed = new Set(waiting.map((e) => e.email));
@@ -358,7 +372,7 @@ export async function getOrderMail(ctx: Ctx, orderId: string): Promise<OrderMail
 
 async function loadVisibleEmail(ctx: Ctx, emailId: string): Promise<EmailRow & { bodyHtml: string | null }> {
   const email = await ctx.db.emailMessage.findUnique({ where: { id: emailId }, include: emailInclude });
-  if (!email) throw new NotFoundError('E-mail not found.');
+  if (!email || (email.opsSide && !readsOpsSide(ctx))) throw new NotFoundError('E-mail not found.');
   if (email.orderId) {
     await requireMailView(ctx, email.orderId).catch(() => {
       throw new NotFoundError('E-mail not found.');
@@ -414,7 +428,7 @@ export async function assignEmailToOrder(ctx: Ctx, input: { emailId: string; ord
   await inTx(ctx.db, async (tx) => {
     const order = await lockOrderForStaff(tx, ctx, input.orderId);
     const email = await tx.emailMessage.findUnique({ where: { id: input.emailId } });
-    if (!email || email.customerId !== order.customerId) throw new NotFoundError('E-mail not found.');
+    if (!email || email.customerId !== order.customerId || (email.opsSide && !readsOpsSide(ctx))) throw new NotFoundError('E-mail not found.');
     if (email.orderId === order.id) return;
     if (email.orderId) throw new ConflictError('This message is already on another order.');
     const thread = email.providerThreadId ? await tx.emailMessage.findMany({ where: { customerId: order.customerId, orderId: null, accountId: email.accountId, providerThreadId: email.providerThreadId } }) : [email];
@@ -447,7 +461,7 @@ export async function addSenderToCustomer(ctx: Ctx, input: { emailId: string }):
   const actor = requireUser(ctx);
   return inTx(ctx.db, async (tx) => {
     const email = await tx.emailMessage.findUnique({ where: { id: input.emailId } });
-    if (!email || !email.unknownSender) throw new NotFoundError('E-mail not found.');
+    if (!email || !email.unknownSender || (email.opsSide && !readsOpsSide(ctx))) throw new NotFoundError('E-mail not found.');
     if (email.orderId) await lockOrderForStaff(tx, ctx, email.orderId, 'E-mail');
     else if (!isManager(actor) && !(await tx.order.findFirst({ where: { customerId: email.customerId, ownerId: actor.id }, select: { id: true } }))) throw new NotFoundError('E-mail not found.');
     const address = email.unknownSender;
@@ -489,8 +503,8 @@ export async function addSenderToCustomer(ctx: Ctx, input: { emailId: string }):
 }
 
 async function attachmentForFiling(db: Db, ctx: Ctx, attachmentId: string) {
-  const attachment = await db.emailAttachment.findUnique({ where: { id: attachmentId }, include: { message: { select: { id: true, orderId: true, customerId: true, subject: true, sentAt: true, direction: true } } } });
-  if (!attachment || attachment.message.direction !== 'IN') throw new NotFoundError('Attachment not found.');
+  const attachment = await db.emailAttachment.findUnique({ where: { id: attachmentId }, include: { message: { select: { id: true, orderId: true, customerId: true, subject: true, sentAt: true, direction: true, opsSide: true } } } });
+  if (!attachment || attachment.message.direction !== 'IN' || (attachment.message.opsSide && !readsOpsSide(ctx))) throw new NotFoundError('Attachment not found.');
   if (!attachment.message.orderId) {
     // Not found rather than an explanation for someone who may not see this customer's mail at all.
     if (!(await canSeeCustomerMail(ctx, attachment.message.customerId))) throw new NotFoundError('Attachment not found.');

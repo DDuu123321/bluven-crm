@@ -133,10 +133,26 @@ test('the customer’s answer arrives on the order, and operations answer it fro
   expect(sent.at(-1)!.replyTo).not.toBeNull();
   await context.close();
 
-  // The salesperson reads the same correspondence on the order, and sees who wrote what.
+  // A manager reads the same correspondence on the order, and sees who wrote what.
+  const salesUrl = orderUrl.replace('/ops/orders/', '/orders/');
+  const manager = await signIn(browser, 'manager');
+  await manager.page.goto(`${salesUrl}?tab=email`);
+  await expect(manager.page.getByText(`Re: ${SUBJECT}`).first()).toBeVisible();
+  await expect(manager.page.getByText('From Olly Ops to', { exact: false }).first()).toBeVisible();
+  await manager.context.close();
+
+  // The salesperson does not: what operations and the customer write to each other is not theirs to follow.
   const sam = await signIn(browser, 'sam');
-  await sam.page.goto(`${orderUrl.replace('/ops/orders/', '/orders/')}?tab=email`);
-  await expect(sam.page.getByText(`Re: ${SUBJECT}`).first()).toBeVisible();
-  await expect(sam.page.getByText('From Olly Ops to', { exact: false }).first()).toBeVisible();
+  await sam.page.goto(`${salesUrl}?tab=email`);
+  const sections = sam.page.getByRole('navigation', { name: 'Sections' });
+  await expect(sections.getByRole('link', { name: 'Email' })).toHaveAttribute('aria-current', 'page');
+  await expect(sam.page.getByText(SUBJECT, { exact: false })).toHaveCount(0);
+  await expect(sam.page.getByText('From Olly Ops to', { exact: false })).toHaveCount(0);
+  // Nor is there an Operations tab, or the welcome operations sent, on the timeline.
+  await sam.page.goto(salesUrl);
+  await expect(sections.getByRole('link', { name: 'Overview' })).toHaveAttribute('aria-current', 'page');
+  await expect(sections.getByRole('link', { name: 'Operations' })).toHaveCount(0);
+  await expect(sam.page.getByText('Accepted by operations', { exact: false }).first()).toBeVisible();
+  await expect(sam.page.getByText(NSW_SUBJECT, { exact: false })).toHaveCount(0);
   await sam.context.close();
 });

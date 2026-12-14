@@ -22,6 +22,7 @@ import {
   isSalesEditableStage,
   isWithOperations,
   listSalespeople,
+  seesOperations,
   type OrderHeader,
 } from '@bluven/core';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
@@ -67,8 +68,9 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
   const opened = !!order.openedAt;
   const workable = editable && opened;
   const withOps = isWithOperations(order.stage);
-  // What operations has arranged is there to read from the first acceptance on.
-  const showOperations = !!order.handedOverAt;
+  // What operations has arranged is there to read from the first acceptance on, for the managers.
+  // The salesperson does not follow it: they hear what they have to act on.
+  const showOperations = !!order.handedOverAt && seesOperations(user);
   const manager = isManager(user);
   const showHistory = can(user, 'audit.view');
   const requested = one(sp.tab) as Tab | undefined;
@@ -362,13 +364,23 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
         {order.stage === 'PUSHED' && order.sideState === 'NONE' && <Alert tone="amber">Pushed to operations on {fmtDateTime(order.pushedAt)}, who have not accepted it yet. It can be changed again if they refuse it.</Alert>}
         {withOps && order.sideState === 'NONE' && (
           <Alert tone={order.stage === 'INSTALLED' ? 'amber' : 'green'}>
-            {order.stage === 'IN_PROGRESS' && <>Accepted by operations on {fmtDate(order.handedOverAt)}. They are arranging the installation. </>}
-            {order.stage === 'INSTALLED' && <>The installation was done on {fmtDate(order.jobDoneAt)}. The customer has been asked for the balance. </>}
+            {order.stage === 'IN_PROGRESS' && <>Accepted by operations on {fmtDate(order.handedOverAt)}. They arrange the installation with the customer from here. </>}
+            {order.stage === 'INSTALLED' && (
+              <>
+                The installation was done on {fmtDate(order.jobDoneAt)}. The balance is asked for once the certificate of compliance is on file
+                {showOperations ? '. ' : ': you are told then, and find the certificate under Documents to pass on to the customer. '}
+              </>
+            )}
             {order.stage === 'COMPLETED' && <>The final payment arrived and the job was closed on {fmtDate(order.completedAt)}. </>}
-            <Link href={`${base}?tab=operations`} className="font-medium underline">
-              See how it stands with operations
-            </Link>
-            . You can still add notes and write to the customer.
+            {showOperations && (
+              <>
+                <Link href={`${base}?tab=operations`} className="font-medium underline">
+                  See how it stands with operations
+                </Link>
+                .{' '}
+              </>
+            )}
+            You can still add notes and write to the customer.
           </Alert>
         )}
         {order.sideState === 'ON_HOLD' && (

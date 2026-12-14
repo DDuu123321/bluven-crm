@@ -3,6 +3,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   acceptHandoff,
+  addOpsNote,
   cancelOrder,
   createInstaller,
   getOperationsSettings,
@@ -11,14 +12,16 @@ import {
   parseDateOnly,
   retryNotice,
   sendScheduleNotice,
+  setRebateApplied,
   systemCtx,
   updateOperationsSettings,
   updateOpsJob,
+  uploadDocument,
   type Ctx,
 } from '@bluven/core';
-import { as, makeUser, resetDb, testDb } from '../../core/test/helpers';
+import { as, docType, makeUser, pdf, resetDb, stream, testDb } from '../../core/test/helpers';
 import { makeWorld, orderAt, type World } from '../../core/test/setup-order';
-import { MailApiError, buildOrderContext, getOrderMail, sendCustomerNotices, sendOrderEmail, setAsideCustomerNotices, type MailApi, type OutgoingMail } from '../src';
+import { MailApiError, buildOrderContext, getOrderMail, latestRecordedAt, sendCustomerNotices, sendOrderEmail, setAsideCustomerNotices, type MailApi, type OutgoingMail } from '../src';
 
 const db = testDb();
 let w: World;
@@ -62,8 +65,9 @@ describe('sending the e-mails to customers', () => {
 
     const [notice] = await listNotices(db, orderId);
     expect(notice).toMatchObject({ kind: 'WELCOME', status: 'SENT', sentAt: w.clock.current, note: '' });
-    // On the order like any e-mail: in the correspondence and on the timeline, for sales to read as well.
-    const mail = await getOrderMail(as(w.sam, w.clock), orderId);
+    // On the order like any e-mail operations write: in the correspondence and on the timeline, for operations and the managers.
+    expect((await getOrderMail(as(w.sam, w.clock), orderId)).emails).toEqual([]);
+    const mail = await getOrderMail(as(w.manager, w.clock), orderId);
     expect(mail.emails).toEqual([expect.objectContaining({ direction: 'OUT', subject: 'Welcome to Bluven: your order BLV-2026-00001', fromAddress: 'olly@bluven.example', fromName: 'Bluven Operations', to: ['jane@example.com'], sentByName: null })]);
     expect(await db.activity.findFirstOrThrow({ where: { orderId, type: 'EMAIL_OUT' } })).toMatchObject({ summary: 'Email to Jane Smith: Welcome to Bluven: your order BLV-2026-00001', actorId: null, actorLabel: 'Operations e-mail' });
     // It is not the salesperson's work: their clock and their first contact are untouched.
@@ -188,14 +192,25 @@ describe('a job that has not been opened', () => {
 });
 
 describe('what the assistant is told about a job with operations', () => {
-  it('includes what operations has arranged, the job done and the final payment', async () => {
+  it('includes the job done and the final payment, and nothing of what operations arrange or write', async () => {
     const { orderId } = await orderAt(w, 'ACCEPTED');
     const joe = await createInstaller(as(w.ops, w.clock), { name: 'Joe Volt', licence: 'EC 1' });
     await updateOpsJob(as(w.ops, w.clock), { orderId, caStatus: 'APPROVED', caReference: 'AUS-1', stcPlatform: 'greendeal', stcReference: '', installerId: joe.id, installDate: parseDateOnly('2026-12-12'), deliveryMode: 'DELIVERY', deliveryEta: parseDateOnly('2026-12-10'), purchaseStatus: 'ORDERED' });
+    await addOpsNote(as(w.ops, w.clock), { orderId, body: 'Steep roof: two installers booked.' });
+    await uploadDocument(as(w.ops, w.clock), { orderId, typeId: (await docType('approvals')).id, fileName: 'connection-approval.pdf', body: stream(pdf('approval')) });
+    await mailbox(w.ops.id, 'olly@bluven.example');
+    await send();
     await markJobDone(as(w.ops, w.clock), { orderId });
+    const before = (await latestRecordedAt(db, orderId))!;
+    w.clock.advanceMinutes(5);
+    await setRebateApplied(as(w.ops, w.clock), { orderId, applied: true, amountCents: 320_000, method: 'NEXT_DAY' });
     const { text } = await buildOrderContext(db, orderId);
     expect(text).toContain('Stage: Installed, balance due');
     expect(text).toContain('Deposit of $900.00 received (confirmed by operations on 10 Nov 2026).');
-    expect(text).toContain('## What operations has arranged\nConnection approval: Approved (AUS-1)\nJob assigned for the certificates: GreenDeal\nInstaller: Joe Volt\nInstallation date: 12 Dec 2026, not confirmed with the customer yet\nDelivery: Expected on site 10 Dec 2026\nStock: Ordered\nJob done on 10 Nov 2026.');
+    expect(text).toContain('## After the hand-over\nOperations accepted the order on 10 Nov 2026.\nJob done on 10 Nov 2026.');
+    // What is written from this text is read by the salesperson: operations' side of the order is not in it.
+    for (const theirs of ['AUS-1', 'Joe Volt', '12 Dec 2026', 'Steep roof', 'connection-approval.pdf', 'Approvals and certificates', 'Welcome to Bluven', 'Rebate applied for', '$3,200.00']) expect(text).not.toContain(theirs);
+    // Nor does something recorded on their side make the summary look out of date.
+    expect(await latestRecordedAt(db, orderId)).toEqual(before);
   });
 });

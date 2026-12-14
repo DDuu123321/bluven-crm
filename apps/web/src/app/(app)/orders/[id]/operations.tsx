@@ -4,8 +4,8 @@ import { Alert, Badge, Card, CardBody, CardHeader, EmptyState } from '@/componen
 import { fmtDateTime } from '@/lib/fmt';
 
 /**
- * What operations has arranged, for the salesperson and the managers to read. Only operations
- * changes any of it, on their own page of the order.
+ * What operations has arranged, for the managers to read. Only operations changes any of it,
+ * on their own page of the order. The salesperson does not get this tab.
  */
 export async function OperationsTab({ ctx, orderId }: { ctx: Ctx; orderId: string }) {
   const view = await getOperationsView(ctx, orderId);
@@ -42,7 +42,7 @@ export async function OperationsTab({ ctx, orderId }: { ctx: Ctx; orderId: strin
           </Card>
           {view.jobDoneAt && (
             <Card>
-              <CardHeader title="After the installation" description="Operations and finance see the account. They ask you to chase the balance only when it has not come in." />
+              <CardHeader title="After the installation" description="Operations ask for the balance once the certificate of compliance is on file. The salesperson collects it; operations and finance see the account." />
               <CardBody>
                 <AfterInstallation view={view} />
               </CardBody>
@@ -57,7 +57,7 @@ export async function OperationsTab({ ctx, orderId }: { ctx: Ctx; orderId: strin
             </CardBody>
           </Card>
           <Card>
-            <CardHeader title="E-mails to the customer" description="Sent by themselves at each step: the welcome, the dates, and the thank-you with the request for the balance." />
+            <CardHeader title="E-mails to the customer" description="Sent by themselves at each step: the welcome, the dates, and the thank-you when the job is done." />
             <NoticeList notices={view.notices} />
           </Card>
         </div>

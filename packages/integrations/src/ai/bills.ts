@@ -21,6 +21,7 @@ import {
   notifyUsers,
   nowOf,
   orderHref,
+  readsOpsSide,
   requireOrderView,
   setSourcedPropertyFields,
   systemCtx,
@@ -216,6 +217,7 @@ export async function readBill(ctx: Ctx, input: { documentId: string; again?: bo
     const { order } = await requireOrderView(ctx.db, ctx, doc.orderId).catch(() => {
       throw new NotFoundError('Document not found.');
     });
+    if (doc.opsSide && !readsOpsSide(ctx)) throw new NotFoundError('Document not found.');
     if (!isOrderStaff(ctx.actor, order)) throw new ForbiddenError('Only the salesperson for this order or a manager can do this.');
   }
   if (doc.billReading && !input.again) return doc.billReading;
@@ -253,8 +255,10 @@ export async function readBill(ctx: Ctx, input: { documentId: string; again?: bo
           summary: `Electricity bill read: ${doc.fileName}`,
           body: [describeReading(fields), filled.length ? `Filled in on the property: ${filled.map((f) => (f === 'nmi' ? 'NMI' : f)).join(', ')}.` : '', addressMatch === 'no' ? `The supply address on the bill (${fields.supplyAddress}) is not the address of this order.` : ''].filter(Boolean).join('\n'),
           payload: { documentId: doc.id, billReadingId: row.id, filled },
+          // A bill operations added is on their side of the order, and so is what was read from it.
+          opsSide: doc.opsSide,
         });
-        if (addressMatch === 'no') {
+        if (addressMatch === 'no' && !doc.opsSide) {
           await notifyUsers(tx, assistant, [current.ownerId], {
             type: 'bill.address_differs',
             title: `${current.orderNo}: the electricity bill is for another address`,
@@ -338,7 +342,8 @@ export async function getOrderBills(ctx: Ctx, orderId: string): Promise<OrderBil
   const { order, view } = await requireOrderView(ctx.db, ctx, orderId);
   if (view !== 'FULL' && view !== 'OPS') return { readings: [], unread: [] };
   const [docs, property] = await Promise.all([
-    ctx.db.document.findMany({ where: { orderId, type: { key: BILL_DOC_TYPE }, ...CURRENT_DOCUMENT }, include: { billReading: true }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] }),
+    // A bill operations added themselves is on their side of the order: the salesperson does not get it.
+    ctx.db.document.findMany({ where: { orderId, type: { key: BILL_DOC_TYPE }, ...CURRENT_DOCUMENT, ...(readsOpsSide(ctx) ? {} : { opsSide: false }) }, include: { billReading: true }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] }),
     ctx.db.property.findUniqueOrThrow({ where: { id: order.propertyId }, select: { nmi: true, retailer: true } }),
   ]);
   const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();

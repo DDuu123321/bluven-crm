@@ -399,7 +399,7 @@ export async function acceptHandoff(ctx: Ctx, input: { orderId: string; depositR
     await notifyUsers(tx, ctx, [order.ownerId, ...(await managerIds(tx))], {
       type: 'handoff.accepted',
       title: `${order.orderNo} was accepted by operations`,
-      body: 'The deposit is confirmed. You can follow the installation on the order’s page.',
+      body: 'The deposit is confirmed. Operations arrange the installation with the customer from here.',
       href: orderHref(order.id),
       orderId: order.id,
     });

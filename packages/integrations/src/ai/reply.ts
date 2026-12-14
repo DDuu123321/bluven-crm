@@ -2,6 +2,7 @@
 // change and send; nothing is ever sent by itself.
 import { ForbiddenError, NotFoundError, ValidationError, isOrderStaff, replySubject, requireOrderView, requireUser, stripQuotedReply, type Ctx } from '@bluven/core';
 import { FENCED_TEXT, buildOrderContext, quoted, quotedLine } from './context';
+import { mailVisibleTo } from '../mail/messages';
 import type { AiModel } from './model';
 import { runAi } from './runs';
 import { S, record, text } from './shape';
@@ -47,7 +48,7 @@ export async function draftReply(ctx: Ctx, input: { orderId: string; replyToEmai
 
   let answering: { subject: string; fromName: string; fromAddress: string; bodyText: string } | null = null;
   if (input.replyToEmailId) {
-    answering = await ctx.db.emailMessage.findFirst({ where: { id: input.replyToEmailId, orderId: order.id, direction: 'IN' }, select: { subject: true, fromName: true, fromAddress: true, bodyText: true } });
+    answering = await ctx.db.emailMessage.findFirst({ where: { id: input.replyToEmailId, orderId: order.id, direction: 'IN', ...mailVisibleTo(ctx) }, select: { subject: true, fromName: true, fromAddress: true, bodyText: true } });
     if (!answering) throw new NotFoundError('E-mail not found.');
   }
   if (!answering && !instruction) throw new ValidationError('Say in a few words what the e-mail should be about.', { instruction: 'Say what the e-mail should be about.' });

@@ -122,6 +122,8 @@ export async function sendCustomerNotices(base: Ctx, deps: MailDeps = {}, limit 
           body: notice.body.slice(0, 4000),
           occurredAt: now,
           payload: { emailId, noticeId: notice.id, kind: notice.kind },
+          // Sent for operations: it is their correspondence with the customer.
+          opsSide: true,
         });
         await tx.emailMessage.create({
           data: {
@@ -144,6 +146,7 @@ export async function sendCustomerNotices(base: Ctx, deps: MailDeps = {}, limit 
             // Nobody wrote it: it went out because of a step somebody took.
             sentById: null,
             activityId,
+            opsSide: true,
             createdAt: now,
           },
         });

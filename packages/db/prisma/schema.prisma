@@ -619,6 +619,9 @@ model Document {
   copiedFromId String?
   uploadedById String?
   uploadedBy   User?        @relation("DocumentUploader", fields: [uploadedById], references: [id])
+  /// Added by operations while the order was with them. The salesperson does not see these,
+  /// except what is in the folder for the certificate of compliance.
+  opsSide      Boolean      @default(false)
   createdAt    DateTime     @default(now())
   deletedAt    DateTime?
   deletedById  String?
@@ -664,6 +667,9 @@ model Activity {
   summary    String
   body       String       @default("")
   payload    Json         @default("{}")
+  /// Operations' side of the order: what they noted and arranged, the files they added, their
+  /// correspondence with the customer. Managers and operations read it; the salesperson does not.
+  opsSide    Boolean      @default(false)
   createdAt  DateTime     @default(now())
 
   @@index([orderId, occurredAt])
@@ -1014,6 +1020,9 @@ model EmailMessage {
   /// A sender whose address is not on the customer's record yet (a reply from another address).
   unknownSender     String?
   activityId        String?        @unique
+  /// Operations' correspondence with the customer: written by operations from the order, sent
+  /// for them by the CRM, or read from a mailbox of theirs. The salesperson does not see it.
+  opsSide           Boolean        @default(false)
   createdAt         DateTime       @default(now())
 
   attachments EmailAttachment[]

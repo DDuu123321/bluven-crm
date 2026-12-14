@@ -12,6 +12,7 @@ import {
   createTask,
   getHandoffChecklist,
   getOperationsView,
+  getOrderTimeline,
   ingestLeads,
   listNotices,
   logActivity,
@@ -258,8 +259,9 @@ describe('the journey from a lead to a closed job', () => {
     await expect(updateOpsJob(as(manager, clock), job)).rejects.toMatchObject({ code: 'forbidden' });
     await expect(updateOpsJob(as(ops, clock), { ...job, caStatus: 'MAYBE' })).rejects.toMatchObject({ fieldErrors: { caStatus: expect.any(String) } });
     await updateOpsJob(as(ops, clock), job);
-    // Sales and managers read all of it and change none of it; finance has no part in it.
-    const view = (await getOperationsView(as(sam, clock), orderId))!;
+    // The managers read all of it and change none of it. The salesperson and finance have no part in it.
+    expect(await getOperationsView(as(sam, clock), orderId)).toBeNull();
+    const view = (await getOperationsView(as(manager, clock), orderId))!;
     expect(view.items.map((i) => [i.key, i.done])).toEqual([['ca', false], ['stc', false], ['installer', false], ['installDate', false], ['delivery', false], ['purchase', false]]);
     expect(view.items[0]!.detail).toBe('Applied for (AUSGRID-7781)');
     expect(await getOperationsView(as(fin, clock), orderId)).toBeNull();
@@ -281,8 +283,10 @@ describe('the journey from a lead to a closed job', () => {
     arranged = (await getOperationsView(as(ops, clock), orderId))!;
     expect(arranged.items.every((i) => i.done)).toBe(true);
     expect(arranged.items.find((i) => i.key === 'installer')!.detail).toBe('Joe Volt');
-    // The salesperson hears about the date: the customer will ask them.
-    expect(await db.notification.findFirstOrThrow({ where: { userId: sam.id, type: 'ops.install_date' } })).toMatchObject({ title: expect.stringContaining('booked for 12 Dec 2026') });
+    // The date is between operations and the customer: the salesperson is not told, and does not find it on the timeline.
+    expect(await db.notification.count({ where: { userId: sam.id, type: 'ops.install_date' } })).toBe(0);
+    expect((await getOrderTimeline(as(sam, clock), orderId)).map((a) => a.summary)).not.toContain('Operations updated the job');
+    expect((await getOrderTimeline(as(manager, clock), orderId)).map((a) => a.summary)).toContain('Operations updated the job');
     // Saving the same again changes nothing and says nothing.
     const entries = await db.activity.count({ where: { orderId } });
     await updateOpsJob(as(ops, clock), booked);
@@ -335,8 +339,8 @@ describe('the journey from a lead to a closed job', () => {
     await expect(setHasRebate(as(ops, clock), { orderId, hasRebate: false })).rejects.toMatchObject({ code: 'conflict' });
     await expect(setRebateReceived(as(sam, clock), { orderId, received: true })).rejects.toMatchObject({ code: 'forbidden' });
     await setRebateReceived(as(ops, clock), { orderId, received: true });
-    expect((await getOperationsView(as(sam, clock), orderId))!.rebate).toMatchObject({ amountCents: 228_000, method: 'NEXT_DAY' });
-    expect((await getOperationsView(as(sam, clock), orderId))!.rebate.receivedAt).not.toBeNull();
+    expect((await getOperationsView(as(manager, clock), orderId))!.rebate).toMatchObject({ amountCents: 228_000, method: 'NEXT_DAY' });
+    expect((await getOperationsView(as(manager, clock), orderId))!.rebate.receivedAt).not.toBeNull();
     // ---- the balance: asked for once the certificate of compliance is on file, and collected by the salesperson
     await expect(askForBalance(as(sam, clock), { orderId })).rejects.toMatchObject({ code: 'forbidden' });
     await expect(askForBalance(as(ops, clock), { orderId })).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('File the certificate of compliance first') });

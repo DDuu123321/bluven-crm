@@ -11,7 +11,7 @@ import { INLINE_SAFE_TYPES, THUMBNAIL_TYPES, cleanFileName, detectContentType, g
 import { addActivity } from './activity';
 import { audit } from './audit';
 import { notifyUsers } from './notify';
-import { lockOrderForFolder, lockOrderForWork, orderHref, requireFolderAccess, requireOrderView, touchStaffActivity, type OrderState } from './orders';
+import { documentsVisibleTo, lockOrderForFolder, lockOrderForWork, orderHref, readsOpsSide, requireFolderAccess, requireOrderView, touchStaffActivity, type OrderState } from './orders';
 import { CERTIFICATE_DOC_TYPE, CURRENT_DOCUMENT, DOC_TYPE } from './reference';
 
 /** A file received from the client and parked in temporary storage, not yet attached to anything. */
@@ -47,7 +47,15 @@ export interface AttachOptions {
   note?: string;
   /** The document this file is a new version of. */
   replaces?: Document | null;
+  /** Added by operations while the order is with them: it stays on their side of the order. */
+  opsSide?: boolean;
 }
+
+/**
+ * Whether a file is one the salesperson does not get to see: operations added it, and it is
+ * not the certificate of compliance.
+ */
+const onOpsSide = (doc: { opsSide: boolean }, typeKey: string): boolean => doc.opsSide && typeKey !== CERTIFICATE_DOC_TYPE;
 
 /**
  * Marks the current files of one system type on an order as superseded. Called when the contract
@@ -70,8 +78,9 @@ export async function attachStaged(tx: Tx, ctx: Ctx, order: OrderState, file: St
   // Guards against uploading the same file twice by accident. A file that only survives as the
   // record of a removed contract or of a rejected or withdrawn deposit does not count: the same
   // signed PDF or the same transfer screenshot is often exactly what gets submitted again.
+  // Somebody who does not see operations' files is not told that operations holds the same one.
   const duplicate = await tx.document.findFirst({
-    where: { orderId: order.id, typeId: opts.type.id, sha256: file.sha256, ...CURRENT_DOCUMENT },
+    where: { orderId: order.id, typeId: opts.type.id, sha256: file.sha256, ...CURRENT_DOCUMENT, ...documentsVisibleTo(ctx) },
     select: { fileName: true },
   });
   if (duplicate) throw new ConflictError(`This file has already been uploaded here as “${duplicate.fileName}”.`);
@@ -94,6 +103,7 @@ export async function attachStaged(tx: Tx, ctx: Ctx, order: OrderState, file: St
       note: (opts.note ?? '').trim().slice(0, 500),
       replacesId: opts.replaces?.id ?? null,
       uploadedById: ctx.actor.kind === 'user' ? ctx.actor.id : null,
+      opsSide: opts.opsSide ?? false,
       createdAt: nowOf(ctx),
     },
   });
@@ -103,6 +113,7 @@ export async function attachStaged(tx: Tx, ctx: Ctx, order: OrderState, file: St
     type: 'DOCUMENT',
     summary: opts.replaces ? `Replaced ${opts.type.label}: ${file.fileName}` : `Uploaded ${opts.type.label}: ${file.fileName}`,
     payload: { documentId: id, typeKey: opts.type.key, fileName: file.fileName },
+    opsSide: onOpsSide(doc, opts.type.key),
   });
   await audit(tx, ctx, {
     action: opts.replaces ? 'document.replace' : 'document.upload',
@@ -187,11 +198,11 @@ export async function uploadDocument(ctx: Ctx, input: UploadDocumentInput): Prom
       const { order, role } = await lockOrderForFolder(tx, ctx, input.orderId);
       let replaces: Document | null = null;
       if (input.replacesId) {
-        replaces = await tx.document.findFirst({ where: { id: input.replacesId, orderId: order.id, typeId: type.id, ...CURRENT_DOCUMENT } });
+        replaces = await tx.document.findFirst({ where: { id: input.replacesId, orderId: order.id, typeId: type.id, ...CURRENT_DOCUMENT, ...documentsVisibleTo(ctx) } });
         if (!replaces) throw new ValidationError('The file to replace no longer exists.');
         if (role === 'OPS' && replaces.uploadedById !== actorId(ctx)) throw new ConflictError('This file was added by sales and stays on record. Add yours as a new file next to it.');
       }
-      const created = await attachStaged(tx, ctx, order, staged, { type, note: input.note, replaces, source: input.source });
+      const created = await attachStaged(tx, ctx, order, staged, { type, note: input.note, replaces, source: input.source, opsSide: role === 'OPS' });
       await touchStaffActivity(tx, ctx, order);
       // The certificate is what the salesperson hands to the customer: they are told where it is.
       if (type.key === CERTIFICATE_DOC_TYPE) {
@@ -227,7 +238,7 @@ export async function deleteDocument(ctx: Ctx, input: { documentId: string }): P
       where: { id: input.documentId },
       include: { type: true, quote: true },
     });
-    if (!doc || doc.deletedAt) throw new NotFoundError('Document not found.');
+    if (!doc || doc.deletedAt || (!readsOpsSide(ctx) && onOpsSide(doc, doc.type.key))) throw new NotFoundError('Document not found.');
     // Operations take back what they put there themselves, nothing else.
     if (role === 'OPS' && doc.uploadedById !== actorId(ctx)) throw new ForbiddenError('This file was added by sales. Only the salesperson or a manager can remove it.');
     if (doc.type.key === DOC_TYPE.signedContract) throw new ConflictError('Contract files are kept as a record. To take a contract off the order, remove the contract.');
@@ -243,6 +254,7 @@ export async function deleteDocument(ctx: Ctx, input: { documentId: string }): P
       type: 'DOCUMENT',
       summary: `Deleted ${doc.type.label}: ${doc.fileName}`,
       payload: { documentId: doc.id, typeKey: doc.type.key, deleted: true },
+      opsSide: onOpsSide(doc, doc.type.key),
     });
     await touchStaffActivity(tx, ctx, order);
     await audit(tx, ctx, {
@@ -264,7 +276,7 @@ export async function changeDocumentType(ctx: Ctx, input: { documentId: string; 
   await inTx(ctx.db, async (tx) => {
     const order = await lockOrderForWork(tx, ctx, found.orderId, 'Document');
     const doc = await tx.document.findUnique({ where: { id: input.documentId }, include: { type: true } });
-    if (!doc || doc.deletedAt) throw new NotFoundError('Document not found.');
+    if (!doc || doc.deletedAt || (!readsOpsSide(ctx) && onOpsSide(doc, doc.type.key))) throw new NotFoundError('Document not found.');
     const type = await tx.documentType.findUnique({ where: { id: input.typeId } });
     if (!type || !type.isActive) throw new ValidationError('Choose a document type.');
     if (doc.type.isSystem || type.isSystem) throw new ConflictError('Contract, deposit and quote files cannot be moved between types.');
@@ -313,6 +325,7 @@ export async function listReusableDocuments(ctx: Ctx, orderId: string): Promise<
       orderId: { not: order.id },
       ...CURRENT_DOCUMENT,
       type: { scope: 'PROPERTY', isActive: true },
+      ...documentsVisibleTo(ctx),
     },
     include: { type: true, order: { select: { orderNo: true } } },
     orderBy: { createdAt: 'desc' },
@@ -351,6 +364,7 @@ export async function reuseDocuments(ctx: Ctx, input: { orderId: string; documen
         orderId: { not: order.id },
         ...CURRENT_DOCUMENT,
         type: { scope: 'PROPERTY', isActive: true },
+        ...documentsVisibleTo(ctx),
       },
       include: { type: true, order: { select: { orderNo: true } } },
     });
@@ -418,7 +432,8 @@ const ACCESS_AUDIT_WINDOW_MS = 5 * 60_000;
 
 /**
  * Authorises access to a document's bytes and records the access. Finance sees only
- * deposit-related files; operations sees an order's files once it has been pushed.
+ * deposit-related files; operations sees an order's files once it has been pushed; the
+ * salesperson does not see what operations added, except the certificate of compliance.
  * Purposes "thumbnail" (a small preview) and "head" (no bytes are sent) are not recorded.
  */
 export async function openDocument(ctx: Ctx, input: { documentId: string; purpose: 'download' | 'view' | 'thumbnail' | 'head' }): Promise<OpenedDocument> {
@@ -430,6 +445,7 @@ export async function openDocument(ctx: Ctx, input: { documentId: string; purpos
     throw new NotFoundError('Document not found.');
   });
   if (view === 'FINANCE' && !FINANCE_VISIBLE_DOC_TYPES.includes(doc.type.key)) throw new NotFoundError('Document not found.');
+  if (!readsOpsSide(ctx) && onOpsSide(doc, doc.type.key)) throw new NotFoundError('Document not found.');
   if (doc.purgedAt) throw new GoneError(`“${doc.fileName}” was deleted and its file has since been removed from storage. Only the record of it remains.`);
   if (input.purpose === 'download' || input.purpose === 'view') {
     // A browser fetches one file several times while showing it (byte ranges, re-renders), so the

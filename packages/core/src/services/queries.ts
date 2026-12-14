@@ -25,7 +25,7 @@ import {
 } from '../domain';
 import { ForbiddenError, NotFoundError } from '../errors';
 import { audit } from './audit';
-import { requireOrderView } from './orders';
+import { documentsVisibleTo, readsOpsSide, requireOrderView } from './orders';
 import { getHandoffChecklist, type Checklist } from './handoff';
 import { CURRENT_DOCUMENT } from './reference';
 import { getSettings } from './settings';
@@ -319,11 +319,20 @@ export async function getOrderHeader(ctx: Ctx, orderId: string): Promise<OrderHe
 const activityInclude = { actor: { select: { name: true } } } satisfies Prisma.ActivityInclude;
 export type TimelineEntry = Prisma.ActivityGetPayload<{ include: typeof activityInclude }>;
 
-/** Timeline of an order, newest first. Finance does not see the timeline. */
+/**
+ * Timeline of an order, newest first. Finance does not see the timeline. The salesperson does
+ * not see operations' side of it: their notes, what they arranged, the files they added and
+ * their correspondence with the customer.
+ */
 export async function getOrderTimeline(ctx: Ctx, orderId: string, limit = 200): Promise<TimelineEntry[]> {
   const { view } = await requireOrderView(ctx.db, ctx, orderId);
   if (view === 'FINANCE') return [];
-  return ctx.db.activity.findMany({ where: { orderId }, include: activityInclude, orderBy: [{ occurredAt: 'desc' }, { id: 'desc' }], take: limit });
+  return ctx.db.activity.findMany({
+    where: { orderId, ...(readsOpsSide(ctx) ? {} : { opsSide: false }) },
+    include: activityInclude,
+    orderBy: [{ occurredAt: 'desc' }, { id: 'desc' }],
+    take: limit,
+  });
 }
 
 export async function getOrderTasks(ctx: Ctx, orderId: string) {
@@ -354,25 +363,29 @@ export interface OrderDocuments {
   superseded: DocumentRow[];
 }
 
-/** Current documents of an order (latest versions, not deleted), limited to what the view allows. */
+/**
+ * Current documents of an order (latest versions, not deleted), limited to what the view allows.
+ * The salesperson does not get what operations added, except the certificate of compliance.
+ */
 export async function getOrderDocuments(ctx: Ctx, orderId: string): Promise<OrderDocuments> {
   const { view } = await requireOrderView(ctx.db, ctx, orderId);
   const typeFilter: Prisma.DocumentTypeWhereInput = view === 'FINANCE' ? { key: { in: [...FINANCE_VISIBLE_DOC_TYPES] } } : {};
+  const side = documentsVisibleTo(ctx);
   const types = await ctx.db.documentType.findMany({
-    where: { AND: [typeFilter, { OR: [{ isActive: true }, { documents: { some: { orderId, deletedAt: null } } }] }] },
+    where: { AND: [typeFilter, { OR: [{ isActive: true }, { documents: { some: { orderId, deletedAt: null, ...side } } }] }] },
     orderBy: { sortOrder: 'asc' },
     select: { id: true, key: true, label: true, description: true, scope: true, isRequiredForHandoff: true, isSystem: true },
   });
   const [documents, superseded] = await Promise.all([
     ctx.db.document.findMany({
-      where: { orderId, ...CURRENT_DOCUMENT, type: typeFilter },
+      where: { orderId, ...CURRENT_DOCUMENT, type: typeFilter, ...side },
       include: documentInclude,
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     }),
     view === 'OPS'
       ? Promise.resolve([])
       : ctx.db.document.findMany({
-          where: { orderId, deletedAt: null, supersededAt: { not: null }, type: typeFilter },
+          where: { orderId, deletedAt: null, supersededAt: { not: null }, type: typeFilter, ...side },
           include: documentInclude,
           orderBy: [{ supersededAt: 'desc' }, { id: 'desc' }],
         }),

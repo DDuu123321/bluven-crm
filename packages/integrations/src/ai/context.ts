@@ -1,15 +1,14 @@
 // Turns one order into the text the model reads. Only this order's own customer, property and
-// history go in: nothing about any other customer ever does.
+// history go in: nothing about any other customer ever does. Nor does operations' side of the
+// order (what they noted and arranged, the files they added, their e-mail with the customer):
+// what is written from this text is read by the salesperson, who does not see that side.
 import type { Db } from '@bluven/db';
 import {
   BEST_TIME_LABEL,
+  CERTIFICATE_DOC_TYPE,
   CURRENT_DOCUMENT,
-  OPS_JOB_WITH_INSTALLER,
-  REBATE_METHOD_LABEL,
   SIDE_STATE_LABEL,
   STAGE_LABEL,
-  opsItems,
-  opsJobFacts,
   rebateApplies,
   TIMELINE_LABEL,
   formatAddress,
@@ -23,7 +22,6 @@ import {
   getConfig,
   readFieldSources,
   type LeadDetails,
-  type RebateMethod,
   type SourcedPropertyField,
 } from '@bluven/core';
 
@@ -187,7 +185,7 @@ function summaryLine(summary: string, outside: 'all' | 'name' | null): string {
   return outside === 'name' && colon >= 0 ? `${summary.slice(0, colon + 2)}${quotedLine(summary.slice(colon + 2))}` : summary;
 }
 
-/** Everything on record about one order, as plain text: the facts first, then the timeline oldest first. */
+/** What is on record about one order on the sales side, as plain text: the facts first, then the timeline oldest first. */
 export async function buildOrderContext(db: Db, orderId: string): Promise<OrderContext> {
   const tz = getConfig().timeZone;
   const o = await db.order.findUniqueOrThrow({
@@ -197,20 +195,20 @@ export async function buildOrderContext(db: Db, orderId: string): Promise<OrderC
       source: { select: { name: true } },
       leadOrigin: { select: { label: true } },
       lostReason: { select: { label: true } },
-      opsJob: { include: OPS_JOB_WITH_INSTALLER },
+      opsJob: { select: { finalAmountCents: true } },
       customer: true,
       property: true,
       quotes: { orderBy: { version: 'asc' } },
       contracts: { where: { voidedAt: null }, take: 1 },
       deposits: { orderBy: { submittedAt: 'asc' } },
       tasks: { where: { status: 'OPEN' }, orderBy: { dueAt: 'asc' }, take: 20 },
-      documents: { where: CURRENT_DOCUMENT, select: { type: { select: { label: true, sortOrder: true } } } },
-      billReadings: { where: { isBill: true, document: { deletedAt: null } }, include: { document: { select: { fileName: true } } }, orderBy: { createdAt: 'asc' } },
+      documents: { where: { ...CURRENT_DOCUMENT, OR: [{ opsSide: false }, { type: { is: { key: CERTIFICATE_DOC_TYPE } } }] }, select: { type: { select: { label: true, sortOrder: true } } } },
+      billReadings: { where: { isBill: true, document: { deletedAt: null, opsSide: false } }, include: { document: { select: { fileName: true } } }, orderBy: { createdAt: 'asc' } },
       handoffs: { orderBy: { version: 'desc' }, take: 1, select: { version: true, decision: true, returnReason: true, pushedAt: true } },
     },
   });
   const activities = await db.activity.findMany({
-    where: { orderId },
+    where: { orderId, opsSide: false },
     orderBy: [{ occurredAt: 'asc' }, { id: 'asc' }],
     include: { actor: { select: { name: true } } },
   });
@@ -280,21 +278,13 @@ export async function buildOrderContext(db: Db, orderId: string): Promise<OrderC
         return null;
       }),
     ]),
-    block(
-      'What operations has arranged',
-      o.opsJob
-        ? [
-            ...opsItems(opsJobFacts(o.opsJob)).map((i) => `${i.label}: ${i.detail}`),
-            o.jobDoneAt ? `Job done on ${formatDate(o.jobDoneAt, tz)}.` : null,
-            !rebateApplies(o.hasRebate) ? 'This job comes without a rebate.' : null,
-            o.opsJob.rebateAppliedAt
-              ? `Rebate applied for on ${formatDate(o.opsJob.rebateAppliedAt, tz)}${o.opsJob.rebateAmountCents !== null ? ` (${formatCents(o.opsJob.rebateAmountCents)})` : ''}${o.opsJob.rebateMethod ? `, ${(REBATE_METHOD_LABEL[o.opsJob.rebateMethod as RebateMethod] ?? o.opsJob.rebateMethod).toLowerCase()}` : ''}.`
-              : null,
-            o.opsJob.rebateReceivedAt ? `Rebate received on ${formatDate(o.opsJob.rebateReceivedAt, tz)}.` : null,
-            o.completedAt ? `Final payment received${o.opsJob.finalAmountCents !== null ? ` (${formatCents(o.opsJob.finalAmountCents)})` : ''}: job closed on ${formatDate(o.completedAt, tz)}.` : null,
-          ]
-        : [],
-    ),
+    // Where the job stands after the hand-over, as far as sales is told: not what operations arrange in between.
+    block('After the hand-over', [
+      o.handedOverAt ? `Operations accepted the order on ${formatDate(o.handedOverAt, tz)}.` : null,
+      o.handedOverAt && !rebateApplies(o.hasRebate) ? 'This job comes without a rebate.' : null,
+      o.jobDoneAt ? `Job done on ${formatDate(o.jobDoneAt, tz)}.` : null,
+      o.completedAt ? `Final payment received${o.opsJob && o.opsJob.finalAmountCents !== null ? ` (${formatCents(o.opsJob.finalAmountCents)})` : ''}: job closed on ${formatDate(o.completedAt, tz)}.` : null,
+    ]),
     block(
       'Documents on file',
       [...docCounts.entries()].sort((a, b) => a[1].sort - b[1].sort).map(([label, { n }]) => `${label}: ${n} file${n === 1 ? '' : 's'}`),
@@ -329,8 +319,8 @@ export async function buildOrderContext(db: Db, orderId: string): Promise<OrderC
   return { orderId: o.id, orderNo: o.orderNo, customerId: o.customerId, customerName: fullName(o.customer), ownerName: o.owner?.name ?? null, text: sections.join('\n\n'), omittedEntries: omitted };
 }
 
-/** The newest moment at which anything was recorded on the order, for telling whether a summary is out of date. */
+/** The newest moment at which anything was recorded on the sales side of the order, for telling whether a summary is out of date. */
 export async function latestRecordedAt(db: Db, orderId: string): Promise<Date | null> {
-  const last = await db.activity.findFirst({ where: { orderId }, orderBy: { createdAt: 'desc' }, select: { createdAt: true } });
+  const last = await db.activity.findFirst({ where: { orderId, opsSide: false }, orderBy: { createdAt: 'desc' }, select: { createdAt: true } });
   return last?.createdAt ?? null;
 }

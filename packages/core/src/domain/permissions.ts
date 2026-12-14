@@ -100,6 +100,16 @@ export function orderViewFor(u: Principal, o: OrderAccessFacts): OrderView | nul
   return null;
 }
 
+/**
+ * Who reads operations' side of an order: what they noted and arranged, the files they added
+ * and their correspondence with the customer. Operations themselves, managers and admins. A
+ * salesperson does not: once the order is pushed they hear what they have to act on (accepted,
+ * refused or returned, the certificate of compliance, the balance) and see the stage it is at.
+ */
+export function seesOperations(u: Principal): boolean {
+  return isManager(u) || hasRole(u, 'OPS');
+}
+
 /** The owning salesperson or a manager. */
 export function isOrderStaff(u: Principal, o: Pick<OrderAccessFacts, 'ownerId'>): boolean {
   return isManager(u) || (hasRole(u, 'SALES') && o.ownerId === u.id);

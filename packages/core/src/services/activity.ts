@@ -13,6 +13,8 @@ export interface ActivityInput {
   payload?: unknown;
   /** When it happened. Defaults to now. */
   occurredAt?: Date;
+  /** Operations' side of the order: the salesperson does not read it. */
+  opsSide?: boolean;
 }
 
 /** Adds one entry to the customer timeline. */
@@ -31,6 +33,7 @@ export async function addActivity(db: DbOrTx, ctx: Ctx, a: ActivityInput): Promi
       summary: a.summary.slice(0, 500),
       body: a.body ?? '',
       payload: (a.payload === undefined ? {} : JSON.parse(JSON.stringify(a.payload))) as Prisma.InputJsonValue,
+      opsSide: a.opsSide ?? false,
       createdAt: now,
     },
   });

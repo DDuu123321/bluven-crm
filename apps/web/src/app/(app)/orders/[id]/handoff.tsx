@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { getOrderHandoff, isWithOperations, type Ctx, type OrderHeader } from '@bluven/core';
+import { getOrderHandoff, isWithOperations, readsOpsSide, type Ctx, type OrderHeader } from '@bluven/core';
 import { assistantConfigured, getAssistantSettings, storedBrief } from '@bluven/integrations';
 import { BriefCard } from '@/components/assistant';
 import { ActionForm, FieldError, FormMessage, SubmitButton } from '@/components/client';
@@ -75,10 +75,16 @@ export async function HandoffTab({ ctx, header, editable, staff }: { ctx: Ctx; h
                 {accepted ? (
                   <>
                     Accepted by operations on {fmtDateTime(order.handedOverAt)}.{' '}
-                    <Link href={`${base}?tab=operations`} className="font-medium underline">
-                      See how the job stands
-                    </Link>
-                    .
+                    {readsOpsSide(ctx) ? (
+                      <>
+                        <Link href={`${base}?tab=operations`} className="font-medium underline">
+                          See how the job stands
+                        </Link>
+                        .
+                      </>
+                    ) : (
+                      'They arrange the installation with the customer from here.'
+                    )}
                   </>
                 ) : (
                   `Pushed on ${fmtDateTime(order.pushedAt)}. Waiting for operations to accept it.`

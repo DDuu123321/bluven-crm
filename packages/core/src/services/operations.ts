@@ -35,7 +35,7 @@ import { createInstaller, type InstallerInput } from './installers';
 import { withJobLock } from './jobs';
 import { getOperationsSettings, listNotices, queueNotice, type NoticeView, type QueueOutcome } from './notices';
 import { managerIds, notifyRoles, notifyUsers } from './notify';
-import { lockOrder, loadOrderState, orderHref, requireOrderView, syncOrderStage, type OrderState } from './orders';
+import { lockOrder, loadOrderState, orderHref, readsOpsSide, requireOrderView, syncOrderStage, type OrderState } from './orders';
 import { CERTIFICATE_DOC_TYPE, CURRENT_DOCUMENT } from './reference';
 import { completeSystemTasks } from './timeline';
 
@@ -154,17 +154,9 @@ export async function updateOpsJob(ctx: Ctx, input: OpsJobInput): Promise<void> 
       summary: 'Operations updated the job',
       body: changed.map((i) => `${i.label}: ${i.detail}`).join('\n'),
       payload: { items: changed.map((i) => i.key) },
+      opsSide: true,
     });
     await audit(tx, ctx, { action: 'ops.update', entityType: 'OpsJob', entityId: order.id, orderId: order.id, customerId: order.customerId, summary: `${order.orderNo}: operations updated the job`, ...change });
-    if (dateChanged && next.installDate) {
-      await notifyUsers(tx, ctx, [order.ownerId], {
-        type: 'ops.install_date',
-        title: `${order.orderNo}: installation ${before.installDate ? 'moved to' : 'booked for'} ${formatDateOnly(next.installDate)}`,
-        href: orderHref(order.id),
-        orderId: order.id,
-        inAppOnly: true,
-      });
-    }
   });
 }
 
@@ -182,7 +174,7 @@ export async function confirmInstallDate(ctx: Ctx, input: { orderId: string; con
     const now = nowOf(ctx);
     await tx.opsJob.update({ where: { orderId: order.id }, data: { installDateConfirmedAt: input.confirmed ? now : null, installDateConfirmedById: input.confirmed ? actor.id : null, updatedById: actor.id } });
     const item = opsItems({ ...opsJobFacts(job), installDateConfirmed: input.confirmed }).find((i) => i.key === 'installDate')!;
-    await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'HANDOFF', summary: 'Operations updated the job', body: `${item.label}: ${item.detail}`, payload: { items: [item.key] } });
+    await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'HANDOFF', summary: 'Operations updated the job', body: `${item.label}: ${item.detail}`, payload: { items: [item.key] }, opsSide: true });
     await audit(tx, ctx, {
       action: 'ops.install_date_confirm',
       entityType: 'OpsJob',
@@ -233,7 +225,7 @@ export async function addOpsNote(ctx: Ctx, input: { orderId: string; body: strin
     await lockOrder(tx, input.orderId);
     const order = await loadOrderState(tx, input.orderId);
     if (!order || !order.firstPushedAt) throw new NotFoundError('Order not found.');
-    const id = await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'NOTE', summary: 'Note from operations', body, payload: { opsNote: true } });
+    const id = await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'NOTE', summary: 'Note from operations', body, payload: { opsNote: true }, opsSide: true });
     await audit(tx, ctx, { action: 'activity.log', entityType: 'Activity', entityId: id, orderId: order.id, customerId: order.customerId, summary: `${order.orderNo}: operations added a note`, after: { body } });
   });
 }
@@ -326,7 +318,7 @@ export async function setRebateApplied(ctx: Ctx, input: RebateInput): Promise<vo
       if (!job.rebateAppliedAt) return;
       await tx.opsJob.update({ where: { orderId: order.id }, data: { rebateAppliedAt: null, rebateAppliedById: null, rebateReceivedAt: null, rebateReceivedById: null, updatedById: actor.id } });
       const summary = 'Rebate marked as not applied for yet';
-      await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'HANDOFF', summary });
+      await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'HANDOFF', summary, opsSide: true });
       await audit(tx, ctx, { action: 'ops.rebate', entityType: 'OpsJob', entityId: order.id, orderId: order.id, customerId: order.customerId, summary: `${order.orderNo}: rebate marked as not applied for yet`, before: { applied: true, received: !!job.rebateReceivedAt }, after: { applied: false, received: false } });
       return;
     }
@@ -341,7 +333,7 @@ export async function setRebateApplied(ctx: Ctx, input: RebateInput): Promise<vo
     });
     const summary = before.applied ? 'Rebate details updated' : 'Rebate applied for';
     const details = [after.amountCents !== null ? `Amount: ${formatCents(after.amountCents)}` : null, after.method ? `Applied for: ${REBATE_METHOD_LABEL[after.method as RebateMethod] ?? after.method}` : null].filter(Boolean).join('\n');
-    await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'HANDOFF', summary, body: details });
+    await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'HANDOFF', summary, body: details, opsSide: true });
     await audit(tx, ctx, { action: 'ops.rebate', entityType: 'OpsJob', entityId: order.id, orderId: order.id, customerId: order.customerId, summary: `${order.orderNo}: ${summary.charAt(0).toLowerCase()}${summary.slice(1)}`, ...change });
   });
 }
@@ -357,7 +349,7 @@ export async function setRebateReceived(ctx: Ctx, input: { orderId: string; rece
     const now = nowOf(ctx);
     await tx.opsJob.update({ where: { orderId: order.id }, data: { rebateReceivedAt: input.received ? now : null, rebateReceivedById: input.received ? actor.id : null, updatedById: actor.id } });
     const summary = input.received ? 'Rebate received' : 'Rebate marked as not received yet';
-    await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'HANDOFF', summary });
+    await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'HANDOFF', summary, opsSide: true });
     await audit(tx, ctx, { action: 'ops.rebate_received', entityType: 'OpsJob', entityId: order.id, orderId: order.id, customerId: order.customerId, summary: `${order.orderNo}: ${summary.charAt(0).toLowerCase()}${summary.slice(1)}`, before: { received: !input.received }, after: { received: input.received } });
   });
 }
@@ -500,13 +492,13 @@ export interface OperationsView {
 const dueAfterAsking = (askedAt: Date | null, days: number, timeZone: string): Date | null => (askedAt ? addWorkingDays(todayDateOnly(askedAt, timeZone), days) : null);
 
 /**
- * How the job stands with operations, for the people who may see the order: operations
- * themselves, the salesperson and the managers. Null before operations has accepted it.
+ * How the job stands with operations, for operations themselves and the managers. Null before
+ * operations has accepted it, and for the salesperson: once the order is pushed, sales does
+ * not follow what operations arrange.
  */
-
 export async function getOperationsView(ctx: Ctx, orderId: string): Promise<OperationsView | null> {
   const { order, view } = await requireOrderView(ctx.db, ctx, orderId);
-  if (view !== 'FULL' && view !== 'OPS') return null;
+  if ((view !== 'FULL' && view !== 'OPS') || !readsOpsSide(ctx)) return null;
   const row = await ctx.db.order.findUniqueOrThrow({ where: { id: order.id }, select: { handedOverAt: true, jobDoneAt: true, completedAt: true, hasRebate: true, opsJob: { include: OPS_JOB_WITH_INSTALLER } } });
   const job = row.opsJob;
   if (!job) return null;

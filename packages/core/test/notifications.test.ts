@@ -11,7 +11,7 @@ const TYPES: Record<NotificationKind, string[]> = {
   idle: ['order.idle_owner', 'order.idle_manager', 'order.idle_returned'],
   email: ['mail.received', 'mail.reconnect', 'mail.unplaced', 'mail.unreadable', 'mail.notice_failed'],
   deposits: ['deposit.received', 'deposit.gateway', 'payment.final', 'refund.pending', 'refund.updated', 'order.cancelled'],
-  handoff: ['handoff.pushed', 'handoff.returned', 'handoff.accepted', 'handoff.withdrawn', 'ops.install_date', 'ops.job_done', 'ops.rebate_due', 'ops.balance_due', 'ops.balance_chase'],
+  handoff: ['handoff.pushed', 'handoff.returned', 'handoff.accepted', 'handoff.withdrawn', 'ops.certificate', 'ops.job_done', 'ops.rebate_due', 'ops.balance_due', 'ops.balance_chase'],
   tasks: ['task.due', 'order.hold_ended'],
   documents: ['retention.reminder', 'retention.overdue', 'retention.auto_deleted', 'bill.address_differs'],
   pylon: ['pylon.signed', 'pylon.accepted', 'pylon.conflict', 'pylon.event_failed', 'pylon.unreachable', 'pylon.payment_not_applied', 'pylon.signed_not_applied', 'pylon.signed_other_version'],

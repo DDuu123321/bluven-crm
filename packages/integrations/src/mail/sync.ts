@@ -13,6 +13,7 @@ import {
   htmlToText,
   inTx,
   isActiveOrder,
+  isManager,
   isOrderStaff,
   lockOrder,
   managerIds,
@@ -146,6 +147,17 @@ async function internalAddresses(db: Db): Promise<Set<string>> {
 
 /** Whether the mailbox belongs to somebody in operations. */
 const inOperations = (user: { id: string; roles: string[] }): boolean => can({ id: user.id, roles: user.roles as Role[] }, 'ops.handoffs');
+
+/**
+ * Whether mail in this mailbox is operations' correspondence with the customer, which the
+ * salesperson does not read: the owner is in operations and is not selling the order it is on.
+ * Mail on no order goes by whether the owner sells at all.
+ */
+function onOpsSide(user: { id: string; roles: string[] }, order: { ownerId: string | null } | null): boolean {
+  if (!inOperations(user)) return false;
+  const who = { id: user.id, roles: user.roles as Role[] };
+  return order ? !isOrderStaff(who, order) : !isManager(who) && !who.roles.includes('SALES');
+}
 
 /**
  * The customers a mailbox's owner works with or worked with: they own or owned one of the
@@ -349,9 +361,15 @@ async function storeMessage(ctx: Ctx, api: MailApi, account: SyncAccount, item: 
   const provider = { providerMessageId: item.messageId, providerThreadId: item.threadId ?? item.messageId, providerFolderId: item.folderId };
   if (messageIdHeader) {
     // The same message reached us before: through a colleague's mailbox, or it was written in the CRM.
-    const same = await db.emailMessage.findUnique({ where: { messageIdHeader }, select: { id: true, accountId: true, providerMessageId: true } });
+    const same = await db.emailMessage.findUnique({ where: { messageIdHeader }, select: { id: true, accountId: true, providerMessageId: true, opsSide: true, activityId: true, order: { select: { ownerId: true } } } });
     if (same) {
       if (same.accountId === account.id && !same.providerMessageId) await db.emailMessage.update({ where: { id: same.id }, data: provider });
+      // It was filed as operations' mail and now turns up in a mailbox on the sales side too: the
+      // customer wrote to both, so the salesperson has it anyway.
+      if (same.opsSide && same.accountId !== account.id && !onOpsSide(account.user, same.order)) {
+        await db.emailMessage.update({ where: { id: same.id }, data: { opsSide: false } });
+        if (same.activityId) await db.activity.updateMany({ where: { id: same.activityId }, data: { opsSide: false } });
+      }
       return none;
     }
   }
@@ -387,6 +405,7 @@ async function storeMessage(ctx: Ctx, api: MailApi, account: SyncAccount, item: 
     await inTx(db, async (tx) => {
       const orderId = await pickOrder(tx, customerId, threadOrderId);
       if (orderId) await lockOrder(tx, orderId);
+      const opsSide = onOpsSide(account.user, orderId ? await tx.order.findUniqueOrThrow({ where: { id: orderId }, select: { ownerId: true } }) : null);
       const others = (direction === 'OUT' ? [...item.to, ...item.cc] : [item.from!, ...item.to, ...item.cc]).filter((m) => !own.has(m.address));
       const counterpart = direction === 'IN' ? item.from! : (others[0] ?? item.to[0] ?? { name: '', address: '' });
       // A name is whatever its sender typed: for someone who is not confirmed to be the customer the address goes with it.
@@ -402,6 +421,7 @@ async function storeMessage(ctx: Ctx, api: MailApi, account: SyncAccount, item: 
         body: shown.slice(0, 4000),
         occurredAt: item.time,
         payload: { emailId: id, attachments: staged.length, unknownSender },
+        opsSide,
       });
       await tx.emailMessage.create({
         data: {
@@ -424,6 +444,7 @@ async function storeMessage(ctx: Ctx, api: MailApi, account: SyncAccount, item: 
           sentAt: item.time,
           unknownSender,
           activityId,
+          opsSide,
           createdAt: nowOf(ctx),
         },
       });
@@ -444,7 +465,7 @@ async function storeMessage(ctx: Ctx, api: MailApi, account: SyncAccount, item: 
       if (!orderId) {
         // The customer has several open orders and nobody has said which one this is about. The
         // people who could say are told; until then it is on no order's timeline.
-        if (direction === 'IN' && recent) {
+        if (direction === 'IN' && recent && !opsSide) {
           const open = (await tx.order.findMany({ where: { customerId }, orderBy: { createdAt: 'desc' }, select: { id: true, stage: true, sideState: true, ownerId: true } })).filter(isActiveOrder);
           const owners = [...new Set(open.map((o) => o.ownerId).filter((o): o is string => !!o))];
           for (const ownerId of owners.length ? owners : await managerIds(tx)) {
@@ -476,15 +497,18 @@ async function storeMessage(ctx: Ctx, api: MailApi, account: SyncAccount, item: 
         if (Object.keys(data).length) await tx.order.update({ where: { id: orderId }, data });
         await syncOrderStage(tx, actor, orderId);
       } else if (recent) {
-        // Shown in the CRM only: the salesperson already has the customer's e-mail itself.
-        await notifyUsers(tx, actor, [order.ownerId], {
-          type: 'mail.received',
-          title: `${order.orderNo}: email from ${who}`,
-          body: `${subject}\n${emailSnippet(shown, 200)}`,
-          href: orderHref(orderId),
-          orderId,
-          inAppOnly: true,
-        });
+        // Shown in the CRM only: the salesperson already has the customer's e-mail itself. What the
+        // customer wrote to operations is not passed on to sales.
+        if (!opsSide) {
+          await notifyUsers(tx, actor, [order.ownerId], {
+            type: 'mail.received',
+            title: `${order.orderNo}: email from ${who}`,
+            body: `${subject}\n${emailSnippet(shown, 200)}`,
+            href: orderHref(orderId),
+            orderId,
+            inAppOnly: true,
+          });
+        }
         // While operations arranges the job they are the ones dealing with the customer, whoever the customer wrote to.
         if (order.sideState === 'NONE' && (order.stage === 'IN_PROGRESS' || order.stage === 'INSTALLED')) {
           const operations = (await userIdsWithRoles(tx, ['OPS'])).filter((id) => id !== order.ownerId);

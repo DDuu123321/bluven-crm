@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { CURRENT_DOCUMENT, fullName, replySubject, type Ctx, type OrderHeader } from '@bluven/core';
+import { CURRENT_DOCUMENT, documentsVisibleTo, fullName, replySubject, type Ctx, type OrderHeader } from '@bluven/core';
 import { NO_FOLDER, assistantConfigured, getOrderMail, getOwnMailbox, templatesForOrder, zohoSettings, type EmailAttachmentView, type EmailView } from '@bluven/integrations';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
 import { Compose, type ComposeData } from '@/components/mail-compose';
@@ -179,7 +179,7 @@ export async function EmailTab({ ctx, header, staff, editable }: { ctx: Ctx; hea
   const [mail, mailbox, documents, types, quotes, contract, templates] = await Promise.all([
     getOrderMail(ctx, order.id),
     staff && configured ? getOwnMailbox(ctx) : Promise.resolve(null),
-    staff ? ctx.db.document.findMany({ where: { orderId: order.id, ...CURRENT_DOCUMENT }, include: { type: { select: { label: true } } }, orderBy: { createdAt: 'desc' }, take: 100 }) : Promise.resolve([]),
+    staff ? ctx.db.document.findMany({ where: { orderId: order.id, ...CURRENT_DOCUMENT, ...documentsVisibleTo(ctx) }, include: { type: { select: { label: true } } }, orderBy: { createdAt: 'desc' }, take: 100 }) : Promise.resolve([]),
     ctx.db.documentType.findMany({ where: { isActive: true }, orderBy: { sortOrder: 'asc' }, select: { id: true, key: true, label: true, isSystem: true } }),
     editable ? ctx.db.quote.findMany({ where: { orderId: order.id }, orderBy: { version: 'desc' }, select: { id: true, version: true, title: true } }) : Promise.resolve([]),
     editable ? ctx.db.contract.findFirst({ where: { orderId: order.id, voidedAt: null }, select: { id: true } }) : Promise.resolve(null),

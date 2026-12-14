@@ -30,7 +30,7 @@ const ROUND_BUDGET_MS = 4 * 60_000;
 
 /**
  * Open orders on which a customer's e-mail arrived after the summary was last written, the one
- * that has waited longest first. The choice and the limit are both the database's, so that with
+ * that has waited longest first. Mail to operations is not part of the summary and does not count. The choice and the limit are both the database's, so that with
  * many such orders it is always the same ones that come first and none is passed over for good.
  */
 export async function ordersNeedingSummary(db: Db, now: Date, limit: number): Promise<string[]> {
@@ -39,7 +39,7 @@ export async function ordersNeedingSummary(db: Db, now: Date, limit: number): Pr
     FROM "Activity" a
     JOIN "Order" o ON o."id" = a."orderId"
     LEFT JOIN "OrderSummary" s ON s."orderId" = o."id"
-    WHERE a."type" = 'EMAIL_IN' AND a."createdAt" >= ${new Date(now.getTime() - 3 * 86_400_000)}
+    WHERE a."type" = 'EMAIL_IN' AND NOT a."opsSide" AND a."createdAt" >= ${new Date(now.getTime() - 3 * 86_400_000)}
       AND o."sideState" IN ('NONE', 'ON_HOLD') AND o."stage" <> 'COMPLETED'
     GROUP BY a."orderId", s."coversUntil"
     HAVING MAX(a."createdAt") <= ${new Date(now.getTime() - SETTLE_MS)} AND (s."coversUntil" IS NULL OR MAX(a."createdAt") > s."coversUntil")

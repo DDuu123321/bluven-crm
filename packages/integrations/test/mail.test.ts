@@ -1,6 +1,6 @@
 import { Readable } from 'node:stream';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { acceptHandoff, assignOrders, confirmCustomerEmail, confirmFinalPayment, createQuote, getConfig, ingestLeads, markJobDone, openSecret, parseDateOnly, pushOrder, resetConfigCache, systemCtx, updateCustomer, uploadDocument, type Ctx, type Mailbox } from '@bluven/core';
+import { acceptHandoff, assignOrders, confirmCustomerEmail, confirmFinalPayment, createQuote, getConfig, getOrderTimeline, ingestLeads, markJobDone, openSecret, parseDateOnly, pushOrder, resetConfigCache, systemCtx, updateCustomer, uploadDocument, type Ctx, type Mailbox } from '@bluven/core';
 import { as, docType, lead, makeUser, pdf, png, resetDb, source, stream, testDb } from '../../core/test/helpers';
 import { makeWorld, orderAt, type World } from '../../core/test/setup-order';
 import {
@@ -1071,8 +1071,15 @@ describe('operations and the customer', () => {
     expect(await db.auditLog.findFirstOrThrow({ where: { action: 'mail.send' } })).toMatchObject({ actorId: w.ops.id, orderId });
     // It is not work on the sale: the salesperson's idle clock stays where it was.
     expect((await db.order.findUniqueOrThrow({ where: { id: orderId } })).lastStaffActivityAt).toEqual(idleClock);
-    // Whoever reads the order's mail sees who wrote it.
-    expect((await getOrderMail(sam(), orderId)).emails[0]).toMatchObject({ subject: 'Your installation', sentByName: 'Olly Ops', fromOperations: true });
+    // It is operations' own correspondence. The managers read it and see who wrote it; the salesperson does not get it.
+    const manager = as(w.manager, w.clock);
+    expect((await getOrderMail(manager, orderId)).emails[0]).toMatchObject({ subject: 'Your installation', sentByName: 'Olly Ops', fromOperations: true });
+    expect((await getOrderMail(ops, orderId)).emails).toHaveLength(1);
+    expect((await getOrderMail(sam(), orderId)).emails).toEqual([]);
+    expect((await getOrderTimeline(sam(), orderId)).map((a) => a.summary)).not.toContain('Email to Jane Smith: Your installation');
+    expect((await getOrderTimeline(manager, orderId)).map((a) => a.summary)).toContain('Email to Jane Smith: Your installation');
+    await expect(openEmailHtml(sam(), sent.id!)).rejects.toMatchObject({ code: 'not_found' });
+    expect((await openEmailHtml(manager, sent.id!)).subject).toBe('Your installation');
 
     // The customer's answer is on the order, and can be answered from there.
     opsMail.add({ from: JANE, to: [who(OPS_MAIL)], subject: 'Re: Your installation', threadId: 'sent1', inReplyTo: 'unknown@mail.example' });
@@ -1080,6 +1087,9 @@ describe('operations and the customer', () => {
     expect((await syncMailbox(ctx, (await db.emailAccount.findUniqueOrThrow({ where: { userId: w.ops.id } })).id, opsMail)).stored).toBe(1);
     const answer = (await getOrderMail(ops, orderId)).emails.find((e) => e.direction === 'IN')!;
     expect(answer).toMatchObject({ direction: 'IN', subject: 'Re: Your installation', fromOperations: false });
+    // What the customer answers to operations is not passed on to the salesperson either.
+    expect((await getOrderMail(sam(), orderId)).emails).toEqual([]);
+    expect(await db.notification.count({ where: { type: 'mail.received', userId: w.sam.id } })).toBe(0);
     await sendOrderEmail(ops, { orderId, to: ['jane@example.com'], subject: 'Re: Your installation', body: 'Thank you.', replyToEmailId: answer.id }, deps);
     expect(opsMail.sent[1]).toMatchObject({ subject: 'Re: Your installation', replyToMessageId: expect.any(String) });
 
@@ -1091,8 +1101,31 @@ describe('operations and the customer', () => {
     await expect(sendOrderEmail(ops, { orderId, to: ['jane@example.com'], subject: 'One more thing', body: 'Hi' }, deps)).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('This job is closed.') });
     expect(opsMail.sent).toHaveLength(2);
     await connect();
+    // The salesperson cannot answer a message they do not see.
+    await expect(sendOrderEmail(sam(), { orderId, to: ['jane@example.com'], subject: 'Re: Your installation', body: 'Hi', replyToEmailId: answer.id }, { apiFor: () => mail })).rejects.toMatchObject({ code: 'not_found' });
     await sendOrderEmail(sam(), { orderId, to: ['jane@example.com'], subject: 'Thank you', body: 'Hi Jane' }, { apiFor: () => mail });
     expect(mail.sent).toHaveLength(1);
+    // What the salesperson writes is read by everyone on the order, as before.
+    expect((await getOrderMail(sam(), orderId)).emails.map((e) => e.subject)).toEqual(['Thank you']);
+    expect((await getOrderMail(manager, orderId)).emails).toHaveLength(4);
+  });
+
+  it('shows the salesperson a message the customer sent to operations and to them', async () => {
+    const { orderId } = await orderAt(w, 'ACCEPTED');
+    const opsMail = await opsMailbox();
+    await connect();
+    const both = { from: JANE, to: [who(OPS_MAIL), who(SAM_MAIL)], subject: 'A question for both of you', messageIdHeader: 'both@mail.example' };
+    opsMail.add(both);
+    w.clock.advanceMinutes(1);
+    expect((await run(opsMail)).stored).toBe(1);
+    // So far it has only been read from operations' mailbox.
+    expect((await getOrderMail(sam(), orderId)).emails).toEqual([]);
+    // Then it turns up in the salesperson's own mailbox: they have it anyway, so it is theirs to read here too.
+    mail.add(both);
+    w.clock.advanceMinutes(1);
+    expect((await run()).stored).toBe(0);
+    expect((await getOrderMail(sam(), orderId)).emails.map((e) => e.subject)).toEqual(['A question for both of you']);
+    expect((await getOrderTimeline(sam(), orderId)).some((a) => a.type === 'EMAIL_IN')).toBe(true);
   });
 
   it('keeps mail from a mailbox in operations for the customers whose order operations has accepted', async () => {
@@ -1108,8 +1141,9 @@ describe('operations and the customer', () => {
     w.clock.advanceMinutes(1);
     expect((await read()).stored).toBe(1);
     expect(await db.emailMessage.findFirstOrThrow()).toMatchObject({ orderId, direction: 'IN', subject: 'Can you come earlier?' });
-    // The salesperson is told as before. So is operations, whose job it is now, with the way to their own page.
-    expect(await db.notification.count({ where: { type: 'mail.received', userId: w.sam.id } })).toBe(1);
+    expect(await db.emailMessage.findFirstOrThrow()).toMatchObject({ opsSide: true });
+    // The customer wrote to operations: the salesperson is not told. Operations are, with the way to their own page.
+    expect(await db.notification.count({ where: { type: 'mail.received', userId: w.sam.id } })).toBe(0);
     expect(await db.notification.findFirstOrThrow({ where: { type: 'mail.received', userId: w.ops.id } })).toMatchObject({ href: `/ops/orders/${orderId}#mail` });
 
     // A salesperson's mailbox is read as before: only for their own customers.

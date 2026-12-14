@@ -7,18 +7,23 @@ import {
   acceptHandoff,
   addOpsNote,
   askForBalance,
+  changeDocumentType,
   confirmFinalPayment,
   confirmInstallDate,
   createInstaller,
   createLeadOrigin,
+  deleteDocument,
   finalPaymentsDueCount,
   getOperationsSettings,
   getOperationsView,
+  getOrderDocuments,
+  getOrderTimeline,
   listFinalPayments,
   listInstallers,
   listNotices,
   listOpsJobs,
   markJobDone,
+  openDocument,
   openJob,
   opsJobCounts,
   parseDateOnly,
@@ -423,7 +428,7 @@ describe('the lists operations and finance work from', () => {
 });
 
 describe('notes from operations', () => {
-  it('are written by operations only and read by everyone on the order', async () => {
+  it('are written by operations only, and read by operations and the managers', async () => {
     const { orderId } = await orderAt(w, 'ACCEPTED');
     const ops = as(w.ops, w.clock);
     await addOpsNote(ops, { orderId, body: 'Roof is steeper than the photos show. Two installers booked.' });
@@ -432,19 +437,91 @@ describe('notes from operations', () => {
     await expect(addOpsNote(ops, { orderId, body: '   ' })).rejects.toMatchObject({ code: 'validation' });
     await expect(addOpsNote(as(w.sam, w.clock), { orderId, body: 'From sales' })).rejects.toMatchObject({ code: 'forbidden' });
 
-    // Newest first, for the salesperson as for operations. A note the salesperson logs is not among them.
-    for (const reader of [w.sam, w.manager, w.ops]) {
+    // Newest first. A note the salesperson logs is not among them.
+    for (const reader of [w.manager, w.ops]) {
       const view = await getOperationsView(as(reader, w.clock), orderId);
       expect(view?.notes.map((n) => [n.body, n.by])).toEqual([
         ['Customer away 1 to 5 December.', 'Olly Ops'],
         ['Roof is steeper than the photos show. Two installers booked.', 'Olly Ops'],
       ]);
     }
+    // The salesperson does not follow what operations do with the order they pushed.
+    expect(await getOperationsView(as(w.sam, w.clock), orderId)).toBeNull();
     // Another salesperson has no business with the order, and finance sees the money only.
     await expect(getOperationsView(as(w.alex, w.clock), orderId)).rejects.toMatchObject({ code: 'not_found' });
     expect(await getOperationsView(as(w.fin, w.clock), orderId)).toBeNull();
-    // They are part of the order's history as well.
-    expect(await db.activity.count({ where: { orderId, type: 'NOTE', summary: 'Note from operations' } })).toBe(2);
+    // They are part of the order's history as well, on operations' side of it.
+    expect(await db.activity.count({ where: { orderId, type: 'NOTE', summary: 'Note from operations', opsSide: true } })).toBe(2);
+  });
+});
+
+describe('what the salesperson sees once operations has the order', () => {
+  it('is the steps they have to act on, not what operations arrange in between', async () => {
+    const { orderId } = await orderAt(w, 'ACCEPTED');
+    const ops = as(w.ops, w.clock);
+    const sam = as(w.sam, w.clock);
+    const manager = as(w.manager, w.clock);
+    const lines = async (reader: typeof sam) => (await getOrderTimeline(reader, orderId)).map((a) => a.summary);
+    const files = async (reader: typeof sam) => (await getOrderDocuments(reader, orderId)).documents.map((d) => d.fileName);
+
+    // Operations book the job, note something, and file a paper they got from the network.
+    await updateOpsJob(ops, booked(orderId));
+    await confirmInstallDate(ops, { orderId, confirmed: true });
+    await addOpsNote(ops, { orderId, body: 'Two installers booked.' });
+    const approval = await uploadDocument(ops, { orderId, typeId: (await docType('approvals')).id, fileName: 'approval.pdf', body: stream(pdf('approval')) });
+    // Nobody tells the salesperson the installation date any more.
+    expect(await count(w.sam.id, 'ops.install_date')).toBe(0);
+
+    const before = await lines(sam);
+    expect(before).toContain('Accepted by operations');
+    for (const hidden of ['Operations updated the job', 'Note from operations', 'Uploaded Approvals and certificates: approval.pdf']) {
+      expect(before).not.toContain(hidden);
+      expect(await lines(manager)).toContain(hidden);
+      expect(await lines(ops)).toContain(hidden);
+    }
+    // The file is not in the salesperson's list, and its address leads nowhere for them.
+    expect(await files(sam)).not.toContain('approval.pdf');
+    expect(await files(manager)).toContain('approval.pdf');
+    expect(await files(ops)).toContain('approval.pdf');
+    await expect(openDocument(sam, { documentId: approval.id, purpose: 'download' })).rejects.toMatchObject({ code: 'not_found' });
+    expect((await openDocument(manager, { documentId: approval.id, purpose: 'head' })).fileName).toBe('approval.pdf');
+
+    // The job is done, the rebate is dealt with, the certificate is filed and the balance is asked for.
+    w.clock.advanceDays(1);
+    await markJobDone(ops, { orderId });
+    await setRebateApplied(ops, { orderId, applied: true, amountCents: 320_000, method: 'NEXT_DAY' });
+    const certificate = await uploadDocument(ops, { orderId, typeId: (await docType('compliance_certificate')).id, fileName: 'certificate.pdf', body: stream(pdf('certificate')) });
+    await askForBalance(ops, { orderId });
+
+    const after = await lines(sam);
+    // What the salesperson acts on is there: the job is done, the certificate to pass on, the balance to collect.
+    expect(after).toEqual(expect.arrayContaining(['Job done', 'Uploaded Certificate of compliance: certificate.pdf', 'Balance asked for: sales to collect it from the customer']));
+    expect(after).not.toContain('Rebate applied for');
+    expect(await lines(manager)).toContain('Rebate applied for');
+    expect(await files(sam)).toContain('certificate.pdf');
+    expect((await openDocument(sam, { documentId: certificate.id, purpose: 'head' })).fileName).toBe('certificate.pdf');
+    expect(await getOperationsView(sam, orderId)).toBeNull();
+    expect((await getOperationsView(manager, orderId))!.rebate).toMatchObject({ amountCents: 320_000 });
+  });
+
+  it('stays that way when the order comes back to sales', async () => {
+    const { orderId } = await orderAt(w, 'ACCEPTED');
+    const ops = as(w.ops, w.clock);
+    const sam = as(w.sam, w.clock);
+    const approvals = await docType('approvals');
+    const approval = await uploadDocument(ops, { orderId, typeId: approvals.id, fileName: 'approval.pdf', body: stream(pdf('approval')) });
+    await returnHandoff(ops, { orderId, reason: 'The customer wants a bigger battery after all.' });
+
+    // The order is the salesperson's to work on again. What operations filed is still not theirs to see or to touch.
+    expect((await getOrderDocuments(sam, orderId)).documents.map((d) => d.fileName)).not.toContain('approval.pdf');
+    await expect(deleteDocument(sam, { documentId: approval.id })).rejects.toMatchObject({ code: 'not_found' });
+    await expect(changeDocumentType(sam, { documentId: approval.id, typeId: (await docType('other')).id })).rejects.toMatchObject({ code: 'not_found' });
+    // Nor are they told that operations hold a file when they add the same one themselves.
+    await uploadDocument(sam, { orderId, typeId: approvals.id, fileName: 'approval-from-customer.pdf', body: stream(pdf('approval')) });
+    expect((await getOrderDocuments(sam, orderId)).documents.map((d) => d.fileName)).toContain('approval-from-customer.pdf');
+    expect((await getOrderDocuments(as(w.manager, w.clock), orderId)).documents.map((d) => d.fileName)).toEqual(expect.arrayContaining(['approval.pdf', 'approval-from-customer.pdf']));
+    // The reason for the return is theirs to read.
+    expect((await getOrderTimeline(sam, orderId)).map((a) => a.summary)).toContain('Returned by operations after they had accepted it');
   });
 });
 

@@ -334,7 +334,7 @@ export default async function OpsOrderPage({ params }: { params: Promise<{ id: s
             <Card id="job">
               <CardHeader
                 title="The job"
-                description={canChange ? 'What you have arranged. The items stand side by side: fill in whichever is settled, in any order. Sales reads this and cannot change it.' : 'What was arranged for this job.'}
+                description={canChange ? 'What you have arranged. The items stand side by side: fill in whichever is settled, in any order. The managers read this; sales does not.' : 'What was arranged for this job.'}
                 actions={openItems.length === 0 ? <Badge tone="green">All settled</Badge> : <Badge tone="slate">{openItems.length} open</Badge>}
               />
               {canChange ? (
@@ -616,7 +616,7 @@ export default async function OpsOrderPage({ params }: { params: Promise<{ id: s
           )}
           {view && (
             <Card id="notes">
-              <CardHeader title="Notes on the job" description="Anything out of the ordinary about this job. Sales and the managers read them on the order." />
+              <CardHeader title="Notes on the job" description="Anything out of the ordinary about this job. The managers read them on the order; sales does not." />
               <CardBody className="space-y-3">
                 {active && (
                   <ActionForm action={addOpsNoteAction.bind(null, order.id)} className="space-y-2">
@@ -758,7 +758,7 @@ export default async function OpsOrderPage({ params }: { params: Promise<{ id: s
               title="Documents"
               description={
                 canAddFiles
-                  ? 'The files as they are now. While the order is with you, add what you get from the customer or the installer here: what is missing is quicker to ask for directly than to send the order back. Files from sales stay as they are.'
+                  ? 'The files as they are now. While the order is with you, add what you get from the customer or the installer here: what is missing is quicker to ask for directly than to send the order back. Files from sales stay as they are. What you add is not shown to sales, except the certificate of compliance.'
                   : 'These are the files as they are now. If sales adds or replaces a file after a return, you see the new one.'
               }
             />
@@ -799,7 +799,7 @@ export default async function OpsOrderPage({ params }: { params: Promise<{ id: s
             <Card id="mail">
               <CardHeader
                 title="Email with the customer"
-                description="What sales, you and the customer wrote to each other, newest first. While the order is with you, you write to the customer from here and their answers arrive here."
+                description="What sales, you and the customer wrote to each other, newest first. While the order is with you, you write to the customer from here and their answers arrive here. Sales does not see what you write or receive."
                 actions={
                   compose ? (
                     <Modal trigger="Write an email" title={`Write to ${snap.customer.name}`} variant="primary" size="sm" description={`Sent from ${mailbox!.address}. It also appears in that mailbox’s sent folder.`}>

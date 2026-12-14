@@ -317,7 +317,8 @@ test('the salesperson sorts it out and pushes the order again', async ({ browser
 test('operations accepts the order, arranges the job and marks it as done', async ({ browser }) => {
   const { context, page } = await signIn(browser, 'ops');
   await page.getByRole('link', { name: 'Review' }).click();
-  await expect(page.getByText('Returned 1 time before')).toBeVisible();
+  await expect(page.getByText('Back with sales 1 time before')).toBeVisible();
+  await expect(page.getByText('Submission 1, refused:')).toBeVisible();
   await expect(page.getByText('meter-box-door-open.png').first()).toBeVisible();
 
   // ---- accepting is confirming that the deposit has arrived
@@ -371,7 +372,7 @@ test('operations accepts the order, arranges the job and marks it as done', asyn
   await expect(page.locator('#folder-meter_box').getByRole('button', { name: 'Remove' })).toHaveCount(0);
   await expect(page.locator('#folder-approvals').getByRole('button', { name: 'Remove' })).toHaveCount(1);
 
-  // ---- a note about the job, for sales to read
+  // ---- a note about the job, for operations and the managers
   await page.getByLabel('Add a note').fill('Steep roof: two installers booked.');
   await page.getByRole('button', { name: 'Add note' }).click();
   await expect(page.getByText('Steep roof: two installers booked.').first()).toBeVisible();
@@ -412,7 +413,7 @@ test('operations accepts the order, arranges the job and marks it as done', asyn
   await context.close();
 });
 
-test('the salesperson follows the job and is asked for the balance', async ({ browser }) => {
+test('the salesperson is asked for the balance, and does not follow what operations arranged', async ({ browser }) => {
   const { context, page } = await signIn(browser, 'sam');
   await page.goto(orderUrl);
   await expectStage(page, 'Installed, balance due');
@@ -425,19 +426,37 @@ test('the salesperson follows the job and is asked for the balance', async ({ br
   await page.getByRole('button', { name: 'Add to timeline' }).click();
   await expect(page.getByText('Rang Jane about the balance.', { exact: false }).first()).toBeVisible();
 
-  // What operations has arranged is there to read, and only to read.
-  await openTab(page, 'Operations');
-  await expect(page.getByText('Joe Volt', { exact: true }).first()).toBeVisible();
-  await expect(page.getByText('Approved (CA-2026-0042)')).toBeVisible();
-  await expect(page.getByText('Steep roof: two installers booked.')).toBeVisible();
-  await expect(page.getByText('Thank you', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Save' })).toHaveCount(0);
-  await shot(page, '11-order-operations-tab');
-  // What operations filed is in the order's folder, for the salesperson to read.
+  // What operations arranged and noted is theirs: no tab for it, and nothing of it on the timeline.
+  const sections = page.getByRole('navigation', { name: 'Sections' });
+  await expect(sections.getByRole('link', { name: 'Operations' })).toHaveCount(0);
+  await expect(page.getByText('Accepted by operations', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('Job done', { exact: true }).first()).toBeVisible();
+  for (const theirs of ['Operations updated the job', 'Steep roof: two installers booked.', 'Joe Volt', 'CA-2026-0042', 'Rebate applied for', 'connection-approval.pdf']) {
+    await expect(page.getByText(theirs, { exact: false })).toHaveCount(0);
+  }
+  // Asking for the tab by its address shows the overview instead.
+  await page.goto(`${orderUrl}?tab=operations`);
+  await expect(sections.getByRole('link', { name: 'Overview' })).toHaveAttribute('aria-current', 'page');
+  // The certificate of compliance is the one file of theirs the salesperson gets: it is for the customer.
   await openTab(page, 'Documents');
-  await expect(folder(page, 'Approvals and certificates').getByText('connection-approval.pdf')).toBeVisible();
+  await expect(folder(page, 'Certificate of compliance').getByText('certificate-of-compliance.pdf')).toBeVisible();
+  await expect(page.getByText('connection-approval.pdf')).toHaveCount(0);
   await expect(page.locator('input[type=file]')).toHaveCount(0);
   await context.close();
+
+  // A manager still reads all of it, and changes none of it.
+  const manager = await signIn(browser, 'manager');
+  await manager.page.goto(orderUrl);
+  await openTab(manager.page, 'Operations');
+  await expect(manager.page.getByText('Joe Volt', { exact: true }).first()).toBeVisible();
+  await expect(manager.page.getByText('Approved (CA-2026-0042)')).toBeVisible();
+  await expect(manager.page.getByText('Steep roof: two installers booked.')).toBeVisible();
+  await expect(manager.page.getByText('Thank you', { exact: true })).toBeVisible();
+  await expect(manager.page.getByRole('button', { name: 'Save' })).toHaveCount(0);
+  await shot(manager.page, '11-order-operations-tab');
+  await openTab(manager.page, 'Documents');
+  await expect(folder(manager.page, 'Approvals and certificates').getByText('connection-approval.pdf')).toBeVisible();
+  await manager.context.close();
 });
 
 test('finance confirms the final payment and the job is closed', async ({ browser }) => {

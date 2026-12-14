@@ -11,6 +11,7 @@ import {
   isWithOperations,
   localDateString,
   orderViewFor,
+  seesOperations,
   type OrderAccessFacts,
   type OrderView,
   type StageFacts,
@@ -18,6 +19,7 @@ import {
 import { getConfig } from '../config';
 import { ConflictError, ForbiddenError, NotFoundError } from '../errors';
 import { addActivity } from './activity';
+import { CERTIFICATE_DOC_TYPE } from './reference';
 import { audit } from './audit';
 
 /** The slice of an order that access checks and state rules need. */
@@ -94,6 +96,20 @@ export async function requireOrderView(db: DbOrTx, ctx: Ctx, orderId: string): P
   const view = orderViewFor(ctx.actor, accessFacts(order));
   if (!view) throw new NotFoundError('Order not found.');
   return { order, view };
+}
+
+/** Whether whoever is asking reads operations' side of an order. The background processes do. */
+export function readsOpsSide(ctx: Ctx): boolean {
+  return ctx.actor.kind !== 'user' || seesOperations(ctx.actor);
+}
+
+/**
+ * Which of an order's files whoever is asking may see, as a filter on documents. What
+ * operations added stays on their side, except the certificate of compliance: that one is for
+ * the salesperson to pass on to the customer.
+ */
+export function documentsVisibleTo(ctx: Ctx): Prisma.DocumentWhereInput {
+  return readsOpsSide(ctx) ? {} : { OR: [{ opsSide: false }, { type: { is: { key: CERTIFICATE_DOC_TYPE } } }] };
 }
 
 /**
