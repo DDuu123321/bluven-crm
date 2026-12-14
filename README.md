@@ -5,23 +5,27 @@ arrives to the moment the job is closed with the final payment:
 
 lead intake and duplicate detection → assignment by the manager → the salesperson opens the job and
 says where the customer came from → follow-up (timeline, tasks, documents) → design in Pylon and
-proposal by e-mail → deposit → push to operations → operations accept the order (confirming the
-deposit), arrange the installation and mark the job as done → final payment, job closed. The
-customer is written to automatically at three points; operations send an order back to sales only
-when they cannot sort something out themselves.
+proposal by e-mail → deposit → push to operations → operations accept the order (ticking that the
+deposit has arrived) or refuse it, arrange the installation and mark the job as done → the
+certificate of compliance goes on file and sales is asked to collect the balance → final payment,
+job closed. The customer is written to automatically at three points. From the push onwards the
+salesperson sees the order's stage and its turning points, not what operations arrange.
 
-**Status (13 December 2026):** the flow agreed in November is built; the system is not in use yet.
-A meeting on 1 December asked for changes to everything from the deposit onwards. The ones that
-leave the agreed rules as they are, are built: whether a job comes with a rebate (asked at the push)
-and what is noted about the rebate, a list of electricians, an installation date confirmed with the
-customer, a reminder to apply for the connection approval, the certificate of compliance filed on
-its own and announced to the salesperson, a welcome text per state, and operations writing to the
-customer from the order through a mailbox of their own. The ones that change a rule are not built
-and await the owner's confirmation (a deposit that counts only once the money has arrived, ordering
-and stock, the balance asked for after the compliance certificate is on file, what sales sees after
-the hand-over): [docs/meeting-2026-12-01.md](docs/meeting-2026-12-01.md). What is built and tested
-is the whole November flow with these additions: sales, operations up to the closed job, customer
-e-mail through Zoho Mail, the AI assistant, document retention, the report and e-mail templates. Pylon has been checked
+**Status (14 December 2026):** the flow is built; the system is not in use yet. A meeting on
+1 December asked for changes to everything from the deposit onwards, and all but one are built.
+Built on 13 December, leaving the agreed rules as they were: whether a job comes with a rebate
+(asked at the push) and what is noted about the rebate, a list of electricians, an installation
+date confirmed with the customer, a reminder to apply for the connection approval, the certificate
+of compliance filed on its own and announced to the salesperson, a welcome text per state, and
+operations writing to the customer from the order through a mailbox of their own. Decided and built
+on 14 December, changing a rule each: the deposit is still checked by operations and ticked by hand
+(nothing verifies it automatically), operations either accept or refuse what sales pushed, the
+balance is asked for only once the certificate of compliance is on file, and after the hand-over
+sales no longer sees operations' side of the order. Still open: whether ordering, deliveries, stock
+and costs become part of this system. The detail, with the defaults chosen where nothing was said:
+[docs/meeting-2026-12-01.md](docs/meeting-2026-12-01.md). What is built and tested is the whole
+flow: sales, operations up to the closed job, customer e-mail through Zoho Mail, the AI assistant,
+document retention, the report and e-mail templates. Pylon has been checked
 read-only against the real account; its webhook and gateway payments have not been seen there yet.
 Zoho Mail (including the automatic e-mails to customers), the assistant, the website's lead feed and
 the notification mail relay have only been run against local stand-ins, never against the real
@@ -35,7 +39,7 @@ go-live, and who does it: [docs/project-status.md](docs/project-status.md).
 | Document | For | Language |
 |---|---|---|
 | [docs/project-status.md](docs/project-status.md) | Everyone: where the project stands and what comes before go-live | 中文 |
-| [docs/meeting-2026-12-01.md](docs/meeting-2026-12-01.md) | Everyone: the changes asked for at the meeting of 1 December 2026, what is still open, and how incoming payments can be checked. Not built yet | 中文 |
+| [docs/meeting-2026-12-01.md](docs/meeting-2026-12-01.md) | Everyone: the changes asked for at the meeting of 1 December 2026, how each was built, and the one that is still open (ordering, stock and costs) | 中文 |
 | [docs/sales-process-guide.md](docs/sales-process-guide.md) | Sales, managers, operations, finance: how an order goes from lead to closed job | 中文 |
 | [docs/deployment-guide.md](docs/deployment-guide.md) | Whoever installs and runs the system | 中文 |
 | [docs/bluven-lead-forwarding-spec.md](docs/bluven-lead-forwarding-spec.md) | Whoever maintains the Bluven website: how its leads reach the CRM | 中文 |
@@ -77,6 +81,12 @@ Things worth knowing before changing the code:
   templates an admin keeps and fixed at the moment they are queued. The worker sends them.
 - **Permissions live in the services.** Every function in `packages/core/src/services` checks who is
   acting. Pages and Server Actions only establish the signed-in user and call a service.
+- **Operations' side of an order is hidden from its salesperson.** Timeline entries, files and
+  e-mails carry `opsSide`, set by the path that writes them (operations' functions, a file or a
+  message added in the role of operations, the e-mails that go to customers by themselves). Whoever
+  reads them for a user goes through `readsOpsSide`, `documentsVisibleTo` or `mailVisibleTo`; a
+  new query on these tables has to as well. The certificate of compliance is the one file that
+  stays visible. What the assistant is given is built without operations' side.
 - **Everything is audited.** Each change writes a row to `AuditLog` in the same transaction.
   Database triggers refuse UPDATE, DELETE and TRUNCATE on that table.
 - **Uploaded files** go to `STORAGE_DIR` on disk and are only served through `/api/documents/…`
@@ -108,8 +118,8 @@ The first start builds the application and takes several minutes. Then open
 The sample data is sixteen orders at different points: two unassigned leads, a lead that is
 assigned and not opened yet, orders being followed up, in design and with a proposal out (one of
 them quiet for six days, so the idle reminder shows), two with a deposit (one ready to push), one
-pushed and waiting for operations, one being arranged by operations, one installed with its
-balance overdue, one completed, and one each lost and on hold. Customer e-mail, the AI assistant,
+pushed and waiting for operations, one being arranged by operations, one installed whose balance
+was asked for and is overdue, one completed, and one each lost and on hold. Customer e-mail, the AI assistant,
 Pylon and notification e-mails are not connected in the demo; their pages say so, and the e-mails
 to customers are kept on the orders, marked as not sent.
 
