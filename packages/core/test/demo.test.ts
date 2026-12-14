@@ -42,6 +42,11 @@ describe('demo data', () => {
     expect((await db.customerNotice.groupBy({ by: ['kind'], _count: { _all: true }, orderBy: { kind: 'asc' } })).map((g) => [g.kind, g._count._all])).toEqual([['JOB_DONE', 2], ['WELCOME', 3]]);
     expect(await db.deposit.count({ where: { status: 'CONFIRMED' } })).toBe(3);
     expect(await db.deposit.count({ where: { status: 'PENDING' } })).toBe(3);
+    // The balance follows the rule: the certificate of compliance on file first, then sales asked to collect it.
+    const installed = await db.order.findFirstOrThrow({ where: { stage: 'INSTALLED' }, select: { opsJob: { select: { balanceChaseAskedAt: true } } } });
+    expect(installed.opsJob?.balanceChaseAskedAt).not.toBeNull();
+    expect(await db.document.count({ where: { type: { key: 'compliance_certificate' } } })).toBe(2);
+    expect(await db.task.count({ where: { kind: 'BALANCE', status: 'OPEN' } })).toBe(1);
 
     // Dated back from the day it runs, so the lists and the report have something to show.
     const oldest = await db.order.findFirstOrThrow({ orderBy: { leadCreatedAt: 'asc' }, select: { leadCreatedAt: true } });

@@ -15,10 +15,10 @@ import { stageUpload, uploadDocument } from './documents';
 import { acceptHandoff, pushOrder } from './handoff';
 import { createInstaller } from './installers';
 import { ingestLeads } from './intake';
-import { addOpsNote, confirmFinalPayment, confirmInstallDate, markJobDone, setRebateApplied, setRebateReceived, updateOpsJob } from './operations';
+import { addOpsNote, askForBalance, confirmFinalPayment, confirmInstallDate, markJobDone, setRebateApplied, setRebateReceived, updateOpsJob } from './operations';
 import { openJob, setIntent } from './pipeline';
 import { createQuote, markQuoteSent } from './quotes';
-import { BILL_DOC_TYPE, SOURCE_KEY, ensureReferenceData } from './reference';
+import { BILL_DOC_TYPE, CERTIFICATE_DOC_TYPE, SOURCE_KEY, ensureReferenceData } from './reference';
 import { holdOrder, markLost } from './sidestate';
 import { createTask, logActivity } from './timeline';
 
@@ -107,7 +107,7 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
 
   const website = await db.leadSource.findUniqueOrThrow({ where: { key: SOURCE_KEY.bluven } });
   const typeId = async (key: string): Promise<string> => (await db.documentType.findUniqueOrThrow({ where: { key } })).id;
-  const types = { bill: await typeId(BILL_DOC_TYPE), location: await typeId('install_location'), meter: await typeId('meter_box') };
+  const types = { bill: await typeId(BILL_DOC_TYPE), location: await typeId('install_location'), meter: await typeId('meter_box'), certificate: await typeId(CERTIFICATE_DOC_TYPE) };
   const lostReason = await db.lostReason.findUniqueOrThrow({ where: { key: 'competitor' } });
   const originId = async (key: string): Promise<string> => (await db.leadOrigin.findUniqueOrThrow({ where: { key } })).id;
   const origins = { website: await originId('bluven_website'), partner: await originId('partner'), referral: await originId('customer_referral'), advertising: await originId('advertising') };
@@ -142,6 +142,10 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
   };
   const deposit = async (orderId: string, who: Seller, when: Date, dollars: number, customer: string, quoteId?: string): Promise<string> =>
     (await submitDeposit(as(who, when), { orderId, amountCents: dollars * 100, method: 'BANK_TRANSFER', quoteId, files: [await stageUpload(stream(samplePdf(['Bank transfer receipt', customer, `$${dollars}.00`, 'Sample file from the demo data.'])), 'transfer-receipt.pdf')] })).id;
+  /** Operations file the certificate of compliance, which is what lets them ask for the balance. */
+  const certificate = async (orderId: string, when: Date): Promise<void> => {
+    await uploadDocument(as('ops', when), { orderId, typeId: types.certificate, fileName: 'certificate-of-compliance.pdf', body: stream(samplePdf(['Certificate of compliance', 'Sample file from the demo data.'])) });
+  };
   const siteFiles = async (orderId: string, who: Seller, when: Date): Promise<void> => {
     const ctx = as(who, when);
     await uploadDocument(ctx, { orderId, typeId: types.bill, fileName: 'electricity-bill.pdf', body: stream(samplePdf(['Electricity bill', 'Sample file from the demo data.'])) });
@@ -243,7 +247,7 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
   });
   await addOpsNote(as('ops', ago(3, 1)), { orderId: william, body: 'Battery is on back order with the supplier: confirmed for the delivery date, check again two days before.' });
 
-  // Installed last week. The balance was due and has not come in.
+  // Installed last week. The certificate went on file the next day and sales was asked to collect the balance: it has not come in.
   const ava = await enquiry(ago(40, 2), { firstName: 'Ava', lastName: 'Mitchell', phone: '0491 573 118', email: 'ava.mitchell@example.com', address: '52 Stringybark Rd', suburb: 'Hornsby Heights', postcode: '2077', components: ['Solar'], monthlyBill: 310 });
   await take(ava, 'alex', ago(40, 1), 'advertising');
   await call(ava, 'alex', ago(39, 2), 'Straightforward single-storey job. Wants it done before the school holidays.');
@@ -252,6 +256,8 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
   await updateOpsJob(as('ops', ago(25, 2)), { orderId: ava, caStatus: 'NOT_REQUIRED', caReference: '', stcPlatform: 'formbay', stcReference: 'FB-204471', installerId: voltline, installDate: dateOnly(ago(9)), deliveryMode: 'PICKUP', deliveryEta: null, purchaseStatus: 'IN_STOCK' });
   await confirmInstallDate(as('ops', ago(24, 2)), { orderId: ava, confirmed: true });
   await markJobDone(as('ops', ago(9, 1)), { orderId: ava });
+  await certificate(ava, ago(8, 3));
+  await askForBalance(as('ops', ago(8, 2)), { orderId: ava });
   await setRebateApplied(as('ops', ago(7, 3)), { orderId: ava, applied: true, amountCents: 228_000, method: 'STANDARD' });
 
   // All the way through: installed, paid, closed.
@@ -263,6 +269,8 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
   await updateOpsJob(as('ops', ago(45, 2)), { orderId: oliver, caStatus: 'APPROVED', caReference: 'Endeavour Energy 2026-101207', stcPlatform: 'bridgeselect', stcReference: '', installerId: sunrise, installDate: dateOnly(ago(25)), deliveryMode: 'DELIVERY', deliveryEta: dateOnly(ago(27)), purchaseStatus: 'ORDERED' });
   await confirmInstallDate(as('ops', ago(44, 2)), { orderId: oliver, confirmed: true });
   await markJobDone(as('ops', ago(25, 1)), { orderId: oliver });
+  await certificate(oliver, ago(24, 5));
+  await askForBalance(as('ops', ago(24, 4)), { orderId: oliver });
   await setRebateApplied(as('ops', ago(24, 3)), { orderId: oliver, applied: true, amountCents: 285_000, method: 'NEXT_DAY' });
   await setRebateReceived(as('ops', ago(22, 3)), { orderId: oliver, received: true });
   await confirmFinalPayment(as('finance', ago(21, 2)), { orderId: oliver, amountCents: 2_061_000, receivedOn: dateOnly(ago(21)), note: 'DEMO' });
