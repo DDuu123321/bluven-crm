@@ -150,7 +150,7 @@ export type NoticeKind = (typeof NOTICE_KINDS)[number];
 export const NOTICE_KIND_LABEL: Record<NoticeKind, string> = {
   WELCOME: 'Welcome',
   SCHEDULE: 'Installation and delivery dates',
-  JOB_DONE: 'Thank you and balance',
+  JOB_DONE: 'Thank you',
 };
 
 // ---------------------------------------------------------------------------

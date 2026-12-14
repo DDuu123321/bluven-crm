@@ -7,6 +7,7 @@ import { can } from '../domain';
 import { ConflictError, FieldErrors, ForbiddenError, NotFoundError, ValidationError } from '../errors';
 import { newId } from '../ids';
 import { audit, diff } from './audit';
+import { CERTIFICATE_DOC_TYPE } from './reference';
 
 function requireCap(ctx: Ctx, capability: Parameters<typeof can>[1]): void {
   if (ctx.actor.kind !== 'user' || !can(ctx.actor, capability)) throw new ForbiddenError();
@@ -194,6 +195,9 @@ export async function updateDocumentType(ctx: Ctx, input: { typeId: string } & D
       if (!data.isActive) throw new ConflictError('Built-in document types cannot be switched off.');
       data.scope = type.scope;
       data.isRequiredForHandoff = type.isRequiredForHandoff;
+    } else if (type.key === CERTIFICATE_DOC_TYPE && (!data.isActive || data.scope !== type.scope)) {
+      // The balance is asked for once a file is in this folder: without it no job could be closed in the usual way.
+      throw new ConflictError('The balance is asked for once the certificate of compliance is in this folder. It cannot be switched off or moved.');
     } else if (data.scope !== type.scope && (await tx.document.count({ where: { typeId: type.id } })) > 0) {
       throw new ConflictError('Files already use this type, so it cannot move between property and order.');
     }

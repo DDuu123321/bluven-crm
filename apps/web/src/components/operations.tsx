@@ -76,7 +76,7 @@ export function NoticeList({ notices, retry }: { notices: NoticeView[]; retry?: 
   );
 }
 
-/** What follows the installation: the balance the customer was asked for, and the rebate where the job comes with one. */
+/** What follows the installation: the balance, asked for once the certificate of compliance is on file, and the rebate where the job comes with one. */
 export function AfterInstallation({ view, extra }: { view: OperationsView; extra?: [label: ReactNode, value: ReactNode][] }) {
   const { balance, rebate } = view;
   return (
@@ -90,15 +90,21 @@ export function AfterInstallation({ view, extra }: { view: OperationsView; extra
               Received{balance.amountCents !== null ? `: ${formatCents(balance.amountCents)}` : ''}
               {balance.receivedOn ? ` on ${formatDateOnly(balance.receivedOn)}` : ''}
             </span>
-          ) : (
+          ) : balance.askedAt ? (
             <span key="b" className="flex flex-wrap items-center gap-2">
-              Asked for by {formatDateOnly(balance.dueOn)}
+              Asked for on {fmtDate(balance.askedAt)}, due by {formatDateOnly(balance.dueOn)}
               {balance.overdue && <Badge tone="red">Overdue</Badge>}
             </span>
+          ) : balance.certificateOnFile ? (
+            <span key="b" className="flex flex-wrap items-center gap-2">
+              Not asked for yet
+              <Badge tone="amber">Ask now</Badge>
+            </span>
+          ) : (
+            'Not asked for yet: it waits for the certificate of compliance'
           ),
         ],
         ...(balance.note ? ([['Note on the payment', <span key="n" className="whitespace-pre-wrap">{balance.note}</span>]] as [ReactNode, ReactNode][]) : []),
-        ...(balance.chaseAskedAt && !view.completedAt ? ([['Sales asked to chase', fmtDateTime(balance.chaseAskedAt)]] as [ReactNode, ReactNode][]) : []),
         [
           'Rebate',
           !rebate.applies ? (

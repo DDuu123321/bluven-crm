@@ -793,10 +793,12 @@ model OpsJob {
   /// When operations marked the rebate as received.
   rebateReceivedAt      DateTime?
   rebateReceivedById    String?
-  /// When operations was reminded to apply for the rebate, and that the balance is still open.
+  /// When operations was reminded to apply for the rebate.
   rebateRemindedAt      DateTime?
+  /// When operations was last reminded about the balance: that it has not been asked for, or that it was due.
   balanceRemindedAt     DateTime?
-  /// When operations asked the salesperson to chase the balance.
+  /// When the balance was last asked for: operations ask, the salesperson collects it. Only possible once the
+  /// certificate of compliance is on file. The working days the customer has are counted from here.
   balanceChaseAskedAt   DateTime?
   balanceChaseAskedById String?
   finalAmountCents      Int?

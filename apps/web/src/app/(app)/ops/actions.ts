@@ -4,7 +4,7 @@ import {
   acceptHandoff,
   addInstallerToJob,
   addOpsNote,
-  askSalesToChaseBalance,
+  askForBalance,
   confirmFinalPayment,
   confirmInstallDate,
   createInstaller,
@@ -176,10 +176,11 @@ export async function hasRebateAction(orderId: string, hasRebate: string): Promi
   });
 }
 
-export async function chaseBalanceAction(orderId: string, formData: FormData): Promise<ActionResult> {
+/** The certificate of compliance is on file: the salesperson is asked to collect the balance, or asked again. */
+export async function askForBalanceAction(orderId: string, formData: FormData): Promise<ActionResult> {
   if (!validArgs(orderId, formData)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
-    await askSalesToChaseBalance(ctx, { orderId, note: str(formData, 'note') });
+    await askForBalance(ctx, { orderId, note: str(formData, 'note') });
     return { message: 'The salesperson has been asked.' };
   });
 }

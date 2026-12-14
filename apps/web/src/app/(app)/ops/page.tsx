@@ -130,9 +130,9 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
       {tab === 'installed' && (
         <Card>
           {jobs.length === 0 ? (
-            <EmptyState title="No job is waiting for its balance">A job comes here when you mark it as done, and leaves when the final payment has arrived.</EmptyState>
+            <EmptyState title="No job is waiting for its balance">A job comes here when you mark it as done, and leaves when the final payment has arrived. The balance is asked for once the certificate of compliance is on file.</EmptyState>
           ) : (
-            <Table head={['Order', 'Customer', 'Salesperson', 'Job done', 'Balance asked for by', 'Rebate', '']}>
+            <Table head={['Order', 'Customer', 'Salesperson', 'Job done', 'Balance', 'Rebate', '']}>
               {jobs.map((j) => (
                 <tr key={j.orderId} className="hover:bg-slate-50/60">
                   <Td className="font-medium text-slate-900">{j.orderNo}</Td>
@@ -143,11 +143,19 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
                   <Td className="text-slate-600">{j.salesperson}</Td>
                   <Td className="text-slate-700">{fmtDate(j.jobDoneAt)}</Td>
                   <Td className="text-slate-700">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {formatDateOnly(j.balanceDueOn)}
-                      {j.balanceOverdue && <Badge tone="red">Overdue</Badge>}
-                    </div>
-                    {j.chaseAskedAt && <div className="text-xs text-slate-500">Sales asked to chase {fmtDate(j.chaseAskedAt)}</div>}
+                    {j.balanceAskedAt ? (
+                      <>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          Due by {formatDateOnly(j.balanceDueOn)}
+                          {j.balanceOverdue && <Badge tone="red">Overdue</Badge>}
+                        </div>
+                        <div className="text-xs text-slate-500">Asked for {fmtDate(j.balanceAskedAt)}</div>
+                      </>
+                    ) : j.certificateOnFile ? (
+                      <Badge tone="amber">Ask for it now</Badge>
+                    ) : (
+                      <Badge>Certificate not on file</Badge>
+                    )}
                   </Td>
                   <Td>{rebateBadge(j)}</Td>
                   <Td className="text-right">

@@ -1,5 +1,5 @@
 // The e-mails the CRM sends to a customer by itself: the welcome when operations accepts the
-// order, the dates of the installation, and the thank-you that asks for the balance. Here they
+// order, the dates of the installation, and the thank-you when it is done. Here they
 // are written out and queued; the background process sends them through the operations mailbox.
 import type { DbOrTx, Prisma, Tx } from '@bluven/db';
 import { actorId, inTx, nowOf, type Ctx } from '../context';
@@ -42,7 +42,11 @@ export interface NoticeText {
 export interface OperationsSettings {
   /** Working days after the job is done before operations is reminded to apply for the rebate. */
   rebateReminderDays: number;
-  /** Working days the customer is given to pay the balance. After them operations is reminded that it is still open. */
+  /**
+   * Working days the customer is given to pay the balance, counted from the day it is asked for.
+   * After them operations is reminded that it is still open. The same number of days after the
+   * job is done, operations is reminded when the balance has not been asked for yet.
+   */
   balanceDays: number;
   /** The user whose connected mailbox sends these e-mails. Null: the mailbox of whoever does the step. */
   mailboxUserId: string | null;
@@ -101,7 +105,7 @@ Bluven Operations`,
 
 Your installation at {{address}} is complete. Thank you for choosing Bluven. We hope you enjoy your new system.
 
-If you are happy with the work, please pay the remaining balance within {{balance_days}} working days, using the details on your invoice. If anything is not right, reply to this e-mail and we will look into it straight away.
+We are now completing the paperwork for your installation. As soon as the certificate of compliance is ready, {{salesperson}} will send it to you, together with the request for the remaining balance. If anything is not right in the meantime, reply to this e-mail and we will look into it straight away.
 
 Regards,
 Bluven Operations`,

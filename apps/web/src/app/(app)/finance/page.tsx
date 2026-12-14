@@ -109,9 +109,9 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
       {tab === 'final' && (
         <Card>
           {due.length === 0 ? (
-            <EmptyState title="No balance is due">A job appears here when operations marks the installation as done, and leaves when its final payment has arrived.</EmptyState>
+            <EmptyState title="No balance is due">A job appears here when operations marks the installation as done, and leaves when its final payment has arrived. The customer is asked for the balance once the certificate of compliance is on file.</EmptyState>
           ) : (
-            <Table head={['Order', 'Customer', 'Salesperson', 'Balance', 'Job done', 'Asked for by', '']}>
+            <Table head={['Order', 'Customer', 'Salesperson', 'Balance', 'Job done', 'Asked for', '']}>
               {due.map((p) => (
                 <tr key={p.orderId} className="hover:bg-slate-50/60">
                   <Td className="font-medium text-slate-900">{p.orderNo}</Td>
@@ -127,10 +127,17 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
                   </Td>
                   <Td className="text-slate-600">{fmtDate(p.jobDoneAt)}</Td>
                   <Td className="text-slate-700">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {formatDateOnly(p.balanceDueOn)}
-                      {p.overdue && <Badge tone="red">Overdue</Badge>}
-                    </div>
+                    {p.askedAt ? (
+                      <>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {fmtDate(p.askedAt)}
+                          {p.overdue && <Badge tone="red">Overdue</Badge>}
+                        </div>
+                        <div className="text-xs text-slate-500">Due by {formatDateOnly(p.balanceDueOn)}</div>
+                      </>
+                    ) : (
+                      <span className="text-slate-400">Not yet</span>
+                    )}
                   </Td>
                   <Td className="text-right">
                     <Modal trigger="Final payment received" title={`Final payment for ${p.orderNo}`} size="sm" description="Say this once the balance is in the account. The job is closed, and operations, the salesperson and the managers can see it.">

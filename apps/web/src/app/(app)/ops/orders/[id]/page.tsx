@@ -55,7 +55,7 @@ import {
   acceptHandoffAction,
   addInstallerToJobAction,
   addOpsNoteAction,
-  chaseBalanceAction,
+  askForBalanceAction,
   confirmInstallDateAction,
   finalPaymentAction,
   hasRebateAction,
@@ -282,7 +282,7 @@ export default async function OpsOrderPage({ params }: { params: Promise<{ id: s
               <ActionButton
                 action={markJobDoneAction.bind(null, order.id)}
                 variant="primary"
-                confirm={`Mark the installation for ${order.orderNo} as done?${settings.notices.JOB_DONE.enabled ? ` The customer is thanked and asked to pay the balance within ${settings.balanceDays} working days.` : ''}${openItems.length > 0 ? ` Still open on the job: ${openItems.map((i) => i.label.toLowerCase()).join(', ')}.` : ''}`}
+                confirm={`Mark the installation for ${order.orderNo} as done?${settings.notices.JOB_DONE.enabled ? ' The customer is thanked.' : ''} The balance is asked for later, once the certificate of compliance is on file.${openItems.length > 0 ? ` Still open on the job: ${openItems.map((i) => i.label.toLowerCase()).join(', ')}.` : ''}`}
               >
                 Job done
               </ActionButton>
@@ -512,7 +512,7 @@ export default async function OpsOrderPage({ params }: { params: Promise<{ id: s
             <Card id="after">
               <CardHeader
                 title="After the installation"
-                description={`${withRebate ? 'You are reminded to apply for the rebate, and to look whether the balance has come in.' : 'This job comes without a rebate. You are reminded to look whether the balance has come in.'} Sales cannot see the account: ask them to chase only once you have looked.`}
+                description={`${withRebate ? 'You are reminded to apply for the rebate.' : 'This job comes without a rebate.'} The balance is asked for once the certificate of compliance is on file: the salesperson passes it on to the customer and collects the final payment.`}
               />
               <CardBody className="space-y-3">
                 <AfterInstallation view={view} />
@@ -575,21 +575,37 @@ export default async function OpsOrderPage({ params }: { params: Promise<{ id: s
                     )}
                     {installed && (
                       <>
-                        <Modal trigger="Ask sales to chase the balance" title="Ask the salesperson to chase the balance" size="sm" description="The salesperson gets a task and a notification. Do this when the balance has not arrived.">
-                          <ActionForm action={chaseBalanceAction.bind(null, order.id)} className="space-y-4">
-                            <div>
-                              <Label htmlFor="chase-note" optional>
-                                Anything they should know
-                              </Label>
-                              <Textarea id="chase-note" name="note" rows={3} placeholder="For example the amount that is still open" />
-                            </div>
-                            <FormMessage />
-                            <div className="flex justify-end gap-2">
-                              <CancelButton />
-                              <SubmitButton>Ask sales</SubmitButton>
-                            </div>
-                          </ActionForm>
-                        </Modal>
+                        {view.balance.certificateOnFile ? (
+                          <Modal
+                            trigger={view.balance.askedAt ? 'Ask sales again' : 'Ask for the balance'}
+                            title={view.balance.askedAt ? 'Ask the salesperson again' : 'Ask for the balance'}
+                            size="sm"
+                            variant={view.balance.askedAt ? 'secondary' : 'primary'}
+                            description={
+                              view.balance.askedAt
+                                ? 'For when the balance has not arrived. The salesperson gets a new task and a notification, and the customer’s days start afresh.'
+                                : 'The salesperson gets a task and a notification: to pass the certificate of compliance on to the customer and to ask for the final payment.'
+                            }
+                          >
+                            <ActionForm action={askForBalanceAction.bind(null, order.id)} className="space-y-4">
+                              <div>
+                                <Label htmlFor="chase-note" optional>
+                                  Anything they should know
+                                </Label>
+                                <Textarea id="chase-note" name="note" rows={3} placeholder="For example the amount that is still open" />
+                              </div>
+                              <FormMessage />
+                              <div className="flex justify-end gap-2">
+                                <CancelButton />
+                                <SubmitButton>{view.balance.askedAt ? 'Ask sales again' : 'Ask for the balance'}</SubmitButton>
+                              </div>
+                            </ActionForm>
+                          </Modal>
+                        ) : (
+                          <a href="#folder-compliance_certificate" className={buttonClass('secondary', 'sm')}>
+                            File the certificate of compliance to ask for the balance
+                          </a>
+                        )}
                         <FinalPaymentModal orderId={order.id} orderNo={order.orderNo} today={today} idPrefix="after" />
                       </>
                     )}

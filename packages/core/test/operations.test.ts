@@ -6,6 +6,7 @@ import {
   DEFAULT_OPERATIONS_SETTINGS,
   acceptHandoff,
   addOpsNote,
+  askForBalance,
   confirmFinalPayment,
   confirmInstallDate,
   createInstaller,
@@ -59,11 +60,16 @@ beforeEach(async () => {
 });
 
 describe('after a job is done', () => {
-  it('reminds operations to apply for the rebate after two working days, and that the balance is open after five, each once', async () => {
+  it('reminds operations about the rebate after two working days, that the balance has not been asked for after five, and that it has not come in five after it was asked for', async () => {
     const { orderId } = await orderAt(w, 'ACCEPTED');
     // Thursday 19 November 2026, 10 am in Sydney.
     at('2026-11-18T23:00:00Z');
     await markJobDone(as(w.ops, w.clock), { orderId });
+    // The thank-you does not ask for money. The managers are told; what operations has done is not the salesperson's to follow.
+    expect((await listNotices(db, orderId))[0]).toMatchObject({ kind: 'JOB_DONE', kindLabel: 'Thank you', body: expect.stringContaining('As soon as the certificate of compliance is ready, Sam Sales will send it to you') });
+    expect((await listNotices(db, orderId))[0]!.body).not.toContain('working days');
+    expect(await count(w.manager.id, 'ops.job_done')).toBe(1);
+    expect(await count(w.sam.id, 'ops.job_done')).toBe(0);
 
     // Friday is one working day, and the weekend adds none.
     at('2026-11-21T23:00:00Z'); // Sunday
@@ -74,23 +80,50 @@ describe('after a job is done', () => {
     expect(await count(w.ops.id, 'ops.rebate_due')).toBe(1);
     expect(await remind()).toEqual({ rebateReminders: 0, balanceReminders: 0 });
 
-    // The customer was given five working days: Thursday 26 November.
+    // Nothing has been asked for, so nothing is due. Without the certificate nothing can be asked for either.
     const view = (await getOperationsView(as(w.ops, w.clock), orderId))!;
-    expect(view.balance.dueOn).toEqual(parseDateOnly('2026-11-26'));
-    expect(view.balance.overdue).toBe(false);
+    expect(view.balance).toMatchObject({ certificateOnFile: false, askedAt: null, dueOn: null, overdue: false });
     expect(view.rebate).toMatchObject({ dueOn: parseDateOnly('2026-11-23'), overdue: true });
+    await expect(askForBalance(as(w.ops, w.clock), { orderId })).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('File the certificate of compliance first') });
     at('2026-11-24T23:00:00Z'); // Wednesday
     expect(await remind()).toEqual({ rebateReminders: 0, balanceReminders: 0 });
-    at('2026-11-25T23:00:00Z'); // Thursday
+    at('2026-11-25T23:00:00Z'); // Thursday: five working days after the job was done
     expect(await remind()).toEqual({ rebateReminders: 0, balanceReminders: 1 });
-    const note = await db.notification.findFirstOrThrow({ where: { userId: w.ops.id, type: 'ops.balance_due' } });
-    expect(note.body).toContain('within 5 working days');
-    expect(note.href).toBe(`/ops/orders/${orderId}`);
+    const notAsked = await db.notification.findFirstOrThrow({ where: { userId: w.ops.id, type: 'ops.balance_due' } });
+    expect(notAsked).toMatchObject({ title: 'BLV-2026-00001: the balance has not been asked for', body: expect.stringContaining('File the certificate of compliance, then ask for the balance.'), href: `/ops/orders/${orderId}#after` });
+    expect(await remind()).toEqual({ rebateReminders: 0, balanceReminders: 0 });
+
+    // Friday 27 November: the certificate is filed, and operations asks for the balance. It is the salesperson who asks the customer.
+    at('2026-11-26T23:00:00Z');
+    await uploadDocument(as(w.ops, w.clock), { orderId, typeId: (await docType('compliance_certificate')).id, fileName: 'certificate.pdf', body: stream(pdf('certificate')) });
+    await expect(askForBalance(as(w.sam, w.clock), { orderId })).rejects.toMatchObject({ code: 'forbidden' });
+    await askForBalance(as(w.ops, w.clock), { orderId });
+    expect(await db.task.findFirstOrThrow({ where: { orderId, kind: 'BALANCE' } })).toMatchObject({ assigneeId: w.sam.id, status: 'OPEN', title: 'Ask the customer for the balance' });
+    expect(await db.notification.findFirstOrThrow({ where: { userId: w.sam.id, type: 'ops.balance_chase' } })).toMatchObject({ body: expect.stringContaining('the certificate of compliance is on file. Pass it on to the customer') });
+    expect(await db.activity.count({ where: { orderId, summary: 'Balance asked for: sales to collect it from the customer' } })).toBe(1);
+    // The customer has five working days from that Friday: Friday 4 December.
+    expect((await getOperationsView(as(w.ops, w.clock), orderId))!.balance).toMatchObject({ certificateOnFile: true, dueOn: parseDateOnly('2026-12-04'), overdue: false });
+    at('2026-12-02T23:00:00Z'); // Thursday
+    expect(await remind()).toEqual({ rebateReminders: 0, balanceReminders: 0 });
+    at('2026-12-03T23:00:00Z'); // Friday
+    expect(await remind()).toEqual({ rebateReminders: 0, balanceReminders: 1 });
+    const late = await db.notification.findFirstOrThrow({ where: { userId: w.ops.id, type: 'ops.balance_due', title: 'BLV-2026-00001: the balance was due' } });
+    expect(late.body).toContain('Sales was asked to collect it from Jane Smith on 27 Nov 2026');
+    expect(late.body).toContain('ask sales again');
     expect((await getOperationsView(as(w.ops, w.clock), orderId))!.balance.overdue).toBe(true);
-    // The salesperson is not told by the clock: they do not see the account. Operations asks them.
-    expect(await db.notification.count({ where: { userId: w.sam.id, type: { startsWith: 'ops.balance' } } })).toBe(0);
+    // The clock tells operations, not the salesperson: they do not see the account.
+    expect(await db.notification.count({ where: { userId: w.sam.id, type: 'ops.balance_due' } })).toBe(0);
     at('2026-12-20T23:00:00Z');
     expect(await remind()).toEqual({ rebateReminders: 0, balanceReminders: 0 });
+
+    // Still nothing: once the salesperson has done what they were asked, operations asks again, and the days start afresh.
+    await expect(askForBalance(as(w.ops, w.clock), { orderId })).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('already has an open task') });
+    await db.task.updateMany({ where: { orderId, kind: 'BALANCE' }, data: { status: 'DONE' } });
+    await askForBalance(as(w.ops, w.clock), { orderId, note: 'Nothing in the account as of this morning.' });
+    expect(await db.activity.count({ where: { orderId, summary: 'Sales asked again to collect the balance' } })).toBe(1);
+    expect((await getOperationsView(as(w.ops, w.clock), orderId))!.balance).toMatchObject({ dueOn: parseDateOnly('2026-12-28'), overdue: false });
+    at('2026-12-27T23:00:00Z'); // Monday 28 December
+    expect(await remind()).toEqual({ rebateReminders: 0, balanceReminders: 1 });
   });
 
   it('says nothing about what is already done', async () => {
@@ -105,7 +138,7 @@ describe('after a job is done', () => {
     at('2026-11-19T23:00:00Z');
     await confirmFinalPayment(as(w.ops, w.clock), { orderId: b.orderId });
     at('2026-12-05T23:00:00Z');
-    // One balance reminder (the first job), one rebate reminder (the second, closed as it is: the rebate is still owed).
+    // One balance reminder (the first job: nobody has asked for it), one rebate reminder (the second, closed as it is: the rebate is still owed).
     expect(await remind()).toEqual({ rebateReminders: 1, balanceReminders: 1 });
     expect((await db.opsJob.findUniqueOrThrow({ where: { orderId: a.orderId } })).rebateRemindedAt).toBeNull();
     expect((await db.opsJob.findUniqueOrThrow({ where: { orderId: b.orderId } })).rebateRemindedAt).not.toBeNull();
@@ -121,7 +154,8 @@ describe('after a job is done', () => {
     expect(settings).toEqual(DEFAULT_OPERATIONS_SETTINGS);
     await expect(updateOperationsSettings(as(w.manager), settings)).rejects.toMatchObject({ code: 'forbidden' });
     await expect(updateOperationsSettings(as(admin), { ...settings, balanceDays: 0, rebateReminderDays: 1.5 })).rejects.toMatchObject({ fieldErrors: { balanceDays: expect.any(String), rebateReminderDays: expect.any(String) } });
-    await updateOperationsSettings(as(admin), { ...settings, balanceDays: 3, rebateReminderDays: 1 });
+    const thanks = { ...settings.notices.JOB_DONE, body: 'Hi {{first_name}}, once we ask for it, the balance is due within {{balance_days}} working days.' };
+    await updateOperationsSettings(as(admin), { ...settings, balanceDays: 3, rebateReminderDays: 1, notices: { ...settings.notices, JOB_DONE: thanks } });
 
     const { orderId } = await orderAt(w, 'ACCEPTED');
     at('2026-11-18T23:00:00Z'); // Thursday
@@ -154,7 +188,7 @@ describe('the rebate', () => {
     const view = (await getOperationsView(as(w.ops, w.clock), orderId))!;
     expect(view.rebate).toMatchObject({ applies: false, appliedAt: null, dueOn: null, overdue: false });
     await expect(setRebateApplied(as(w.ops, w.clock), { orderId, applied: true })).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('without a rebate') });
-    // No reminder to apply for something there is nothing to apply for; the balance is asked about as always.
+    // No reminder to apply for something there is nothing to apply for; the one about the balance comes as always.
     at('2026-12-20T23:00:00Z');
     expect(await remind()).toEqual({ rebateReminders: 0, balanceReminders: 1 });
     expect(await count(w.ops.id, 'ops.rebate_due')).toBe(0);
@@ -363,10 +397,16 @@ describe('the lists operations and finance work from', () => {
 
     at('2026-11-18T23:00:00Z');
     await markJobDone(as(w.ops, w.clock), { orderId: waiting.orderId });
+    // Installed, and nothing asked for yet: there is no certificate.
+    expect((await listOpsJobs(as(w.ops, w.clock), 'INSTALLED'))[0]).toMatchObject({ certificateOnFile: false, balanceAskedAt: null, balanceDueOn: null, balanceOverdue: false });
+    expect((await listFinalPayments(as(w.fin, w.clock), 'DUE'))[0]).toMatchObject({ askedAt: null, balanceDueOn: null, overdue: false });
+    await uploadDocument(as(w.ops, w.clock), { orderId: waiting.orderId, typeId: (await docType('compliance_certificate')).id, fileName: 'certificate.pdf', body: stream(pdf('certificate')) });
+    expect((await listOpsJobs(as(w.ops, w.clock), 'INSTALLED'))[0]).toMatchObject({ certificateOnFile: true, balanceAskedAt: null });
+    await askForBalance(as(w.ops, w.clock), { orderId: waiting.orderId });
     at('2026-11-30T23:00:00Z');
     jobs = await listOpsJobs(as(w.ops, w.clock), 'INSTALLED');
     expect(jobs).toHaveLength(1);
-    expect(jobs[0]).toMatchObject({ orderId: waiting.orderId, rebateApplies: true, rebateApplied: false, rebateReceived: false, rebateOverdue: true, balanceDueOn: parseDateOnly('2026-11-26'), balanceOverdue: true, chaseAskedAt: null });
+    expect(jobs[0]).toMatchObject({ orderId: waiting.orderId, rebateApplies: true, rebateApplied: false, rebateReceived: false, rebateOverdue: true, certificateOnFile: true, balanceAskedAt: expect.any(Date), balanceDueOn: parseDateOnly('2026-11-26'), balanceOverdue: true });
     expect(await opsJobCounts(db)).toEqual({ inProgress: 1, installed: 1 });
 
     // Finance sees what should still come in: the total of the accepted proposal less the deposit.

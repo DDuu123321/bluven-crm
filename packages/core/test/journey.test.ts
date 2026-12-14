@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
   acceptHandoff,
   addOpsNote,
-  askSalesToChaseBalance,
+  askForBalance,
   assignOrders,
   confirmCustomerEmail,
   confirmFinalPayment,
@@ -313,8 +313,11 @@ describe('the journey from a lead to a closed job', () => {
     expect(await stageOf()).toBe('INSTALLED');
     notices = await listNotices(db, orderId);
     expect(notices[0]).toMatchObject({ kind: 'JOB_DONE', status: 'PENDING', subject: 'Your Bluven installation is complete' });
-    expect(notices[0]!.body).toContain('within 5 working days');
-    expect(await db.notification.count({ where: { type: 'ops.job_done', userId: { in: [sam.id, manager.id] } } })).toBe(2);
+    // The customer is thanked, not asked for money: that waits for the certificate of compliance.
+    expect(notices[0]!.body).toContain('As soon as the certificate of compliance is ready, Sam Sales will send it to you');
+    // The managers are told. What operations does on the job is not the salesperson's to follow.
+    expect(await db.notification.count({ where: { type: 'ops.job_done', userId: manager.id } })).toBe(1);
+    expect(await db.notification.count({ where: { type: 'ops.job_done', userId: sam.id } })).toBe(0);
     await expect(markJobDone(as(ops, clock), { orderId })).rejects.toMatchObject({ code: 'conflict', message: 'The job is already marked as done.' });
     // An installed job does not go back to sales.
     await expect(returnHandoff(as(ops, clock), { orderId, reason: 'too late' })).rejects.toMatchObject({ code: 'conflict' });
@@ -334,12 +337,16 @@ describe('the journey from a lead to a closed job', () => {
     await setRebateReceived(as(ops, clock), { orderId, received: true });
     expect((await getOperationsView(as(sam, clock), orderId))!.rebate).toMatchObject({ amountCents: 228_000, method: 'NEXT_DAY' });
     expect((await getOperationsView(as(sam, clock), orderId))!.rebate.receivedAt).not.toBeNull();
-    await expect(askSalesToChaseBalance(as(sam, clock), { orderId })).rejects.toMatchObject({ code: 'forbidden' });
-    await askSalesToChaseBalance(as(ops, clock), { orderId, note: 'Nothing in the account as of this morning.' });
+    // ---- the balance: asked for once the certificate of compliance is on file, and collected by the salesperson
+    await expect(askForBalance(as(sam, clock), { orderId })).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(askForBalance(as(ops, clock), { orderId })).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('File the certificate of compliance first') });
+    await uploadDocument(as(ops, clock), { orderId, typeId: (await docType('compliance_certificate')).id, fileName: 'certificate-of-compliance.pdf', body: stream(pdf('certificate')) });
+    expect(await db.notification.count({ where: { userId: sam.id, type: 'ops.certificate' } })).toBe(1);
+    await askForBalance(as(ops, clock), { orderId, note: 'The balance is on the invoice of 10 December.' });
     const chase = await db.task.findFirstOrThrow({ where: { orderId, kind: 'BALANCE' } });
     expect(chase).toMatchObject({ assigneeId: sam.id, status: 'OPEN', title: 'Ask the customer for the balance' });
     expect(await db.notification.count({ where: { userId: sam.id, type: 'ops.balance_chase' } })).toBe(1);
-    await expect(askSalesToChaseBalance(as(ops, clock), { orderId })).rejects.toMatchObject({ code: 'conflict' });
+    await expect(askForBalance(as(ops, clock), { orderId })).rejects.toMatchObject({ code: 'conflict' });
 
     // ---- the final payment: operations or finance says that it is in, and the job is closed
     await expect(confirmFinalPayment(as(sam, clock), { orderId })).rejects.toMatchObject({ code: 'forbidden' });

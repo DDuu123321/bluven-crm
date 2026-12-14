@@ -346,6 +346,6 @@ export const NOTICE_FIELDS = {
   install_date: 'The day of the installation (dates e-mail)',
   delivery: 'A sentence on how and when the equipment arrives (dates e-mail)',
   installer: 'The installer, or “one of our accredited installers” while none is named (dates e-mail)',
-  balance_days: 'The number of working days the customer has to pay the balance (thank-you e-mail)',
+  balance_days: 'The number of working days the customer has to pay the balance once it is asked for',
 } as const;
 export type NoticeField = keyof typeof NOTICE_FIELDS;

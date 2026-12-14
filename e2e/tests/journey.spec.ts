@@ -377,10 +377,12 @@ test('operations accepts the order, arranges the job and marks it as done', asyn
   await expect(page.getByText('Steep roof: two installers booked.').first()).toBeVisible();
   await shot(page, '09-ops-job');
 
-  // ---- job done: the customer is thanked and asked for the balance
+  // ---- job done: the customer is thanked, and the balance waits for the certificate
   await page.getByRole('button', { name: 'Job done' }).click();
   await expectStage(page, 'Installed, balance due');
-  await expect(notices.getByText('Thank you and balance')).toBeVisible();
+  await expect(notices.getByText('Thank you', { exact: true })).toBeVisible();
+  await expect(page.locator('#after').getByText('Not asked for yet: it waits for the certificate of compliance')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Ask for the balance' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Rebate applied for' }).click();
   const rebate = page.getByRole('dialog');
   await rebate.locator('#rebate-amount').fill('3200');
@@ -391,11 +393,14 @@ test('operations accepts the order, arranges the job and marks it as done', asyn
   await page.getByRole('button', { name: 'Rebate received' }).click();
   await expect(page.locator('#after').getByText(/^Received \d/)).toBeVisible();
 
-  // ---- the balance has not come in: sales is asked to chase it
-  await page.getByRole('button', { name: 'Ask sales to chase the balance' }).click();
+  // ---- the certificate of compliance is filed: now the balance is asked for, through sales
+  await page.locator('#folder-compliance_certificate input[type=file]').setInputFiles(file('certificate-of-compliance.pdf', pdf('certificate of compliance'), 'application/pdf'));
+  await expect(page.locator('#folder-compliance_certificate').getByText('certificate-of-compliance.pdf')).toBeVisible();
+  await page.getByRole('button', { name: 'Ask for the balance' }).click();
   await page.getByRole('dialog').locator('#chase-note').fill('$16,650.00 is still open.');
-  await page.getByRole('dialog').getByRole('button', { name: 'Ask sales' }).click();
-  await expect(page.getByText('Sales asked to chase', { exact: true })).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: 'Ask for the balance' }).click();
+  await expect(page.locator('#after').getByText(/^Asked for on /)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Ask sales again' })).toBeVisible();
   await shot(page, '10-ops-after-installation');
 
   await page.goto('/ops?tab=installed');
@@ -425,7 +430,7 @@ test('the salesperson follows the job and is asked for the balance', async ({ br
   await expect(page.getByText('Joe Volt', { exact: true }).first()).toBeVisible();
   await expect(page.getByText('Approved (CA-2026-0042)')).toBeVisible();
   await expect(page.getByText('Steep roof: two installers booked.')).toBeVisible();
-  await expect(page.getByText('Thank you and balance')).toBeVisible();
+  await expect(page.getByText('Thank you', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Save' })).toHaveCount(0);
   await shot(page, '11-order-operations-tab');
   // What operations filed is in the order's folder, for the salesperson to read.
@@ -461,7 +466,7 @@ test('finance confirms the final payment and the job is closed', async ({ browse
   await sam.page.goto(orderUrl);
   await expectStage(sam.page, 'Completed');
   await expect(sam.page.getByText(/The final payment arrived and the job was closed on/)).toBeVisible();
-  // The task to chase the balance is done with it.
+  // The task to collect the balance is done with it.
   await expect(sam.page.getByRole('button', { name: 'Done' })).toHaveCount(1); // only the task Sam added himself is still open
   await sam.page.goto('/orders?view=completed');
   await expect(sam.page.getByRole('link', { name: 'Jane Smith' })).toBeVisible();

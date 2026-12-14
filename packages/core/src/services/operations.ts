@@ -1,7 +1,7 @@
 // What operations does with an order after accepting it: keeping the record of what has been
 // arranged, telling the customer the dates, marking the job as done, and closing it when the
 // final payment has arrived. Sales and managers read all of it and change none of it.
-import type { Db, OpsJob, Prisma, Tx } from '@bluven/db';
+import type { Db, DbOrTx, OpsJob, Prisma, Tx } from '@bluven/db';
 import { inTx, nowOf, systemCtx, type Ctx, type UserActor } from '../context';
 import { getConfig } from '../config';
 import {
@@ -36,6 +36,7 @@ import { withJobLock } from './jobs';
 import { getOperationsSettings, listNotices, queueNotice, type NoticeView, type QueueOutcome } from './notices';
 import { managerIds, notifyRoles, notifyUsers } from './notify';
 import { lockOrder, loadOrderState, orderHref, requireOrderView, syncOrderStage, type OrderState } from './orders';
+import { CERTIFICATE_DOC_TYPE, CURRENT_DOCUMENT } from './reference';
 import { completeSystemTasks } from './timeline';
 
 function requireOps(ctx: Ctx): UserActor {
@@ -263,10 +264,16 @@ export async function sendScheduleNotice(ctx: Ctx, input: { orderId: string }): 
 // Job done, the balance and the rebate
 // ---------------------------------------------------------------------------
 
+/** Whether the certificate of compliance is on the order. The balance is asked for once it is. */
+export async function certificateOnFile(db: DbOrTx, orderId: string): Promise<boolean> {
+  return !!(await db.document.findFirst({ where: { orderId, type: { key: CERTIFICATE_DOC_TYPE }, ...CURRENT_DOCUMENT }, select: { id: true } }));
+}
+
 /**
- * Operations marks the installation as done. The customer is thanked and asked for the balance,
- * the salesperson and the managers are told, and the clocks for the two reminders start: to
- * apply for the rebate, and to look whether the balance has come in.
+ * Operations marks the installation as done. The customer is thanked and the managers are told.
+ * The balance is not asked for here: that waits for the certificate of compliance. Two clocks
+ * start: for the reminder to apply for the rebate, and for the one that the balance has not been
+ * asked for yet.
  */
 export async function markJobDone(ctx: Ctx, input: { orderId: string }): Promise<void> {
   const actor = requireOps(ctx);
@@ -277,11 +284,12 @@ export async function markJobDone(ctx: Ctx, input: { orderId: string }): Promise
     await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'HANDOFF', summary: 'Job done' });
     await syncOrderStage(tx, ctx, order.id);
     await audit(tx, ctx, { action: 'ops.job_done', entityType: 'Order', entityId: order.id, orderId: order.id, customerId: order.customerId, summary: `${order.orderNo}: job done`, after: { jobDoneAt: now } });
-    const asked = await queueNotice(tx, ctx, order.id, 'JOB_DONE');
-    await notifyUsers(tx, ctx, [order.ownerId, ...(await managerIds(tx))], {
+    await queueNotice(tx, ctx, order.id, 'JOB_DONE');
+    // What operations has done on a job is theirs and the managers' to see, not the salesperson's.
+    await notifyUsers(tx, ctx, await managerIds(tx), {
       type: 'ops.job_done',
       title: `${order.orderNo}: the installation is done`,
-      body: asked === 'queued' ? 'The customer is being thanked and asked for the balance.' : 'The balance is due now.',
+      body: 'The balance is asked for once the certificate of compliance is on file.',
       href: orderHref(order.id),
       orderId: order.id,
     });
@@ -361,29 +369,35 @@ function requireAccountAccess(ctx: Ctx): UserActor {
 }
 
 /**
- * The balance has not come in: operations (or finance) hands the chasing to the salesperson,
- * who gets a task for it. Salespeople do not see the account, so they are only asked once
- * someone who does has looked.
+ * The balance is asked for once the certificate of compliance is on the order, and not before.
+ * Operations (or finance) starts it; it is the salesperson who asks the customer, so they get a
+ * task for it, and the certificate to pass on. From that day the customer has the working days
+ * set for the balance. When the money has not come in, the same step asks the salesperson again,
+ * and the days start afresh.
  */
-export async function askSalesToChaseBalance(ctx: Ctx, input: { orderId: string; note?: string }): Promise<void> {
+export async function askForBalance(ctx: Ctx, input: { orderId: string; note?: string }): Promise<void> {
   const actor = requireAccountAccess(ctx);
   const note = (input.note ?? '').trim().slice(0, 2000);
   await inTx(ctx.db, async (tx) => {
     const order = await lockForOperations(tx, input.orderId, ['INSTALLED']);
+    if (!(await certificateOnFile(tx, order.id))) throw new ConflictError('File the certificate of compliance first. The balance is asked for once it is on the order.');
     const now = nowOf(ctx);
     if (await tx.task.findFirst({ where: { orderId: order.id, kind: 'BALANCE', status: 'OPEN' }, select: { id: true } })) {
       throw new ConflictError('The salesperson already has an open task to ask for the balance.');
     }
-    await tx.opsJob.update({ where: { orderId: order.id }, data: { balanceChaseAskedAt: now, balanceChaseAskedById: actor.id } });
+    const { balanceChaseAskedAt: before } = await tx.opsJob.findUniqueOrThrow({ where: { orderId: order.id }, select: { balanceChaseAskedAt: true } });
+    // Asking again gives the customer the days again, and operations their reminder after them.
+    await tx.opsJob.update({ where: { orderId: order.id }, data: { balanceChaseAskedAt: now, balanceChaseAskedById: actor.id, balanceRemindedAt: null } });
     await tx.task.create({
       data: { id: newId('tsk'), orderId: order.id, assigneeId: order.ownerId, title: 'Ask the customer for the balance', notes: note, dueAt: now, kind: 'BALANCE', remindedAt: now, createdById: actor.id, createdAt: now },
     });
-    await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'HANDOFF', summary: 'Sales asked to chase the balance', body: note });
-    await audit(tx, ctx, { action: 'ops.balance_chase', entityType: 'Order', entityId: order.id, orderId: order.id, customerId: order.customerId, summary: `${order.orderNo}: sales asked to chase the balance`, after: { note } });
+    const summary = before ? 'Sales asked again to collect the balance' : 'Balance asked for: sales to collect it from the customer';
+    await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'HANDOFF', summary, body: note });
+    await audit(tx, ctx, { action: 'ops.balance_chase', entityType: 'Order', entityId: order.id, orderId: order.id, customerId: order.customerId, summary: `${order.orderNo}: ${summary.charAt(0).toLowerCase()}${summary.slice(1)}`, before: { askedAt: before }, after: { askedAt: now, note } });
     await notifyUsers(tx, ctx, order.ownerId ? [order.ownerId] : await managerIds(tx), {
       type: 'ops.balance_chase',
       title: `${order.orderNo}: please ask the customer for the balance`,
-      body: note || 'The installation is done and the final payment has not arrived.',
+      body: note || (before ? 'The final payment has still not arrived.' : 'The installation is done and the certificate of compliance is on file. Pass it on to the customer and ask for the final payment.'),
       href: orderHref(order.id),
       orderId: order.id,
     });
@@ -464,10 +478,13 @@ export interface OperationsView {
     overdue: boolean;
   };
   balance: {
-    /** The day by which the customer was asked to pay. */
+    /** The certificate of compliance is on the order: the balance can be asked for. */
+    certificateOnFile: boolean;
+    /** When the salesperson was last asked to collect it. Null: not asked for yet. */
+    askedAt: Date | null;
+    /** The day by which it should have come in, counted from the day it was asked for. */
     dueOn: Date | null;
     overdue: boolean;
-    chaseAskedAt: Date | null;
     amountCents: number | null;
     receivedOn: Date | null;
     note: string;
@@ -479,10 +496,14 @@ export interface OperationsView {
   notes: { id: string; body: string; at: Date; by: string }[];
 }
 
+/** The day by which the balance should have come in: the working days the customer is given, from the day it was asked for. */
+const dueAfterAsking = (askedAt: Date | null, days: number, timeZone: string): Date | null => (askedAt ? addWorkingDays(todayDateOnly(askedAt, timeZone), days) : null);
+
 /**
  * How the job stands with operations, for the people who may see the order: operations
  * themselves, the salesperson and the managers. Null before operations has accepted it.
  */
+
 export async function getOperationsView(ctx: Ctx, orderId: string): Promise<OperationsView | null> {
   const { order, view } = await requireOrderView(ctx.db, ctx, orderId);
   if (view !== 'FULL' && view !== 'OPS') return null;
@@ -496,7 +517,7 @@ export async function getOperationsView(ctx: Ctx, orderId: string): Promise<Oper
   const today = todayDateOnly(nowOf(ctx), timeZone);
   const doneOn = row.jobDoneAt ? todayDateOnly(row.jobDoneAt, timeZone) : null;
   const rebateDue = doneOn ? addWorkingDays(doneOn, settings.rebateReminderDays) : null;
-  const balanceDue = doneOn ? addWorkingDays(doneOn, settings.balanceDays) : null;
+  const balanceDue = dueAfterAsking(job.balanceChaseAskedAt, settings.balanceDays, timeZone);
   const notices = await listNotices(ctx.db, order.id);
   const notes = await ctx.db.activity.findMany({
     where: { orderId: order.id, type: 'NOTE', payload: { path: ['opsNote'], equals: true } },
@@ -525,9 +546,10 @@ export async function getOperationsView(ctx: Ctx, orderId: string): Promise<Oper
       overdue: applies && !!rebateDue && !job.rebateAppliedAt && today >= rebateDue,
     },
     balance: {
+      certificateOnFile: await certificateOnFile(ctx.db, order.id),
+      askedAt: job.balanceChaseAskedAt,
       dueOn: balanceDue,
       overdue: !!balanceDue && !row.completedAt && today >= balanceDue,
-      chaseAskedAt: job.balanceChaseAskedAt,
       amountCents: job.finalAmountCents,
       receivedOn: job.finalReceivedOn,
       note: job.finalNote,
@@ -559,9 +581,12 @@ export interface OpsJobRow {
   rebateApplied: boolean;
   rebateReceived: boolean;
   rebateOverdue: boolean;
+  /** The certificate of compliance is on the order. Only looked up for installed jobs. */
+  certificateOnFile: boolean;
+  /** When the salesperson was last asked to collect the balance. Null: not asked for yet. */
+  balanceAskedAt: Date | null;
   balanceDueOn: Date | null;
   balanceOverdue: boolean;
-  chaseAskedAt: Date | null;
 }
 
 /**
@@ -591,13 +616,17 @@ export async function listOpsJobs(ctx: Ctx, stage: 'IN_PROGRESS' | 'INSTALLED' |
   const settings = await getOperationsSettings(ctx.db);
   const timeZone = getConfig().timeZone;
   const today = todayDateOnly(nowOf(ctx), timeZone);
+  const withCertificate =
+    stage === 'INSTALLED'
+      ? new Set((await ctx.db.document.findMany({ where: { orderId: { in: rows.map((o) => o.id) }, type: { key: CERTIFICATE_DOC_TYPE }, ...CURRENT_DOCUMENT }, select: { orderId: true }, distinct: ['orderId'] })).map((d) => d.orderId))
+      : new Set<string | null>();
   return rows.map((o) => {
     const job = o.opsJob!;
     const items = opsItems(opsJobFacts(job));
     const applies = rebateApplies(o.hasRebate);
     const doneOn = o.jobDoneAt ? todayDateOnly(o.jobDoneAt, timeZone) : null;
     const rebateDue = doneOn ? addWorkingDays(doneOn, settings.rebateReminderDays) : null;
-    const balanceDue = doneOn ? addWorkingDays(doneOn, settings.balanceDays) : null;
+    const balanceDue = dueAfterAsking(job.balanceChaseAskedAt, settings.balanceDays, timeZone);
     return {
       orderId: o.id,
       orderNo: o.orderNo,
@@ -616,9 +645,10 @@ export async function listOpsJobs(ctx: Ctx, stage: 'IN_PROGRESS' | 'INSTALLED' |
       rebateApplied: !!job.rebateAppliedAt,
       rebateReceived: !!job.rebateReceivedAt,
       rebateOverdue: applies && !!rebateDue && !job.rebateAppliedAt && today >= rebateDue,
+      certificateOnFile: withCertificate.has(o.id),
+      balanceAskedAt: job.balanceChaseAskedAt,
       balanceDueOn: balanceDue,
       balanceOverdue: !!balanceDue && !o.completedAt && today >= balanceDue,
-      chaseAskedAt: job.balanceChaseAskedAt,
     };
   });
 }
@@ -641,6 +671,8 @@ export interface FinalPaymentRow {
   /** The total less the deposit: what should still come in. Null when either is not known. */
   balanceCents: number | null;
   jobDoneAt: Date | null;
+  /** When the salesperson was last asked to collect the balance. Null: not asked for yet. */
+  askedAt: Date | null;
   balanceDueOn: Date | null;
   overdue: boolean;
   receivedCents: number | null;
@@ -664,7 +696,7 @@ export async function listFinalPayments(ctx: Ctx, which: 'DUE' | 'RECEIVED'): Pr
       completedAt: true,
       customer: { select: { firstName: true, lastName: true } },
       owner: { select: { name: true } },
-      opsJob: { select: { finalAmountCents: true, finalReceivedOn: true, finalNote: true } },
+      opsJob: { select: { finalAmountCents: true, finalReceivedOn: true, finalNote: true, balanceChaseAskedAt: true } },
       quotes: { where: { isAccepted: true }, take: 1, select: { totalCents: true } },
       deposits: { where: { status: { in: ['PENDING', 'CONFIRMED'] } }, orderBy: { submittedAt: 'desc' }, take: 1, select: { amountCents: true, receivedAmountCents: true } },
     },
@@ -677,7 +709,7 @@ export async function listFinalPayments(ctx: Ctx, which: 'DUE' | 'RECEIVED'): Pr
   return rows.map((o) => {
     const total = o.quotes[0]?.totalCents ?? null;
     const deposit = o.deposits[0] ? (o.deposits[0].receivedAmountCents ?? o.deposits[0].amountCents) : null;
-    const due = o.jobDoneAt ? addWorkingDays(todayDateOnly(o.jobDoneAt, timeZone), settings.balanceDays) : null;
+    const due = dueAfterAsking(o.opsJob?.balanceChaseAskedAt ?? null, settings.balanceDays, timeZone);
     return {
       orderId: o.id,
       orderNo: o.orderNo,
@@ -687,6 +719,7 @@ export async function listFinalPayments(ctx: Ctx, which: 'DUE' | 'RECEIVED'): Pr
       depositCents: deposit,
       balanceCents: total !== null && deposit !== null ? Math.max(0, total - deposit) : null,
       jobDoneAt: o.jobDoneAt,
+      askedAt: o.opsJob?.balanceChaseAskedAt ?? null,
       balanceDueOn: due,
       overdue: which === 'DUE' && !!due && today >= due,
       receivedCents: o.opsJob?.finalAmountCents ?? null,
@@ -712,10 +745,11 @@ export interface OperationsReminderResult {
 }
 
 /**
- * After a job is done, operations is reminded twice, each once: to apply for the rebate, where
- * the job comes with one, and that the balance has not come in by the day the customer was
- * given. Working days are counted from the day the job was done; public holidays are not known
- * here and count as working days.
+ * After a job is done, operations is reminded, each time once: to apply for the rebate, where the
+ * job comes with one; that the balance has not been asked for yet; and, once it has been, that
+ * it has not come in by the day the customer was given. The first two count working days from
+ * the day the job was done, the last from the day the balance was asked for. Public holidays are
+ * not known here and count as working days.
  */
 export async function runOperationsReminders(base: Ctx | Db): Promise<OperationsReminderResult> {
   const ctx: Ctx = 'actor' in base ? base : systemCtx(base);
@@ -752,13 +786,18 @@ export async function runOperationsReminders(base: Ctx | Db): Promise<Operations
           await notifyRoles(tx, ctx, ['OPS'], { type: 'ops.rebate_due', title: `${order.orderNo}: apply for the rebate`, body: `The job for ${name} was done on ${formatDateOnly(todayDateOnly(order.jobDoneAt, timeZone))}.`, href: `/ops/orders/${id}`, orderId: id });
           result.rebateReminders++;
         }
-        if (!order.completedAt && !job.balanceRemindedAt && passed >= settings.balanceDays) {
+        // One reminder for each wait: until the balance is asked for, and after it has been. Asking clears the mark.
+        const asked = job.balanceChaseAskedAt;
+        const waited = asked ? workingDaysBetween(todayDateOnly(asked, timeZone), today) : passed;
+        if (!order.completedAt && !job.balanceRemindedAt && waited >= settings.balanceDays) {
           await tx.opsJob.update({ where: { orderId: id }, data: { balanceRemindedAt: now } });
           await notifyRoles(tx, ctx, ['OPS'], {
             type: 'ops.balance_due',
-            title: `${order.orderNo}: the balance was due`,
-            body: `${name} was asked to pay within ${settings.balanceDays} working days. Check the account. If the money is not there, ask sales to chase it.`,
-            href: `/ops/orders/${id}`,
+            title: asked ? `${order.orderNo}: the balance was due` : `${order.orderNo}: the balance has not been asked for`,
+            body: asked
+              ? `Sales was asked to collect it from ${name} on ${formatDateOnly(todayDateOnly(asked, timeZone))}. Check the account. If the money is not there, ask sales again.`
+              : `The job for ${name} was done on ${formatDateOnly(todayDateOnly(order.jobDoneAt, timeZone))}. ${(await certificateOnFile(tx, id)) ? 'The certificate of compliance is on file: ask for the balance.' : 'File the certificate of compliance, then ask for the balance.'}`,
+            href: `/ops/orders/${id}#after`,
             orderId: id,
           });
           result.balanceReminders++;

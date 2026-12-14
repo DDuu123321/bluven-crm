@@ -43,12 +43,15 @@ export default async function OperationsSettingsPage() {
                 <FieldError name="rebateReminderDays" />
               </div>
               <div>
-                <Label htmlFor="balanceDays">The customer is asked to pay the balance within</Label>
+                <Label htmlFor="balanceDays">The customer has to pay the balance within</Label>
                 <div className="flex items-center gap-2">
                   <Input id="balanceDays" name="balanceDays" inputMode="numeric" defaultValue={settings.balanceDays} className="w-20" />
                   <span className="text-sm text-slate-500">working days</span>
                 </div>
-                <p className="mt-1 text-xs text-slate-500">When they have passed and the job is not closed, operations is reminded to look at the account and, if the money is not there, to ask the salesperson to chase it.</p>
+                <p className="mt-1 text-xs text-slate-500">
+                  Counted from the day the balance is asked for, which is once the certificate of compliance is on file. When they have passed and the job is not closed, operations is reminded to look at the account and, if the money is not
+                  there, to ask the salesperson again. The same number of days after a job is done, operations is reminded when the balance has not been asked for yet.
+                </p>
                 <FieldError name="balanceDays" />
               </div>
             </div>
