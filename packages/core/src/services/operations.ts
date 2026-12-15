@@ -1,13 +1,13 @@
 // What operations does with an order after accepting it: keeping the record of what has been
 // arranged, telling the customer the dates, marking the job as done, and closing it when the
-// final payment has arrived. Sales and managers read all of it and change none of it.
+// final payment has arrived. The managers read all of it and change none of it; sales does not
+// follow it.
 import type { Db, DbOrTx, OpsJob, Prisma, Tx } from '@bluven/db';
 import { inTx, nowOf, systemCtx, type Ctx, type UserActor } from '../context';
 import { getConfig } from '../config';
 import {
   CA_STATUSES,
   DELIVERY_MODES,
-  PURCHASE_STATUSES,
   REBATE_METHODS,
   REBATE_METHOD_LABEL,
   STC_PLATFORMS,
@@ -20,12 +20,15 @@ import {
   isWithOperations,
   opsItems,
   rebateApplies,
+  supplyState,
   todayDateOnly,
   workingDaysBetween,
   type OpsItem,
   type OpsJobFacts,
   type OrderStage,
   type RebateMethod,
+  type SupplyNeed,
+  type SupplyState,
 } from '../domain';
 import { ConflictError, FieldErrors, ForbiddenError, NotFoundError, ValidationError } from '../errors';
 import { newId } from '../ids';
@@ -37,6 +40,7 @@ import { getOperationsSettings, listNotices, queueNotice, type NoticeView, type 
 import { managerIds, notifyRoles, notifyUsers } from './notify';
 import { lockOrder, loadOrderState, orderHref, readsOpsSide, requireOrderView, syncOrderStage, type OrderState } from './orders';
 import { CERTIFICATE_DOC_TYPE, CURRENT_DOCUMENT } from './reference';
+import { jobNeeds, loadJobSupply, supplyOfJob, type JobSupplyView } from './supply';
 import { completeSystemTasks } from './timeline';
 
 function requireOps(ctx: Ctx): UserActor {
@@ -52,7 +56,7 @@ const NOT_IN_STAGE: Partial<Record<OrderStage, string>> = {
 };
 
 /** Locks an order operations has accepted and checks that it is in one of the given stages. */
-async function lockForOperations(tx: Tx, orderId: string, stages: OrderStage[]): Promise<OrderState> {
+export async function lockForOperations(tx: Tx, orderId: string, stages: OrderStage[]): Promise<OrderState> {
   await lockOrder(tx, orderId);
   const order = await loadOrderState(tx, orderId);
   if (!order || !order.firstPushedAt) throw new NotFoundError('Order not found.');
@@ -78,25 +82,37 @@ export interface OpsJobInput {
   /** Empty: not arranged yet. */
   deliveryMode: string;
   deliveryEta: Date | null;
-  purchaseStatus: string;
 }
 
-const JOB_FIELDS = ['caStatus', 'caReference', 'stcPlatform', 'stcReference', 'installerId', 'installDate', 'deliveryMode', 'deliveryEta', 'purchaseStatus'] as const;
+const JOB_FIELDS = ['caStatus', 'caReference', 'stcPlatform', 'stcReference', 'installerId', 'installDate', 'deliveryMode', 'deliveryEta'] as const;
 type JobFields = Pick<OpsJob, (typeof JOB_FIELDS)[number]>;
 
 /** The record with the name of the electrician on it, which is what the items are worded from. */
 export const OPS_JOB_WITH_INSTALLER = { installer: { select: { name: true } } } satisfies Prisma.OpsJobInclude;
 type JobRow = Prisma.OpsJobGetPayload<{ include: typeof OPS_JOB_WITH_INSTALLER }>;
 
-const factsOf = (job: JobFields, installerName: string, installDateConfirmed: boolean): OpsJobFacts => ({ ...job, installerName, installDateConfirmed });
-/** What the list of items is worked out from, for a stored record. */
-export const opsJobFacts = (job: JobRow): OpsJobFacts => factsOf(job, job.installer?.name ?? '', !!job.installDateConfirmedAt);
+/** What the equipment item is worded from: the job's list, or for a job from before there was one, what was noted then. */
+interface SupplyFacts {
+  supply: readonly SupplyNeed[] | null;
+  purchaseStatus: string;
+}
+const factsOf = (job: JobFields, installerName: string, installDateConfirmed: boolean, supply: SupplyFacts): OpsJobFacts => ({ ...job, installerName, installDateConfirmed, ...supply });
+/**
+ * What the list of items is worked out from, for a stored record. `supply` is what the job needs
+ * with what is ordered and arrived; null for a job that does not follow its list of equipment.
+ */
+export const opsJobFacts = (job: JobRow, supply: readonly SupplyNeed[] | null): OpsJobFacts =>
+  factsOf(job, job.installer?.name ?? '', !!job.installDateConfirmedAt, { supply: job.supplyTracked ? (supply ?? []) : null, purchaseStatus: job.purchaseStatus });
+
+/** The goods come first: until everything a job needs is here, no electrician is booked and no date is set. */
+const waitsForGoods = (supply: readonly SupplyNeed[] | null): boolean => supply !== null && supplyState(supply) !== 'ARRIVED';
+const GOODS_FIRST = 'The goods for this job are not all here yet.';
 
 /**
- * Saves what operations has arranged for the job. The items stand side by side: any of them
- * can be filled in at any time, and saving changes only what is different. The salesperson is
- * told when the installation date is set or moved, because the customer will ask them. A date
- * that moves has to be agreed with the customer again.
+ * Saves what operations has arranged for the job. The items stand side by side and saving
+ * changes only what is different, with one order among them: the electrician and the
+ * installation date wait until everything the job needs has arrived. A date that moves has to
+ * be agreed with the customer again.
  */
 export async function updateOpsJob(ctx: Ctx, input: OpsJobInput): Promise<void> {
   const actor = requireOps(ctx);
@@ -108,8 +124,6 @@ export async function updateOpsJob(ctx: Ctx, input: OpsJobInput): Promise<void> 
   if (input.stcPlatform && !stcPlatform) errors.add('stcPlatform', 'Choose a platform.');
   const deliveryMode = input.deliveryMode ? oneOf(DELIVERY_MODES, input.deliveryMode) : null;
   if (input.deliveryMode && !deliveryMode) errors.add('deliveryMode', 'Choose how the equipment gets to the site.');
-  const purchaseStatus = oneOf(PURCHASE_STATUSES, input.purchaseStatus);
-  if (!purchaseStatus) errors.add('purchaseStatus', 'Choose how the stock stands.');
   const short = (field: string, value: string, max: number): string => {
     const text = value.trim();
     if (text.length > max) errors.add(field, `Use at most ${max} characters.`);
@@ -125,7 +139,6 @@ export async function updateOpsJob(ctx: Ctx, input: OpsJobInput): Promise<void> 
     deliveryMode,
     // A day of arrival only means something for a delivery.
     deliveryEta: deliveryMode === 'DELIVERY' ? input.deliveryEta : null,
-    purchaseStatus: purchaseStatus ?? 'UNDECIDED',
   };
   errors.throwIfAny();
 
@@ -138,15 +151,24 @@ export async function updateOpsJob(ctx: Ctx, input: OpsJobInput): Promise<void> 
     if (next.installerId && (!installer || (!installer.isActive && next.installerId !== before.installerId))) {
       throw new ValidationError('Please correct the highlighted fields.', { installerId: 'Choose an electrician from the list.' });
     }
+    const dateChanged = (before.installDate?.getTime() ?? null) !== (next.installDate?.getTime() ?? null);
+    const supply = await supplyOfJob(tx, job);
+    // Booking ahead of the goods is what this rule is there to stop. Taking a booking back is always possible.
+    if (order.stage === 'IN_PROGRESS' && waitsForGoods(supply)) {
+      const held: Record<string, string> = {};
+      if (next.installerId && next.installerId !== before.installerId) held.installerId = `${GOODS_FIRST} Book the electrician once they are.`;
+      if (next.installDate && dateChanged) held.installDate = `${GOODS_FIRST} Set the date once they are.`;
+      if (Object.keys(held).length > 0) throw new ValidationError(GOODS_FIRST, held);
+    }
+    const supplyFacts: SupplyFacts = { supply, purchaseStatus: job.purchaseStatus };
     const names = { before: job.installer?.name ?? '', after: installer?.name ?? '' };
     const change = diff({ ...before, installer: names.before } as Record<string, unknown>, { ...next, installer: names.after } as Record<string, unknown>);
     if (!change) return;
-    const dateChanged = (before.installDate?.getTime() ?? null) !== (next.installDate?.getTime() ?? null);
     const confirmed = !!job.installDateConfirmedAt && !dateChanged;
     await tx.opsJob.update({ where: { orderId: order.id }, data: { ...next, ...(dateChanged ? { installDateConfirmedAt: null, installDateConfirmedById: null } : {}), updatedById: actor.id } });
     // The timeline shows the items that read differently now, in the words the page uses.
-    const was = new Map(opsItems(opsJobFacts(job)).map((i) => [i.key, i.detail]));
-    const changed = opsItems(factsOf(next, names.after, confirmed)).filter((i) => was.get(i.key) !== i.detail);
+    const was = new Map(opsItems(opsJobFacts(job, supply)).map((i) => [i.key, i.detail]));
+    const changed = opsItems(factsOf(next, names.after, confirmed, supplyFacts)).filter((i) => was.get(i.key) !== i.detail);
     await addActivity(tx, ctx, {
       customerId: order.customerId,
       orderId: order.id,
@@ -173,7 +195,8 @@ export async function confirmInstallDate(ctx: Ctx, input: { orderId: string; con
     if (input.confirmed && !job.installDate) throw new ConflictError('Enter the installation date first.');
     const now = nowOf(ctx);
     await tx.opsJob.update({ where: { orderId: order.id }, data: { installDateConfirmedAt: input.confirmed ? now : null, installDateConfirmedById: input.confirmed ? actor.id : null, updatedById: actor.id } });
-    const item = opsItems({ ...opsJobFacts(job), installDateConfirmed: input.confirmed }).find((i) => i.key === 'installDate')!;
+    // Only the date is worded here: the equipment plays no part.
+    const item = opsItems({ ...opsJobFacts(job, null), installDateConfirmed: input.confirmed }).find((i) => i.key === 'installDate')!;
     await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'HANDOFF', summary: 'Operations updated the job', body: `${item.label}: ${item.detail}`, payload: { items: [item.key] }, opsSide: true });
     await audit(tx, ctx, {
       action: 'ops.install_date_confirm',
@@ -200,6 +223,7 @@ export async function addInstallerToJob(ctx: Ctx, input: { orderId: string } & I
   if (order.sideState !== 'NONE' || (order.stage !== 'IN_PROGRESS' && order.stage !== 'INSTALLED')) throw new ConflictError(NOT_IN_STAGE[order.stage] ?? 'This order is not with operations.');
   const job = await ctx.db.opsJob.findUnique({ where: { orderId: order.id } });
   if (!job) throw new ConflictError('Accept the order first.');
+  if (order.stage === 'IN_PROGRESS' && waitsForGoods(await supplyOfJob(ctx.db, job))) throw new ConflictError(`${GOODS_FIRST} Book the electrician once they are.`);
   const installer = await createInstaller(ctx, input);
   await updateOpsJob(ctx, {
     orderId: order.id,
@@ -211,7 +235,6 @@ export async function addInstallerToJob(ctx: Ctx, input: { orderId: string } & I
     installDate: job.installDate,
     deliveryMode: job.deliveryMode ?? '',
     deliveryEta: job.deliveryEta,
-    purchaseStatus: job.purchaseStatus,
   });
 }
 
@@ -240,7 +263,7 @@ export async function sendScheduleNotice(ctx: Ctx, input: { orderId: string }): 
     const order = await lockForOperations(tx, input.orderId, ['IN_PROGRESS']);
     const job = await tx.opsJob.findUniqueOrThrow({ where: { orderId: order.id }, include: OPS_JOB_WITH_INSTALLER });
     // The e-mail needs the date and the delivery. Whether the customer has agreed to the date does not hold it back.
-    const open = opsItems(opsJobFacts(job)).filter((i) => (i.key === 'installDate' && !job.installDate) || (i.key === 'delivery' && !i.done));
+    const open = opsItems(opsJobFacts(job, null)).filter((i) => (i.key === 'installDate' && !job.installDate) || (i.key === 'delivery' && !i.done));
     if (open.length > 0) throw new ConflictError(`Fill in the ${open.map((i) => i.label.toLowerCase()).join(' and the ')} first: that is what this e-mail tells the customer.`);
     if (await tx.customerNotice.findFirst({ where: { orderId: order.id, kind: 'SCHEDULE', status: 'PENDING' }, select: { id: true } })) {
       throw new ConflictError('The dates e-mail is already waiting to be sent.');
@@ -457,6 +480,10 @@ export interface OperationsView {
   completedAt: Date | null;
   /** The date and the delivery are on record, so the customer can be told them. */
   datesSettled: boolean;
+  /** What the job needs, what is ordered for it and what has arrived. */
+  supply: JobSupplyView;
+  /** The goods are not all here yet, so no electrician can be booked and no date set. */
+  waitsForGoods: boolean;
   /** When the customer agreed to the installation date as it stands. Null: not yet. */
   installDateConfirmedAt: Date | null;
   rebate: {
@@ -502,7 +529,8 @@ export async function getOperationsView(ctx: Ctx, orderId: string): Promise<Oper
   const row = await ctx.db.order.findUniqueOrThrow({ where: { id: order.id }, select: { handedOverAt: true, jobDoneAt: true, completedAt: true, hasRebate: true, opsJob: { include: OPS_JOB_WITH_INSTALLER } } });
   const job = row.opsJob;
   if (!job) return null;
-  const items = opsItems(opsJobFacts(job));
+  const supply = await loadJobSupply(ctx.db, job);
+  const items = opsItems(opsJobFacts(job, supply.needs));
   const applies = rebateApplies(row.hasRebate);
   const settings = await getOperationsSettings(ctx.db);
   const timeZone = getConfig().timeZone;
@@ -527,6 +555,8 @@ export async function getOperationsView(ctx: Ctx, orderId: string): Promise<Oper
     jobDoneAt: row.jobDoneAt,
     completedAt: row.completedAt,
     datesSettled: !!job.installDate && items.some((i) => i.key === 'delivery' && i.done),
+    supply,
+    waitsForGoods: order.stage === 'IN_PROGRESS' && waitsForGoods(supply.tracked ? supply.needs : null),
     installDateConfirmedAt: job.installDateConfirmedAt,
     rebate: {
       applies,
@@ -565,6 +595,8 @@ export interface OpsJobRow {
   itemsDone: number;
   itemsTotal: number;
   openItems: string[];
+  /** How the job stands for its equipment. Null for a job that does not follow its list of equipment. */
+  supply: SupplyState | null;
   installDate: Date | null;
   jobDoneAt: Date | null;
   completedAt: Date | null;
@@ -608,13 +640,16 @@ export async function listOpsJobs(ctx: Ctx, stage: 'IN_PROGRESS' | 'INSTALLED' |
   const settings = await getOperationsSettings(ctx.db);
   const timeZone = getConfig().timeZone;
   const today = todayDateOnly(nowOf(ctx), timeZone);
+  // Only a job that is being arranged is still waiting for anything.
+  const needs = stage === 'IN_PROGRESS' ? await jobNeeds(ctx.db, rows.map((o) => o.id)) : new Map<string, never[]>();
   const withCertificate =
     stage === 'INSTALLED'
       ? new Set((await ctx.db.document.findMany({ where: { orderId: { in: rows.map((o) => o.id) }, type: { key: CERTIFICATE_DOC_TYPE }, ...CURRENT_DOCUMENT }, select: { orderId: true }, distinct: ['orderId'] })).map((d) => d.orderId))
       : new Set<string | null>();
   return rows.map((o) => {
     const job = o.opsJob!;
-    const items = opsItems(opsJobFacts(job));
+    const supply = needs.get(o.id) ?? [];
+    const items = opsItems(opsJobFacts(job, supply));
     const applies = rebateApplies(o.hasRebate);
     const doneOn = o.jobDoneAt ? todayDateOnly(o.jobDoneAt, timeZone) : null;
     const rebateDue = doneOn ? addWorkingDays(doneOn, settings.rebateReminderDays) : null;
@@ -630,6 +665,7 @@ export async function listOpsJobs(ctx: Ctx, stage: 'IN_PROGRESS' | 'INSTALLED' |
       itemsDone: items.filter((i) => i.done).length,
       itemsTotal: items.length,
       openItems: items.filter((i) => !i.done).map((i) => i.label),
+      supply: job.supplyTracked ? supplyState(supply) : null,
       installDate: job.installDate,
       jobDoneAt: o.jobDoneAt,
       completedAt: o.completedAt,

@@ -463,6 +463,8 @@ model Order {
   billReadings  BillReading[]
   opsJob        OpsJob?
   notices       CustomerNotice[]
+  equipment     JobEquipment[]
+  purchaseLines PurchaseOrderLine[]
 
   // ---- document retention (counted from the day the order ended)
   /// Set by "Keep for another year": none of this order's documents expires before this moment.
@@ -786,7 +788,11 @@ model OpsJob {
   /// "DELIVERY" (with the expected day in deliveryEta) or "PICKUP" by the installer. Null: not arranged yet.
   deliveryMode       String?
   deliveryEta        DateTime? @db.Date
-  /// "UNDECIDED", "IN_STOCK", "TO_ORDER" or "ORDERED".
+  /// Whether the job follows its list of equipment: what is listed, ordered and arrived. False for a
+  /// job accepted before equipment was listed here, until its first piece of equipment is listed.
+  supplyTracked      Boolean   @default(true)
+  /// What was noted about the stock before equipment was listed here: "UNDECIDED", "IN_STOCK",
+  /// "TO_ORDER" or "ORDERED". Only read for a job that does not follow its list of equipment.
   purchaseStatus     String    @default("UNDECIDED")
 
   // ---- after the installation
@@ -835,8 +841,111 @@ model Installer {
   jobs OpsJob[]
 }
 
+// ----------------------------------------------------------------------------
+// Purchasing: what a job needs, and what is ordered for it
+// ----------------------------------------------------------------------------
+
+/// A supplier operations orders equipment from.
+model Supplier {
+  id          String   @id
+  name        String
+  /// The days the supplier gives to pay, counted from the day of the order. Zero: paid with the order.
+  termsDays   Int      @default(0)
+  /// Phone number or e-mail address, as operations wrote it. May be empty.
+  contact     String   @default("")
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  createdById String?
+
+  purchaseOrders PurchaseOrder[]
+}
+
+/// A piece of equipment by its exact model, as it is ordered and installed.
+model Equipment {
+  id          String   @id
+  /// "PANEL", "INVERTER", "BATTERY" or "OTHER".
+  category    String
+  /// Make and model, as operations writes it.
+  name        String
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  createdById String?
+
+  needs JobEquipment[]
+  lines PurchaseOrderLine[]
+}
+
+/// What a job needs: so many of one piece of equipment. Whether the job has been ordered for, and
+/// whether its goods have arrived, is worked out from these and the lines of the purchase orders.
+model JobEquipment {
+  id          String    @id
+  orderId     String
+  order       Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  equipmentId String
+  equipment   Equipment @relation(fields: [equipmentId], references: [id])
+  quantity    Int
+  /// How many of them are taken from stock rather than ordered.
+  fromStock   Int       @default(0)
+  createdAt   DateTime  @default(now())
+  updatedById String?
+
+  @@unique([orderId, equipmentId])
+  @@index([equipmentId])
+}
+
+/// An order placed with a supplier. It is entered once it has been placed: our number, the number
+/// of the supplier's quote and the day of the order are all known by then.
+model PurchaseOrder {
+  id             String    @id
+  supplierId     String
+  supplier       Supplier  @relation(fields: [supplierId], references: [id])
+  /// Our number for the order.
+  poNumber       String    @unique
+  /// The number of the supplier's quote.
+  quoteNumber    String
+  orderedOn      DateTime  @db.Date
+  /// The day by which the supplier is to be paid: the day of the order plus the supplier's days, unless set by hand.
+  payBy          DateTime  @db.Date
+  paidOn         DateTime? @db.Date
+  paidMarkedById String?
+  /// When operations was reminded that the payment falls due. Cleared when the day moves.
+  payRemindedAt  DateTime?
+  /// What it cost to bring the goods in, entered when they arrive.
+  freightCents   Int?
+  note           String    @default("")
+  createdAt      DateTime  @default(now())
+  createdById    String?
+  updatedAt      DateTime  @updatedAt
+
+  lines PurchaseOrderLine[]
+
+  @@index([payBy])
+  @@index([supplierId])
+}
+
+/// So many of one piece of equipment on a purchase order, for one job or for stock.
+model PurchaseOrderLine {
+  id                String        @id
+  purchaseOrderId   String
+  purchaseOrder     PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  equipmentId       String
+  equipment         Equipment     @relation(fields: [equipmentId], references: [id])
+  quantity          Int
+  /// The job these are for. Null: for stock.
+  orderId           String?
+  order             Order?        @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  /// The day operations marked them as arrived.
+  arrivedOn         DateTime?     @db.Date
+  arrivedMarkedById String?
+  createdAt         DateTime      @default(now())
+
+  @@index([purchaseOrderId])
+  @@index([orderId])
+  @@index([equipmentId])
+}
+
 /// An e-mail the CRM sends to the customer by itself at a fixed point: the welcome when operations
-/// accepts, the dates of the installation, the thank-you asking for the balance. Written out
+/// accepts, the dates of the installation, the thank-you when the job is done. Written out
 /// when it is queued, sent by the background process through the operations mailbox.
 model CustomerNotice {
   id             String    @id

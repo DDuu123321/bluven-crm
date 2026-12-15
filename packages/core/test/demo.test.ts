@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { verifyPassword } from '../src';
+import { supplyStates, verifyPassword } from '../src';
 import { DEMO_PASSWORD, DEMO_USERS, createDemoData, samplePdf } from '../src/services/demo';
 import { makeUser, resetDb } from './helpers';
 
@@ -47,6 +47,25 @@ describe('demo data', () => {
     expect(installed.opsJob?.balanceChaseAskedAt).not.toBeNull();
     expect(await db.document.count({ where: { type: { key: 'compliance_certificate' } } })).toBe(2);
     expect(await db.task.count({ where: { kind: 'BALANCE', status: 'OPEN' } })).toBe(1);
+
+    // Ordering and arrival: the lists to choose from, the equipment of each job, and what was ordered for it.
+    expect(await db.supplier.count()).toBe(2);
+    expect(await db.equipment.count()).toBe(5);
+    expect(await db.purchaseOrder.count()).toBe(2);
+    expect(await db.purchaseOrder.count({ where: { paidOn: { not: null } } })).toBe(1);
+    const jobs = await db.opsJob.findMany({ select: { orderId: true, supplyTracked: true, installerId: true, installDate: true, order: { select: { stage: true } } } });
+    expect(jobs.every((j) => j.supplyTracked)).toBe(true);
+    const states = await supplyStates(db, jobs.map((j) => j.orderId));
+    const byStage = new Map(jobs.map((j) => [j.order.stage, j]));
+    // The job being arranged waits for its battery, so nobody is booked yet; the other two had everything.
+    const arranging = byStage.get('IN_PROGRESS')!;
+    expect(states.get(arranging.orderId)).toBe('ORDERED');
+    expect(arranging.installerId).toBeNull();
+    expect(arranging.installDate).toBeNull();
+    expect(states.get(byStage.get('INSTALLED')!.orderId)).toBe('ARRIVED');
+    expect(states.get(byStage.get('COMPLETED')!.orderId)).toBe('ARRIVED');
+    // Some of what was ordered went to stock rather than to a job.
+    expect(await db.purchaseOrderLine.count({ where: { orderId: null } })).toBe(1);
 
     // Dated back from the day it runs, so the lists and the report have something to show.
     const oldest = await db.order.findFirstOrThrow({ orderBy: { leadCreatedAt: 'asc' }, select: { leadCreatedAt: true } });

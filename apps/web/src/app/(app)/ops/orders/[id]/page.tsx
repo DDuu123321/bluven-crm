@@ -10,8 +10,6 @@ import {
   DELIVERY_MODE_LABEL,
   DEPOSIT_METHOD_LABEL,
   NotFoundError,
-  PURCHASE_STATUSES,
-  PURCHASE_STATUS_LABEL,
   REBATE_METHODS,
   REBATE_METHOD_LABEL,
   REFUND_LABEL,
@@ -29,6 +27,7 @@ import {
   getOrderHandoff,
   getOrderHeader,
   getOrderTimeline,
+  listEquipment,
   listInstallers,
   opsFolderBlockReason,
   parseDateOnly,
@@ -69,6 +68,7 @@ import {
   sendScheduleNoticeAction,
   updateOpsJobAction,
 } from '../../actions';
+import { EquipmentCard } from './equipment';
 
 export const metadata: Metadata = { title: 'Order with operations' };
 
@@ -111,6 +111,11 @@ export default async function OpsOrderPage({ params }: { params: Promise<{ id: s
   // The electricians to choose from. One who was switched off since stays a choice on the job that has them.
   const installers = canChange ? await listInstallers(ctx.db) : [];
   const chosen = job?.installerId && !installers.some((i) => i.id === job.installerId) ? { id: job.installerId, name: `${view!.items.find((i) => i.key === 'installer')!.detail} (no longer on the list)` } : null;
+  // What can be listed on the job, while it is being arranged.
+  const catalogue = arranging && view ? await listEquipment(ctx.db) : [];
+  // The goods come first: until they are all here, nobody is booked and no date is set. What is booked already can still be taken back.
+  const waitsForGoods = !!view && view.waitsForGoods;
+  const goodsFirst = 'Once everything this job needs has arrived.';
   // Sales says before the push whether the job comes with a rebate. Operations can correct it while the order is with them.
   const hasRebate = order.hasRebate;
   const withRebate = rebateApplies(hasRebate);
@@ -330,11 +335,16 @@ export default async function OpsOrderPage({ params }: { params: Promise<{ id: s
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <div className="space-y-4">
+          {view && <EquipmentCard orderId={order.id} view={view} canChange={arranging} catalogue={catalogue} legacyStock={view.items.find((i) => i.key === 'purchase')!.detail} />}
           {view && job && (
             <Card id="job">
               <CardHeader
                 title="The job"
-                description={canChange ? 'What you have arranged. The items stand side by side: fill in whichever is settled, in any order. The managers read this; sales does not.' : 'What was arranged for this job.'}
+                description={
+                  canChange
+                    ? 'What you have arranged. The items stand side by side: fill in whichever is settled, in any order. Only the electrician and the installation date wait, until the goods are here. The managers read this; sales does not.'
+                    : 'What was arranged for this job.'
+                }
                 actions={openItems.length === 0 ? <Badge tone="green">All settled</Badge> : <Badge tone="slate">{openItems.length} open</Badge>}
               />
               {canChange ? (
@@ -381,7 +391,7 @@ export default async function OpsOrderPage({ params }: { params: Promise<{ id: s
                       <div>
                         <Label htmlFor="job-installer">Installer</Label>
                         {/* Remounted when the record changes, so that an electrician added from the dialog below shows as chosen. */}
-                        <Select key={job.installerId ?? ''} id="job-installer" name="installerId" defaultValue={job.installerId ?? ''}>
+                        <Select key={job.installerId ?? ''} id="job-installer" name="installerId" defaultValue={job.installerId ?? ''} disabled={waitsForGoods && !job.installerId}>
                           <option value="">Not chosen yet</option>
                           {chosen && <option value={chosen.id}>{chosen.name}</option>}
                           {installers.map((i) => (
@@ -390,24 +400,16 @@ export default async function OpsOrderPage({ params }: { params: Promise<{ id: s
                             </option>
                           ))}
                         </Select>
+                        {waitsForGoods && <p className="mt-1 text-xs text-slate-500">{job.installerId ? 'The goods are not all here: the electrician can be taken off, not changed.' : goodsFirst}</p>}
                         <FieldError name="installerId" />
                       </div>
                       <div>
                         <Label htmlFor="job-date">Installation date</Label>
-                        <Input id="job-date" name="installDate" type="date" defaultValue={dateOnlyString(job.installDate)} />
-                        <p className="mt-1 text-xs text-slate-500">Once the customer has agreed to it, say so below. A date that moves has to be agreed again.</p>
+                        <Input id="job-date" name="installDate" type="date" defaultValue={dateOnlyString(job.installDate)} disabled={waitsForGoods && !job.installDate} />
+                        <p className="mt-1 text-xs text-slate-500">
+                          {waitsForGoods ? (job.installDate ? 'The goods are not all here: the date can be taken off, not moved.' : goodsFirst) : 'Once the customer has agreed to it, say so below. A date that moves has to be agreed again.'}
+                        </p>
                         <FieldError name="installDate" />
-                      </div>
-                      <div>
-                        <Label htmlFor="job-stock">Stock</Label>
-                        <Select id="job-stock" name="purchaseStatus" defaultValue={job.purchaseStatus}>
-                          {PURCHASE_STATUSES.map((v) => (
-                            <option key={v} value={v}>
-                              {PURCHASE_STATUS_LABEL[v]}
-                            </option>
-                          ))}
-                        </Select>
-                        <FieldError name="purchaseStatus" />
                       </div>
                       <div>
                         <Label htmlFor="job-delivery">Delivery</Label>
@@ -434,7 +436,7 @@ export default async function OpsOrderPage({ params }: { params: Promise<{ id: s
                     <SubmitButton pendingLabel="Saving…">Save</SubmitButton>
                   </ActionForm>
                   <div className="mt-4 space-y-3 border-t border-slate-100 pt-3">
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-slate-700">
+                    <div className={`flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-slate-700${waitsForGoods ? ' hidden' : ''}`}>
                       <span>The electrician is not on the list?</span>
                       <Modal trigger="Add an electrician" title="Add an electrician" size="sm" description="They go onto the list for every job, and onto this job. Save what you have changed above first.">
                         <ActionForm action={addInstallerToJobAction.bind(null, order.id)} className="space-y-4">
@@ -633,7 +635,7 @@ export default async function OpsOrderPage({ params }: { params: Promise<{ id: s
           )}
           {view && (
             <Card id="notices">
-              <CardHeader title="E-mails to the customer" description="They go out by themselves: the welcome when you accept, the dates when you send them, and the thank-you with the request for the balance when the job is done." />
+              <CardHeader title="E-mails to the customer" description="They go out by themselves: the welcome when you accept, the dates when you send them, and the thank-you when the job is done." />
               {addresses.some((a) => a.unconfirmed) && active && (
                 <div className="border-b border-slate-100 px-4 py-3">
                   <p className="text-sm text-slate-700">{noConfirmedAddress ? 'Nobody has confirmed the customer’s e-mail address yet, so nothing can be sent.' : 'One of the customer’s addresses has not been confirmed.'}</p>

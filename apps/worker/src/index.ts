@@ -1,7 +1,8 @@
 // The background process. It owns everything that happens without a person clicking:
-// idle reminders, holds that end, task reminders, the reminders after an installation,
+// idle reminders, holds that end, task reminders, the reminders after an installation and
+// before a supplier is to be paid,
 // notification emails, the e-mails to customers and Pylon events.
-import { getConfig, purgeExpiredSessions, runDocumentRetention, runHoldExpiry, runIdleRules, runOperationsReminders, runTaskReminders, systemCtx } from '@bluven/core';
+import { getConfig, purgeExpiredSessions, runDocumentRetention, runHoldExpiry, runIdleRules, runOperationsReminders, runPurchasingReminders, runTaskReminders, systemCtx } from '@bluven/core';
 import { getDb } from '@bluven/db';
 import { PylonClient, assistantModel, createPacer, mailApiFactory, pollPylonEvents, processPylonEvents, pullBluvenLeads, purgePylonEvents, reconcilePylonEvents, runAssistantWork, sendCustomerNotices, setAsideCustomerNotices, syncAllMailboxes, zohoSettings } from '@bluven/integrations';
 import { describeMailSetup, sendDailySummaries, sendNotificationEmails } from './mailer';
@@ -72,6 +73,12 @@ const jobs: Job[] = [
       const r = await runOperationsReminders(db);
       return some([[r.rebateReminders, 'rebate reminders'], [r.balanceReminders, 'balance reminders']]);
     },
+  },
+  {
+    // The day before a supplier is to be paid, operations is reminded.
+    name: 'purchasing-reminders',
+    everyMs: 10 * MINUTE,
+    run: async () => some([[(await runPurchasingReminders(db)).paymentReminders, 'reminders to pay a supplier']]),
   },
   {
     // Reminders before a retention period ends, the weekly reminder when nobody decides, automatic

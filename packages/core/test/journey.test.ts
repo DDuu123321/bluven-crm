@@ -7,16 +7,22 @@ import {
   confirmCustomerEmail,
   confirmFinalPayment,
   confirmInstallDate,
+  createEquipment,
   createInstaller,
+  createPurchaseOrder,
   createQuote,
+  createSupplier,
   createTask,
   getHandoffChecklist,
   getOperationsView,
   getOrderTimeline,
+  getPurchaseOrder,
   ingestLeads,
   listNotices,
+  listOpenNeeds,
   logActivity,
   markJobDone,
+  markPurchaseArrived,
   markQuoteSent,
   openJob,
   parseDateOnly,
@@ -27,10 +33,12 @@ import {
   sendScheduleNotice,
   setIntent,
   setHasRebate,
+  setJobEquipment,
   setRebateApplied,
   setRebateReceived,
   submitDeposit,
   systemCtx,
+  todayDateOnly,
   updateOpsJob,
   updateProperty,
   uploadDocument,
@@ -254,7 +262,7 @@ describe('the journey from a lead to a closed job', () => {
     await logActivity(as(sam, clock), { orderId, type: 'CALL', body: 'Customer asked about the install date; referred to ops.', outcome: 'connected', direction: 'inbound' });
 
     // ---- operations arranges the job, in whatever order things fall into place
-    const job: OpsJobInput = { orderId, caStatus: 'APPLIED', caReference: 'AUSGRID-7781', stcPlatform: '', stcReference: '', installerId: '', installDate: null, deliveryMode: '', deliveryEta: null, purchaseStatus: 'TO_ORDER' };
+    const job: OpsJobInput = { orderId, caStatus: 'APPLIED', caReference: 'AUSGRID-7781', stcPlatform: '', stcReference: '', installerId: '', installDate: null, deliveryMode: '', deliveryEta: null };
     await expect(updateOpsJob(as(sam, clock), job)).rejects.toMatchObject({ code: 'forbidden' });
     await expect(updateOpsJob(as(manager, clock), job)).rejects.toMatchObject({ code: 'forbidden' });
     await expect(updateOpsJob(as(ops, clock), { ...job, caStatus: 'MAYBE' })).rejects.toMatchObject({ fieldErrors: { caStatus: expect.any(String) } });
@@ -272,7 +280,39 @@ describe('the journey from a lead to a closed job', () => {
     await expect(createInstaller(as(sam, clock), { name: 'Joe Volt' })).rejects.toMatchObject({ code: 'forbidden' });
     const joe = await createInstaller(as(ops, clock), { name: 'Joe Volt' });
     await expect(updateOpsJob(as(ops, clock), { ...job, installerId: 'ins_nobody' })).rejects.toMatchObject({ fieldErrors: { installerId: expect.any(String) } });
-    const booked: OpsJobInput = { ...job, caStatus: 'APPROVED', stcPlatform: 'greendeal', installerId: joe.id, installDate: parseDateOnly('2026-12-12'), deliveryMode: 'DELIVERY', deliveryEta: parseDateOnly('2026-12-10'), purchaseStatus: 'ORDERED' };
+    const booked: OpsJobInput = { ...job, caStatus: 'APPROVED', stcPlatform: 'greendeal', installerId: joe.id, installDate: parseDateOnly('2026-12-12'), deliveryMode: 'DELIVERY', deliveryEta: parseDateOnly('2026-12-10') };
+
+    // ---- goods first: nothing is booked for a job whose equipment is not all here
+    const notHere = { fieldErrors: { installerId: expect.stringContaining('not all here yet'), installDate: expect.stringContaining('not all here yet') } };
+    await expect(updateOpsJob(as(ops, clock), booked)).rejects.toMatchObject(notHere);
+    // Operations lists what the job needs: the panels have to be ordered, the inverter is on the shelf.
+    const supplier = await createSupplier(as(ops, clock), { name: 'Southern Supply', termsDays: 30 });
+    const panels = await createEquipment(as(ops, clock), { category: 'PANEL', name: 'Helio 440 W panel' });
+    const inverter = await createEquipment(as(ops, clock), { category: 'INVERTER', name: 'Corona 6 kW inverter' });
+    await expect(setJobEquipment(as(sam, clock), { orderId, equipmentId: panels.id, quantity: 15, fromStock: 0 })).rejects.toMatchObject({ code: 'forbidden' });
+    await setJobEquipment(as(ops, clock), { orderId, equipmentId: panels.id, quantity: 15, fromStock: 0 });
+    await setJobEquipment(as(ops, clock), { orderId, equipmentId: inverter.id, quantity: 1, fromStock: 1 });
+    expect((await getOperationsView(as(ops, clock), orderId))!).toMatchObject({ waitsForGoods: true, supply: { state: 'TO_ORDER' } });
+    const toOrder = await listOpenNeeds(as(ops, clock));
+    expect(toOrder).toMatchObject([{ orderId, equipment: 'Helio 440 W panel', missing: 15 }]);
+    // The order goes in once it is placed. The day the supplier is to be paid follows from the supplier's days.
+    const today = todayDateOnly(clock.now());
+    const po = await createPurchaseOrder(as(ops, clock), { supplierId: supplier.id, poNumber: 'PO-2001', quoteNumber: 'SQ-881', orderedOn: today, payBy: null, needIds: toOrder.map((n) => n.needId) });
+    let purchase = await getPurchaseOrder(as(ops, clock), po.id);
+    expect(purchase).toMatchObject({ supplier: 'Southern Supply', payBy: new Date(today.getTime() + 30 * 86_400_000), payment: 'OPEN', lines: [{ equipment: 'Helio 440 W panel', quantity: 15, arrivedOn: null, job: { orderId } }] });
+    expect((await getOperationsView(as(ops, clock), orderId))!.supply.state).toBe('ORDERED');
+    expect(await listOpenNeeds(as(ops, clock))).toEqual([]);
+    // Ordered is not here: still nothing to book.
+    await expect(updateOpsJob(as(ops, clock), booked)).rejects.toMatchObject(notHere);
+    await markPurchaseArrived(as(ops, clock), { purchaseOrderId: po.id, lineIds: purchase.lines.map((l) => l.id), arrivedOn: today, freightCents: 12_000 });
+    purchase = await getPurchaseOrder(as(ops, clock), po.id);
+    expect(purchase).toMatchObject({ freightCents: 12_000, lines: [{ arrivedOn: today }] });
+    expect((await getOperationsView(as(ops, clock), orderId))!).toMatchObject({ waitsForGoods: false, supply: { state: 'ARRIVED' } });
+    // Operations is told that the job can be booked now, in the CRM only. The salesperson is told nothing of any of it.
+    expect(await db.notification.findFirstOrThrow({ where: { userId: ops.id, type: 'ops.goods_arrived' } })).toMatchObject({ title: expect.stringContaining('the goods are here'), emailStatus: 'NONE', href: `/ops/orders/${orderId}#job` });
+    expect((await getOrderTimeline(as(sam, clock), orderId)).map((a) => a.summary)).not.toEqual(expect.arrayContaining(['Equipment ordered']));
+    expect((await getOrderTimeline(as(manager, clock), orderId)).map((a) => a.summary)).toEqual(expect.arrayContaining(['Equipment ordered', 'Goods arrived']));
+
     await updateOpsJob(as(ops, clock), booked);
     // The date is booked. It is settled when the customer has agreed to it.
     let arranged = (await getOperationsView(as(ops, clock), orderId))!;

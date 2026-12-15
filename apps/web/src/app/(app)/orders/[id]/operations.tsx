@@ -1,5 +1,5 @@
 import { STAGE_HINT, getOperationsView, type Ctx } from '@bluven/core';
-import { AfterInstallation, NoticeList, OpsItemList, OpsNotes } from '@/components/operations';
+import { AfterInstallation, NoticeList, OpsItemList, OpsNotes, SupplyBadge, SupplyLines } from '@/components/operations';
 import { Alert, Badge, Card, CardBody, CardHeader, EmptyState } from '@/components/ui';
 import { fmtDateTime } from '@/lib/fmt';
 
@@ -40,6 +40,12 @@ export async function OperationsTab({ ctx, orderId }: { ctx: Ctx; orderId: strin
             />
             <OpsItemList items={view.items} />
           </Card>
+          {view.supply.tracked && (
+            <Card>
+              <CardHeader title="Equipment" description="What the job needs, what is ordered for it and what has arrived. The electrician and the date are booked once all of it is here." actions={<SupplyBadge state={view.supply.state} />} />
+              <SupplyLines supply={view.supply} />
+            </Card>
+          )}
           {view.jobDoneAt && (
             <Card>
               <CardHeader title="After the installation" description="Operations ask for the balance once the certificate of compliance is on file. The salesperson collects it; operations and finance see the account." />

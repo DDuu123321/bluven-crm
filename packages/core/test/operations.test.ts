@@ -43,7 +43,7 @@ import {
   type OperationsSettings,
   type OpsJobInput,
 } from '../src';
-import { as, docType, leadOrigin, makeUser, pdf, resetDb, stream, testDb } from './helpers';
+import { as, docType, goodsFromStock, leadOrigin, makeUser, pdf, resetDb, stream, testDb } from './helpers';
 import { makeWorld, orderAt, type World } from './setup-order';
 
 const db = testDb();
@@ -56,7 +56,7 @@ const at = (iso: string) => {
 const second = { phone: '0400 555 666', email: 'second@example.com', address: '2 Other Rd' };
 /** An electrician on the list, for the jobs that have one. */
 let joe: string;
-const booked = (orderId: string): OpsJobInput => ({ orderId, caStatus: 'APPROVED', caReference: '', stcPlatform: 'formbay', stcReference: '', installerId: joe, installDate: parseDateOnly('2026-12-12'), deliveryMode: 'PICKUP', deliveryEta: null, purchaseStatus: 'IN_STOCK' });
+const booked = (orderId: string): OpsJobInput => ({ orderId, caStatus: 'APPROVED', caReference: '', stcPlatform: 'formbay', stcReference: '', installerId: joe, installDate: parseDateOnly('2026-12-12'), deliveryMode: 'PICKUP', deliveryEta: null });
 
 beforeEach(async () => {
   await resetDb();
@@ -250,6 +250,7 @@ describe('the list of electricians', () => {
     ]);
 
     const { orderId } = await orderAt(w, 'ACCEPTED');
+    await goodsFromStock(orderId);
     await updateOpsJob(ops, booked(orderId));
     expect((await getOperationsView(ops, orderId))!.items.find((i) => i.key === 'installer')).toMatchObject({ done: true, detail: 'Joe Volt' });
     expect((await db.activity.findFirstOrThrow({ where: { orderId, summary: 'Operations updated the job' } })).body).toContain('Installer: Joe Volt');
@@ -261,7 +262,8 @@ describe('the list of electricians', () => {
     expect((await listInstallers(db, { all: true })).find((i) => i.id === joe)).toMatchObject({ isActive: false, jobs: 1, contact: 'joe@example.com' });
     await updateOpsJob(ops, { ...booked(orderId), caReference: 'AUS-2' });
     const other = await orderAt(w, 'ACCEPTED', second);
-    await expect(updateOpsJob(ops, booked(other.orderId))).rejects.toMatchObject({ fieldErrors: { installerId: expect.any(String) } });
+    await goodsFromStock(other.orderId);
+    await expect(updateOpsJob(ops, booked(other.orderId))).rejects.toMatchObject({ fieldErrors: { installerId: 'Choose an electrician from the list.' } });
     await expect(createInstaller(ops, { name: 'Joe Volt' })).rejects.toMatchObject({ fieldErrors: { name: expect.stringContaining('switched off') } });
     // A change of electrician reads by name in the history.
     await updateOpsJob(ops, { ...booked(orderId), caReference: 'AUS-2', installerId: sue.id });
@@ -340,6 +342,7 @@ describe('the e-mails to the customer', () => {
     await updateOperationsSettings(as(admin), { ...base, notices: { ...base.notices, WELCOME: text({ enabled: false }), SCHEDULE: { ...base.notices.SCHEDULE, enabled: false } } });
     const { orderId } = await orderAt(w, 'ACCEPTED');
     expect(await listNotices(db, orderId)).toEqual([]);
+    await goodsFromStock(orderId);
     await updateOpsJob(as(w.ops, w.clock), booked(orderId));
     await expect(sendScheduleNotice(as(w.ops, w.clock), { orderId })).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('switched off') });
     // The thank-you is still on.
@@ -388,6 +391,7 @@ describe('the lists operations and finance work from', () => {
     const arranging = await orderAt(w, 'ACCEPTED');
     const waiting = await orderAt(w, 'ACCEPTED', second);
     const ops = as(w.ops, w.clock);
+    await goodsFromStock(waiting.orderId);
     await updateOpsJob(ops, booked(waiting.orderId));
     await confirmInstallDate(ops, { orderId: waiting.orderId, confirmed: true });
     await orderAt(w, 'PUSHED', { phone: '0400 555 777', email: 'third@example.com', address: '3 Other Rd' });
@@ -396,7 +400,7 @@ describe('the lists operations and finance work from', () => {
     // The one with a date comes first; the one nobody has booked yet is at the end.
     expect(jobs.map((j) => j.orderId)).toEqual([waiting.orderId, arranging.orderId]);
     expect(jobs[0]).toMatchObject({ customerName: 'Jane Smith', salesperson: 'Sam Sales', itemsDone: 6, itemsTotal: 6, openItems: [], installDate: parseDateOnly('2026-12-12') });
-    expect(jobs[1]).toMatchObject({ itemsDone: 0, openItems: ['Connection approval', 'Job assigned for the certificates', 'Installer', 'Installation date', 'Delivery', 'Stock'] });
+    expect(jobs[1]).toMatchObject({ itemsDone: 0, openItems: ['Connection approval', 'Job assigned for the certificates', 'Installer', 'Installation date', 'Delivery', 'Equipment'] });
     expect(await opsJobCounts(db)).toEqual({ inProgress: 2, installed: 0 });
     await expect(listOpsJobs(as(w.sam, w.clock), 'IN_PROGRESS')).rejects.toMatchObject({ code: 'forbidden' });
 
@@ -465,6 +469,7 @@ describe('what the salesperson sees once operations has the order', () => {
     const files = async (reader: typeof sam) => (await getOrderDocuments(reader, orderId)).documents.map((d) => d.fileName);
 
     // Operations book the job, note something, and file a paper they got from the network.
+    await goodsFromStock(orderId);
     await updateOpsJob(ops, booked(orderId));
     await confirmInstallDate(ops, { orderId, confirmed: true });
     await addOpsNote(ops, { orderId, body: 'Two installers booked.' });

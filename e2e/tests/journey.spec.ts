@@ -338,14 +338,91 @@ test('operations accepts the order, arranges the job and marks it as done', asyn
   // ---- the items stand side by side: fill in what is settled
   const job = page.locator('section').filter({ has: page.getByRole('heading', { name: 'The job', exact: true }) });
   await expect(job.getByText('6 open')).toBeVisible();
+  // The goods come first: until they are here, there is no electrician to book and no date to set.
+  await expect(job.getByLabel('Installer', { exact: true })).toBeDisabled();
+  await expect(job.getByLabel('Installation date')).toBeDisabled();
+  await expect(job.getByRole('button', { name: 'Add an electrician' })).toBeHidden();
   await job.getByLabel('Connection approval').selectOption({ label: 'Approved' });
   await job.locator('#job-ca-ref').fill('CA-2026-0042');
   await job.getByLabel('Job assigned on').selectOption({ label: 'Formbay' });
-  await job.getByLabel('Installation date').fill('2027-01-12');
-  await job.getByLabel('Stock').selectOption({ label: 'In stock, nothing to buy' });
   await job.getByLabel('Delivery').selectOption({ label: 'The installer picks it up' });
   await job.getByRole('button', { name: 'Save' }).click();
+  await expect(job.getByText('3 open')).toBeVisible();
+
+  // ---- the lists for ordering are set up once: what is ordered, and from whom
+  const jobUrl = page.url();
+  await page.goto('/ops/purchasing/equipment');
+  for (const [kind, name] of [['Panels', 'Helio 440 W panel'], ['Inverters', 'Corona 6 kW inverter']] as const) {
+    await page.getByRole('button', { name: 'Add equipment' }).click();
+    const entry = page.getByRole('dialog');
+    await entry.getByLabel('Kind').selectOption({ label: kind });
+    await entry.getByLabel('Make and model').fill(name);
+    await entry.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(page.getByRole('cell', { name, exact: true })).toBeVisible();
+  }
+  await page.goto('/ops/purchasing/suppliers');
+  await page.getByRole('button', { name: 'Add supplier' }).click();
+  const supplier = page.getByRole('dialog');
+  await supplier.getByLabel('Name').fill('Southern Supply');
+  await supplier.getByLabel('Days to pay').fill('30');
+  await supplier.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(page.getByRole('row').filter({ hasText: 'Southern Supply' }).getByText('30 days')).toBeVisible();
+
+  // ---- what the job needs: the panels are to be ordered, the inverter is on the shelf
+  await page.goto(jobUrl);
+  const equipment = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Equipment', exact: true }) });
+  await expect(equipment.getByText('Equipment not listed yet', { exact: true })).toBeVisible();
+  for (const [name, needed, fromStock] of [['Helio 440 W panel', '15', '0'], ['Corona 6 kW inverter', '1', '1']] as const) {
+    await equipment.getByRole('button', { name: 'Add equipment' }).click();
+    const need = page.getByRole('dialog');
+    await need.getByLabel('Equipment').selectOption({ label: name });
+    await need.getByLabel('Needed').fill(needed);
+    await need.getByLabel('Of them from stock').fill(fromStock);
+    await need.getByRole('button', { name: 'Add to this job' }).click();
+    await expect(equipment.getByText(`${needed} × ${name}`, { exact: true })).toBeVisible();
+  }
+  await expect(equipment.getByText('15 to order')).toBeVisible();
+  await expect(equipment.getByText('To order', { exact: true })).toBeVisible();
+  await shot(page, '09a-ops-equipment');
+
+  // ---- the order placed with the supplier is entered, for what this job is missing
+  await equipment.getByRole('link', { name: 'Enter a purchase order for this job' }).click();
+  await expect(page.getByRole('heading', { name: 'Enter a purchase order' })).toBeVisible();
+  await expect(page.getByRole('checkbox', { name: `${orderNo}: 15 × Helio 440 W panel` })).toBeChecked();
+  await page.getByLabel('Purchase order number').fill('PO-1001');
+  await page.getByLabel('Supplier’s quote number').fill('SQ-4471');
+  await page.getByRole('button', { name: 'Enter the purchase order' }).click();
+  await expect(page.getByRole('heading', { name: 'Purchase order PO-1001' })).toBeVisible();
+  await expect(page.getByText('0 of 15 here')).toBeVisible();
+  await expect(page.getByText(/^Pay by \d/).first()).toBeVisible();
+  // Ordered is not here: the job still waits.
+  await page.goto('/ops?tab=jobs');
+  await expect(page.getByRole('row').filter({ hasText: orderNo }).getByText('Ordered', { exact: true })).toBeVisible();
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Purchasing' }).click();
+  await expect(page.getByText('Nothing is waiting to be ordered')).toBeVisible();
+  await page.getByRole('link', { name: 'Purchase orders' }).click();
+  await page.getByRole('row').filter({ hasText: 'PO-1001' }).getByRole('link', { name: 'Open' }).click();
+
+  // ---- the goods arrive, with what it cost to bring them in
+  await expect(page.getByRole('checkbox', { name: '15 × Helio 440 W panel has arrived' })).toBeChecked();
+  await page.locator('#arrived-freight').fill('120');
+  await page.getByRole('button', { name: 'Mark the ticked lines as arrived' }).click();
+  await expect(page.getByText('All here')).toBeVisible();
+  await expect(page.getByText('$120.00')).toBeVisible();
+  // The supplier is paid at the bank. Here it is noted, which ends the reminder.
+  await page.getByRole('button', { name: 'Mark as paid' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Mark as paid' }).click();
+  await expect(page.getByText(/^Paid \d/)).toBeVisible();
+  await shot(page, '09b-purchase-order');
+
+  // ---- everything is here: now the electrician and the customer can be booked
+  await page.goto(jobUrl);
+  await expect(equipment.getByText('Goods arrived', { exact: true })).toBeVisible();
+  await expect(equipment.getByText('PO-1001')).toBeVisible();
   await expect(job.getByText('2 open')).toBeVisible();
+  await job.getByLabel('Installation date').fill('2027-01-12');
+  await job.getByRole('button', { name: 'Save' }).click();
+  await expect(job.getByText('Has the customer agreed to 12 Jan 2027?')).toBeVisible();
   // The electrician is chosen from a list. One who is not on it yet is added from the job, and is on the job at once.
   await expect(job.getByLabel('Installer', { exact: true }).locator('option')).toHaveCount(1);
   await job.getByRole('button', { name: 'Add an electrician' }).click();
@@ -431,7 +508,7 @@ test('the salesperson is asked for the balance, and does not follow what operati
   await expect(sections.getByRole('link', { name: 'Operations' })).toHaveCount(0);
   await expect(page.getByText('Accepted by operations', { exact: true }).first()).toBeVisible();
   await expect(page.getByText('Job done', { exact: true }).first()).toBeVisible();
-  for (const theirs of ['Operations updated the job', 'Steep roof: two installers booked.', 'Joe Volt', 'CA-2026-0042', 'Rebate applied for', 'connection-approval.pdf']) {
+  for (const theirs of ['Operations updated the job', 'Steep roof: two installers booked.', 'Joe Volt', 'CA-2026-0042', 'Rebate applied for', 'connection-approval.pdf', 'Equipment ordered', 'Goods arrived', 'PO-1001', 'Helio 440 W panel']) {
     await expect(page.getByText(theirs, { exact: false })).toHaveCount(0);
   }
   // Asking for the tab by its address shows the overview instead.
@@ -450,6 +527,10 @@ test('the salesperson is asked for the balance, and does not follow what operati
   await openTab(manager.page, 'Operations');
   await expect(manager.page.getByText('Joe Volt', { exact: true }).first()).toBeVisible();
   await expect(manager.page.getByText('Approved (CA-2026-0042)')).toBeVisible();
+  // The equipment too: what the job needed, and the order it came on.
+  await expect(manager.page.getByText('15 × Helio 440 W panel').first()).toBeVisible();
+  await expect(manager.page.getByText('15 ordered, 15 arrived')).toBeVisible();
+  await expect(manager.page.getByText('PO PO-1001')).toBeVisible();
   await expect(manager.page.getByText('Steep roof: two installers booked.')).toBeVisible();
   await expect(manager.page.getByText('Thank you', { exact: true })).toBeVisible();
   await expect(manager.page.getByRole('button', { name: 'Save' })).toHaveCount(0);

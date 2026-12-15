@@ -19,7 +19,7 @@ import {
   uploadDocument,
   type Ctx,
 } from '@bluven/core';
-import { as, docType, makeUser, pdf, resetDb, stream, testDb } from '../../core/test/helpers';
+import { as, docType, goodsFromStock, makeUser, pdf, resetDb, stream, testDb } from '../../core/test/helpers';
 import { makeWorld, orderAt, type World } from '../../core/test/setup-order';
 import { MailApiError, buildOrderContext, getOrderMail, latestRecordedAt, sendCustomerNotices, sendOrderEmail, setAsideCustomerNotices, type MailApi, type OutgoingMail } from '../src';
 
@@ -159,10 +159,11 @@ describe('sending the e-mails to customers', () => {
     const { orderId } = await orderAt(w, 'ACCEPTED');
     const ops = as(w.ops, w.clock);
     await send();
-    await updateOpsJob(ops, { orderId, caStatus: 'TODO', caReference: '', stcPlatform: '', stcReference: '', installerId: '', installDate: parseDateOnly('2026-12-12'), deliveryMode: 'PICKUP', deliveryEta: null, purchaseStatus: 'UNDECIDED' });
+    await goodsFromStock(orderId);
+    await updateOpsJob(ops, { orderId, caStatus: 'TODO', caReference: '', stcPlatform: '', stcReference: '', installerId: '', installDate: parseDateOnly('2026-12-12'), deliveryMode: 'PICKUP', deliveryEta: null });
     await sendScheduleNotice(ops, { orderId });
     // The date moves before the e-mail has gone out: what was written is what is sent, and the order shows that it is out of date.
-    await updateOpsJob(ops, { orderId, caStatus: 'TODO', caReference: '', stcPlatform: '', stcReference: '', installerId: '', installDate: parseDateOnly('2026-12-15'), deliveryMode: 'PICKUP', deliveryEta: null, purchaseStatus: 'UNDECIDED' });
+    await updateOpsJob(ops, { orderId, caStatus: 'TODO', caReference: '', stcPlatform: '', stcReference: '', installerId: '', installDate: parseDateOnly('2026-12-15'), deliveryMode: 'PICKUP', deliveryEta: null });
     expect(await send()).toEqual({ sent: 1, waiting: 0, stopped: 0 });
     expect(outbox.sent[1]).toMatchObject({ subject: 'Your Bluven installation is booked for 12 Dec 2026' });
     expect(outbox.sent[1]!.html).toContain('Your installer brings the equipment on the day.');
@@ -195,7 +196,8 @@ describe('what the assistant is told about a job with operations', () => {
   it('includes the job done and the final payment, and nothing of what operations arrange or write', async () => {
     const { orderId } = await orderAt(w, 'ACCEPTED');
     const joe = await createInstaller(as(w.ops, w.clock), { name: 'Joe Volt', licence: 'EC 1' });
-    await updateOpsJob(as(w.ops, w.clock), { orderId, caStatus: 'APPROVED', caReference: 'AUS-1', stcPlatform: 'greendeal', stcReference: '', installerId: joe.id, installDate: parseDateOnly('2026-12-12'), deliveryMode: 'DELIVERY', deliveryEta: parseDateOnly('2026-12-10'), purchaseStatus: 'ORDERED' });
+    await goodsFromStock(orderId);
+    await updateOpsJob(as(w.ops, w.clock), { orderId, caStatus: 'APPROVED', caReference: 'AUS-1', stcPlatform: 'greendeal', stcReference: '', installerId: joe.id, installDate: parseDateOnly('2026-12-12'), deliveryMode: 'DELIVERY', deliveryEta: parseDateOnly('2026-12-10') });
     await addOpsNote(as(w.ops, w.clock), { orderId, body: 'Steep roof: two installers booked.' });
     await uploadDocument(as(w.ops, w.clock), { orderId, typeId: (await docType('approvals')).id, fileName: 'connection-approval.pdf', body: stream(pdf('approval')) });
     await mailbox(w.ops.id, 'olly@bluven.example');

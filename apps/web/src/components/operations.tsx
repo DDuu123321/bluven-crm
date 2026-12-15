@@ -1,7 +1,8 @@
 // How a job stands with operations, shown the same way to operations (who change it) and to the
 // salesperson and the managers (who read it).
 import type { ReactNode } from 'react';
-import { REBATE_METHOD_LABEL, formatCents, formatDateOnly, type NoticeView, type OperationsView, type OpsItem } from '@bluven/core';
+import Link from 'next/link';
+import { REBATE_METHOD_LABEL, SUPPLY_STATE_LABEL, formatCents, formatDateOnly, type JobNeed, type JobSupplyView, type NoticeView, type OperationsView, type OpsItem, type PaymentState, type SupplyState } from '@bluven/core';
 import { ActionButton } from '@/components/client';
 import { Badge, Dl, cx, type Tone } from '@/components/ui';
 import { fmtDate, fmtDateTime } from '@/lib/fmt';
@@ -30,6 +31,89 @@ export function OpsItemList({ items }: { items: OpsItem[] }) {
       ))}
     </ul>
   );
+}
+
+const SUPPLY_TONE: Record<SupplyState, Tone> = { UNLISTED: 'slate', TO_ORDER: 'amber', ORDERED: 'blue', ARRIVED: 'green' };
+
+/** How a job stands for its equipment. Nothing for a job that does not follow its list. */
+export function SupplyBadge({ state }: { state: SupplyState | null }) {
+  if (!state) return <span className="text-xs text-slate-400">Not listed here</span>;
+  return <Badge tone={SUPPLY_TONE[state]}>{SUPPLY_STATE_LABEL[state]}</Badge>;
+}
+
+/** Where one line of a job's equipment stands: still to order, on its way, or here. */
+export function NeedBadge({ need }: { need: JobNeed }) {
+  if (need.missing > 0) return <Badge tone="amber">{need.missing} to order</Badge>;
+  if (need.awaited > 0) return <Badge tone="blue">Waiting for {need.awaited}</Badge>;
+  return <Badge tone="green">Here</Badge>;
+}
+
+/** Where the units of one line come from, in words: "5 from stock, 10 ordered, 10 arrived". */
+export function needSources(need: JobNeed): string {
+  const parts = [need.fromStock > 0 ? `${need.fromStock} from stock` : '', need.ordered > 0 ? `${need.ordered} ordered` : '', need.arrived > 0 ? `${need.arrived} arrived` : ''].filter(Boolean);
+  return parts.join(', ') || 'Nothing ordered yet';
+}
+
+/** The lines of a job's equipment: how many of what, where they come from, and how each stands. */
+export function NeedList({ needs, actions }: { needs: JobNeed[]; /** For operations: what can be done with each line. */ actions?: (need: JobNeed) => ReactNode }) {
+  return (
+    <ul className="divide-y divide-slate-100">
+      {needs.map((n) => (
+        <li key={n.id} className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 px-4 py-2.5">
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-slate-900">
+              {n.quantity} × {n.name}
+            </p>
+            <p className="text-sm text-slate-500">{needSources(n)}</p>
+          </div>
+          <div className="flex shrink-0 items-center gap-3">
+            <NeedBadge need={n} />
+            {actions?.(n)}
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** The purchase orders that have something for a job, one line each. */
+export function JobPurchaseOrders({ purchaseOrders, linked, className }: { purchaseOrders: JobSupplyView['purchaseOrders']; /** For operations, who can open a purchase order. */ linked?: boolean; className?: string }) {
+  if (purchaseOrders.length === 0) return null;
+  return (
+    <ul className={cx('space-y-1 text-sm text-slate-600', className)}>
+      {purchaseOrders.map((po) => (
+        <li key={po.id}>
+          {linked ? (
+            <Link href={`/ops/purchasing/${po.id}`} className="font-medium text-brand-700 hover:underline">
+              PO {po.poNumber}
+            </Link>
+          ) : (
+            <span className="font-medium text-slate-900">PO {po.poNumber}</span>
+          )}
+          , {po.supplier}, ordered {formatDateOnly(po.orderedOn)}: {po.lines.map((l) => `${l.quantity} × ${l.equipment}${l.arrivedOn ? ` (arrived ${formatDateOnly(l.arrivedOn)})` : ''}`).join(', ')}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** The equipment a job needs and the purchase orders that have something for it, to read. */
+export function SupplyLines({ supply, linked }: { supply: JobSupplyView; /** For operations, who can open a purchase order. */ linked?: boolean }) {
+  if (supply.needs.length === 0) return <p className="px-4 py-3 text-sm text-slate-500">{supply.tracked ? 'Nothing is listed yet.' : 'This job was accepted before equipment was listed here.'}</p>;
+  return (
+    <>
+      <NeedList needs={supply.needs} />
+      <JobPurchaseOrders purchaseOrders={supply.purchaseOrders} linked={linked} className="border-t border-slate-100 px-4 py-2.5" />
+    </>
+  );
+}
+
+/** How the payment of a purchase order stands. */
+export function PaymentBadge({ po }: { po: { payment: PaymentState; payBy: Date; paidOn: Date | null } }) {
+  if (po.payment === 'PAID') return <Badge tone="green">Paid {formatDateOnly(po.paidOn)}</Badge>;
+  if (po.payment === 'OVERDUE') return <Badge tone="red">Overdue since {formatDateOnly(po.payBy)}</Badge>;
+  if (po.payment === 'DUE_SOON') return <Badge tone="amber">Pay by {formatDateOnly(po.payBy)}</Badge>;
+  return <span className="text-slate-700">Pay by {formatDateOnly(po.payBy)}</span>;
 }
 
 const NOTICE_TONE: Record<NoticeView['status'], Tone> = { PENDING: 'amber', SENT: 'green', FAILED: 'red', SKIPPED: 'slate' };

@@ -27,7 +27,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
     });
   }
   if (can(user, 'finance.deposits')) sections.push({ title: 'Finance', items: [{ href: '/finance', label: 'Payments', countKey: 'finance', urgent: true }] });
-  if (can(user, 'ops.handoffs')) sections.push({ title: 'Operations', items: [{ href: '/ops', label: 'Orders and jobs', countKey: 'handoffs', urgent: true }] });
+  if (can(user, 'ops.handoffs')) sections.push({ title: 'Operations', items: [{ href: '/ops', label: 'Orders and jobs', countKey: 'handoffs', urgent: true }, { href: '/ops/purchasing', label: 'Purchasing' }] });
   sections.push({ items: [{ href: '/notifications', label: 'Notifications', countKey: 'notifications' }] });
   const admin = [
     ...(can(user, 'config.manage')

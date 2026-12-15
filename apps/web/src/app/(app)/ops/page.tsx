@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import { can, formatAddress, formatDateOnly, fullName, listHandoffs, listOpsJobs, opsJobCounts, relativeTime, type OpsJobRow } from '@bluven/core';
+import { can, formatAddress, formatDateOnly, fullName, listHandoffs, listOpsJobs, opsJobCounts, purchasingCounts, relativeTime, type OpsJobRow } from '@bluven/core';
+import { SupplyBadge } from '@/components/operations';
 import { Badge, Card, EmptyState, LinkButton, PageHeader, Table, Tabs, Td } from '@/components/ui';
 import { fmtDate, fmtDateTime } from '@/lib/fmt';
 import { one } from '@/lib/params';
@@ -26,7 +27,7 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
   const sp = await searchParams;
   const requested = one(sp.tab) as Tab | undefined;
   const tab: Tab = requested && TABS.includes(requested) ? requested : 'incoming';
-  const [incoming, returned, counts] = await Promise.all([listHandoffs(ctx, 'PENDING'), listHandoffs(ctx, 'RETURNED'), opsJobCounts(ctx.db)]);
+  const [incoming, returned, counts, purchasing] = await Promise.all([listHandoffs(ctx, 'PENDING'), listHandoffs(ctx, 'RETURNED'), opsJobCounts(ctx.db), purchasingCounts(ctx)]);
   const jobs = tab === 'jobs' ? await listOpsJobs(ctx, 'IN_PROGRESS') : tab === 'installed' ? await listOpsJobs(ctx, 'INSTALLED') : tab === 'closed' ? await listOpsJobs(ctx, 'COMPLETED') : [];
   const handoffs = tab === 'incoming' ? incoming : tab === 'returned' ? returned : [];
   const now = new Date();
@@ -37,9 +38,14 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
         title="Operations"
         description="Orders arrive here when sales pushes them. Accepting one confirms that the deposit is in the account, welcomes the customer and makes the job yours until the final payment has arrived."
         actions={
-          <LinkButton href="/ops/installers" variant="secondary" size="sm">
-            Electricians
-          </LinkButton>
+          <>
+            <LinkButton href="/ops/purchasing" variant="secondary" size="sm">
+              Purchasing{purchasing.jobsToOrder > 0 ? ` (${purchasing.jobsToOrder} to order)` : ''}
+            </LinkButton>
+            <LinkButton href="/ops/installers" variant="secondary" size="sm">
+              Electricians
+            </LinkButton>
+          </>
         }
       />
       <Tabs
@@ -93,7 +99,7 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
           {jobs.length === 0 ? (
             <EmptyState title="No jobs are being arranged">Accepted orders stay here until the installation is done.</EmptyState>
           ) : (
-            <Table head={['Order', 'Customer', 'Salesperson', 'Installation', 'Still open', '']}>
+            <Table head={['Order', 'Customer', 'Salesperson', 'Equipment', 'Installation', 'Still open', '']}>
               {jobs.map((j) => (
                 <tr key={j.orderId} className="hover:bg-slate-50/60">
                   <Td className="font-medium text-slate-900">{j.orderNo}</Td>
@@ -102,6 +108,9 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
                     <div className="max-w-64 text-xs text-slate-500">{j.address}</div>
                   </Td>
                   <Td className="text-slate-600">{j.salesperson}</Td>
+                  <Td>
+                    <SupplyBadge state={j.supply} />
+                  </Td>
                   <Td className="text-slate-700">{j.installDate ? formatDateOnly(j.installDate) : <span className="text-slate-400">Not booked</span>}</Td>
                   <Td className="max-w-72 text-slate-600">
                     {j.openItems.length === 0 ? (

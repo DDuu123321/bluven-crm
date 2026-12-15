@@ -1,0 +1,130 @@
+import type { Metadata } from 'next';
+import Link from 'next/link';
+import { notFound } from 'next/navigation';
+import { can, listOpenNeeds, listSuppliers } from '@bluven/core';
+import { ActionForm, FieldError, FormMessage, SubmitButton } from '@/components/client';
+import { Card, CardBody, CardHeader, EmptyState, Input, Label, LinkButton, PageHeader, Select, Table, Td, Textarea } from '@/components/ui';
+import { inputDate } from '@/lib/fmt';
+import { requireSession } from '@/lib/session';
+import { createPurchaseOrderAction } from '../../actions';
+
+export const metadata: Metadata = { title: 'Enter a purchase order' };
+
+const many = (value: string | string[] | undefined): string[] => (value === undefined ? [] : Array.isArray(value) ? value : [value]);
+
+export default async function NewPurchaseOrderPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const { user, ctx } = await requireSession();
+  if (!can(user, 'ops.handoffs')) notFound();
+  const sp = await searchParams;
+  // Ticked on the list of what is to order, or everything one job still needs.
+  const tickedNeeds = new Set(many(sp.need));
+  const tickedJobs = new Set(many(sp.order));
+  const [suppliers, needs] = await Promise.all([listSuppliers(ctx.db), listOpenNeeds(ctx)]);
+
+  return (
+    <>
+      <PageHeader
+        back={{ href: '/ops/purchasing', label: 'Purchasing' }}
+        title="Enter a purchase order"
+        description="For an order you have placed with a supplier. Tick what it covers: the lines of one job for one customer, or of several jobs for a batch. Lines for stock are added on the next page."
+      />
+      {suppliers.length === 0 ? (
+        <Card>
+          <EmptyState title="No supplier is on the list yet">
+            A purchase order needs its supplier.{' '}
+            <Link href="/ops/purchasing/suppliers" className="font-medium text-brand-700 hover:underline">
+              Add the supplier first
+            </Link>
+            .
+          </EmptyState>
+        </Card>
+      ) : (
+        <ActionForm action={createPurchaseOrderAction} keepValues className="space-y-4">
+          <Card>
+            <CardHeader title="The order" />
+            <CardBody>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <Label htmlFor="po-supplier">Supplier</Label>
+                  <Select id="po-supplier" name="supplierId" defaultValue={suppliers.length === 1 ? suppliers[0]!.id : ''} required>
+                    <option value="">Choose a supplier</option>
+                    {suppliers.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} ({s.termsDays === 0 ? 'paid with the order' : `${s.termsDays} days to pay`})
+                      </option>
+                    ))}
+                  </Select>
+                  <FieldError name="supplierId" />
+                </div>
+                <div>
+                  <Label htmlFor="po-ordered">Ordered on</Label>
+                  <Input id="po-ordered" name="orderedOn" type="date" defaultValue={inputDate(new Date())} required />
+                  <FieldError name="orderedOn" />
+                </div>
+                <div>
+                  <Label htmlFor="po-number">Purchase order number</Label>
+                  <Input id="po-number" name="poNumber" required maxLength={50} />
+                  <FieldError name="poNumber" />
+                </div>
+                <div>
+                  <Label htmlFor="po-quote">Supplier’s quote number</Label>
+                  <Input id="po-quote" name="quoteNumber" required maxLength={50} />
+                  <FieldError name="quoteNumber" />
+                </div>
+                <div>
+                  <Label htmlFor="po-payby" optional>
+                    Pay by
+                  </Label>
+                  <Input id="po-payby" name="payBy" type="date" />
+                  <p className="mt-1 text-xs text-slate-500">Left empty, it is worked out from the day of the order and the supplier’s days to pay. You are reminded the day before.</p>
+                  <FieldError name="payBy" />
+                </div>
+                <div>
+                  <Label htmlFor="po-note" optional>
+                    Note
+                  </Label>
+                  <Textarea id="po-note" name="note" rows={2} maxLength={2000} />
+                  <FieldError name="note" />
+                </div>
+              </div>
+            </CardBody>
+          </Card>
+          <Card>
+            <CardHeader title="What it covers" description="What the jobs being arranged still need ordered. For each ticked line, what is missing goes on the order, marked for that job." />
+            {needs.length === 0 ? (
+              <EmptyState title="No job is waiting for an order">The order can be entered all the same: add its lines, for stock, on the next page.</EmptyState>
+            ) : (
+              <Table head={['', 'Order', 'Customer', 'Equipment', 'To order']}>
+                {needs.map((n) => (
+                  <tr key={n.needId} className="hover:bg-slate-50/60">
+                    <Td className="w-8">
+                      <input
+                        type="checkbox"
+                        name="needIds"
+                        value={n.needId}
+                        defaultChecked={tickedNeeds.has(n.needId) || tickedJobs.has(n.orderId)}
+                        aria-label={`${n.orderNo}: ${n.missing} × ${n.equipment}`}
+                        className="size-4 rounded border-slate-300 accent-brand-600"
+                      />
+                    </Td>
+                    <Td className="font-medium text-slate-900">{n.orderNo}</Td>
+                    <Td className="text-slate-700">{n.customerName}</Td>
+                    <Td className="text-slate-900">{n.equipment}</Td>
+                    <Td className="tabular-nums text-slate-900">{n.missing}</Td>
+                  </tr>
+                ))}
+              </Table>
+            )}
+          </Card>
+          <FormMessage />
+          <div className="flex gap-2">
+            <SubmitButton pendingLabel="Saving…">Enter the purchase order</SubmitButton>
+            <LinkButton href="/ops/purchasing" variant="secondary">
+              Cancel
+            </LinkButton>
+          </div>
+        </ActionForm>
+      )}
+    </>
+  );
+}

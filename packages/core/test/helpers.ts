@@ -134,3 +134,13 @@ export function lead(over: Record<string, unknown> = {}): Record<string, unknown
     ...over,
   };
 }
+
+/**
+ * Puts what a job needs on its list as taken from stock, so that nothing holds up booking its
+ * electrician and its date. Written straight to the tables, to leave the job's timeline alone.
+ */
+export async function goodsFromStock(orderId: string): Promise<void> {
+  const d = testDb();
+  const equipment = (await d.equipment.findFirst({ where: { name: 'Shelf panel 400 W' } })) ?? (await d.equipment.create({ data: { id: newId('eqp'), category: 'PANEL', name: 'Shelf panel 400 W' } }));
+  if ((await d.jobEquipment.count({ where: { orderId, equipmentId: equipment.id } })) === 0) await d.jobEquipment.create({ data: { id: newId('jeq'), orderId, equipmentId: equipment.id, quantity: 12, fromStock: 12 } });
+}

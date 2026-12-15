@@ -16,10 +16,16 @@ import {
   isSalesEditableStage,
   opsItems,
   stageStepIndex,
+  needAwaited,
+  needMissing,
+  payByFor,
+  supplyDetail,
+  supplyState,
   workingDaysBetween,
   type IdleInput,
   type OpsJobFacts,
   type StageFacts,
+  type SupplyNeed,
 } from '../src/domain';
 
 const base: StageFacts = { opened: false, designing: false, proposalSent: false, deposit: 'NONE', handoff: 'NONE', jobDone: false, completed: false };
@@ -202,7 +208,7 @@ describe('evaluateIdle', () => {
 });
 
 describe('what operations arranges', () => {
-  const nothing: OpsJobFacts = { caStatus: 'TODO', caReference: '', stcPlatform: null, stcReference: '', installerName: '', installDate: null, installDateConfirmed: false, deliveryMode: null, deliveryEta: null, purchaseStatus: 'UNDECIDED' };
+  const nothing: OpsJobFacts = { caStatus: 'TODO', caReference: '', stcPlatform: null, stcReference: '', installerName: '', installDate: null, installDateConfirmed: false, deliveryMode: null, deliveryEta: null, supply: null, purchaseStatus: 'UNDECIDED' };
   const done = (job: OpsJobFacts) => Object.fromEntries(opsItems(job).map((i) => [i.key, i.done]));
 
   it('starts with six open items', () => {
@@ -227,10 +233,20 @@ describe('what operations arranges', () => {
     expect(done({ ...nothing, deliveryMode: 'DELIVERY' }).delivery).toBe(false);
     expect(done({ ...nothing, deliveryMode: 'DELIVERY', deliveryEta: new Date('2026-12-10T00:00:00Z') }).delivery).toBe(true);
     expect(done({ ...nothing, deliveryMode: 'PICKUP' }).delivery).toBe(true);
-    // Stock that is there needs no order; stock that has to be ordered is open until it is.
+    // A job from before equipment was listed goes by what was noted about its stock.
     expect(done({ ...nothing, purchaseStatus: 'IN_STOCK' }).purchase).toBe(true);
     expect(done({ ...nothing, purchaseStatus: 'TO_ORDER' }).purchase).toBe(false);
     expect(done({ ...nothing, purchaseStatus: 'ORDERED' }).purchase).toBe(true);
+  });
+
+  it('settles the equipment of a job with a list only when all of it is here', () => {
+    const equipment = (supply: SupplyNeed[]) => opsItems({ ...nothing, supply, purchaseStatus: 'IN_STOCK' }).find((i) => i.key === 'purchase')!;
+    // What was noted about stock before no longer counts once the job has a list.
+    expect(equipment([])).toEqual({ key: 'purchase', label: 'Equipment', done: false, detail: 'Not listed yet' });
+    expect(equipment([{ quantity: 10, fromStock: 0, ordered: 0, arrived: 0 }])).toMatchObject({ done: false, detail: 'Still to order' });
+    expect(equipment([{ quantity: 10, fromStock: 0, ordered: 10, arrived: 0 }])).toMatchObject({ done: false, detail: 'Ordered, not all here yet' });
+    expect(equipment([{ quantity: 10, fromStock: 0, ordered: 10, arrived: 10 }])).toMatchObject({ done: true, detail: 'Arrived' });
+    expect(equipment([{ quantity: 10, fromStock: 10, ordered: 0, arrived: 0 }])).toMatchObject({ done: true, detail: 'In stock' });
   });
 
   it('says what is on record in words', () => {
@@ -239,6 +255,49 @@ describe('what operations arranges', () => {
     expect(opsItems({ ...nothing, installDate: new Date('2026-12-12T00:00:00Z'), installDateConfirmed: true })[3]!.detail).toBe('12 Dec 2026, confirmed with the customer');
     // A value nobody recognises is shown as not done rather than believed.
     expect(opsItems({ ...nothing, caStatus: 'DONE', stcPlatform: 'somewhere', purchaseStatus: 'YES' }).every((i) => !i.done)).toBe(true);
+  });
+});
+
+describe('how a job stands for its equipment', () => {
+  const need = (quantity: number, fromStock = 0, ordered = 0, arrived = 0): SupplyNeed => ({ quantity, fromStock, ordered, arrived });
+
+  it('counts what is still to order and what is still to come', () => {
+    expect(needMissing(need(10))).toBe(10);
+    expect(needMissing(need(10, 4))).toBe(6);
+    expect(needMissing(need(10, 4, 6))).toBe(0);
+    // More ordered than needed leaves nothing missing, and the surplus holds nothing up.
+    expect(needMissing(need(10, 0, 14))).toBe(0);
+    expect(needAwaited(need(10, 0, 14, 10))).toBe(0);
+    expect(needAwaited(need(10, 4, 6, 2))).toBe(4);
+    expect(needAwaited(need(10, 10))).toBe(0);
+  });
+
+  it('goes from not listed, to order, ordered, to arrived, by the line that is furthest behind', () => {
+    expect(supplyState([])).toBe('UNLISTED');
+    expect(supplyState([need(20, 0, 20, 20), need(1)])).toBe('TO_ORDER');
+    expect(supplyState([need(20, 0, 20, 20), need(1, 0, 1)])).toBe('ORDERED');
+    expect(supplyState([need(20, 0, 20, 20), need(1, 0, 1, 1)])).toBe('ARRIVED');
+    // Stock and an order together cover a line.
+    expect(supplyState([need(20, 8, 12, 12)])).toBe('ARRIVED');
+    expect(supplyState([need(20, 8, 12, 11)])).toBe('ORDERED');
+    expect(supplyState([need(20, 8, 11, 11)])).toBe('TO_ORDER');
+  });
+
+  it('says it in the words the page uses', () => {
+    expect(supplyDetail([])).toBe('Not listed yet');
+    expect(supplyDetail([need(20), need(1)])).toBe('Still to order');
+    expect(supplyDetail([need(20, 0, 20), need(1), need(1, 1)])).toBe('1 of 3 still to order');
+    expect(supplyDetail([need(20, 0, 20), need(1, 1)])).toBe('Ordered, not all here yet');
+    expect(supplyDetail([need(20, 0, 20, 20), need(1, 1)])).toBe('Arrived');
+    expect(supplyDetail([need(20, 20), need(1, 1)])).toBe('In stock');
+  });
+
+  it('works out the day a supplier is to be paid from the day of the order', () => {
+    const day = (s: string) => new Date(`${s}T00:00:00Z`);
+    expect(payByFor(day('2026-12-01'), 30)).toEqual(day('2026-12-31'));
+    expect(payByFor(day('2026-12-15'), 30)).toEqual(day('2027-01-14'));
+    expect(payByFor(day('2026-12-15'), 0)).toEqual(day('2026-12-15'));
+    expect(payByFor(day('2026-12-15'), -3)).toEqual(day('2026-12-15'));
   });
 });
 
