@@ -42,6 +42,7 @@ import {
   readAttachment,
   readBill,
   runAssistantWork,
+  servicePause,
   storedBrief,
   summariseOrder,
   updateAssistantSettings,
@@ -1074,6 +1075,56 @@ describe('what the assistant does by itself', () => {
     expect((await db.handoffPackage.findFirstOrThrow({ where: { orderId: first.orderId } })).briefAt).not.toBeNull();
   });
 
+  /** The model as it is when a request of this kind takes ten minutes: five for the first attempt and five more for the one retry. */
+  const slowFor = (kind: Kind): AiModel => ({
+    name: model.name,
+    run: async (request) => {
+      if (kindOf(request) === kind) w.clock.current = new Date(w.clock.current.getTime() + 601_000);
+      return model.run(request);
+    },
+  });
+
+  it('counts its waits after a request that took ten minutes to fail from when it failed, not from when it was sent', async () => {
+    const { orderId } = await busyOrder();
+    w.clock.advanceMinutes(3);
+    const brief = await db.handoffPackage.findFirstOrThrow({ where: { orderId } });
+    const slow = slowFor('brief');
+    model.fail.brief = new AiError('The assistant could not be reached just now.', 'unavailable', 'No answer within 300 seconds.');
+    const asked = w.clock.now();
+    expect(await runAssistantWork(system(), slow)).toMatchObject({ briefs: 0, quotes: 0, failed: 1, serviceDown: 'No answer within 300 seconds.' });
+    expect(await db.aiRun.findFirstOrThrow({ where: { kind: 'brief' } })).toMatchObject({ status: 'FAILED', failure: 'unavailable', createdAt: asked, durationMs: 601_000 });
+    // For five minutes after the failure nothing is asked, and the page shows that automatic work is waiting.
+    for (let minute = 1; minute <= 5; minute++) {
+      w.clock.advanceMinutes(1);
+      expect(await servicePause(db, w.clock.now())).toEqual({ reason: 'unavailable', detail: 'No answer within 300 seconds.' });
+      expect(await runAssistantWork(system(), slow)).toMatchObject({ failed: 0, serviceDown: 'No answer within 300 seconds.' });
+    }
+    expect(model.requests).toHaveLength(1);
+    // Then the round goes on with the rest, and the brief rests ten minutes from its failure.
+    w.clock.advanceMinutes(1);
+    expect(await servicePause(db, w.clock.now())).toBeNull();
+    expect(await runAssistantWork(system(), slow)).toMatchObject({ briefs: 0, quotes: 1, attachments: 1, bills: 1, summaries: 1, failed: 0, serviceDown: null });
+    w.clock.advanceMinutes(3);
+    expect(await mayAttempt(db, 'brief', brief.id, w.clock.now())).toBe(false);
+    w.clock.advanceMinutes(1);
+    expect(await mayAttempt(db, 'brief', brief.id, w.clock.now())).toBe(true);
+    model.fail.brief = undefined;
+    expect(await runAssistantWork(system(), slow)).toMatchObject({ briefs: 1, failed: 0 });
+  });
+
+  it('pauses for a quarter of an hour from when a request that took ten minutes found the key wrong', async () => {
+    await busyOrder();
+    w.clock.advanceMinutes(3);
+    model.fail.brief = new AiError('The assistant is not working.', 'setup', 'invalid x-api-key');
+    expect(await runAssistantWork(system(), slowFor('brief'))).toMatchObject({ failed: 1, setupProblem: 'invalid x-api-key' });
+    w.clock.advanceMinutes(15);
+    expect(await servicePause(db, w.clock.now())).toEqual({ reason: 'setup', detail: 'invalid x-api-key' });
+    expect(await runAssistantWork(system(), model)).toMatchObject({ failed: 0, setupProblem: 'invalid x-api-key' });
+    expect(model.requests).toHaveLength(1);
+    w.clock.advanceMinutes(1);
+    expect(await servicePause(db, w.clock.now())).toBeNull();
+  });
+
   it('does not wait behind items that are resting after a failure', async () => {
     // Three orders, each with a bill. The first two bills cannot be read however often they are tried.
     const orders = [
@@ -1235,6 +1286,26 @@ describe('what the assistant used', () => {
     expect(await db.aiRun.findUniqueOrThrow({ where: { id: 'air_open' } })).toMatchObject({ status: 'FAILED', failure: 'unavailable', error: expect.stringContaining('server stopped') });
     usage = await getAssistantUsage(as(w.manager, w.clock));
     expect(usage.byKind.find((k) => k.kind === 'brief')).toMatchObject({ requests: 2, failed: 1 });
+  });
+
+  it('prices Gemini by its own list: what was read from the cache at its own price, thinking as output, one price whatever the length', async () => {
+    const tokens = (inputTokens: number, outputTokens: number, cacheReadTokens = 0) => ({ inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens: 0 });
+    // gemini-4-hydrogen: $1.50 in and $7.50 out per million, and $0.075 for input read from the
+    // cache, which is not the tenth of the input price assumed where a list gives none.
+    expect(estimateCostUsd('gemini-4-hydrogen', tokens(0, 0, 1_000_000))).toBeCloseTo(0.075, 9);
+    expect(estimateCostUsd('gemini-4-hydrogen', tokens(1_000_000, 1_000_000))).toBeCloseTo(9, 9);
+    // The cheaper model: $0.30, $2.50 and $0.03.
+    expect(estimateCostUsd('gemini-3.5-flash-lite', tokens(1_000_000, 1_000_000, 1_000_000))).toBeCloseTo(2.83, 9);
+    // Neither has a second price list for a long prompt.
+    expect(estimateCostUsd('gemini-4-hydrogen', tokens(300_000, 0))).toBeCloseTo(0.45, 9);
+    expect(estimateCostUsd('gemini-4-hydrogen', tokens(300_000, 0), { longPrompt: true })).toBeCloseTo(0.45, 9);
+
+    // Recorded runs: the output tokens already include the model's thinking.
+    const run = (id: string, inputTokens: number, outputTokens: number, cacheReadTokens: number) => ({ id, kind: 'quote', model: 'gemini-4-hydrogen', status: 'OK' as const, inputTokens, outputTokens, cacheReadTokens, createdAt: w.clock.now() });
+    await db.aiRun.createMany({ data: [run('air_gemini_1', 904, 1_000, 4_096), run('air_gemini_2', 150_000, 3_000, 0)] });
+    const usage = await getAssistantUsage(as(w.manager, w.clock));
+    expect(usage.byKind.find((k) => k.kind === 'quote')).toMatchObject({ requests: 2, inputTokens: 904 + 4_096 + 150_000, outputTokens: 4_000 });
+    expect(usage.byKind.find((k) => k.kind === 'quote')!.costUsd).toBeCloseTo(((904 + 150_000) * 1.5 + 4_096 * 0.075 + 4_000 * 7.5) / 1e6, 9);
   });
 
   it('prices a request with a long prompt by the second price list of a model that has one', async () => {

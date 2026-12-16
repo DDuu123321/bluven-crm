@@ -28,7 +28,8 @@ import {
 } from '@bluven/core';
 import { quotedLine } from './context';
 import { MAX_PDF_BYTES, isReadableType, loadForModel } from './files';
-import { AiError, assistantConfigured, type AiInput, type AiModel } from './model';
+import { AiError, type AiInput, type AiModel } from './model';
+import { assistantConfigured } from './provider';
 import { answerNotStored, getAssistantSettings, rejectionSettles, runAi, type AssistantLanguage } from './runs';
 import { S, optionalText, record, records } from './shape';
 import { LANGUAGE_NAME } from './summary';
@@ -92,8 +93,9 @@ The fields of your answer:
 Write notes in ${LANGUAGE_NAME[language]}. The items keep the wording of the quote, whatever its language.`;
 }
 
-// The service does not accept a limit on the length of a list in a schema, so the most items
-// there may be is stated in the prompt, and the answer is cut to it.
+// Anthropic's structured outputs do not accept a limit on the length of a list in a schema, and
+// the schema is the same for every service, so the most items there may be is stated in the
+// prompt, and the answer is cut to it.
 export const QUOTE_SCHEMA = S.object({
   isQuote: S.boolean,
   items: S.list(S.object({ text: S.string, quantity: { type: 'integer' }, kind: S.oneOf(LINE_KINDS), catalogueId: S.nullableString })),

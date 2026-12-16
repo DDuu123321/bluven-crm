@@ -1,6 +1,8 @@
-// A stand-in for the language model's service, for the end-to-end tests. It accepts the same
-// request the real service does and answers each kind of work with a fixed, plausible answer,
-// so the tests exercise the application's own client code without spending anything.
+// A stand-in for the language model's service, for the end-to-end tests. It speaks both services
+// the CRM can use: Google's Gemini API (generateContent), which the tests use, and Anthropic's
+// Messages API, which no test uses now: the tests always run with Gemini (modelEnv in ../env.ts).
+// It accepts the same request the real service does and answers each kind of work with a fixed,
+// plausible answer, so the tests exercise the application's own client code without spending anything.
 import http from 'node:http';
 import { E2E } from '../env';
 
@@ -98,15 +100,88 @@ function answer(kind: string, text: string): unknown {
   }
 }
 
+/** A file comes without its name. The name is in the text, between the marks put around everything that came from outside. */
+const fileNameIn = (text: string): string => /^File name: <<<(.*)>>>$/m.exec(text)?.[1] ?? '';
+
+type Send = (status: number, body: unknown) => void;
+
+interface GeminiPart {
+  text?: string;
+  inlineData?: { mimeType: string; data: string };
+  fileData?: { mimeType: string; fileUri: string };
+}
+
+/** Google's generateContent, as the SDK sends it: POST /v1/models/{model}:generateContent. */
+async function gemini(req: http.IncomingMessage, url: URL, model: string, send: Send): Promise<void> {
+  const fail = (status: number, googleStatus: string, message: string, reason?: string) =>
+    send(status, { error: { code: status, message, status: googleStatus, ...(reason ? { details: [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason, domain: 'googleapis.com' }] } : {}) } });
+  // The key travels in a header. One in the address would end up in logs along the way.
+  if (url.searchParams.has('key')) return fail(400, 'INVALID_ARGUMENT', 'This stand-in expects the key in the x-goog-api-key header only.');
+  // A wrong key gets 400 from this service, with the reason API_KEY_INVALID.
+  if (req.headers['x-goog-api-key'] !== 'e2e-model-key') return fail(400, 'INVALID_ARGUMENT', 'API key not valid. Please pass a valid API key.', 'API_KEY_INVALID');
+
+  const body = JSON.parse((await readBody(req)).toString()) as {
+    contents?: { role?: string; parts?: GeminiPart[] }[];
+    systemInstruction?: { parts?: { text?: string }[] };
+    store?: boolean;
+    cacheControl?: { mode?: string } | null;
+    generationConfig?: {
+      responseMimeType?: string;
+      responseJsonSchema?: unknown;
+      responseSchema?: unknown;
+      thinkingConfig?: { thinkingLevel?: string; thinkingBudget?: number };
+      temperature?: number;
+      topP?: number;
+      topK?: number;
+      cacheControl?: unknown;
+    };
+  };
+  const config = body.generationConfig ?? {};
+  // The real service refuses some of these and ignores others; the stand-in refuses them all, so a regression shows up here.
+  if (config.responseMimeType !== 'application/json' || !config.responseJsonSchema) return fail(400, 'INVALID_ARGUMENT', 'responseMimeType application/json with responseJsonSchema is required by this stand-in.');
+  if ('responseSchema' in config) return fail(400, 'INVALID_ARGUMENT', 'responseSchema is not used by this application.');
+  if ('temperature' in config || 'topP' in config || 'topK' in config) return fail(400, 'INVALID_ARGUMENT', 'sampling parameters are not accepted');
+  // Not something the real service insists on: the application asks for its requests to be left out of the project's logs.
+  if (body.store !== false) return fail(400, 'INVALID_ARGUMENT', 'This stand-in expects store: false.');
+  const level = config.thinkingConfig?.thinkingLevel;
+  if (level && config.thinkingConfig?.thinkingBudget !== undefined) return fail(400, 'INVALID_ARGUMENT', 'thinkingLevel and thinkingBudget cannot both be set.');
+  if (model.startsWith('gemini-4') && level === 'MINIMAL') return fail(400, 'INVALID_ARGUMENT', 'This model does not support the MINIMAL thinking level.');
+  // Writes to the cache are charged on Gemini 4 models, so the application turns them off on each
+  // request to one. The field goes at the top level of the request; mode OFF is the only one it sends.
+  if ('cacheControl' in config) return fail(400, 'INVALID_ARGUMENT', 'cacheControl belongs at the top level of the request, not in generationConfig.');
+  if ('cacheControl' in body && body.cacheControl?.mode !== 'OFF') return fail(400, 'INVALID_ARGUMENT', 'This stand-in accepts cacheControl only with mode OFF.');
+  if (model.startsWith('gemini-4') && body.cacheControl?.mode !== 'OFF') return fail(400, 'INVALID_ARGUMENT', 'This stand-in expects cacheControl with mode OFF on each request to a Gemini 4 model.');
+
+  const parts = (body.contents ?? []).flatMap((c) => c.parts ?? []);
+  const text = parts.map((p) => p.text ?? '').join('\n');
+  const kind = kindOf((body.systemInstruction?.parts ?? []).map((p) => p.text ?? '').join('\n'));
+  const fileName = fileNameIn(text);
+  // Named the way the Anthropic route names them, so the tests read the same for both.
+  const files = parts.flatMap((p) => {
+    const file = p.inlineData ?? p.fileData;
+    return file ? [`${file.mimeType === 'application/pdf' ? 'document' : 'image'}:${fileName}`] : [];
+  });
+  seen.push({ kind, model, effort: level ? level.toLowerCase() : null, files, text });
+  return send(200, {
+    candidates: [{ content: { role: 'model', parts: [{ text: JSON.stringify(answer(kind, text)) }] }, finishReason: 'STOP', index: 0 }],
+    usageMetadata: { promptTokenCount: 1500 + text.length, candidatesTokenCount: 250, thoughtsTokenCount: 0, totalTokenCount: 1750 + text.length },
+    modelVersion: model,
+    responseId: `resp_${seen.length}`,
+  });
+}
+
 const server = http.createServer(async (req, res) => {
-  const send = (status: number, body: unknown) => {
+  const send: Send = (status, body) => {
     res.writeHead(status, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(body));
   };
   try {
-    const path = new URL(req.url ?? '/', E2E.modelUrl).pathname;
+    const url = new URL(req.url ?? '/', E2E.modelUrl);
+    const path = url.pathname;
     if (path === '/health') return send(200, { ok: true });
     if (path === '/__test/requests') return send(200, seen);
+    const geminiModel = /^\/v1\/models\/([^/:]+):generateContent$/.exec(path)?.[1];
+    if (geminiModel && req.method === 'POST') return await gemini(req, url, decodeURIComponent(geminiModel), send);
     if (path !== '/v1/messages' || req.method !== 'POST') return send(404, { type: 'error', error: { type: 'not_found_error', message: 'not found' } });
     if (req.headers.authorization !== 'Bearer e2e-model-key' && req.headers['x-api-key'] !== 'e2e-model-key') return send(401, { type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } });
 
@@ -123,8 +198,7 @@ const server = http.createServer(async (req, res) => {
     const blocks = body.messages.flatMap((m) => m.content);
     const text = blocks.map((b) => b.text ?? '').join('\n');
     const kind = kindOf(body.system ?? '');
-    // A file comes without its name. The name is in the text, between the marks put around everything that came from outside.
-    const fileName = /^File name: <<<(.*)>>>$/m.exec(text)?.[1] ?? '';
+    const fileName = fileNameIn(text);
     seen.push({ kind, model: body.model, effort: body.output_config?.effort ?? null, files: blocks.filter((b) => b.type !== 'text').map((b) => `${b.type}:${fileName}`), text });
     return send(200, {
       id: `msg_${seen.length}`,

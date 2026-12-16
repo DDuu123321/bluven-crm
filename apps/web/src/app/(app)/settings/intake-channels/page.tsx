@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import { can, getConfig } from '@bluven/core';
+import { can, getConfig, hostOf } from '@bluven/core';
 import { getBluvenPullState } from '@bluven/integrations';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
 import { Badge, Card, CardBody, CardHeader, Checkbox, Input, Label, PageHeader, Select, Table, Td } from '@/components/ui';
@@ -79,7 +79,7 @@ export default async function IntakeChannelsPage() {
           ) : (
             <>
               <p>
-                Collecting from <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-slate-900">{new URL(website.url).host}</code>
+                Collecting from <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-slate-900">{hostOf(website.url)}</code>
                 {pull?.lastOkAt ? ` · last successful check ${fmtDateTime(new Date(pull.lastOkAt))}` : ''}
                 {pull?.lastLeadAt ? ` · last lead received ${fmtDateTime(new Date(pull.lastLeadAt))}` : ''}
                 {pull ? ` · ${pull.imported} lead${pull.imported === 1 ? '' : 's'} taken over so far` : ''}

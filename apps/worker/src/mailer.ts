@@ -7,7 +7,7 @@
 //   SMTP_URL                          talk to the mail server directly.
 import nodemailer, { type Transporter } from 'nodemailer';
 import type { Db, Prisma } from '@bluven/db';
-import { NOTIFICATION_KINDS, NOTIFICATION_KIND_LABEL, getConfig, localDateTimeInput, notificationEmailRoute, notificationKind, parseDateOnly, withJobLock, type NotificationKind } from '@bluven/core';
+import { NOTIFICATION_KINDS, NOTIFICATION_KIND_LABEL, getConfig, hostOf, localDateTimeInput, notificationEmailRoute, notificationKind, parseDateOnly, withJobLock, type NotificationKind } from '@bluven/core';
 
 /** Give the person a moment to see it in the app before an email goes out. */
 const GRACE_MS = 2 * 60_000;
@@ -72,7 +72,7 @@ export function setMailSender(next: MailSender | null | undefined): void {
 export function describeMailSetup(): string {
   const config = getConfig();
   const route = notificationEmailRoute(config);
-  if (route === 'relay') return `on, through the relay at ${new URL(config.mailRelay.url).host}`;
+  if (route === 'relay') return `on, through the relay at ${hostOf(config.mailRelay.url)}`;
   if (route === 'smtp') return 'on, by SMTP';
   return 'off (neither MAIL_RELAY_URL nor SMTP_URL is set)';
 }

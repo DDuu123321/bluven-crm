@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { can, getConfig, isManager } from '@bluven/core';
+import { AI_KEY_VARIABLE, AI_PROVIDER_LABEL, can, getConfig, isManager, type AppConfig } from '@bluven/core';
 import { AI_KIND_LABEL, ASSISTANT_LANGUAGES, AUTOMATIC_REQUESTS_PER_ORDER_PER_DAY, assistantConfigured, getAssistantSettings, getAssistantUsage, servicePause } from '@bluven/integrations';
 import { ActionForm, FieldError, FormMessage, SubmitButton } from '@/components/client';
 import { Alert, Badge, Card, CardBody, CardHeader, Checkbox, Dl, EmptyState, Input, Label, PageHeader, Select, Table, Td } from '@/components/ui';
@@ -13,6 +13,14 @@ export const metadata: Metadata = { title: 'AI assistant' };
 
 const count = (n: number): string => n.toLocaleString('en-AU');
 const usd = (n: number | null): string => (n === null ? 'not known' : n < 0.005 ? 'under US$0.01' : `about US$${n.toFixed(2)}`);
+
+/** What an administrator has to do to switch the assistant on. */
+function switchOnText(ai: AppConfig['ai']): string {
+  // A setting that cannot be used: AI_PROVIDER names neither service, or the key cannot be a key.
+  if (!ai.provider || ai.problem) return `${ai.problem} Then restart the web and worker processes.`;
+  const other = ai.provider === 'gemini' ? 'To use Anthropic instead, set ANTHROPIC_API_KEY and AI_PROVIDER=anthropic.' : 'To use Google Gemini instead, set GEMINI_API_KEY and AI_PROVIDER=gemini.';
+  return `Set ${AI_KEY_VARIABLE[ai.provider]} in the server environment and restart the web and worker processes. ${other} Until then the buttons for it do not appear and everything else works as before.`;
+}
 
 const FAILURE_WORD: Record<string, string> = {
   refused: 'Declined by the model',
@@ -39,7 +47,7 @@ export default async function AssistantSettingsPage() {
       <div className="mb-4 space-y-2">
         {!configured && (
           <Alert tone="amber" title="The assistant is switched off">
-            Set ANTHROPIC_API_KEY in the server environment and restart the web and worker processes. Until then the buttons for it do not appear and everything else works as before.
+            {switchOnText(config.ai)}
           </Alert>
         )}
         {configured && pause?.reason === 'setup' && (
@@ -60,8 +68,9 @@ export default async function AssistantSettingsPage() {
           <CardBody>
             <Dl
               rows={[
-                ['Key', configured ? <Badge key="k" tone="green">Configured</Badge> : <Badge key="k" tone="amber">Missing</Badge>],
-                ['Model', config.ai.model],
+                ['Key', configured ? <Badge key="k" tone="green">Configured</Badge> : config.ai.provider && config.ai.problem ? <Badge key="k" tone="amber">Not usable</Badge> : <Badge key="k" tone="amber">Missing</Badge>],
+                ['Service', config.ai.provider ? AI_PROVIDER_LABEL[config.ai.provider] : <Badge key="s" tone="amber">AI_PROVIDER not recognised</Badge>],
+                ['Model', config.ai.model || 'not set'],
                 ['Automatic requests, last 24 hours', `${count(usage.automaticLast24h)} of at most ${count(settings.dailyAutomaticLimit)}`],
               ]}
             />

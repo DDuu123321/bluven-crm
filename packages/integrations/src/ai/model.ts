@@ -1,7 +1,8 @@
 // The assistant's connection to the language model. Everything else in this folder talks to the
-// small interface below, so tests can put a stand-in in its place.
+// small interface below, so tests can put a stand-in in its place. AnthropicModel below and
+// GeminiModel in gemini.ts are the two services it can use; provider.ts picks one by the settings.
 import Anthropic from '@anthropic-ai/sdk';
-import { AppError, getConfig } from '@bluven/core';
+import { AppError } from '@bluven/core';
 
 export type AiEffort = 'low' | 'medium' | 'high';
 
@@ -203,20 +204,4 @@ export class AnthropicModel implements AiModel {
     }
     return { output, usage, model: message.model };
   }
-}
-
-let cached: { key: string; model: AiModel } | null = null;
-
-/** The model this server is set up to use, or null while the assistant is switched off. */
-export function assistantModel(): AiModel | null {
-  const { ai } = getConfig();
-  if (!ai.apiKey) return null;
-  const key = `${ai.model}|${ai.baseUrl}|${ai.apiKey}`;
-  if (cached?.key !== key) cached = { key, model: new AnthropicModel({ apiKey: ai.apiKey, model: ai.model, baseUrl: ai.baseUrl || undefined }) };
-  return cached.model;
-}
-
-/** Whether the assistant is set up at all. */
-export function assistantConfigured(): boolean {
-  return !!getConfig().ai.apiKey;
 }

@@ -35,11 +35,16 @@ export const zohoEnv = {
   ZOHO_MAIL_URL: E2E.zohoUrl,
 };
 
-/** What the application, and the script that does the assistant's background work, need to reach the stand-in model. */
+/**
+ * What the application, and the script that does the assistant's background work, need to reach
+ * the stand-in model: Gemini, as in production. The service is named outright, since a developer's
+ * own .env fills in whatever is not set here.
+ */
 export const modelEnv = {
-  ANTHROPIC_API_KEY: 'e2e-model-key',
-  ANTHROPIC_BASE_URL: E2E.modelUrl,
-  AI_MODEL: 'claude-opus-5-5',
+  AI_PROVIDER: 'gemini',
+  GEMINI_API_KEY: 'e2e-model-key',
+  GEMINI_BASE_URL: E2E.modelUrl,
+  AI_MODEL: 'gemini-4-hydrogen',
 };
 
 export interface E2EState {

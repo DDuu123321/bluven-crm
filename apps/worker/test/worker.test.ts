@@ -3,7 +3,7 @@ import net from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { notifyUsers, resetConfigCache, setDailySummary, systemCtx } from '@bluven/core';
 import { as, makeUser, resetDb, testDb } from '../../../packages/core/test/helpers';
-import { sendDailySummaries, sendNotificationEmails, setMailSender } from '../src/mailer';
+import { describeMailSetup, sendDailySummaries, sendNotificationEmails, setMailSender } from '../src/mailer';
 import { startScheduler } from '../src/scheduler';
 
 const db = testDb();
@@ -344,6 +344,48 @@ describe('notification emails through the website relay', () => {
     await notifyUsers(db, systemCtx(db, 'System', () => created), [sam.id], { type: 't', title: 'Second' });
     expect(await sendNotificationEmails(db, new Date('2026-11-10T01:06:00Z'))).toEqual({ sent: 0, skipped: 0, failed: 1 });
     expect((await db.notification.findFirstOrThrow({ where: { title: 'Second' } })).emailError).toContain('mail relay answered 401');
+  });
+});
+
+describe('a relay address that is not valid', () => {
+  const saved = { MAIL_RELAY_URL: process.env.MAIL_RELAY_URL, MAIL_RELAY_KEY: process.env.MAIL_RELAY_KEY, SMTP_URL: process.env.SMTP_URL };
+
+  beforeEach(async () => {
+    await resetDb();
+    // The website's address without https:// in front: an easy slip when the variables are filled in.
+    process.env.MAIL_RELAY_URL = 'www.bluven.example/api/send-mail';
+    process.env.MAIL_RELAY_KEY = 'relay-key-for-tests';
+    process.env.SMTP_URL = '';
+    resetConfigCache();
+    setMailSender(undefined);
+  });
+  afterEach(() => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    setMailSender(undefined);
+    resetConfigCache();
+  });
+
+  it('is described at start-up as not valid instead of stopping the worker, and a correct one by its host', () => {
+    expect(describeMailSetup()).toBe('on, through the relay at an address that is not valid ("www.bluven.example/api/send-mail")');
+    process.env.MAIL_RELAY_URL = 'https://www.bluven.example/api/send-mail';
+    resetConfigCache();
+    expect(describeMailSetup()).toBe('on, through the relay at www.bluven.example');
+  });
+
+  it('fails each e-mail with the reason, and tries again later, without stopping the run', async () => {
+    const sam = await makeUser(['SALES']);
+    await notifyUsers(db, systemCtx(db, 'System', () => new Date('2026-11-10T01:00:00Z')), [sam.id], { type: 't', title: 'Hello' });
+    await notifyUsers(db, systemCtx(db, 'System', () => new Date('2026-11-10T01:00:00Z')), [sam.id], { type: 't', title: 'Again' });
+    expect(await sendNotificationEmails(db, new Date('2026-11-10T01:05:00Z'))).toEqual({ sent: 0, skipped: 0, failed: 2 });
+    const notes = await db.notification.findMany();
+    expect(notes.map((n) => [n.emailStatus, n.emailAttempts])).toEqual([
+      ['PENDING', 1],
+      ['PENDING', 1],
+    ]);
+    expect(notes[0]!.emailError).toContain('Failed to parse URL from www.bluven.example/api/send-mail');
   });
 });
 

@@ -1,7 +1,7 @@
 # Bluven 网站 → CRM 线索对接说明
 
-版本：v2.1
-日期：2026-11-15
+版本：v2.2
+日期：2026-12-16
 读者：维护 Bluven 网站（仓库 `Website-Restructuring`）的人
 配套文档：`docs/sales-crm-design.md` 第 5 节，`docs/deployment-guide.md` 第 4 节
 
@@ -31,7 +31,7 @@
 只需要两边填同一把密钥，步骤见 `docs/deployment-guide.md` 第 4 节：
 
 - 网站后台（Railway 上的 CMS 服务）：`CRM_SYNC_KEY=<密钥>`
-- CRM：`BLUVEN_LEADS_URL=https://cms.bluven.com.au/api/crm/leads`，`BLUVEN_LEADS_KEY=<同一把密钥>`
+- CRM：`BLUVEN_LEADS_URL=https://<网站后台的地址>/api/crm/leads`，`BLUVEN_LEADS_KEY=<同一把密钥>`。网站后台现在的地址要先和网站一侧确认：以前写的 `cms.bluven.com.au`，2026-12-16 查 DNS 没有这个名字
 
 接通后在 CRM 的 Administration → Intake channels 页能看到连接状态、最近一次检查时间和最近一条线索的到达时间。
 

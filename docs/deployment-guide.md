@@ -1,6 +1,6 @@
 # Bluven CRM 部署与上线指南
 
-版本：v1.5
+版本：v1.6
 日期：2026-12-16
 读者：负责安装、上线和日常维护系统的人
 
@@ -10,15 +10,22 @@
 
 ### 地址
 
-CRM 的地址是 **`https://crm.bluven.com.au`**。它和网站用同一个域名，做法与网站后台完全一样：
+CRM 的地址是 **`https://crm.bluven.com.au`**。它和网站用同一个域名：
 
 | 地址 | 是什么 | 跑在哪 |
 |---|---|---|
-| `www.bluven.com.au` | 网站 | Netlify |
-| `cms.bluven.com.au` | 网站后台（Payload） | Railway |
+| `bluven.com.au`、`www.bluven.com.au` | 网站 | Netlify |
+| 待和网站一侧确认，见下 | 网站后台（Payload） | Railway |
 | `crm.bluven.com.au` | CRM（本系统） | 见下面两种方式 |
 
-只需要在管理 `bluven.com.au` DNS 的地方加一条 `crm` 记录，不用买新域名，也不影响网站。
+2026-12-16 查了 `bluven.com.au` 公开的 DNS 记录：
+
+- 域名服务器是 `ns1.crazydomains.com` 和 `ns2.crazydomains.com`，所以 DNS 在 Crazy Domains 管理。账号里有 Premium DNS 这项产品，记录在那里加。
+- 根域名和 `www` 指向 Netlify，也就是网站。
+- 邮件（MX）记录指向 Zoho（`mx.zoho.com.au` 等），也就是公司邮箱。
+- `cms.bluven.com.au` 查不到，没有这个名字，虽然以前的版本把它写成了网站后台的地址。网站后台现在的地址，要在接网站线索（第 4 节）之前和网站一侧确认。
+
+只需要在 Crazy Domains 加一条 `crm` 记录（做法见 2.6），不用买新域名，也不影响网站和公司邮箱。
 
 CRM 不放在 `www.bluven.com.au/某个路径` 下面，原因有两个：网站在 Netlify 上，Netlify 转发不了几百 MB 的资料上传；内部系统和对外网站共用一个地址，网站上任何一处脚本漏洞都可能波及 CRM 的登录状态。
 
@@ -34,18 +41,18 @@ CRM 不放在 `www.bluven.com.au/某个路径` 下面，原因有两个：网站
 | 外发邮件 | Railway 屏蔽 SMTP，通过网站的邮件中继发送 | 直接 SMTP，或同样走中继 |
 | 单个文件上传 | 须在 5 分钟内传完（Railway 的限制） | 默认上限 500 MB |
 
-**建议用方式 A。** 你们的网站后台已经在 Railway 上，账号、操作习惯和排错经验都可以直接沿用。
+**建议用方式 A。** 你们的网站后台已经在 Railway 上，账号、操作习惯和排错经验都可以直接沿用。2026-12-16 已定用方式 A。
 
 ### 哪些实测过，哪些没有
 
 - 两种方式用的镜像都在 Docker 里构建并运行过：数据库迁移、登录、接线索、上传与缩略图、从网站拉线索、备份、恢复、命令行重置密码。
 - 方式 B 的整套 Compose（含 Caddy 的 HTTPS）在本机完整跑过。
 - 方式 A 用的单容器镜像在本机按 Railway 的条件跑过（平台指定端口、磁盘属主为 root、外部 Postgres）。**但没有在 Railway 平台本身部署过**，第 2 节的页面步骤是按 Railway 2026 年 11 月的官方文档写的，按钮名称可能略有出入。
-- Pylon 已用真实账号只读验证过（见第 6 节）。正式域名的证书签发没有做过。客户邮件（第 7 节）是对着一个替身 Zoho 服务测的，没有连过真实的 Zoho 账号；限速、会话编号和撤销授权这几处是按 Zoho 2026 年 11 月的官方文档写的，Zoho 被要求慢一点时到底怎么回答，文档没有写，只能等真实使用时确认。AI 助手（第 8 节）是对着一个替身模型服务测的，没有用真实密钥调用过。从网站拉线索是对着一个按网站代码写的替身接口测的，没有连过真实的 `cms.bluven.com.au`；邮件中继同样是对着替身测的。
+- Pylon 已用真实账号只读验证过（见第 6 节）。正式域名的证书签发没有做过。客户邮件（第 7 节）是对着一个替身 Zoho 服务测的，没有连过真实的 Zoho 账号；限速、会话编号和撤销授权这几处是按 Zoho 2026 年 11 月的官方文档写的，Zoho 被要求慢一点时到底怎么回答，文档没有写，只能等真实使用时确认。AI 助手（第 8 节）是对着一个替身模型服务测的，没有用真实密钥调用过。从网站拉线索是对着一个按网站代码写的替身接口测的，没有连过真实的网站后台；邮件中继同样是对着替身测的。
 
 ### 先在自己电脑上看一看（演示数据）
 
-正式部署之前，可以先在自己的电脑上把系统跑起来看一遍。它自带演示账号和演示订单，不连任何外部服务，数据只留在这台电脑上。
+正式部署之前，可以先在自己的电脑上把系统跑起来看一遍。它自带演示账号和演示订单，默认不连任何外部服务，数据只留在这台电脑上（AI 助手的例外见下）。
 
 1. 安装 [Docker Desktop](https://www.docker.com/products/docker-desktop/)（Windows 和 Mac 都有），装好后打开它，等它显示正在运行。
 2. 把代码下载到电脑：在 GitHub 仓库页面点 **Code → Download ZIP** 并解压，或者用 `git clone`。
@@ -67,7 +74,7 @@ CRM 不放在 `www.bluven.com.au/某个路径` 下面，原因有两个：网站
 | `ops@bluven.demo` | 运营 | 待接收的订单、安排中的工单、已安装待尾款的工单 |
 | `admin@bluven.demo` | 管理员 | 用户、规则和各项接入设置 |
 
-演示数据是 16 张处在不同阶段的订单：两条未分配线索、一条已分派还没开工的线索，以及跟进中、设计方案、方案已发（其中一张六天没动静，能看到闲置提醒）、已付定金（一张资料夹齐全可以推送，一张还差资料）、已推送待接收、运营处理中、已安装待尾款（合规证书已归档，已请销售要尾款，尾款已逾期）、已完成各一两张，另有丢单和暂缓各一张。已推送待接收的那张，订单页上能看到助手从报价单读出来的内容；运营处理中的那张，清单是从报价单写进来的，防撞柱从仓库出，面板和逆变器到了仓库，电池还没到，所以还不能选电工和安装日期；已完成的那张能看到每单成本。采购页里有两家虚构的供应商、几个虚构的型号（价格和重量也是编的）和两个仓库及其期初库存。演示里没有接客户邮件、AI 助手、Pylon 和通知邮件，对应页面会显示"未设置"；自动发给客户的邮件会写好留在订单上，注明没有发出。
+演示数据是 16 张处在不同阶段的订单：两条未分配线索、一条已分派还没开工的线索，以及跟进中、设计方案、方案已发（其中一张六天没动静，能看到闲置提醒）、已付定金（一张资料夹齐全可以推送，一张还差资料）、已推送待接收、运营处理中、已安装待尾款（合规证书已归档，已请销售要尾款，尾款已逾期）、已完成各一两张，另有丢单和暂缓各一张。已推送待接收的那张，订单页上能看到助手从报价单读出来的内容；运营处理中的那张，清单是从报价单写进来的，防撞柱从仓库出，面板和逆变器到了仓库，电池还没到，所以还不能选电工和安装日期；已完成的那张能看到每单成本。采购页里有两家虚构的供应商、几个虚构的型号（价格和重量也是编的）和两个仓库及其期初库存。演示里没有接客户邮件、Pylon 和通知邮件，对应页面会显示"未设置"；自动发给客户的邮件会写好留在订单上，注明没有发出。AI 助手默认也是关着的。终端里或代码文件夹的 `.env` 文件里设了 `GEMINI_API_KEY` 或 `ANTHROPIC_API_KEY` 时，它会打开，把演示订单的内容发给对应的服务，并按用量收费。
 
 用完在终端里按 Ctrl+C 停止。想清空重来，运行 `docker compose -f docker-compose.local.yml down -v`，下次启动会重新生成演示数据。3000 端口被占用时，在命令前加 `CRM_PORT=3001`（PowerShell 里先执行一行 `$env:CRM_PORT=3001`）。
 
@@ -77,7 +84,7 @@ CRM 不放在 `www.bluven.com.au/某个路径` 下面，原因有两个：网站
 
 ## 2. 方式 A：部署到 Railway
 
-步骤和当初部署网站后台（`cms.bluven.com.au`）基本相同。全程在网页上操作。
+步骤和当初部署网站后台基本相同。全程在网页上操作。
 
 ### 2.1 从 GitHub 创建服务
 
@@ -106,7 +113,7 @@ CRM 用自己独立的数据库，**不要和网站后台共用同一个 Postgre
 
 ### 2.4 填变量
 
-CRM 服务 → **Variables** → **Raw Editor**，粘贴下面整块，把 `<...>` 换成真实值：
+CRM 服务 → **Variables** → **Raw Editor**，粘贴下面整块，把三处 `<...>` 换成真实值。等号后面空着的几项现在不填，空着就是这项功能先不开：
 
 ```env
 DATABASE_URL=${{Postgres.DATABASE_URL}}
@@ -119,26 +126,34 @@ SEED_ADMIN_EMAIL=<第一个管理员的邮箱>
 SEED_ADMIN_NAME=<管理员姓名>
 SEED_ADMIN_PASSWORD=<临时密码，至少 10 位，第一次登录会被要求改掉>
 
-BLUVEN_LEADS_URL=https://cms.bluven.com.au/api/crm/leads
-BLUVEN_LEADS_KEY=<见第 4 节>
+BLUVEN_LEADS_URL=
+BLUVEN_LEADS_KEY=
 
-MAIL_RELAY_URL=<见第 9 节，可先留空>
-MAIL_RELAY_KEY=<见第 9 节，可先留空>
+MAIL_RELAY_URL=
+MAIL_RELAY_KEY=
 
 PYLON_API_TOKEN=
 PYLON_WEBHOOK_SECRET=
 
-ZOHO_CLIENT_ID=<见第 7 节，可先留空>
-ZOHO_CLIENT_SECRET=<见第 7 节，可先留空>
+ZOHO_CLIENT_ID=
+ZOHO_CLIENT_SECRET=
 
-ANTHROPIC_API_KEY=<见第 8 节，可先留空>
+GEMINI_API_KEY=
 ```
 
 要点：
 
 - `DATABASE_URL=${{Postgres.DATABASE_URL}}` 原样粘贴。如果数据库服务的名字不是 `Postgres`，把花括号里的名字改成它的名字。
-- `APP_URL` 填最终的正式地址。它用于通知邮件里的链接。
+- `APP_URL` 填最终的正式地址，开头的 `https://` 要带上，后面什么都不加，比如 `https://crm.bluven.com.au`。不要从浏览器地址栏复制登录后的地址，那样会带上 `/login` 之类的路径。它用于通知邮件里的链接，链接是在它后面接上路径拼成的。填得不对，比如少了 `https://`，或者后面带了路径，CRM 不会启动，部署日志里写着是这一项、该怎么填。
 - `PORT=3000` 要和下一步生成域名时选的端口一致。
+- 空着的几项，各在后面的章节里说怎么填：
+  - `BLUVEN_LEADS_URL` 和 `BLUVEN_LEADS_KEY`：网站线索，见第 4 节。要等网站后台的地址确认了再填。两项没填全时，CRM 不去取线索，别的部分照常。
+  - `MAIL_RELAY_URL` 和 `MAIL_RELAY_KEY`：通知邮件，见第 9 节。
+  - `PYLON_API_TOKEN` 和 `PYLON_WEBHOOK_SECRET`：Pylon，见第 6 节。
+  - `ZOHO_CLIENT_ID` 和 `ZOHO_CLIENT_SECRET`：客户邮件，见第 7 节。
+  - `GEMINI_API_KEY`：AI 助手，见第 8 节。默认用 Google Gemini。另一个选择是 Anthropic：填 `ANTHROPIC_API_KEY`，再加一行 `AI_PROVIDER=anthropic`，见 8.6。
+- 以后填的时候，等号后面只写值本身，不要留说明文字或尖括号。一项填了任何东西，CRM 一般就当它已经设好，照着去用。AI 助手的密钥例外：密钥里有空格、换行或中文，或者整个在尖括号里，CRM 不用它，AI 助手保持关闭，原因写在 Administration → AI assistant 页面上。
+- `BLUVEN_LEADS_URL` 和 `MAIL_RELAY_URL` 同样要填完整的地址，以 `https://` 开头。其中一项填错时，CRM 照常运行，只是对应的功能不工作：后台任务启动时的日志里，那一项的地址写成 an address that is not valid；网站线索的地址在 Administration → Intake channels 上也这样显示。
 - 这些值只填在 Railway 的 Variables 里，不要写进代码或文档。
 
 保存后 Railway 会自动重新部署。
@@ -160,12 +175,18 @@ ANTHROPIC_API_KEY=<见第 8 节，可先留空>
 
 ### 2.6 绑定 crm.bluven.com.au
 
+`bluven.com.au` 的 DNS 在 Crazy Domains 管理（见第 1 节），这两条记录加在那里。
+
 1. 服务 → **Settings → Networking → Public Networking** → **+ Custom Domain**，填 `crm.bluven.com.au`，端口选 `3000`。
-2. Railway 会显示要添加的 DNS 记录，现在是**两条**：一条 `CNAME`，一条用于验证归属的 `TXT`。**两条都要加**，只加 CNAME 的话域名会一直 404。
-3. 到管理 `bluven.com.au` DNS 的地方，也就是当初添加 `cms` 记录的那个面板，把这两条记录原样加上。
-4. 如果 DNS 在 Cloudflare：按 Railway 页面当时的提示设置代理开关。Railway 目前的说明是一级子域名可以开代理（橙色云），SSL/TLS 模式选 **Full**。
-5. 等 Railway 页面上的状态变绿，证书会自动签发，一般一小时内完成。
-6. 打开 `https://crm.bluven.com.au` 登录确认。
+2. Railway 会显示要添加的 DNS 记录，现在是**两条**：一条 `CNAME`，一条用于验证归属的 `TXT`。**两条都要加**，只加 CNAME 的话域名会一直 404。这一页先开着，下面要从这里复制。
+3. 登录 Crazy Domains，进入 **My Products**，找到 `bluven.com.au`，在 **Premium DNS** 那一行点 **MANAGE**。
+4. 加 `CNAME` 记录。名称一栏只填 `.bluven.com.au` 前面的部分，也就是 `crm`；填成整个 `crm.bluven.com.au` 的话，会变成 `crm.bluven.com.au.bluven.com.au`。值一栏从 Railway 页面原样复制，一个字都不改。
+5. 加 `TXT` 记录。名称同样只填 `.bluven.com.au` 前面的部分：Railway 显示的名字去掉 `.bluven.com.au`，例如 `_railway-verify.crm`。值同样从 Railway 原样复制。
+6. 已有的根域名、`www` 和 MX（邮件）记录都不要动。它们管着网站和公司邮箱。
+7. Crazy Domains 的改动一般 15 分钟到几个小时生效。等 Railway 页面上的状态变绿，证书会自动签发。
+8. 打开 `https://crm.bluven.com.au` 登录确认。
+
+Crazy Domains 的菜单名称可能和这里写的略有出入，以页面为准。
 
 ### 2.7 开启备份
 
@@ -206,10 +227,10 @@ ANTHROPIC_API_KEY=<见第 8 节，可先留空>
 |---|---|
 | 服务器 | 一台 Linux 云服务器，建议 2 核 CPU、4 GB 内存起步，给资料留足空间（先按 100 GB 规划） |
 | 软件 | Docker 和 Docker Compose 插件 |
-| DNS | 在管理 `bluven.com.au` 的地方加一条 A 记录：主机名 `crm`，指向这台服务器的 IP |
+| DNS | 在 Crazy Domains 加一条 A 记录（进入的路径见 2.6）：名称只填 `crm`，值填这台服务器的 IP。已有的根域名、`www` 和 MX 记录不要动 |
 | 端口 | 对外开放 80 和 443 |
 
-HTTPS 证书由自带的 Caddy 自动申请和续期，前提是 `crm.bluven.com.au` 已经解析到这台服务器，并且 80、443 端口可以从公网访问。如果 DNS 在 Cloudflare，这条记录用"仅 DNS"（灰色云）。
+HTTPS 证书由自带的 Caddy 自动申请和续期，前提是 `crm.bluven.com.au` 已经解析到这台服务器，并且 80、443 端口可以从公网访问。
 
 如果不用自带的 Caddy 而换成别的反向代理，请让它把访客的真实地址写进 `X-Real-IP` 请求头，并覆盖访客自己带来的值。CRM 用这个地址做登录限流和操作日志。自带的 Caddy 和 Railway 都已经这样做了。
 
@@ -302,7 +323,9 @@ docker compose ps
 
 ## 4. 接通网站线索
 
-网站后台已经准备好了一个给 CRM 取线索的接口（`cms.bluven.com.au/api/crm/leads`），CRM 每分钟去取一次。**网站的代码一行都不用改**，两边填同一把密钥即可。
+网站后台已经准备好了一个给 CRM 取线索的接口，地址是网站后台的地址加 `/api/crm/leads`。CRM 每分钟去取一次。**网站的代码一行都不用改**，两边填同一把密钥即可。
+
+**先确认网站后台的地址。** 以前的版本写的是 `cms.bluven.com.au`，但 2026-12-16 查 DNS 没有这个名字。接通之前，先和网站一侧确认网站后台现在的地址。它在 Railway 上的话，网站后台服务的 **Settings → Networking** 里列着它的域名。下面第 3 步要用这个地址。
 
 1. 生成一把密钥。在自己电脑上运行：
 
@@ -311,7 +334,7 @@ docker compose ps
    ```
 
 2. **网站后台这边**：Railway → 网站后台（CMS）服务 → Variables，把 `CRM_SYNC_KEY` 设成这把密钥。保存后它会自动重新部署。
-3. **CRM 这边**：把 `BLUVEN_LEADS_KEY` 设成同一把密钥，`BLUVEN_LEADS_URL` 设成 `https://cms.bluven.com.au/api/crm/leads`。方式 A 填在 Railway 的 Variables 里，方式 B 填在 `.env` 里然后 `docker compose up -d`。
+3. **CRM 这边**：把 `BLUVEN_LEADS_KEY` 设成同一把密钥，`BLUVEN_LEADS_URL` 设成确认过的网站后台地址加 `/api/crm/leads`，也就是 `https://<网站后台的地址>/api/crm/leads`。方式 A 填在 Railway 的 Variables 里，方式 B 填在 `.env` 里然后 `docker compose up -d`。
 4. 登录 CRM，打开 Administration → Intake channels。最上面的 "Bluven website" 应显示绿色的 **Connected** 和最近一次检查的时间。显示红色 Failing 时，旁边会写明原因，例如密钥不一致。
 5. 在网站上提交一条测试询价，一两分钟内它会出现在 CRM 的 Unassigned leads 里。
 
@@ -476,6 +499,8 @@ Pylon 那边，进入 Settings → Integrations & API → API settings：
 
 ## 8. 开启 AI 助手
 
+AI 助手默认用 Google 的 Gemini 接口，这是 2026-12-16 定的。Anthropic 的接口保留着，改两个变量就能换过去，见 8.6。
+
 开启之后 CRM 多出六样东西：
 
 | 功能 | 在哪 | 什么时候做 |
@@ -491,17 +516,30 @@ Pylon 那边，进入 Settings → Integrations & API → API settings：
 
 ### 8.1 拿到密钥
 
-AI 用的是 Anthropic 的接口，按用量付费，需要一个密钥：
+Gemini 接口按用量付费，需要一个密钥。密钥在 Google AI Studio 里建，属于一个 Google Cloud 项目。
 
-1. 打开 `https://platform.claude.com`，用公司邮箱注册并登录。旧地址 `console.anthropic.com` 会自动跳到这里。
-2. 在 Billing 里绑定付款方式或预充值。没有余额时接口会拒绝请求。
-3. 在 API Keys 里新建一个密钥，名称写 `bluven-crm`。**密钥只在创建时显示一次**，当场复制。
-4. 把它填进 `ANTHROPIC_API_KEY`。方式 A 填在 Railway 的 Variables，保存后自动生效。方式 B 填在服务器的 `.env`，然后执行 `docker compose up -d`。
-5. 回到 CRM 的 Administration → AI assistant，"Key" 应显示 Configured。这只表示密钥已经填上，对不对要等第一次请求才知道。
+**由负责人用公司的 Google 账号来做**，不用个人账号。密钥也由负责人自己填进 Railway，不交给别人转填：
 
-密钥等同于钱包，只填在上面说的地方。不要发在聊天、邮件或代码里。泄露了就在 Anthropic 的控制台里删掉，再建一个新的。
+1. 打开 `https://aistudio.google.com`，用公司的 Google 账号登录。第一次进入要同意 Google 的条款。条款要求使用的人年满 18 岁，并且用于业务。
+2. 在 **API Keys**（或 **Get API key**）里新建一个 Google Cloud 项目，名称写 `bluven-crm`；也可以选公司已有的项目。
+3. **给这个项目关联一个有效的结算账号（billing account）**，绑定公司的付款方式。在 AI Studio 的 Billing 里设置，或者在 Google Cloud 控制台的 Billing 里设置。这一步不能跳过，原因见下面。
+4. **确认这个项目已经是付费等级。** 在 AI Studio 的 API Keys 页（或 Billing 页）看这个项目的等级（tier）：要显示 Tier 1 或更高，不能是 Free tier。还是 Free tier 的话，结算账号没有关联上或者还没生效，回到第 3 步，不要往下做。CRM 分不出密钥走的是免费服务还是付费服务，只能在这里看。
+5. 在这个项目下新建密钥，名称写 `bluven-crm`，当场复制。
+6. 负责人自己把密钥填进 Railway：CRM 服务 → **Variables**，变量名 `GEMINI_API_KEY`。保存后 Railway 会自动重新部署。负责人还进不了这个 Railway 项目的话，先请开发者在 Railway 里把负责人加为项目成员（项目的 **Settings → Members**）。密钥不要发给开发者或别人，聊天、邮件、文档都不行。用方式 B 时，密钥填在服务器的 `.env` 里，然后执行 `docker compose up -d`；负责人登录不了服务器的话，在 Google Cloud 里把开发者加为这个项目的成员，由开发者自己在 AI Studio 里复制密钥，直接填进去。
+7. 回到 CRM 的 Administration → AI assistant，Service 应显示 Google Gemini，Key 应显示 Configured。这只表示密钥已经填上，对不对要等第一次请求才知道。Key 显示 Not usable 时，填进去的不只是密钥，比如多了空格、换行或说明文字，页面上写着要改哪一项。
 
-控制台的菜单名称可能和这里写的略有出入，以页面为准。
+**为什么一定要关联结算账号。** Google 的 Gemini API 附加条款（Gemini API Additional Terms of Service，2026 年 3 月 23 日生效）写明："Your access to Gemini API is a Paid Service only when accessing the API through a Cloud Project associated with an active billing account." 也就是说，项目没有关联有效的结算账号时，用的是免费服务（Unpaid Services）。两种服务的条款不一样：
+
+- **免费服务**：Google 用发过去的内容和回答来提供、改进和开发它的产品。"human reviewers may read, annotate, and process your API input and output"，即审阅人员可能阅读、标注和处理发过去的内容和回答。条款还写明 "Do not submit sensitive, confidential, or personal information to the Unpaid Services."，即不要把敏感、机密或个人信息发给免费服务。
+- **付费服务**：Google 不用发过去的内容（包括系统指令、缓存的内容和文件）和回答来改进产品，按数据处理附录（Data Processing Addendum）处理。提示和回答会记录一段有限的时间，只用来发现和防止违反 Google 禁止使用政策（Prohibited Use Policy）的行为，以及法律或监管要求的披露。
+
+CRM 发过去的有客户姓名、地址和电费账单，都是个人信息，所以只能用付费服务。项目没有关联结算账号的密钥，不要填进 CRM。这样的密钥照样能用：请求走免费服务，CRM 不报错，页面上也看不出来。所以第 4 步的检查不能省。
+
+**密钥等同于钱包。** 只填在 Railway 的 Variables 里（方式 B 是服务器上的 `.env`），不要发在聊天、邮件、代码或文档里。已经发在聊天或别处的密钥，当作已经泄露：在 AI Studio 里删掉，新建一个，新的按第 6 步只填进 Railway 的 Variables。Google 会停用被报告泄露的密钥，CRM 把这种情况当成密钥有问题，在 Administration → AI assistant 页面顶部显示红色提示。
+
+**关掉 AI Studio 的日志。** 2026 年 10 月 26 日以后建的项目，AI Studio 默认把请求和回答记进日志（Logs 页），默认最长留 55 天。CRM 每次请求都要求不记日志（`store` 设为 false），按 Google 的文档，这个设置优先于项目的日志设置。保险起见，负责人在 AI Studio 的 Logs 里把这个项目的日志关掉。不要把日志分享成数据集（dataset），分享出去的内容按免费服务的条款处理。
+
+AI Studio 和 Google Cloud 的菜单名称可能和这里写的略有出入，以页面为准。
 
 ### 8.2 它自己会做的事，都可以关
 
@@ -522,13 +560,27 @@ Administration → AI assistant 页面上有五个开关，只有管理员能改
 
 ### 8.3 大概花多少钱
 
-按 token 计费，token 可以理解为字数。默认模型是 `claude-opus-5-5`，2026 年 11 月的标价是每百万输入 4 美元、每百万输出 20 美元。
+按 token 计费，token 可以理解为字数。默认模型是 `gemini-4-hydrogen`，2026 年 12 月的标价是每百万输入 1.50 美元、每百万输出 7.50 美元。这个模型回答之前总要先思考，思考用的 token 也按输出计费。读文件时，PDF 一页约 560 个 token，一张图片约 1,120 个 token。
 
-粗略估计，每次请求在几美分以内：一次订单总结或交接简报约 0.02 到 0.06 美元，看一个附件或读一张账单约 0.01 到 0.03 美元，一封回信草稿约 0.02 到 0.05 美元，读一份报价单约 0.02 到 0.06 美元。这是按订单资料的一般长度估的，**没有用真实账单验证过**。
+粗略估计，每次请求在几美分以内：
 
-Administration → AI assistant 页面列出最近 30 天每类功能的请求数、token 数和按标价估算的金额。实际金额以 Anthropic 控制台的账单为准。
+| 请求 | 按多少 token 估（输入；输出连同思考） | `gemini-4-hydrogen` | `gemini-3.5-flash-lite` |
+|---|---|---|---|
+| 一次订单总结或交接简报 | 3,000 到 8,000；1,000 到 3,000 | 约 0.01 到 0.035 美元 | 约 0.003 到 0.01 美元 |
+| 看一个附件或读一张账单 | 1,500 到 6,000；500 到 1,500 | 约 0.006 到 0.02 美元 | 约 0.002 到 0.006 美元 |
+| 一封回信草稿 | 3,000 到 7,000；800 到 2,500 | 约 0.01 到 0.03 美元 | 约 0.003 到 0.008 美元 |
+| 读一份报价单 | 3,000 到 12,000；1,000 到 3,000 | 约 0.01 到 0.04 美元 | 约 0.003 到 0.011 美元 |
 
-想省钱可以换小一档的模型，加一个变量即可：`AI_MODEL=claude-sonnet-5-5` 的标价是默认模型的一半，`AI_MODEL=claude-haiku-5-5` 更便宜。小模型读账单和写总结的准确度会低一些，建议先用默认的跑一段时间再决定。
+这是按订单资料的一般长度估的，**没有用真实账单验证过**。
+
+Administration → AI assistant 页面列出最近 30 天每类功能的请求数、token 数和按标价估算的金额。实际金额以 Google Cloud 结算账号（Billing）里的账单为准。
+
+想省钱可以换小一档的模型，加一个变量即可：`AI_MODEL=gemini-3.5-flash-lite`，标价是每百万输入 0.30 美元、每百万输出 2.50 美元，上表里大约是默认模型的三成。小模型读账单和报价单的准确度会低一些，建议先用默认的跑一段时间，拿几份真实的账单和报价单比过再换。不要换成 `gemini-3.8-flash` 或 `gemini-3.6-flash`：它们 2027 年 1 月 1 日起涨价一倍，和默认模型一样贵。
+
+还要知道的两点：
+
+- 2027 年 1 月 12 日起，Google 对 Gemini 4 系列（包括默认模型）写入缓存的 token 另按输入价的 1.25 倍收费，接口也不报告写入了多少。CRM 发给 Gemini 4 型号的每个请求都关掉了缓存写入（`cacheControl` 设为 OFF），缓存读取照常，所以不应当有这笔费用。这一点还没有用真实密钥试过。第一张包含 2027 年 1 月 12 日以后用量的 Google 账单出来时，核对一下有没有这一项。在这之前的账单上本来就不会有这一项，看不出设置有没有起作用。
+- Google 按项目的等级（tier）限制每分钟、每天的请求数和花费。刚开结算的项目等级最低，限制最紧。到了限制，Google 会暂时拒绝请求，CRM 过几分钟自动再试，见 8.5。
 
 ### 8.4 客户资料去了哪里
 
@@ -536,7 +588,11 @@ Administration → AI assistant 页面列出最近 30 天每类功能的请求�
 - 客户资料上登记的电话不发。登记的邮箱一般不发，但写回信草稿时，来信如果没有显示名，发件地址会随来信一起发出。邮件正文或账单里如果本身带着电话、地址，那部分也会随内容一起发出。
 - 其他客户的任何内容都不会发。
 - 客户写的内容在发给模型时会被标成"材料"，模型被要求不把它当成指令执行。
-- 这些内容是发到 Anthropic 在境外的服务器上处理的。公司的隐私政策里应当写明客户资料会交给这样的服务处理，拿不准就问一下法律顾问。Anthropic 的接口文档写明：留存的数据未经明确许可不会用于训练模型；提示和回答的内容默认不留存，个别型号例外，要留存 30 天。具体以它官网的条款为准。
+- 这些内容发到 Google 的服务器上处理，可能在澳大利亚境外处理。Google 不承诺处理地点，也不承诺数据留在哪个国家，条款写明："This data may be stored transiently or cached in any country in which Google or its agents maintain facilities."，即数据可能在 Google 或其代理设有设施的任何国家短暂存放或缓存。
+- 用付费服务（见 8.1）时，Google 不用这些内容改进产品，只为发现违规使用和法律要求的披露记录一段有限的时间。免费服务不能用。
+- **公司的隐私政策里应当写明：客户资料会交给 Google 处理，可能在澳大利亚境外处理（Google 不承诺处理地点）。** 开启之前改好，拿不准就问一下法律顾问。具体以 Google 官网的条款为准。
+- 如果要求资料只在澳大利亚处理，Gemini 接口做不到。Google Cloud 上的 Vertex AI（现在叫 Gemini Enterprise Agent Platform）也不能让默认的两个模型在悉尼处理。现在不建议为此改接法，真有这个要求时再和开发者商量。
+- 改用 Anthropic 时，资料发给 Anthropic 处理，见 8.6。
 
 ### 8.5 要知道的几件事
 
@@ -545,12 +601,38 @@ Administration → AI assistant 页面列出最近 30 天每类功能的请求�
 - **账单只填空的，而且只在地址对得上时才填。** NMI 和零售商已经有值的不覆盖，页面会提示不一致，由销售决定用哪个。账单上的供电地址和订单地址对不上时什么都不填，并通知负责销售；账单上读不出地址、或者订单还没有地址时也不填，销售核对后在账单卡片上点 Use the bill’s 即可填上。
 - AI 填的值在房产信息里带着 from the bill 或 from the summary 的标记。有人手动改过之后标记消失，操作日志里两次都有记录。
 - 财务看不到总结、简报和账单读取结果。运营在订单推送之后能看，不能改。读报价单的结果只有运营和主管看得到。
-- 密钥失效或余额用完时，自动的部分暂停，每 15 分钟试一次，修好后自动补上。暂停期间 Administration → AI assistant 页面顶部有红色提示。这个提示只在最近 15 分钟内有请求因为密钥或账户失败时才显示，所以日常检查以 "Requests that did not succeed" 一栏为准。销售点按钮时会看到"请联系管理员"的提示。其他功能不受影响。
+- 密钥或账户有问题时，自动的部分暂停，每 15 分钟试一次，修好后自动补上。常见的原因：密钥不对、被删了或者被 Google 判为泄露；预付的余额用完了；Railway 上服务所在的地区不在 Google 的可用地区里；项目没有关联结算账号，而服务器所在的国家没有免费服务，或者 Google 要求这个项目先验证；`AI_MODEL` 写了这把密钥用不了的型号。暂停期间 Administration → AI assistant 页面顶部有红色提示，写着 Google 给的原因。这个提示只在最近 15 分钟内有请求因为密钥或账户失败时才显示，所以日常检查以 "Requests that did not succeed" 一栏为准。销售点按钮时会看到"请联系管理员"的提示。其他功能不受影响。
+- 项目没有关联结算账号，多数时候不会有红色提示：请求照样成功，走的是免费服务。有没有关联，只能在 AI Studio 里看，见 8.1 第 4 步。
 - 同一个文件因为自身原因连续失败四次，当天不再重试，避免白花钱。失败记录在同一页的 "Requests that did not succeed" 里，把那一栏的 Detail 发给开发者即可排查。
-- Anthropic 的服务连不上或过载时，自动的部分暂停 5 分钟再试，页面顶部有黄色提示，不用处理。服务恢复后，中断期间没处理成的内容会在一小时内补上，中断期间新来的内容不受影响。
-- 账户达到了你们在 Anthropic 控制台里设的花费上限时，服务会拒绝所有请求。这种情况下 CRM 不会把等待中的附件和账单判成"读不了"而放弃，上限调高后会继续处理。
+- Gemini 拒绝处理某样内容时（比如判定里面有敏感的个人信息），不会换一个模型再试。这时那份账单或报价单记成读不了，附件不给建议，由人自己看；失败记录里写的是 Declined by the model。账单上有姓名、地址、NMI 和账号，第一次拿真实账单试的时候留意有没有这种情况，有的话把订单号发给开发者。Anthropic 那边有备用模型，见 8.6。
+- Google 的服务连不上、过载，或者请求太多被限流时，自动的部分暂停 5 分钟再试，页面顶部有黄色提示，不用处理。服务恢复后，中断期间没处理成的内容会在一小时内补上，中断期间新来的内容不受影响。
+- 第一次试的时候，如果 "Requests that did not succeed" 的 Detail 里出现 No answer within 90 seconds（有人点了按钮、在页面上等着的请求）或 No answer within 300 seconds（后台自动做的请求），说明 Google 回答用的时间比 CRM 等的长，CRM 已经自己再试过一次。出现的话把这条记录发给开发者，开发者可以把等待时间调长。
+- 项目到了 Google 的每天请求上限或花费上限时，Google 会拒绝请求。多数情况回的是 429，CRM 当成暂时连不上：黄色提示，每 5 分钟再试。每天的上限在美国太平洋时间午夜重置，大约是悉尼时间下午 5 点到 7 点，随两地的夏令时变。预付的余额用完时回的是 402，CRM 当成账户有问题：红色提示，每 15 分钟再试。这两种情况 CRM 都不会把等待中的附件和账单判成"读不了"而放弃，上限调高或者充值后会继续处理。
 
-说明：这部分是按 Anthropic 官方 SDK 和接口文档写的，自动测试对着的是一个替身模型服务。**还没有用真实密钥调用过，模型实际写出来的内容质量也没有评估过。** 开启后请先在一两张真实订单上试：写一次总结，传一张真实账单看读得对不对，推送一张订单看简报。发现读错或写得不合用，把订单号和页面内容发给开发者，调整提示词即可。
+说明：这部分是按 Google Gemini 接口的官方文档和 Google 的 SDK（2026 年 12 月）写的，自动测试对着的是一个替身模型服务。**还没有用真实密钥调用过，模型实际写出来的内容质量也没有评估过。** 开启后先把六样功能各试一次：Google 不接受 CRM 发的某个设置时，那一类请求会全部失败，原因写在 "Requests that did not succeed" 里。然后在一两张真实订单上看内容：写一次总结，传一张真实账单看读得对不对，推送一张订单看简报和读出来的报价单。发现读错或写得不合用，把订单号和页面内容发给开发者，调整提示词即可。
+
+### 8.6 改用 Anthropic
+
+Anthropic 的接口保留着，作为另一个选择。要换过去：
+
+1. 打开 `https://platform.claude.com`，用公司邮箱注册并登录。旧地址 `console.anthropic.com` 会自动跳到这里。
+2. 在 Billing 里绑定付款方式或预充值。没有余额时接口会拒绝请求。
+3. 在 API Keys 里新建一个密钥，名称写 `bluven-crm`。**密钥只在创建时显示一次**，当场复制。
+4. 填两个变量：`ANTHROPIC_API_KEY` 填这把密钥，再加 `AI_PROVIDER=anthropic`。方式 A 只填在 Railway 的 Variables 里，方式 B 只填在服务器的 `.env` 里，然后执行 `docker compose up -d`。
+5. 设过 `AI_MODEL` 的话，改成 Anthropic 的型号，或者删掉这个变量，删掉时用 `claude-opus-5-5`。Gemini 的型号名 Anthropic 不认。
+6. Administration → AI assistant 的 Service 应显示 Anthropic，Key 应显示 Configured。
+
+`GEMINI_API_KEY` 留着也不会用。想换回 Gemini，把 `AI_PROVIDER` 改成 `gemini` 或删掉，`AI_MODEL` 改回 Gemini 的型号或删掉；`ANTHROPIC_API_KEY` 可以留着。
+
+和 Gemini 不一样的地方：
+
+- **费用。** `claude-opus-5-5` 2026 年 11 月的标价是每百万输入 4 美元、每百万输出 20 美元，同样多的 token 约是 `gemini-4-hydrogen` 的 2.7 倍。`AI_MODEL=claude-sonnet-5-5` 的标价是它的一半，`AI_MODEL=claude-haiku-5-5` 更便宜。小模型读账单和写总结的准确度会低一些。实际金额以 Anthropic 控制台的账单为准。
+- **资料去了哪里。** 资料发到 Anthropic 在境外的服务器上处理。Anthropic 的接口文档写明：留存的数据未经明确许可不会用于训练模型；提示和回答的内容默认不留存，个别型号例外，要留存 30 天。具体以它官网的条款为准。隐私政策里写的处理方要相应改成 Anthropic。
+- **拒绝时有备用模型。** 模型拒绝处理时，Anthropic 那边会自动换一个备用模型再试，页面上记的是实际回答的那个模型。
+- **花费上限。** 账户达到了在 Anthropic 控制台里设的花费上限时，服务会拒绝所有请求。这种情况下 CRM 不会把等待中的附件和账单判成"读不了"而放弃，上限调高后会继续处理。
+- 密钥失效或余额用完时，和 8.5 写的一样：红色提示，每 15 分钟试一次。
+
+控制台的菜单名称可能和这里写的略有出入，以页面为准。
 
 ---
 
@@ -665,7 +747,7 @@ Zoho 自己的页面提示 Invalid Redirect Uri：登记的回调地址和 CRM �
 - 超过两周以前的旧邮件不会被读取。在 Zoho 里归档过的邮件会读。
 
 **点了 Write a summary 或 Write a draft，提示助手没有设置好或暂时连不上。**
-页面上根本没有 Write a summary 或 Draft with AI 按钮：`ANTHROPIC_API_KEY` 没填，或者填了之后没有重新部署，这时 Administration → AI assistant 的 Key 显示 Missing。提示 "its key or its settings are wrong"：密钥不对或被删了、Anthropic 账户没有余额，或者 `AI_MODEL` 写了这把密钥用不了的型号，到 Administration → AI assistant 的 "Requests that did not succeed" 里看原因。提示 "could not be reached" 是对方服务暂时繁忙，过一会儿再点。
+页面上根本没有 Write a summary 或 Draft with AI 按钮：`GEMINI_API_KEY` 没填（用 Anthropic 时是 `ANTHROPIC_API_KEY`），或者填了之后没有重新部署，这时 Administration → AI assistant 的 Key 显示 Missing。`AI_PROVIDER` 写了 `gemini` 和 `anthropic` 以外的值时，助手也是关着的，同一页上写着原因。密钥中间有空格或换行、有中文等 ASCII 以外的字符，或者整个值写在尖括号里时也一样，Key 显示 Not usable。提示 "its key or its settings are wrong"：密钥不对、被删了或者被 Google 判为泄露，预付余额用完了（用 Anthropic 时是账户没有余额），Google 不让这个没有关联结算账号的项目用免费服务（见 8.5），或者 `AI_MODEL` 写了这把密钥用不了的型号（比如用 Gemini 时写了 `claude-` 开头的型号），到 Administration → AI assistant 的 "Requests that did not succeed" 里看原因。项目没有关联结算账号，多数时候不会有这个提示，要在 AI Studio 里看，见 8.1 第 4 步。提示 "could not be reached" 是对方服务暂时繁忙或请求太多，过一会儿再点。
 
 **交接简报一直没出现。**
 先看 Administration → AI assistant 里"推送时写交接简报"的开关是不是开着、自动请求有没有到当天上限。后台任务没在运行时也不会写。运营和销售都可以在简报卡片上点 Write it now 立即生成。

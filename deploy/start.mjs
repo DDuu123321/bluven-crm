@@ -26,6 +26,28 @@ for (const name of ['DATABASE_URL', 'APP_URL']) {
   if (!process.env[name]) fail(`${name} is not set. See docs/deployment-guide.md for the variables this application needs.`);
 }
 
+/**
+ * An absolute http or https address with nothing after the server's name and port, as APP_URL
+ * has to be: no path, no ?, no #, no user name.
+ */
+function isWebAddress(value) {
+  if (!/^https?:\/\/[^\s/\\?#@]+\/*$/.test(value)) return false;
+  try {
+    return new URL(value).hostname !== '';
+  } catch {
+    return false;
+  }
+}
+
+// APP_URL goes into every link the CRM sends and into the address Zoho sends people back to, and
+// whether it starts with https:// decides whether the sign-in cookie is kept to HTTPS. The links
+// put their own path after it, so anything after the address, such as /login copied from the
+// browser, breaks them all; so does a missing scheme. Either way nothing starts. The value is not
+// repeated: it may be something pasted by mistake.
+if (!isWebAddress(process.env.APP_URL.trim())) {
+  fail('APP_URL has to be the full address of the CRM and nothing after it, starting with https:// or http://: for example https://crm.bluven.com.au, not https://crm.bluven.com.au/login. Correct it and deploy again.');
+}
+
 // 1. The folder for uploaded files exists and can be written by the application.
 const storage = process.env.STORAGE_DIR || '/data/storage';
 try {

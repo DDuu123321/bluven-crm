@@ -137,7 +137,6 @@ export async function runAi<T>(ctx: Ctx, model: AiModel, meta: AiRunMeta, reques
   } else {
     await ctx.db.aiRun.create({ data: opening });
   }
-  const started = Date.now();
   const record = async (status: 'OK' | 'REFUSED' | 'FAILED', usage: AiUsage, servedBy: string, failure: AiError | null) => {
     await ctx.db.aiRun.update({
       where: { id },
@@ -148,7 +147,8 @@ export async function runAi<T>(ctx: Ctx, model: AiModel, meta: AiRunMeta, reques
         outputTokens: usage.outputTokens,
         cacheReadTokens: usage.cacheReadTokens,
         cacheWriteTokens: usage.cacheWriteTokens,
-        durationMs: Date.now() - started,
+        // On the clock createdAt was taken from, so that the two together say when the request ended.
+        durationMs: Math.max(0, nowOf(ctx).getTime() - opening.createdAt.getTime()),
         failure: failure?.failure ?? null,
         error: failure ? (failure.detail || failure.message).slice(0, 1000) : null,
       },
@@ -211,29 +211,36 @@ const SERVICE_WAITS_MIN = [10, 30, 60];
 const MAX_SERVICE_FAILURES_PER_DAY = 8;
 
 /**
+ * When a request ended. A request is recorded when it is sent, and one can take a long time: a
+ * request to Gemini that waits its full five minutes and is tried once more takes ten. Counted
+ * from when it was sent, the wait after such a failure would be over before the failure came in.
+ */
+const ENDED_AT = Prisma.sql`("createdAt" + "durationMs" * INTERVAL '1 millisecond')`;
+
+/**
  * Which of these items background work may try now. A failure of the key or the account is
  * never held against an item: it holds everything back for a while instead (see servicePause).
- * One query for the whole batch, so that a long queue costs no more to look at than a short one.
+ * Each wait runs from when the last failure ended. One query for the whole batch, so that a long
+ * queue costs no more to look at than a short one.
  */
 export async function dueSubjects(db: Db, kind: AiKind, subjectIds: string[], now: Date): Promise<Set<string>> {
   const due = new Set(subjectIds);
   if (subjectIds.length === 0) return due;
-  const groups = await db.aiRun.groupBy({
-    by: ['subjectId', 'failure'],
-    where: { kind, subjectId: { in: subjectIds }, status: { in: ['FAILED', 'REFUSED'] }, createdAt: { gte: new Date(now.getTime() - DAY_MS) } },
-    _count: { _all: true },
-    _max: { createdAt: true },
-  });
+  const groups = await db.$queryRaw<{ subjectId: string; failure: string | null; failures: number; endedAt: Date }[]>(Prisma.sql`
+    SELECT "subjectId", "failure", COUNT(*)::int AS "failures", MAX(${ENDED_AT}) AS "endedAt"
+    FROM "AiRun"
+    WHERE "kind" = ${kind} AND "subjectId" IN (${Prisma.join(subjectIds)}) AND "status" IN ('FAILED', 'REFUSED') AND "createdAt" >= ${new Date(now.getTime() - DAY_MS)}
+    GROUP BY 1, 2`);
   const held = new Map<string, { item: number; itemAt: number; service: number; serviceAt: number }>();
   for (const g of groups) {
-    if (!g.subjectId || g.failure === 'setup') continue;
+    if (g.failure === 'setup') continue;
     const h = held.get(g.subjectId) ?? { item: 0, itemAt: 0, service: 0, serviceAt: 0 };
-    const at = g._max.createdAt?.getTime() ?? 0;
+    const at = g.endedAt.getTime();
     if (g.failure === 'unavailable') {
-      h.service += g._count._all;
+      h.service += g.failures;
       h.serviceAt = Math.max(h.serviceAt, at);
     } else {
-      h.item += g._count._all;
+      h.item += g.failures;
       h.itemAt = Math.max(h.itemAt, at);
     }
     held.set(g.subjectId, h);
@@ -255,25 +262,41 @@ const SETUP_PAUSE_MS = 15 * MINUTE_MS;
 const OUTAGE_PAUSE_MS = 5 * MINUTE_MS;
 
 /**
- * What the service last said was wrong with the key or the account, when that was within the
+ * Of the requests that succeeded and those that failed in this way, the one that ended last,
+ * when it ended within the last `withinMs`. Requests sent within the last day are looked at,
+ * since what counts is when a request ended and one can take long (see ENDED_AT).
+ */
+async function lastOutcome(db: Db, failure: 'setup' | 'unavailable', now: Date, withinMs: number): Promise<{ status: string; error: string | null } | null> {
+  const [last] = await db.$queryRaw<{ status: string; error: string | null; endedAt: Date }[]>(Prisma.sql`
+    SELECT "status"::text AS "status", "error", ${ENDED_AT} AS "endedAt"
+    FROM "AiRun"
+    WHERE "createdAt" >= ${new Date(now.getTime() - DAY_MS)} AND ("status" = 'OK' OR "failure" = ${failure})
+    ORDER BY "endedAt" DESC, "createdAt" DESC
+    LIMIT 1`);
+  return last && last.endedAt.getTime() >= now.getTime() - withinMs ? last : null;
+}
+
+/**
+ * What the service last said was wrong with the key or the account, when it said so within the
  * last quarter of an hour. Background work pauses for that long instead of failing every minute;
  * a request that has succeeded since clears it.
  */
 export async function recentSetupProblem(db: Db, now: Date): Promise<string | null> {
-  const last = await db.aiRun.findFirst({ where: { createdAt: { gte: new Date(now.getTime() - SETUP_PAUSE_MS) }, OR: [{ status: 'OK' }, { failure: 'setup' }] }, orderBy: { createdAt: 'desc' }, select: { status: true, error: true } });
+  const last = await lastOutcome(db, 'setup', now, SETUP_PAUSE_MS);
   return last && last.status !== 'OK' ? (last.error ?? 'The key or the account is not accepted.') : null;
 }
 
 /**
  * Why background work as a whole should wait, or null when it may go on. A wrong key or account
  * holds it for a quarter of an hour; a service that could not be reached holds it for five
- * minutes. Either is over as soon as any request has succeeded. Trouble of this kind hits every
- * item alike, so it is waited out once, here, and not charged to whichever item was being tried.
+ * minutes, both from when the failed request ended. Either is over as soon as any request has
+ * succeeded. Trouble of this kind hits every item alike, so it is waited out once, here, and not
+ * charged to whichever item was being tried.
  */
 export async function servicePause(db: Db, now: Date): Promise<{ reason: 'setup' | 'unavailable'; detail: string } | null> {
   const setup = await recentSetupProblem(db, now);
   if (setup) return { reason: 'setup', detail: setup };
-  const last = await db.aiRun.findFirst({ where: { createdAt: { gte: new Date(now.getTime() - OUTAGE_PAUSE_MS) }, OR: [{ status: 'OK' }, { failure: 'unavailable' }] }, orderBy: { createdAt: 'desc' }, select: { status: true, error: true } });
+  const last = await lastOutcome(db, 'unavailable', now, OUTAGE_PAUSE_MS);
   return last && last.status !== 'OK' ? { reason: 'unavailable', detail: last.error ?? 'The service could not be reached.' } : null;
 }
 
@@ -316,10 +339,12 @@ export async function automaticRequestsByOrder(db: Db, orderIds: string[], now: 
 /**
  * Whether a rejection that has just been recorded for an item settles it for good. The service
  * rejects a request about a file it cannot process, and then asking again only costs money. But
- * it answers the same way when the account has reached a spend limit its owner set, or when
- * something is wrong with requests in general, and then every waiting item would be written off
- * one after the other. So a rejection counts as the item's own only once the service has shown
- * that it works: this item was rejected before, and some request has succeeded since then.
+ * a rejection can also have nothing to do with the item: Anthropic answers that way when the
+ * account has reached a spend limit its owner set (Google answers a spend limit otherwise), and
+ * any service does when something is wrong with requests in general. Then every waiting item
+ * would be written off one after the other. So a rejection counts as the item's own only once
+ * the service has shown that it works: this item was rejected before, and some request has
+ * succeeded since then.
  */
 export async function rejectionSettles(db: Db, kind: AiKind, subjectId: string): Promise<boolean> {
   const rejections = await db.aiRun.findMany({ where: { kind, subjectId, failure: 'rejected' }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 2, select: { createdAt: true } });
@@ -335,10 +360,24 @@ export async function rejectionSettles(db: Db, kind: AiKind, subjectId: string):
 type Price = [input: number, output: number, cacheRead?: number];
 
 /**
- * US dollars per million tokens as listed in November 2026: input, output and, where the price
- * list states it, input read from the cache (otherwise a tenth of the input price is assumed).
+ * US dollars per million tokens: input, output and, where the price list states it, input read
+ * from the cache (otherwise a tenth of the input price is assumed). Anthropic's as listed in
+ * November 2026. Google's as listed on 16 December 2026 for the paid tier, at the standard
+ * service level; thinking is billed as output, and arrives here counted as output. Gemini 3.8
+ * and 3.6 Flash cost half of what is given here until 31 December 2026; the table has their
+ * price from 1 January 2027. Gemini 3.1 Pro Preview is left out: it is a preview, and the only
+ * Gemini model priced by the length of the prompt, at a threshold of its own.
  */
 const PRICES: Record<string, Price> = {
+  'gemini-4-hydrogen': [1.5, 7.5, 0.075],
+  'gemini-3.5-flash-lite': [0.3, 2.5, 0.03],
+  'gemini-4-neon': [3, 15, 0.15],
+  'gemini-4-carbon': [4, 20, 0.2],
+  'gemini-3.8-flash': [1.5, 7.5, 0.15],
+  'gemini-3.6-flash': [1.5, 7.5, 0.15],
+  'gemini-3.1-flash-lite': [0.25, 1.5, 0.025],
+  'gemini-3-flash-preview': [0.5, 3, 0.05],
+  'gemini-2.5-flash-lite': [0.1, 0.4, 0.01],
   'claude-opus-5-5': [4, 20, 0.2],
   'claude-opus-5': [5, 25],
   'claude-opus-4-8': [5, 25],
@@ -371,7 +410,11 @@ export function estimateCostUsd(model: string, usage: TokenCounts, opts: { longP
   const price = (longPrompt ? LONG_PROMPT_PRICES[model] : undefined) ?? PRICES[model];
   if (!price) return null;
   const [input, output, cacheRead = input / 10] = price;
-  // Writing to the cache costs a quarter more than plain input.
+  // Writing to the cache costs a quarter more than plain input. That is Anthropic's rule. Gemini's
+  // answers give no count of tokens written to the cache, and nothing is added for them: requests
+  // to Gemini 4 models turn writing to the cache off (geminiCacheWritesOff in gemini.ts), which
+  // Google starts charging on those models on 12 January 2027, and it charges nothing for writes
+  // on the earlier models.
   return (usage.inputTokens * input + usage.cacheWriteTokens * input * 1.25 + usage.cacheReadTokens * cacheRead + usage.outputTokens * output) / 1_000_000;
 }
 

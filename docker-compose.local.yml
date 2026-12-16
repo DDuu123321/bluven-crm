@@ -3,7 +3,9 @@
 #   docker compose -f docker-compose.local.yml up --build
 #
 # Then open http://localhost:3000 and sign in with one of the demo accounts (see the README).
-# It comes with sample accounts and orders. Nothing in it reaches an outside service.
+# It comes with sample accounts and orders. Nothing in it reaches an outside service, unless a key
+# for the assistant is set in the shell or in the .env next to this file (GEMINI_API_KEY, or
+# ANTHROPIC_API_KEY): then the assistant sends the demo orders' material to that service.
 #
 # Not for real use: plain HTTP, a fixed database password, and accounts whose password is public.
 # To throw everything away and start again:
@@ -18,6 +20,13 @@ x-app-env: &app-env
   APP_URL: http://localhost:${CRM_PORT:-3000}
   APP_TIMEZONE: ${APP_TIMEZONE:-Australia/Sydney}
   STORAGE_DIR: /data/storage
+  # The assistant, off unless a key is set (see above).
+  AI_PROVIDER: ${AI_PROVIDER:-}
+  GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+  GEMINI_BASE_URL: ${GEMINI_BASE_URL:-}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  ANTHROPIC_BASE_URL: ${ANTHROPIC_BASE_URL:-}
+  AI_MODEL: ${AI_MODEL:-}
 
 services:
   db:

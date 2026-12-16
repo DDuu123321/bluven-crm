@@ -9,6 +9,8 @@ export * from './mail/sync';
 export * from './mail/messages';
 export * from './mail/notices';
 export * from './ai/model';
+export * from './ai/gemini';
+export * from './ai/provider';
 export * from './ai/runs';
 export * from './ai/context';
 export * from './ai/summary';

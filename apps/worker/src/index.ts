@@ -2,7 +2,7 @@
 // idle reminders, holds that end, task reminders, the reminders after an installation and
 // before a supplier is to be paid,
 // notification emails, the e-mails to customers and Pylon events.
-import { getConfig, purgeExpiredSessions, runDocumentRetention, runHoldExpiry, runIdleRules, runOperationsReminders, runPurchasingReminders, runTaskReminders, systemCtx } from '@bluven/core';
+import { AI_KEY_VARIABLE, AI_PROVIDER_LABEL, getConfig, hostOf, purgeExpiredSessions, runDocumentRetention, runHoldExpiry, runIdleRules, runOperationsReminders, runPurchasingReminders, runTaskReminders, systemCtx } from '@bluven/core';
 import { getDb } from '@bluven/db';
 import { PylonClient, assistantModel, createPacer, mailApiFactory, pollPylonEvents, processPylonEvents, pullBluvenLeads, purgePylonEvents, reconcilePylonEvents, runAssistantWork, sendCustomerNotices, setAsideCustomerNotices, syncAllMailboxes, zohoSettings } from '@bluven/integrations';
 import { describeMailSetup, sendDailySummaries, sendNotificationEmails } from './mailer';
@@ -158,6 +158,15 @@ if (mail) {
 }
 
 const assistant = assistantModel();
+
+/** The service and the model the assistant uses, or why it is off. */
+function describeAssistant(): string {
+  const { provider, problem } = config.ai;
+  if (!provider) return 'off (AI_PROVIDER is set to something other than gemini or anthropic)';
+  // The key is there but cannot be one. The message names the variable, never its value.
+  if (problem) return `off (${problem})`;
+  return assistant ? `${AI_PROVIDER_LABEL[provider]}, ${assistant.name}` : `off (${AI_KEY_VARIABLE[provider]} not set)`;
+}
 if (assistant) {
   jobs.push({
     // Briefs for orders just pushed and the quotes they were sold on, a look at new attachments, new bills, summaries after a customer wrote.
@@ -188,8 +197,8 @@ if (website.url && website.key) {
 
 console.log(`[${new Date().toISOString()}] worker started (${jobs.map((j) => j.name).join(', ')})`);
 console.log(
-  `  time zone: ${config.timeZone} · notification emails: ${describeMailSetup()} · Pylon API: ${pylon ? 'on' : 'off (PYLON_API_TOKEN not set)'} · customer e-mail: ${mail ? `Zoho (${new URL(mail.mailUrl).host})` : 'off (ZOHO_CLIENT_ID and ZOHO_CLIENT_SECRET not set)'} · assistant: ${assistant ? assistant.name : 'off (ANTHROPIC_API_KEY not set)'} · website leads: ${
-    website.url && website.key ? `pulled from ${new URL(website.url).host}` : 'not pulled (BLUVEN_LEADS_URL and BLUVEN_LEADS_KEY not set)'
+  `  time zone: ${config.timeZone} · notification emails: ${describeMailSetup()} · Pylon API: ${pylon ? 'on' : 'off (PYLON_API_TOKEN not set)'} · customer e-mail: ${mail ? `Zoho (${hostOf(mail.mailUrl)})` : 'off (ZOHO_CLIENT_ID and ZOHO_CLIENT_SECRET not set)'} · assistant: ${describeAssistant()} · website leads: ${
+    website.url && website.key ? `pulled from ${hostOf(website.url)}` : 'not pulled (BLUVEN_LEADS_URL and BLUVEN_LEADS_KEY not set)'
   }`,
 );
 

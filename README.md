@@ -74,7 +74,8 @@ packages/db             Prisma schema, migrations and the database client
 packages/core           Business rules (src/domain) and application services (src/services)
 packages/integrations   Pylon (API client, webhook verification, event processing), the pull of new
                         leads from the Bluven website, customer e-mail through Zoho Mail, and the
-                        AI assistant (src/ai)
+                        AI assistant (src/ai), on Google's Gemini API or, as the alternative,
+                        Anthropic's API
 e2e                     Playwright tests that drive the built application through the whole journey
 deploy                  Start script of the single-container image; Caddyfile, environment template
                         and backup script for Docker Compose
@@ -207,7 +208,9 @@ panels and the inverter have come in, the battery is still on order, so no elect
 booked yet), two warehouses with their opening stock, one installed whose balance
 was asked for and is overdue, one completed, and one each lost and on hold. Customer e-mail, the AI assistant,
 Pylon and notification e-mails are not connected in the demo; their pages say so, and the e-mails
-to customers are kept on the orders, marked as not sent.
+to customers are kept on the orders, marked as not sent. The one exception is the assistant: with
+`GEMINI_API_KEY` or `ANTHROPIC_API_KEY` set in the shell or in the `.env` next to the compose file,
+it is switched on and sends the demo orders' material to that service, at that service's prices.
 
 Stop it with Ctrl+C. `docker compose -f docker-compose.local.yml down -v` throws the demo
 database away, so the next start begins with fresh sample data. If port 3000 is taken, put
@@ -261,11 +264,17 @@ It leaves full-page screenshots of the main screens in `e2e/screenshots`.
 
 No test talks to an outside service. Zoho and the language model are played by small local servers
 (`e2e/scripts/fake-zoho.ts`, `e2e/scripts/fake-model.ts`) that speak the same HTTP as the real
-ones, so the application's own client code runs against them unchanged.
+ones, so the application's own client code runs against them unchanged. The browser tests always
+use Gemini: the model's stand-in answers Gemini's `generateContent` for them. It also still
+answers Anthropic's Messages API, but no test uses that. The Anthropic client is tested on its own
+in `packages/integrations/test/assistant.test.ts`, with a fetch in place of the network; the
+Gemini client in `packages/integrations/test/gemini.test.ts`, against a stand-in of its own,
+Files API included.
 
 ## Production
 
-The CRM is served at `https://crm.bluven.com.au`, next to the website (`www`) and its CMS (`cms`).
+The CRM is served at `https://crm.bluven.com.au`, next to the website (`www`). The DNS of
+`bluven.com.au` is kept at Crazy Domains; the records to add are in the deployment guide.
 There are two supported ways to host it:
 
 - **Railway**, like the website's CMS. The `Dockerfile` built without a target gives one image
@@ -299,13 +308,15 @@ CRM, backups and upgrades are in [docs/deployment-guide.md](docs/deployment-guid
 | `ZOHO_CLIENT_ID`, `ZOHO_CLIENT_SECRET` | Customer e-mail: the Zoho application through which each salesperson connects their own mailbox (redirect address `<APP_URL>/api/zoho/callback`). The automatic e-mails to customers go out through a connected mailbox too. The secret also protects the stored mailbox tokens | off |
 | `ZOHO_ACCOUNTS_URL`, `ZOHO_MAIL_URL` | Zoho's sign-in and mail addresses, for an account outside the Australian data centre | `accounts.zoho.com.au`, `mail.zoho.com.au` |
 | `ZOHO_REQUESTS_PER_MINUTE` | The most requests the worker sends Zoho in a minute while reading mailboxes, all mailboxes together. Zoho blocks an application that passes 30 | `24` |
-| `ANTHROPIC_API_KEY` | The AI assistant: order summaries, drafts for e-mails, recognising attachments, reading electricity bills, the brief for operations, reading the accepted quote for the job's list. A key for Anthropic's API | off |
-| `AI_MODEL` | The model the assistant uses | `claude-opus-5-5` |
+| `GEMINI_API_KEY` | The AI assistant: order summaries, drafts for e-mails, recognising attachments, reading electricity bills, the brief for operations, reading the accepted quote for the job's list. A key for Google's Gemini API from Google AI Studio, made in a Google Cloud project with a billing account linked (without one, Google's terms for unpaid use apply, which allow people at Google to read what is sent) | off |
+| `ANTHROPIC_API_KEY` | The alternative: the same assistant on Anthropic's API. Used with `AI_PROVIDER=anthropic`, or when no Gemini key is set | off |
+| `AI_PROVIDER` | Which service the assistant uses: `gemini` or `anthropic`. Unset: Gemini when `GEMINI_API_KEY` is set, else Anthropic when `ANTHROPIC_API_KEY` is set. Any other value switches the assistant off, which the AI assistant page and the worker's log say | unset |
+| `AI_MODEL` | The model the assistant uses | `gemini-4-hydrogen` with Gemini, `claude-opus-5-5` with Anthropic |
 | `PYLON_API_TOKEN`, `PYLON_API_BASE` | Pylon connection: the worker reads Pylon's events every minute. Without a token quote versions are entered by hand | off |
 | `PYLON_WEBHOOK_SECRET` | Optional: lets Pylon deliver the same events within seconds through `/api/webhooks/pylon` | off |
 | `DATABASE_URL_TEST` | Database for `pnpm test` | see `.env.example` |
 | `DATABASE_URL_E2E`, `E2E_PORT` | Database and port for `pnpm e2e`, so two checkouts can run it side by side | `bluven_e2e` on the local server, `3100` |
-| `ANTHROPIC_BASE_URL` | Another address for the model's API: a gateway in front of it, or a stand-in in tests | Anthropic's own |
+| `GEMINI_BASE_URL`, `ANTHROPIC_BASE_URL` | Another address for that service's API: a gateway in front of it, or a stand-in in tests | the service's own |
 
 ## HTTP API
 

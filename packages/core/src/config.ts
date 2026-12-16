@@ -33,11 +33,66 @@ export interface AppConfig {
    */
   zoho: { clientId: string; clientSecret: string; accountsUrl: string; mailUrl: string; requestsPerMinute: number };
   /**
-   * The assistant: summaries, reply drafts, reading attachments and bills, the brief for
-   * operations. Off unless a key for Anthropic's API is set. `baseUrl` is only for tests and
-   * for a gateway in front of the API.
+   * The assistant: summaries, reply drafts, reading attachments, bills and the accepted quote,
+   * the brief for operations. It uses Google's Gemini API or Anthropic's API. AI_PROVIDER names
+   * one; without it, Gemini when GEMINI_API_KEY is set, else Anthropic when ANTHROPIC_API_KEY is
+   * set. Off unless the chosen service's key is set. `problem` says why it is off when a setting
+   * cannot be used: AI_PROVIDER names neither service (`provider` is then null), or the chosen
+   * service's key cannot be a key (`apiKey` is then empty). `baseUrl` is only for tests and for a
+   * gateway in front of the API.
    */
-  ai: { apiKey: string; model: string; baseUrl: string };
+  ai: { provider: AiProvider | null; apiKey: string; model: string; baseUrl: string; problem: string };
+}
+
+/** The services the assistant can use. */
+export const AI_PROVIDERS = ['gemini', 'anthropic'] as const;
+export type AiProvider = (typeof AI_PROVIDERS)[number];
+
+/** The model each service is asked for when AI_MODEL is not set. */
+export const DEFAULT_AI_MODEL: Record<AiProvider, string> = { gemini: 'gemini-4-hydrogen', anthropic: 'claude-opus-5-5' };
+
+/** Where each service's key goes, for the messages that tell an administrator what to set. */
+export const AI_KEY_VARIABLE: Record<AiProvider, string> = { gemini: 'GEMINI_API_KEY', anthropic: 'ANTHROPIC_API_KEY' };
+
+/** How each service is named on the pages. */
+export const AI_PROVIDER_LABEL: Record<AiProvider, string> = { gemini: 'Google Gemini', anthropic: 'Anthropic' };
+
+/**
+ * Whether a key, already trimmed, cannot be one. Keys are one run of visible ASCII. A space, a
+ * line break or any other character means more than the key was pasted: a note, or a placeholder
+ * left from a template, which may well be in Chinese. So does a value in angle brackets.
+ */
+function notAKey(key: string): boolean {
+  return /[^\x21-\x7e]/.test(key) || (key.startsWith('<') && key.endsWith('>'));
+}
+
+/**
+ * Which service the assistant uses and how it reaches it. A value of AI_PROVIDER that names
+ * neither service switches the assistant off instead of guessing: a guess could send customers'
+ * material to a service nobody chose. So does a key that cannot be one; the service is the one
+ * chosen, so that the page names it. Neither value is repeated in the message, since a key pasted
+ * into the wrong variable, or with a note around it, would otherwise end up on a page and in the logs.
+ */
+function assistantSettings(env: NodeJS.ProcessEnv): AppConfig['ai'] {
+  const named = env.AI_PROVIDER?.trim().toLowerCase() ?? '';
+  const keys: Record<AiProvider, string> = { gemini: env.GEMINI_API_KEY?.trim() ?? '', anthropic: env.ANTHROPIC_API_KEY?.trim() ?? '' };
+  const model = env.AI_MODEL?.trim() ?? '';
+  if (named && !(AI_PROVIDERS as readonly string[]).includes(named)) {
+    return { provider: null, apiKey: '', model, baseUrl: '', problem: 'AI_PROVIDER has to be gemini or anthropic, or be left out. The assistant is off until it is corrected.' };
+  }
+  const provider: AiProvider = named ? (named as AiProvider) : keys.gemini ? 'gemini' : keys.anthropic ? 'anthropic' : 'gemini';
+  if (notAKey(keys[provider])) {
+    const variable = AI_KEY_VARIABLE[provider];
+    return {
+      provider,
+      apiKey: '',
+      model: model || DEFAULT_AI_MODEL[provider],
+      baseUrl: '',
+      problem: `${variable} is not a key as it stands: it has a space, a line break or a character outside plain ASCII in it, or it is a placeholder in angle brackets. Paste only the key, with nothing around it. The assistant is off until it is corrected.`,
+    };
+  }
+  const baseUrl = provider === 'gemini' ? env.GEMINI_BASE_URL : env.ANTHROPIC_BASE_URL;
+  return { provider, apiKey: keys[provider], model: model || DEFAULT_AI_MODEL[provider], baseUrl: (baseUrl?.trim() ?? '').replace(/\/+$/, ''), problem: '' };
 }
 
 let cached: AppConfig | undefined;
@@ -74,11 +129,7 @@ export function getConfig(): AppConfig {
       mailUrl: (env.ZOHO_MAIL_URL?.trim() || 'https://mail.zoho.com.au').replace(/\/+$/, ''),
       requestsPerMinute: Number.isFinite(zohoRate) && zohoRate >= 1 ? Math.min(120, Math.floor(zohoRate)) : 24,
     },
-    ai: {
-      apiKey: env.ANTHROPIC_API_KEY?.trim() ?? '',
-      model: env.AI_MODEL?.trim() || 'claude-opus-5-5',
-      baseUrl: (env.ANTHROPIC_BASE_URL?.trim() ?? '').replace(/\/+$/, ''),
-    },
+    ai: assistantSettings(env),
   };
   return cached;
 }
@@ -96,4 +147,24 @@ export function resetConfigCache(): void {
 export function notificationEmailRoute(config: Pick<AppConfig, 'mailRelay' | 'smtpUrl'> = getConfig()): 'relay' | 'smtp' | null {
   if (config.mailRelay.url && config.mailRelay.key) return 'relay';
   return config.smtpUrl ? 'smtp' : null;
+}
+
+/** How much of an address that is not valid is shown. */
+const SHOWN_OF_ADDRESS = 100;
+
+/**
+ * The host of a web address from the settings, for a log line or a page, or a note that the
+ * address is not valid. A mistyped optional address must not stop anything where it is only
+ * described: at start-up that would stop the worker, and in the single container the whole CRM
+ * with it. Only for addresses that hold no secret, as the note repeats what was typed, cut short.
+ */
+export function hostOf(address: string): string {
+  try {
+    const url = new URL(address);
+    if ((url.protocol === 'https:' || url.protocol === 'http:') && url.host) return url.host;
+  } catch {
+    // Said below.
+  }
+  const typed = address.length > SHOWN_OF_ADDRESS ? `${address.slice(0, SHOWN_OF_ADDRESS)}…` : address;
+  return `an address that is not valid ("${typed}")`;
 }

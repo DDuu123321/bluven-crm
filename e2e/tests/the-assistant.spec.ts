@@ -76,7 +76,7 @@ test('a summary is written on request, and a detail it found is taken over into 
   const requests = await modelRequests();
   const asked = requests.filter((r) => r.kind === 'summary');
   expect(asked).toHaveLength(1);
-  expect(asked[0]).toMatchObject({ model: 'claude-opus-5-5', effort: 'medium', files: [] });
+  expect(asked[0]).toMatchObject({ model: 'gemini-4-hydrogen', effort: 'medium', files: [] });
   expect(asked[0]!.text).toContain('Ava Assist');
   expect(asked[0]!.text).toContain('North-facing tiled roof');
   expect(asked[0]!.text).not.toContain('ava.assist@example.com');
@@ -236,7 +236,9 @@ test('the administrator decides what it does by itself, and managers see what it
   const manager = await signIn(browser, 'manager');
   await manager.page.goto('/settings/assistant');
   await expect(manager.page.getByRole('heading', { name: 'AI assistant' })).toBeVisible();
-  await expect(manager.page.getByText('claude-opus-5-5')).toBeVisible();
+  // The service and the model in use, as the server is set up.
+  await expect(manager.page.getByText('Google Gemini', { exact: true })).toBeVisible();
+  await expect(manager.page.getByText('gemini-4-hydrogen', { exact: true })).toBeVisible();
   const usage = manager.page.locator('section').filter({ has: manager.page.getByRole('heading', { name: 'Use in the last 30 days' }) });
   // The second column is the number of requests: every kind of work was done at least once in this run.
   for (const work of ['Order summaries', 'Reply drafts', 'Recognising e-mail attachments', 'Reading electricity bills', 'Briefs for operations', 'Reading accepted quotes']) {
