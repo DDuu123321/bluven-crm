@@ -6,15 +6,16 @@ arrives to the moment the job is closed with the final payment:
 lead intake and duplicate detection → assignment by the manager → the salesperson opens the job and
 says where the customer came from → follow-up (timeline, tasks, documents) → design in Pylon and
 proposal by e-mail → deposit → push to operations → operations accept the order (ticking that the
-deposit has arrived) or refuse it, list the job's equipment and order it, book the electrician and
-the date once the goods are in, and mark the job as done → the
+deposit has arrived) or refuse it, check the list of what the customer bought (read from the quote
+by the assistant), order the goods or take them from a warehouse, book the electrician and the date
+once the goods are in, and mark the job as done → the
 certificate of compliance goes on file and sales is asked to collect the balance → final payment,
 job closed. The customer is written to automatically at three points. From the push onwards the
 salesperson sees the order's stage and its turning points, not what operations arrange.
 
-**Status (15 December 2026):** the flow is built; the system is not in use yet. A meeting on
-1 December asked for changes to everything from the deposit onwards; all are built except stock
-and costs.
+**Status (16 December 2026):** the flow is built; the system is not in use yet. A meeting on
+1 December asked for changes to everything from the deposit onwards; all are built, ordering,
+deliveries, stock and costs included.
 Built on 13 December, leaving the agreed rules as they were: whether a job comes with a rebate
 (asked at the push) and what is noted about the rebate, a list of electricians, an installation
 date confirmed with the customer, a reminder to apply for the connection approval, the certificate
@@ -23,13 +24,17 @@ operations writing to the customer from the order through a mailbox of their own
 on 14 December, changing a rule each: the deposit is still checked by operations and ticked by hand
 (nothing verifies it automatically), operations either accept or refuse what sales pushed, the
 balance is asked for only once the certificate of compliance is on file, and after the hand-over
-sales no longer sees operations' side of the order. Also decided on 14 December: ordering,
-deliveries, stock and costs become part of this system, in three steps. The first, built on
-15 December, is ordering and arrival: suppliers and an equipment catalogue, the equipment each job
-needs, purchase orders for one job or several, arrivals and freight per order, no electrician or
-installation date until a job's goods are in, and a reminder the day before a supplier is due to
-be paid. Stock (the second step) and costs (the third) are not started. The detail, with the
-defaults chosen where nothing was said and still to be confirmed by the business:
+sales no longer sees operations' side of the order. Also decided on 14 December, and built on
+15 and 16 December: ordering, deliveries, stock and costs are part of this system. Each job lists
+everything on the quote the customer accepted (goods, work on site such as a backup circuit, fees
+such as freight); the assistant reads the quote when the order is pushed, and operations check the
+list before anything is ordered or booked. Then: suppliers and a catalogue with prices and weights,
+purchase orders for one job or several, arrivals at a warehouse or on the customer's site, no
+electrician or installation date until a job's list is checked and its goods are in, a reminder
+the day before a supplier is due to be paid, stock per warehouse with counts (operations only), and
+what each job costs us (goods at their price, inbound freight shared by weight, delivery and
+installation entered by hand), seen by operations and managers only. The business answered most of
+the open questions on 15 December; the defaults still to be confirmed are listed in
 [docs/meeting-2026-12-01.md](docs/meeting-2026-12-01.md). What is built and tested is the whole
 flow: sales, operations up to the closed job, customer e-mail through Zoho Mail, the AI assistant,
 document retention, the report and e-mail templates. Pylon has been checked
@@ -38,15 +43,18 @@ Zoho Mail (including the automatic e-mails to customers), the assistant, the web
 the notification mail relay have only been run against local stand-ins, never against the real
 services. Not built: a connection to accounting software, a time zone per customer
 or salesperson, public holidays in working-day counts, a self-service page for customers, creating
-Pylon projects through the API, converting HEIC photos, and a layout for phones. What comes before
-go-live, and who does it: [docs/project-status.md](docs/project-status.md).
+Pylon projects through the API, converting HEIC photos, a layout for phones, and following which
+units a job takes from stock (each unit taken carries the stock's average freight, and a job that
+is done is charged for what its list needs, so in a few cases what the jobs carry adds up to more
+or less than was paid). What comes before go-live, and who does it:
+[docs/project-status.md](docs/project-status.md).
 
 ## Documentation
 
 | Document | For | Language |
 |---|---|---|
 | [docs/project-status.md](docs/project-status.md) | Everyone: where the project stands and what comes before go-live | 中文 |
-| [docs/meeting-2026-12-01.md](docs/meeting-2026-12-01.md) | Everyone: the changes asked for at the meeting of 1 December 2026, how each was built, and what is decided but not started (stock and costs) | 中文 |
+| [docs/meeting-2026-12-01.md](docs/meeting-2026-12-01.md) | Everyone: the changes asked for at the meeting of 1 December 2026, how each was built, the business's answers, and the defaults still to be confirmed | 中文 |
 | [docs/sales-process-guide.md](docs/sales-process-guide.md) | Sales, managers, operations, finance: how an order goes from lead to closed job | 中文 |
 | [docs/deployment-guide.md](docs/deployment-guide.md) | Whoever installs and runs the system | 中文 |
 | [docs/bluven-lead-forwarding-spec.md](docs/bluven-lead-forwarding-spec.md) | Whoever maintains the Bluven website: how its leads reach the CRM | 中文 |
@@ -96,11 +104,69 @@ Things worth knowing before changing the code:
   new query on these tables has to as well. The certificate of compliance is the one file that
   stays visible. What the assistant is given is built without operations' side.
 - **Whether a job's goods are in is derived, not stored.** `supplyState` in
-  `packages/core/src/domain/purchasing.ts` works it out from the job's equipment (`JobEquipment`)
-  and the purchase order lines earmarked for it. Until it reads `ARRIVED`, the services refuse a
-  new installer or installation date for the job. Jobs that were already being arranged before
-  15 December carry `OpsJob.supplyTracked = false` and keep their old stock status until their
-  first piece of equipment is listed.
+  `packages/core/src/domain/purchasing.ts` works it out from the job's list (`JobEquipment`: goods,
+  work and fees), whether the list still has to be checked against the quote, and the purchase
+  order lines earmarked for it. Until it reads `ARRIVED`, the services refuse a new installer or
+  installation date for the job. Jobs that were already being arranged before 15 December carry
+  `OpsJob.supplyTracked = false` and keep their old stock status until their first line is listed.
+  Whatever marks a list to be checked (`OpsJob.listCheckDue`) also says why in `listCheckReason`:
+  the page words its alert by it, and points below only to the differences or the points in doubt
+  that it shows. `quoteDifferences` reports a line in doubt (`UNSURE`: the list has the number
+  taken for a thing the quote lists on several lines, which may all be separate) only when asked.
+  The services always ask; the order page asks only while the list is to be checked, so that
+  marking it as checked settles the doubt. Marking it as checked also keeps what the accepted
+  quote's reading listed then, as the reader stored it (`OpsJob.listCheckedItems`, JSON; null when
+  no reading listed anything). Accepting the order again clears it, whatever the list holds. A
+  later reading that lists the same, or lists what the reading it replaces listed, does not mark
+  the list again. `sameReadings` in `packages/core/src/domain/quotelist.ts` compares the two as
+  the reader stored them: an item the reader gave no entry in one takes the entry it gave the item
+  of the same kind and words in the other, both ways and only for the comparison; then both are
+  matched to the catalogue as it stands and compared by `sameItems`: the same things in the same
+  numbers. So an entry added, renamed or switched off since changes nothing while the reader gives
+  the item the same entry in both readings or none in one, and two different entries still differ.
+  Goods matched to an entry count by the entry, whatever their words; anything else counts by its
+  kind and its words, as `lineKey` compares them ("440W" and "440 W" differ). Lines added up count
+  by what they come to, a thing in doubt counts by its lines as well, and the order does not count.
+  `compareWithList` pairs a quote item with the line of its entry first, then with a line of its
+  kind that keeps its words or has them as its catalogue name (unless the two are different
+  entries), and last with a line of any kind that keeps its words. Each time, of the lines it could
+  take, it takes one whose number agrees with the item before the first in the list's order. A
+  line written from the quote (`source = 'QUOTE'`) keeps the quote's words, as they pair it with
+  the quote whatever kind operations make it: `changeJobLine` refuses new ones.
+- **Stock and costs are derived too.** Nothing stores a balance: `packages/core/src/domain/stock.ts`
+  works out what is on each warehouse's shelf, held for jobs and free from the arrivals, the job
+  lists and `StockMovement` (counts, and goods that left for a job).
+  `packages/core/src/domain/cost.ts` works out what a job costs us, without GST, and names every
+  figure that is missing instead of guessing it. Freight is shared out by the catalogue's weights
+  each time a cost is worked out. A job that is done or cancelled takes the stock's freight as it
+  stood at the moment it was closed (`jobDoneAt` or `cancelledAt`): a stock line counts for it when
+  it arrived on or before that day and, if it was ordered for a job, became stock in time: strictly
+  before that moment for a job that is done, at that moment or before it for a cancelled order.
+  `PurchaseOrderLine.stockSince` keeps the moment a line ordered for a job became stock: the
+  job was cancelled, or its line was taken off the list or turned out not to be that entry, whether
+  its goods were still on order or had come in at a warehouse; or the job was done while they were
+  still on order. `movePurchaseLinesToStock` in `packages/core/src/services/joblist.ts` sets it,
+  and whatever turns a job's purchase order lines into stock goes through it; a job being done or
+  cancelled passes the moment written on it as such, so that its own lines carry exactly that
+  moment. So goods that become stock later, even the same day, are not in a closed job's figure. A
+  cancelled order counts the lines it sends to stock as it is cancelled, as the units that left a
+  warehouse for it were its goods; a job that is done does not count those it sends to stock as it
+  is done. After that, three things still change a closed job's figure: an arrival or a freight
+  from on or before that day, entered or corrected later; an item's weight changed in the
+  catalogue; a line added to or taken off a purchase order. Nothing clears `stockSince`: Not
+  arrived after all keeps it. Units from stock of an item with no stock order to average carry no
+  freight, and the cost says so: for a job that is done or cancelled, as the stock stood when it
+  was closed. Opening stock carries no freight and is left out of the average, yet every unit a
+  job takes from stock carries the average, whichever unit it was (which one is not followed), and
+  a job that is done is charged for what its list needs. So what all the jobs carry adds up to more
+  or less than was paid when opening stock or units a count adds are taken, or a count finds
+  fewer; when stock with another freight per unit comes in after the day a job is closed; when a
+  job is done with spares at a warehouse (it carries their freight, and the job that takes them
+  carries the average for them again); and when a job is done while its goods are still on order
+  (it is charged their price, and so is the job that takes them from stock). Matching it exactly
+  means working in time order, a moving average that takes out what each job used: a larger change.
+  Costs are for operations and managers only; stock is for operations only (managers see each
+  job's goods on its order, not the stock pages).
 - **Everything is audited.** Each change writes a row to `AuditLog` in the same transaction.
   Database triggers refuse UPDATE, DELETE and TRUNCATE on that table.
 - **Uploaded files** go to `STORAGE_DIR` on disk and are only served through `/api/documents/…`
@@ -132,8 +198,10 @@ The first start builds the application and takes several minutes. Then open
 The sample data is sixteen orders at different points: two unassigned leads, a lead that is
 assigned and not opened yet, orders being followed up, in design and with a proposal out (one of
 them quiet for six days, so the idle reminder shows), two with a deposit (one ready to push), one
-pushed and waiting for operations, one being arranged by operations (its battery is still on
-order, so no electrician can be booked yet), one installed whose balance
+pushed and waiting for operations (with what the assistant read from its quote), one being
+arranged by operations (its list came from the quote; the bollard is taken from a warehouse, the
+panels and the inverter have come in, the battery is still on order, so no electrician can be
+booked yet), two warehouses with their opening stock, one installed whose balance
 was asked for and is overdue, one completed, and one each lost and on hold. Customer e-mail, the AI assistant,
 Pylon and notification e-mails are not connected in the demo; their pages say so, and the e-mails
 to customers are kept on the orders, marked as not sent.
@@ -228,7 +296,7 @@ CRM, backups and upgrades are in [docs/deployment-guide.md](docs/deployment-guid
 | `ZOHO_CLIENT_ID`, `ZOHO_CLIENT_SECRET` | Customer e-mail: the Zoho application through which each salesperson connects their own mailbox (redirect address `<APP_URL>/api/zoho/callback`). The automatic e-mails to customers go out through a connected mailbox too. The secret also protects the stored mailbox tokens | off |
 | `ZOHO_ACCOUNTS_URL`, `ZOHO_MAIL_URL` | Zoho's sign-in and mail addresses, for an account outside the Australian data centre | `accounts.zoho.com.au`, `mail.zoho.com.au` |
 | `ZOHO_REQUESTS_PER_MINUTE` | The most requests the worker sends Zoho in a minute while reading mailboxes, all mailboxes together. Zoho blocks an application that passes 30 | `24` |
-| `ANTHROPIC_API_KEY` | The AI assistant: order summaries, drafts for e-mails, recognising attachments, reading electricity bills, the brief for operations. A key for Anthropic's API | off |
+| `ANTHROPIC_API_KEY` | The AI assistant: order summaries, drafts for e-mails, recognising attachments, reading electricity bills, the brief for operations, reading the accepted quote for the job's list. A key for Anthropic's API | off |
 | `AI_MODEL` | The model the assistant uses | `claude-opus-5-5` |
 | `PYLON_API_TOKEN`, `PYLON_API_BASE` | Pylon connection: the worker reads Pylon's events every minute. Without a token quote versions are entered by hand | off |
 | `PYLON_WEBHOOK_SECRET` | Optional: lets Pylon deliver the same events within seconds through `/api/webhooks/pylon` | off |
