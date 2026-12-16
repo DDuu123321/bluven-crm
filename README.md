@@ -35,7 +35,9 @@ the day before a supplier is due to be paid, stock per warehouse with counts (op
 what each job costs us (goods at their price, inbound freight shared by weight, delivery and
 installation entered by hand), seen by operations and managers only. The business answered most of
 the open questions on 15 December; the defaults still to be confirmed are listed in
-[docs/meeting-2026-12-01.md](docs/meeting-2026-12-01.md). What is built and tested is the whole
+[docs/meeting-2026-12-01.md](docs/meeting-2026-12-01.md). On 16 December it was decided to run the
+CRM on Railway and the assistant on Google's Gemini API; the assistant was moved to Gemini the same
+day, with Anthropic's API kept as the alternative. What is built and tested is the whole
 flow: sales, operations up to the closed job, customer e-mail through Zoho Mail, the AI assistant,
 document retention, the report and e-mail templates. Pylon has been checked
 read-only against the real account; its webhook and gateway payments have not been seen there yet.
