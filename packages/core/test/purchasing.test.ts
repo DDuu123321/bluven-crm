@@ -1315,6 +1315,35 @@ describe('the list of what the customer bought', () => {
       expect(await marked(orderId)).toBe(1);
     });
 
+    it('marks the list again when the reader takes one of two lines in the same words for another entry than before, whichever line it is', async () => {
+      const bollard = (await createEquipment(ops(), { category: 'OTHER', name: 'Traffic bollard 600 mm' })).id;
+      const tall = (await createEquipment(ops(), { category: 'OTHER', name: 'Traffic bollard 900 mm' })).id;
+      // The quote lists the bollard twice, in its summary and in its detail. The reader takes the first line for an entry and gives the second none.
+      const bare: ReadItem = { text: 'Bollard', quantity: 2, kind: 'GOODS', catalogueId: null };
+      const read = [{ ...bare, catalogueId: bollard }, bare];
+      // Read again, it takes the first line for the other entry, or the second, and gives the other line none. An order each.
+      const cases: [Record<string, unknown>, ReadItem[]][] = [
+        [{}, [{ ...bare, catalogueId: tall }, bare]],
+        [second, [bare, { ...bare, catalogueId: tall }]],
+      ];
+      for (const [customer, again] of cases) {
+        const { orderId } = await orderAt(w, 'PUSHED', customer);
+        await readQuote(orderId, read);
+        await acceptHandoff(ops(), { orderId, depositReceived: true });
+        // One line, of the first entry. Operations keep a spare on the list on purpose.
+        const line = await lineOf(orderId, 'Bollard');
+        expect(line).toMatchObject({ equipmentId: bollard, quantity: 2 });
+        await changeJobLine(ops(), { orderId, lineId: line.id, quantity: 3 });
+        await markListChecked(ops(), { orderId });
+        await readAgain(orderId, again, { status: 'READ', items: read });
+        expect((await quoteDifferences(db, orderId)).differences).toEqual([{ type: 'SET', key: `set:${line.id}`, lineId: line.id, name: 'Traffic bollard 600 mm', from: 3, to: 2 }]);
+        expect(await state(orderId)).toBe('TO_CHECK');
+        expect((await db.opsJob.findUniqueOrThrow({ where: { orderId } })).listCheckReason).toBe('DIFFERS');
+        expect(await marked(orderId)).toBe(1);
+        expect((await noteOf(orderId, 'The quote reads differently from the list')).split('\n')).toEqual(['Traffic bollard 600 mm: 2 on the quote, 3 on the list', 'Go through the list before ordering.']);
+      }
+    });
+
     it('keeps a line from the quote paired with it when operations change what it is, read again as before or otherwise', async () => {
       const { orderId } = await orderAt(w, 'PUSHED');
       // The reading took the backup circuit for goods, which would hold the job up until they are ordered.

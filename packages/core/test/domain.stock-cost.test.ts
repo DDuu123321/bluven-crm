@@ -1284,6 +1284,29 @@ describe('two readings of one quote, as the reader stored them', () => {
   it('give an item no entry from other words, nor from words the other reading took for two entries', () => {
     expect(sameReadings([item('Bollard', 2)], [item('Traffic bollard', 2, BOLLARD)], catalogue)).toBe(false);
     expect(sameReadings([item('Bollard', 1), item('Bollard', 1, TALL)], [item('Bollard', 1, BOLLARD), item('Bollard', 1, TALL)], catalogue)).toBe(false);
+    // The other way round too: the entry first given to those words is not lent either.
+    expect(sameReadings([item('Bollard', 1, BOLLARD), item('Bollard', 1, TALL)], [item('Bollard', 1), item('Bollard', 1, TALL)], catalogue)).toBe(false);
+  });
+
+  describe('where the quote lists the item on two lines in the same words', () => {
+    /** The bollard twice, in the quote's summary and in its detail: each line taken for the entry given, or for none. */
+    const twoLines = (first: string | null, second: string | null) => [item('Bollard', 2, first), item('Bollard', 2, second)];
+    /** sameReadings both ways round, with the lines of `b` in the order given and the other way. */
+    const bothWays = (a: QuoteItem[], b: QuoteItem[]) => [b, [...b].reverse()].flatMap((lines) => [sameReadings(a, lines, catalogue), sameReadings(lines, a, catalogue)]);
+
+    it('list the same where the reader gave one line an entry and the other none, and in the other reading that entry or none', () => {
+      expect(bothWays(twoLines(BOLLARD, null), twoLines(null, BOLLARD))).toEqual([true, true, true, true]);
+      expect(bothWays(twoLines(BOLLARD, null), twoLines(null, null))).toEqual([true, true, true, true]);
+      // On one line, the same.
+      expect(bothWays([item('Bollard', 2, BOLLARD)], [item('Bollard', 2)])).toEqual([true, true, true, true]);
+    });
+
+    it('differ where the reader gave one line an entry and the other none, and in the other reading another entry to either line', () => {
+      // Together the two readings gave the words two entries: nothing is lent, and the two entries differ.
+      expect(bothWays(twoLines(BOLLARD, null), twoLines(TALL, null))).toEqual([false, false, false, false]);
+      // On one line, the same.
+      expect(bothWays([item('Bollard', 2, BOLLARD)], [item('Bollard', 2, TALL)])).toEqual([false, false, false, false]);
+    });
   });
 
   it('are matched to the catalogue as it stands: an entry switched off since is none', () => {

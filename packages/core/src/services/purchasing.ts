@@ -605,9 +605,11 @@ export async function applyQuoteDifference(ctx: Ctx, input: { orderId: string; k
 /**
  * Operations has been through the list against the quote. From now on its goods can be ordered,
  * and once they are here, the job can be booked. The job keeps what the reading of the accepted
- * quote lists at this moment, as the reader stored it: a later reading that lists the same, both
- * matched to the catalogue as it stands then (see sameReadings), has nothing new to check.
- * Nothing is kept without a reading that listed something.
+ * quote lists at this moment, as the reader stored it: a later reading that lists the same has
+ * nothing new to check. The two are compared by sameReadings: an item the reader gave no entry
+ * takes the entry the two readings together gave the items of its kind and words, where that is
+ * one entry, and both are matched to the catalogue as it stands then. Nothing is kept without a
+ * reading that listed something.
  */
 export async function markListChecked(ctx: Ctx, input: { orderId: string }): Promise<void> {
   const actor = requireOps(ctx);

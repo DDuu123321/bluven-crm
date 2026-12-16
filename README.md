@@ -119,11 +119,14 @@ Things worth knowing before changing the code:
   no reading listed anything). Accepting the order again clears it, whatever the list holds. A
   later reading that lists the same, or lists what the reading it replaces listed, does not mark
   the list again. `sameReadings` in `packages/core/src/domain/quotelist.ts` compares the two as
-  the reader stored them: an item the reader gave no entry in one takes the entry it gave the item
-  of the same kind and words in the other, both ways and only for the comparison; then both are
-  matched to the catalogue as it stands and compared by `sameItems`: the same things in the same
-  numbers. So an entry added, renamed or switched off since changes nothing while the reader gives
-  the item the same entry in both readings or none in one, and two different entries still differ.
+  the reader stored them: an item the reader gave no entry takes the entry the two readings
+  together gave the items of its kind and words, where that is one entry, in both readings and only
+  for the comparison; then both are matched to the catalogue as it stands and compared by
+  `sameItems`: the same things in the same numbers. So an entry added, renamed or switched off
+  since changes nothing while the reader gives those items one entry across both readings, or
+  none. Where it gives them two, in one reading or across the two (one of two lines in the same
+  words taken for one entry, and in the other reading one of them for another), nothing is lent,
+  so two different entries are not made the same.
   Goods matched to an entry count by the entry, whatever their words; anything else counts by its
   kind and its words, as `lineKey` compares them ("440W" and "440 W" differ). Lines added up count
   by what they come to, a thing in doubt counts by its lines as well, and the order does not count.

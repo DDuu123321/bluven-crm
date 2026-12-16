@@ -170,19 +170,13 @@ export function sameItems(a: readonly MatchedItem[], b: readonly MatchedItem[]):
 }
 
 /**
- * One reading's items as they are set against another reading of the same quote: an item the
- * reader gave no catalogue entry takes the entry the reader gave the items of its kind and words
- * (lineKey) in the other reading, when it gave them one. An item with an entry of its own keeps it,
- * so two different entries stay different.
+ * A reading's items as they are set against another reading of the same quote. `guesses` holds the
+ * entries the reader gave the items of each kind and words (lineKey) in the two readings together.
+ * An item the reader gave no catalogue entry takes the entry the two readings together gave the
+ * items of its kind and words, where that is one entry. Where they gave them two or more, nothing
+ * is lent. An item with an entry of its own keeps it.
  */
-function withGuessesOf(items: readonly QuoteItem[], other: readonly QuoteItem[]): QuoteItem[] {
-  const guesses = new Map<string, Set<string>>();
-  for (const o of other) {
-    const words = lineKey(o.text);
-    if (!o.catalogueId || !words) continue;
-    const key = `${o.kind}:${words}`;
-    guesses.set(key, (guesses.get(key) ?? new Set<string>()).add(o.catalogueId));
-  }
+function withGuessesOf(items: readonly QuoteItem[], guesses: ReadonlyMap<string, ReadonlySet<string>>): QuoteItem[] {
   return items.map((item) => {
     const guessed = item.catalogueId ? undefined : guesses.get(`${item.kind}:${lineKey(item.text)}`);
     return guessed?.size === 1 ? { ...item, catalogueId: [...guessed][0]! } : item;
@@ -192,14 +186,23 @@ function withGuessesOf(items: readonly QuoteItem[], other: readonly QuoteItem[])
 /**
  * Whether two readings of the same quote, as the reader stored them, list the same (see sameItems).
  * Both are matched to the catalogue as it stands, so that an entry added, renamed or switched off
- * since one of them was read does not by itself make them differ. Before that, an item the reader
- * gave no entry in one reading takes the entry it gave the same item in the other, both ways (see
- * withGuessesOf), as the reader's own guess changes with the catalogue too: it may take an item for
- * an entry added, renamed or switched on again since, though it gave it none before. Two different
- * entries still differ. The readings themselves are left as they are.
+ * since one of them was read does not by itself make them differ. Before that, in both readings, an
+ * item the reader gave no entry takes the entry the two readings together gave the items of its
+ * kind and words, where that is one entry (see withGuessesOf), as the reader's own guess changes
+ * with the catalogue too: it may take an item for an entry added, renamed or switched on again
+ * since, though it gave it none before. Where they gave them two, in one reading or across the two,
+ * nothing is lent, on whichever of the quote's lines the reader gave them, so two different entries
+ * are not made the same. The readings themselves are left as they are.
  */
 export function sameReadings(a: readonly QuoteItem[], b: readonly QuoteItem[], catalogue: readonly CatalogueEntry[]): boolean {
-  return sameItems(matchQuoteItems(withGuessesOf(a, b), catalogue), matchQuoteItems(withGuessesOf(b, a), catalogue));
+  const guesses = new Map<string, Set<string>>();
+  for (const item of [...a, ...b]) {
+    const words = lineKey(item.text);
+    if (!item.catalogueId || !words) continue;
+    const key = `${item.kind}:${words}`;
+    guesses.set(key, (guesses.get(key) ?? new Set<string>()).add(item.catalogueId));
+  }
+  return sameItems(matchQuoteItems(withGuessesOf(a, guesses), catalogue), matchQuoteItems(withGuessesOf(b, guesses), catalogue));
 }
 
 /** A line of the job's list, as it is compared with the quote. */
@@ -253,8 +256,10 @@ function agrees(item: MatchedItem, quantity: number): boolean {
  * same words of two kinds each find their own. In each of these rounds, of the lines an item could
  * take it takes one whose number says what the quote says (see agrees) before the first in the
  * list's order, so that goods and work in the same words, whose goods line operations made work,
- * each keep the line of their own number. With `unsure`, also a line that agrees with a thing whose
- * number is in doubt, unless it has all of the thing's lines added up already.
+ * each keep the line of their own number. That holds as a rule, not always: where one of two things
+ * in the same words is in doubt, the other's number may agree with it too, and it may take the
+ * other's line first (see docs/sales-crm-design.md 11.8). With `unsure`, also a line that agrees
+ * with a thing whose number is in doubt, unless it has all of the thing's lines added up already.
  */
 export function compareWithList(items: readonly MatchedItem[], lines: readonly ComparedLine[], options: QuoteCompareOptions = {}): QuoteDifference[] {
   const left = [...lines];

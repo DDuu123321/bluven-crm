@@ -98,9 +98,11 @@ const notesWords = (reading: AcceptedReading | null): string => {
 /**
  * Whether items as the reader stored them list what `reading` lists. Both as the reader stored them,
  * compared by sameReadings: matched to the catalogue as it stands, after an item the reader gave no
- * entry in one has taken the entry it gave the same item in the other. So an entry added, renamed or
- * switched off since does not make the two differ while the reader gives the item the same entry in
- * both, or none in one of them. What is stored is not changed.
+ * entry has taken the entry the two readings together gave the items of its kind and words, where
+ * that is one entry. So an entry added, renamed or switched off since does not make the two differ
+ * while the reader gives those items one entry across both readings, or none. Where it gives them
+ * two, in one reading or across the two, nothing is lent, so two different entries are not made the
+ * same. What is stored is not changed.
  */
 async function listsTheSame(tx: Tx, stored: unknown, reading: AcceptedReading): Promise<boolean> {
   const catalogue = await tx.equipment.findMany({ select: { id: true, name: true, isActive: true } });
@@ -113,7 +115,9 @@ async function listsTheSame(tx: Tx, stored: unknown, reading: AcceptedReading): 
  * the quote; a list that reads differently from it, or has the number taken for a thing whose lines
  * may all be separate (UNSURE), is marked to be checked, unless the reading lists what the one
  * operations last checked the list against listed, or what the reading it replaces listed, as
- * sameReadings compares two readings: operations has been through that already. When operations
+ * sameReadings compares two readings (an item the reader gave no entry takes the entry the two
+ * together gave the items of its kind and words, where that is one entry; then both are matched to
+ * the catalogue as it stands): operations has been through that already. When operations
  * accept the order again, the job first forgets the reading its list was last checked against,
  * whatever the list holds: that was the quote of an earlier submission. A list that was there then
  * is marked to be checked whatever the new submission's quote says, read or not. The job keeps

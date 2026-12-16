@@ -810,10 +810,12 @@ model OpsJob {
   listCheckedAt            DateTime?
   listCheckedById          String?
   /// What the reading of the accepted quote listed when the list was last marked as checked, as the
-  /// reader stored it (the items of QuoteReading). A later reading that lists the same, both matched
-  /// to the catalogue as it stands then, has nothing new to check. Null when no reading of that quote
-  /// listed anything then (not read yet, not readable, or nothing found), and once operations accept
-  /// the order again: the list was checked against an earlier submission's quote.
+  /// reader stored it (the items of QuoteReading). A later reading that lists the same has nothing
+  /// new to check: both are matched to the catalogue as it stands then, after an item the reader gave
+  /// no entry has taken the entry the two readings together gave the items of its kind and words,
+  /// where that is one entry (see sameReadings). Null when no reading of that quote listed anything
+  /// then (not read yet, not readable, or nothing found), and once operations accept the order
+  /// again: the list was checked against an earlier submission's quote.
   listCheckedItems         Json?
 
   // ---- after the installation
