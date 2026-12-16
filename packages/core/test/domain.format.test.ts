@@ -15,6 +15,7 @@ import {
   parseKiloToUnits,
   parseMoneyToCents,
   relativeTime,
+  storableText,
   todayDateOnly,
   zonedTimeToUtc,
 } from '../src/domain';
@@ -129,5 +130,25 @@ describe('the end of a business day', () => {
     // Month and year ends roll over.
     expect(endOfLocalDay('2026-12-31', 'Australia/Sydney')!.toISOString()).toBe('2026-12-31T13:00:00.000Z');
     expect(endOfLocalDay('not a date')).toBeNull();
+  });
+});
+
+describe('text from outside, as it is kept', () => {
+  it('leaves out what the database cannot keep, and the control characters but tab and newline', () => {
+    expect(storableText('Helio\u0000 panel')).toBe('Helio panel');
+    expect(storableText('bell\u0007, escape\u001b, return\r\n')).toBe('bell, escape, return\n');
+    expect(storableText('one\ttwo\nthree')).toBe('one\ttwo\nthree');
+    // Half of a character that takes two goes; a whole one stays.
+    expect(storableText('half \ud83d of one')).toBe('half  of one');
+    expect(storableText('\ude00 the other half')).toBe(' the other half');
+    expect(storableText('a whole one 😀')).toBe('a whole one 😀');
+    expect(storableText('')).toBe('');
+  });
+
+  it('cuts it to the length given, without leaving half a character at the end', () => {
+    expect(storableText('abcdef', 4)).toBe('abcd');
+    expect(storableText('a\u0000bcdef', 4)).toBe('abcd');
+    expect(storableText('abc😀', 4)).toBe('abc');
+    expect(storableText('ab😀', 4)).toBe('ab😀');
   });
 });

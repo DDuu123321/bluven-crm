@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { supplyStates, verifyPassword } from '../src';
+import { loadStockBalances, supplyStates, verifyPassword } from '../src';
 import { DEMO_PASSWORD, DEMO_USERS, createDemoData, samplePdf } from '../src/services/demo';
 import { makeUser, resetDb } from './helpers';
 
@@ -50,7 +50,8 @@ describe('demo data', () => {
 
     // Ordering and arrival: the lists to choose from, the equipment of each job, and what was ordered for it.
     expect(await db.supplier.count()).toBe(2);
-    expect(await db.equipment.count()).toBe(5);
+    expect(await db.equipment.count()).toBe(6);
+    expect(await db.equipment.count({ where: { priceCents: null } })).toBe(0);
     expect(await db.purchaseOrder.count()).toBe(2);
     expect(await db.purchaseOrder.count({ where: { paidOn: { not: null } } })).toBe(1);
     const jobs = await db.opsJob.findMany({ select: { orderId: true, supplyTracked: true, installerId: true, installDate: true, order: { select: { stage: true } } } });
@@ -66,6 +67,45 @@ describe('demo data', () => {
     expect(states.get(byStage.get('COMPLETED')!.orderId)).toBe('ARRIVED');
     // Some of what was ordered went to stock rather than to a job.
     expect(await db.purchaseOrderLine.count({ where: { orderId: null } })).toBe(1);
+    // One job's goods were delivered to the site, the rest came in at the main warehouse.
+    expect((await db.purchaseOrderLine.groupBy({ by: ['arrivedPlace'], _count: { _all: true }, orderBy: { arrivedPlace: 'asc' } })).map((g) => [g.arrivedPlace, g._count._all])).toEqual([
+      ['SITE', 3],
+      ['WAREHOUSE', 3],
+      [null, 1],
+    ]);
+
+    // The quote of the order waiting to be accepted has been read, and so had the quote the job being arranged has its list from:
+    // goods, the work and the fee, the bollard taken from stock.
+    expect(await db.quoteReading.count()).toBe(2);
+    const list = await db.jobEquipment.findMany({ where: { orderId: arranging.orderId }, select: { kind: true, source: true, fromStock: true } });
+    expect(list.map((l) => l.kind).sort()).toEqual(['FEE', 'GOODS', 'GOODS', 'GOODS', 'GOODS', 'WORK']);
+    expect(list.every((l) => l.source === 'QUOTE')).toBe(true);
+    expect(list.reduce((n, l) => n + l.fromStock, 0)).toBe(1);
+    const arrangingJob = await db.opsJob.findUniqueOrThrow({ where: { orderId: arranging.orderId }, select: { listCheckDue: true, listCheckedAt: true } });
+    expect(arrangingJob).toMatchObject({ listCheckDue: false, listCheckedAt: expect.any(Date) });
+
+    // Two warehouses with their opening stock. What the installed job took from the shelf was used when it was done; what
+    // came in for the job being arranged, and the bollard it takes, are held for it.
+    const warehouses = new Map((await db.warehouse.findMany({ select: { id: true, name: true } })).map((w) => [w.id, w.name]));
+    const items = new Map((await db.equipment.findMany({ select: { id: true, name: true } })).map((e) => [e.id, e.name]));
+    const stock = [...(await loadStockBalances(db)).values()]
+      .map((b) => [warehouses.get(b.warehouseId), items.get(b.equipmentId), b.onShelf, b.held, b.free])
+      .sort((a, b) => String(a[0]).localeCompare(String(b[0])) || String(a[1]).localeCompare(String(b[1])));
+    expect(stock).toEqual([
+      ['Main warehouse', 'Corona 15 kW three-phase hybrid inverter', 1, 1, 0],
+      ['Main warehouse', 'Corona 8 kW inverter', 1, 0, 1],
+      ['Main warehouse', 'Helio 440 W panel', 64, 30, 34],
+      ['North store', 'Battery bollard', 4, 1, 3],
+    ]);
+    expect((await db.stockMovement.groupBy({ by: ['reason'], _count: { _all: true }, orderBy: { reason: 'asc' } })).map((g) => [g.reason, g._count._all])).toEqual([
+      ['COUNT', 3],
+      ['USED', 2],
+    ]);
+
+    // The closed job has its prices fixed and the electrician's invoice on record.
+    const closed = byStage.get('COMPLETED')!.orderId;
+    expect(await db.jobCost.count()).toBe(1);
+    expect(await db.jobEquipment.count({ where: { orderId: closed, unitPriceCents: null } })).toBe(0);
 
     // Dated back from the day it runs, so the lists and the report have something to show.
     const oldest = await db.order.findFirstOrThrow({ orderBy: { leadCreatedAt: 'asc' }, select: { leadCreatedAt: true } });

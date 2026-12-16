@@ -6,9 +6,11 @@ import { E2E, zohoEnv } from '../env';
 import { expectStage, shot, signIn } from './helpers';
 
 // What operations does with the customer while an order is theirs: the welcome a customer gets
-// can differ by state, and operations connect a mailbox of their own, write from the order and
-// read the answer there. Runs after the other files: it uses the order one of them pushed, and
-// takes over the one mailbox the stand-in for Zoho has.
+// can differ by state, operations connect a mailbox of their own, write from the order and read
+// the answer there, and the job's list is written from the quote the assistant read at the push,
+// checked, and set back to what the quote says where it differs. Runs after the other files: it
+// uses the order the-assistant.spec.ts pushed and had read, and takes over the one mailbox the
+// stand-in for Zoho has.
 test.describe.configure({ mode: 'serial' });
 
 const CUSTOMER = 'ava.assist@example.com';
@@ -155,4 +157,64 @@ test('the customer’s answer arrives on the order, and operations answer it fro
   await expect(sam.page.getByText('Accepted by operations', { exact: false }).first()).toBeVisible();
   await expect(sam.page.getByText(NSW_SUBJECT, { exact: false })).toHaveCount(0);
   await sam.context.close();
+});
+
+test('accepting the order wrote the job’s list from the quote, and operations check it', async ({ browser }) => {
+  const { context, page } = await signIn(browser, 'ops');
+  await page.goto(orderUrl);
+
+  // The list is what the quote lists, to be checked before anything is ordered or booked.
+  const list = page.locator('section').filter({ has: page.getByRole('heading', { name: 'What the customer bought', exact: true }) });
+  await expect(list.getByText('List to check', { exact: true })).toBeVisible();
+  await expect(list.getByText('Check this list against the quote')).toBeVisible();
+  await expect(list.getByText('15 × Mono 440W solar panels', { exact: true })).toBeVisible();
+  await expect(list.getByText('Not matched to the catalogue yet')).toBeVisible();
+  await expect(list.getByText('1 × Backup circuit for the fridge', { exact: true })).toBeVisible();
+  await expect(list.getByText('1 × Freight', { exact: true })).toBeVisible();
+  await expect(list.getByRole('link', { name: 'Enter a purchase order for this job' })).toHaveCount(0);
+  await expect(page.getByLabel('Installer')).toBeDisabled();
+  await expect(list).toContainText('The assistant read the quote');
+
+  await list.getByRole('button', { name: 'Mark the list as checked' }).click();
+  await expect(list.getByText('List to check', { exact: true })).toHaveCount(0);
+  await expect(list.getByText('To order', { exact: true })).toBeVisible();
+
+  // Read again, the quote says the same: the list stays checked.
+  await list.getByRole('button', { name: 'Read it again' }).click();
+  await expect(list.getByText('Read: 3 items.')).toBeVisible();
+  await expect(list.getByText('Check this list against the quote')).toHaveCount(0);
+  await context.close();
+
+  // None of it is the salesperson's to see.
+  const sam = await signIn(browser, 'sam');
+  await sam.page.goto(orderUrl.replace('/ops/orders/', '/orders/'));
+  await expect(sam.page.getByText('Mono 440W solar panels')).toHaveCount(0);
+  await sam.context.close();
+});
+
+test('a number on the list that differs from the quote is set back to the quote’s from the list', async ({ browser }) => {
+  const { context, page } = await signIn(browser, 'ops');
+  await page.goto(orderUrl);
+  const list = page.locator('section').filter({ has: page.getByRole('heading', { name: 'What the customer bought', exact: true }) });
+  const panels = (n: number) => `${n} × Mono 440W solar panels`;
+
+  // One panel more than the quote has. The line keeps the quote's words: they are not offered for change.
+  await list.getByRole('listitem').filter({ has: page.getByText(panels(15), { exact: true }) }).getByRole('button', { name: 'Change' }).click();
+  const change = page.getByRole('dialog');
+  await expect(change.getByText('A line from the quote keeps the quote’s words.')).toBeVisible();
+  await expect(change.getByLabel('Description')).toHaveCount(0);
+  await change.getByLabel('How many').fill('16');
+  await change.getByRole('button', { name: 'Save' }).click();
+  await expect(change).toBeHidden();
+  await expect(list.getByText(panels(16), { exact: true })).toBeVisible();
+
+  // The card says where the two differ, and the list is not held up again: operations made the change.
+  const differ = list.getByText('Where the quote and the list differ', { exact: true }).locator('..');
+  const row = differ.getByRole('listitem').filter({ hasText: 'Mono 440W solar panels: 15 on the quote, 16 on the list' });
+  await expect(row).toBeVisible();
+  await expect(list.getByText('Check this list against the quote')).toHaveCount(0);
+  await row.getByRole('button', { name: 'Set to 15' }).click();
+  await expect(list.getByText(panels(15), { exact: true })).toBeVisible();
+  await expect(list.getByText('Where the quote and the list differ', { exact: true })).toHaveCount(0);
+  await context.close();
 });

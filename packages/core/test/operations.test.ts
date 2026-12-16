@@ -400,7 +400,7 @@ describe('the lists operations and finance work from', () => {
     // The one with a date comes first; the one nobody has booked yet is at the end.
     expect(jobs.map((j) => j.orderId)).toEqual([waiting.orderId, arranging.orderId]);
     expect(jobs[0]).toMatchObject({ customerName: 'Jane Smith', salesperson: 'Sam Sales', itemsDone: 6, itemsTotal: 6, openItems: [], installDate: parseDateOnly('2026-12-12') });
-    expect(jobs[1]).toMatchObject({ itemsDone: 0, openItems: ['Connection approval', 'Job assigned for the certificates', 'Installer', 'Installation date', 'Delivery', 'Equipment'] });
+    expect(jobs[1]).toMatchObject({ itemsDone: 0, openItems: ['Connection approval', 'Job assigned for the certificates', 'Installer', 'Installation date', 'Delivery', 'Goods'] });
     expect(await opsJobCounts(db)).toEqual({ inProgress: 2, installed: 0 });
     await expect(listOpsJobs(as(w.sam, w.clock), 'IN_PROGRESS')).rejects.toMatchObject({ code: 'forbidden' });
 

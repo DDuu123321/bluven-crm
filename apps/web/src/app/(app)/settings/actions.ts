@@ -50,6 +50,7 @@ export async function updateAssistantAction(formData: FormData): Promise<ActionR
   return runAction(async (ctx) => {
     await updateAssistantSettings(ctx, {
       autoBrief: bool(formData, 'autoBrief'),
+      readQuotes: bool(formData, 'readQuotes'),
       readAttachments: bool(formData, 'readAttachments'),
       readBills: bool(formData, 'readBills'),
       autoSummary: bool(formData, 'autoSummary'),

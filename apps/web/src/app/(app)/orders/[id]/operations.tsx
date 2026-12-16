@@ -1,5 +1,5 @@
-import { STAGE_HINT, getOperationsView, type Ctx } from '@bluven/core';
-import { AfterInstallation, NoticeList, OpsItemList, OpsNotes, SupplyBadge, SupplyLines } from '@/components/operations';
+import { STAGE_HINT, getJobCost, getOperationsView, supplyLabel, type Ctx } from '@bluven/core';
+import { AfterInstallation, JobCostCard, NoticeList, OpsItemList, OpsNotes, SupplyBadge, SupplyLines } from '@/components/operations';
 import { Alert, Badge, Card, CardBody, CardHeader, EmptyState } from '@/components/ui';
 import { fmtDateTime } from '@/lib/fmt';
 
@@ -9,6 +9,7 @@ import { fmtDateTime } from '@/lib/fmt';
  */
 export async function OperationsTab({ ctx, orderId }: { ctx: Ctx; orderId: string }) {
   const view = await getOperationsView(ctx, orderId);
+  const cost = view ? await getJobCost(ctx, orderId) : null;
   if (!view) {
     return (
       <Card>
@@ -42,10 +43,15 @@ export async function OperationsTab({ ctx, orderId }: { ctx: Ctx; orderId: strin
           </Card>
           {view.supply.tracked && (
             <Card>
-              <CardHeader title="Equipment" description="What the job needs, what is ordered for it and what has arrived. The electrician and the date are booked once all of it is here." actions={<SupplyBadge state={view.supply.state} />} />
+              <CardHeader
+                title="What the customer bought"
+                description="Everything on the quote, and how the goods come: ordered, from stock or another way. The electrician and the date are booked once all of them are here."
+                actions={<SupplyBadge state={view.supply.state} label={supplyLabel(view.supply.supply)} />}
+              />
               <SupplyLines supply={view.supply} />
             </Card>
           )}
+          {cost && <JobCostCard cost={cost} />}
           {view.jobDoneAt && (
             <Card>
               <CardHeader title="After the installation" description="Operations ask for the balance once the certificate of compliance is on file. The salesperson collects it; operations and finance see the account." />

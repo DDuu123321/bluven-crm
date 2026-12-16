@@ -16,13 +16,16 @@ import {
   isSalesEditableStage,
   opsItems,
   stageStepIndex,
+  lineKey,
   needAwaited,
   needMissing,
   payByFor,
   supplyDetail,
+  supplyLabel,
   supplyState,
   workingDaysBetween,
   type IdleInput,
+  type JobSupply,
   type OpsJobFacts,
   type StageFacts,
   type SupplyNeed,
@@ -239,14 +242,19 @@ describe('what operations arranges', () => {
     expect(done({ ...nothing, purchaseStatus: 'ORDERED' }).purchase).toBe(true);
   });
 
-  it('settles the equipment of a job with a list only when all of it is here', () => {
-    const equipment = (supply: SupplyNeed[]) => opsItems({ ...nothing, supply, purchaseStatus: 'IN_STOCK' }).find((i) => i.key === 'purchase')!;
+  it('settles the goods of a job with a list only when all of it is here and the list is checked', () => {
+    const goods = (needs: Partial<SupplyNeed>[], checkDue = false, lines = needs.length) =>
+      opsItems({ ...nothing, supply: { lines, checkDue, needs: needs.map((n) => ({ quantity: 10, fromStock: 0, otherSupply: 0, ordered: 0, arrived: 0, lost: 0, ...n })) }, purchaseStatus: 'IN_STOCK' }).find((i) => i.key === 'purchase')!;
     // What was noted about stock before no longer counts once the job has a list.
-    expect(equipment([])).toEqual({ key: 'purchase', label: 'Equipment', done: false, detail: 'Not listed yet' });
-    expect(equipment([{ quantity: 10, fromStock: 0, ordered: 0, arrived: 0 }])).toMatchObject({ done: false, detail: 'Still to order' });
-    expect(equipment([{ quantity: 10, fromStock: 0, ordered: 10, arrived: 0 }])).toMatchObject({ done: false, detail: 'Ordered, not all here yet' });
-    expect(equipment([{ quantity: 10, fromStock: 0, ordered: 10, arrived: 10 }])).toMatchObject({ done: true, detail: 'Arrived' });
-    expect(equipment([{ quantity: 10, fromStock: 10, ordered: 0, arrived: 0 }])).toMatchObject({ done: true, detail: 'In stock' });
+    expect(goods([])).toEqual({ key: 'purchase', label: 'Goods', done: false, detail: 'Not listed yet' });
+    expect(goods([{}])).toMatchObject({ done: false, detail: 'Still to order' });
+    expect(goods([{ ordered: 10 }])).toMatchObject({ done: false, detail: 'Ordered, not all here yet' });
+    expect(goods([{ ordered: 10, arrived: 10 }])).toMatchObject({ done: true, detail: 'Arrived' });
+    expect(goods([{ fromStock: 10 }])).toMatchObject({ done: true, detail: 'In stock' });
+    // Everything here, but the list was written from the quote and nobody has been through it.
+    expect(goods([{ fromStock: 10 }], true)).toMatchObject({ done: false, detail: 'The list is to be checked against the quote' });
+    // Work and fees only: nothing has to come.
+    expect(goods([], false, 2)).toMatchObject({ done: true, detail: 'Nothing to order' });
   });
 
   it('says what is on record in words', () => {
@@ -258,8 +266,10 @@ describe('what operations arranges', () => {
   });
 });
 
-describe('how a job stands for its equipment', () => {
-  const need = (quantity: number, fromStock = 0, ordered = 0, arrived = 0): SupplyNeed => ({ quantity, fromStock, ordered, arrived });
+describe('how a job stands for its goods', () => {
+  const need = (quantity: number, fromStock = 0, ordered = 0, arrived = 0, more: Partial<SupplyNeed> = {}): SupplyNeed => ({ quantity, fromStock, otherSupply: 0, ordered, arrived, lost: 0, ...more });
+  /** A job's list: its goods lines, and as many lines of work and fees as `others`. */
+  const job = (needs: SupplyNeed[], others = 0, checkDue = false): JobSupply => ({ lines: needs.length + others, checkDue, needs });
 
   it('counts what is still to order and what is still to come', () => {
     expect(needMissing(need(10))).toBe(10);
@@ -272,24 +282,62 @@ describe('how a job stands for its equipment', () => {
     expect(needAwaited(need(10, 10))).toBe(0);
   });
 
+  it('counts what comes another way, and replaces what was damaged or lost', () => {
+    // The electrician brings two of the ten: eight are to come from stock or an order.
+    expect(needMissing(need(10, 0, 0, 0, { otherSupply: 2 }))).toBe(8);
+    expect(needMissing(need(10, 8, 0, 0, { otherSupply: 2 }))).toBe(0);
+    expect(needAwaited(need(10, 0, 8, 8, { otherSupply: 2 }))).toBe(0);
+    // Two of the ten held at the warehouse were found broken: two more have to be ordered, and then arrive.
+    expect(needMissing(need(10, 10, 0, 0, { lost: 2 }))).toBe(2);
+    expect(needMissing(need(10, 10, 2, 0, { lost: 2 }))).toBe(0);
+    expect(needAwaited(need(10, 10, 2, 0, { lost: 2 }))).toBe(2);
+    expect(needAwaited(need(10, 10, 2, 2, { lost: 2 }))).toBe(0);
+  });
+
   it('goes from not listed, to order, ordered, to arrived, by the line that is furthest behind', () => {
-    expect(supplyState([])).toBe('UNLISTED');
-    expect(supplyState([need(20, 0, 20, 20), need(1)])).toBe('TO_ORDER');
-    expect(supplyState([need(20, 0, 20, 20), need(1, 0, 1)])).toBe('ORDERED');
-    expect(supplyState([need(20, 0, 20, 20), need(1, 0, 1, 1)])).toBe('ARRIVED');
+    expect(supplyState(job([]))).toBe('UNLISTED');
+    expect(supplyState(job([need(20, 0, 20, 20), need(1)]))).toBe('TO_ORDER');
+    expect(supplyState(job([need(20, 0, 20, 20), need(1, 0, 1)]))).toBe('ORDERED');
+    expect(supplyState(job([need(20, 0, 20, 20), need(1, 0, 1, 1)]))).toBe('ARRIVED');
     // Stock and an order together cover a line.
-    expect(supplyState([need(20, 8, 12, 12)])).toBe('ARRIVED');
-    expect(supplyState([need(20, 8, 12, 11)])).toBe('ORDERED');
-    expect(supplyState([need(20, 8, 11, 11)])).toBe('TO_ORDER');
+    expect(supplyState(job([need(20, 8, 12, 12)]))).toBe('ARRIVED');
+    expect(supplyState(job([need(20, 8, 12, 11)]))).toBe('ORDERED');
+    expect(supplyState(job([need(20, 8, 11, 11)]))).toBe('TO_ORDER');
+    // Work and fees have nothing to come.
+    expect(supplyState(job([], 2))).toBe('ARRIVED');
+  });
+
+  it('holds everything while the list is to be checked against the quote', () => {
+    expect(supplyState(job([need(20, 20)], 1, true))).toBe('TO_CHECK');
+    expect(supplyState(job([need(20)], 0, true))).toBe('TO_CHECK');
+    // An empty list has nothing to check.
+    expect(supplyState(job([], 0, true))).toBe('UNLISTED');
   });
 
   it('says it in the words the page uses', () => {
-    expect(supplyDetail([])).toBe('Not listed yet');
-    expect(supplyDetail([need(20), need(1)])).toBe('Still to order');
-    expect(supplyDetail([need(20, 0, 20), need(1), need(1, 1)])).toBe('1 of 3 still to order');
-    expect(supplyDetail([need(20, 0, 20), need(1, 1)])).toBe('Ordered, not all here yet');
-    expect(supplyDetail([need(20, 0, 20, 20), need(1, 1)])).toBe('Arrived');
-    expect(supplyDetail([need(20, 20), need(1, 1)])).toBe('In stock');
+    expect(supplyDetail(job([]))).toBe('Not listed yet');
+    expect(supplyDetail(job([need(20), need(1)]))).toBe('Still to order');
+    expect(supplyDetail(job([need(20, 0, 20), need(1), need(1, 1)]))).toBe('1 of 3 still to order');
+    expect(supplyDetail(job([need(20, 0, 20), need(1, 1)]))).toBe('Ordered, not all here yet');
+    expect(supplyDetail(job([need(20, 0, 20, 20), need(1, 1)]))).toBe('Arrived');
+    expect(supplyDetail(job([need(20, 20), need(1, 1)]))).toBe('In stock');
+    expect(supplyDetail(job([need(2, 0, 0, 0, { otherSupply: 2 })], 1))).toBe('Nothing to order');
+    expect(supplyDetail(job([need(20)], 0, true))).toBe('The list is to be checked against the quote');
+  });
+
+  it('says on the badge whether goods came in, are in stock, or nothing has to come', () => {
+    expect(supplyLabel(job([need(20, 0, 20, 20)]))).toBe('Goods arrived');
+    expect(supplyLabel(job([need(20, 20)]))).toBe('In stock');
+    expect(supplyLabel(job([need(20, 10, 10, 10)]))).toBe('Goods arrived');
+    expect(supplyLabel(job([], 3))).toBe('Nothing to order');
+    expect(supplyLabel(job([need(20, 20, 0, 0, { lost: 2 })]))).toBe('To order');
+    expect(supplyLabel(job([need(20)], 0, true))).toBe('List to check');
+  });
+
+  it('compares the wording of lines without case, spacing or punctuation', () => {
+    expect(lineKey('  Helio 440 W  Panel ')).toBe('helio 440 w panel');
+    expect(lineKey('Back-up circuit (essential loads)')).toBe('back up circuit essential loads');
+    expect(lineKey('—')).toBe('');
   });
 
   it('works out the day a supplier is to be paid from the day of the order', () => {

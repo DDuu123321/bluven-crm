@@ -99,7 +99,7 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
           {jobs.length === 0 ? (
             <EmptyState title="No jobs are being arranged">Accepted orders stay here until the installation is done.</EmptyState>
           ) : (
-            <Table head={['Order', 'Customer', 'Salesperson', 'Equipment', 'Installation', 'Still open', '']}>
+            <Table head={['Order', 'Customer', 'Salesperson', 'Goods', 'Installation', 'Still open', '']}>
               {jobs.map((j) => (
                 <tr key={j.orderId} className="hover:bg-slate-50/60">
                   <Td className="font-medium text-slate-900">{j.orderNo}</Td>
@@ -109,7 +109,7 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
                   </Td>
                   <Td className="text-slate-600">{j.salesperson}</Td>
                   <Td>
-                    <SupplyBadge state={j.supply} />
+                    <SupplyBadge state={j.supply} label={j.supplyLabel ?? undefined} />
                   </Td>
                   <Td className="text-slate-700">{j.installDate ? formatDateOnly(j.installDate) : <span className="text-slate-400">Not booked</span>}</Td>
                   <Td className="max-w-72 text-slate-600">

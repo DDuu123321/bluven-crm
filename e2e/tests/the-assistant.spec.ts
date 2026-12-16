@@ -7,7 +7,8 @@ import { pdf, shot, signIn, state } from './helpers';
 
 // The assistant, against a stand-in for the language model: a summary and a suggestion taken
 // over, a bill recognised, filed and read, a reply drafted and sent by a person, the brief for
-// operations, and the administrator's page.
+// operations and what the accepted quote lists, and the administrator's page. The job's list
+// written from that reading when operations accept the order is in with-operations.spec.ts.
 test.describe.configure({ mode: 'serial' });
 
 const lead = { externalId: 'ai-1', firstName: 'Ava', lastName: 'Assist', phone: '0414 555 666', email: 'ava.assist@example.com', address: '8 Summary St', suburb: 'Epping', state: 'NSW', postcode: '2121', components: ['Solar', 'Battery'], notes: 'North-facing tiled roof' };
@@ -20,12 +21,12 @@ const run = (script: string, args: string[] = []): unknown => JSON.parse(execFil
 /** Reads the mailboxes once, as the worker does every minute. */
 const readMailboxes = () => run('sync-mail.ts') as { stored: number; failed: number };
 /** One round of the assistant's background work. `later` runs it as if three minutes had passed. */
-const assistantWork = (later = false) => run('assistant-work.ts', later ? ['--later'] : []) as { briefs: number; attachments: number; bills: number; summaries: number; failed: number; setupProblem: string | null };
+const assistantWork = (later = false) => run('assistant-work.ts', later ? ['--later'] : []) as { briefs: number; quotes: number; attachments: number; bills: number; summaries: number; failed: number; setupProblem: string | null };
 /** Lets the assistant finish whatever earlier tests of this run left for it, so that what follows is about this order alone. */
 function catchUp(): void {
   for (let round = 0; round < 12; round++) {
     const done = assistantWork(true);
-    if (done.briefs + done.attachments + done.bills + done.summaries + done.failed === 0) return;
+    if (done.briefs + done.quotes + done.attachments + done.bills + done.summaries + done.failed === 0) return;
   }
   throw new Error('The assistant did not get through its background work.');
 }
@@ -184,10 +185,26 @@ test('operations get a brief with the order', async ({ browser }) => {
   await ops.page.goto(`/ops/orders/${orderId}`);
   const brief = ops.page.locator('#brief');
   await expect(brief).toContainText('The brief is being written');
+  // So is the reading of the quote the customer accepted.
+  const quoteLists = ops.page.locator('#quote-lists');
+  await expect(quoteLists).toContainText('The quote has not been read.');
+  await expect(quoteLists).toContainText('The assistant reads it within a few minutes of the push.');
 
   // The customer wrote since the summary: it is rewritten too, without anyone asking.
-  expect(assistantWork(true)).toMatchObject({ briefs: 1, summaries: 1, failed: 0 });
+  const quotesBefore = (await modelRequests()).filter((r) => r.kind === 'quote').length;
+  expect(assistantWork(true)).toMatchObject({ briefs: 1, quotes: 1, summaries: 1, failed: 0 });
   await ops.page.reload();
+  // Before accepting, operations see what the customer bought, as the quote lists it.
+  await expect(quoteLists).toContainText('Read by AI');
+  await expect(quoteLists.getByRole('listitem').filter({ hasText: '15 × Mono 440W solar panels' })).toContainText('Not in the catalogue');
+  await expect(quoteLists.getByRole('listitem').filter({ hasText: '1 × Backup circuit for the fridge' })).toContainText('Work on site');
+  await expect(quoteLists.getByRole('listitem').filter({ hasText: '1 × Freight' })).toContainText('Fee on the quote');
+  await expect(quoteLists.getByRole('link', { name: 'Open the quote' })).toBeVisible();
+  // What was sent: the file of the quote version the customer accepted, by its name.
+  const quoteReads = (await modelRequests()).filter((r) => r.kind === 'quote');
+  expect(quoteReads).toHaveLength(quotesBefore + 1);
+  expect(quoteReads.at(-1)!.files).toHaveLength(1);
+  expect(quoteReads.at(-1)!.text).toContain('File name: <<<proposal.pdf>>>');
   await expect(brief).toContainText('Written by AI');
   await expect(brief).toContainText('Ava Assist bought a 6.6 kW solar system for her house in Epping.');
   await expect(brief).toContainText('About 18 kWh a day according to the AGL bill');
@@ -222,7 +239,7 @@ test('the administrator decides what it does by itself, and managers see what it
   await expect(manager.page.getByText('claude-opus-5-5')).toBeVisible();
   const usage = manager.page.locator('section').filter({ has: manager.page.getByRole('heading', { name: 'Use in the last 30 days' }) });
   // The second column is the number of requests: every kind of work was done at least once in this run.
-  for (const work of ['Order summaries', 'Reply drafts', 'Recognising e-mail attachments', 'Reading electricity bills', 'Briefs for operations']) {
+  for (const work of ['Order summaries', 'Reply drafts', 'Recognising e-mail attachments', 'Reading electricity bills', 'Briefs for operations', 'Reading accepted quotes']) {
     await expect(usage.locator('tr').filter({ hasText: work }).locator('td').nth(1)).toHaveText(/^[1-9]/);
   }
   await expect(usage.locator('tr').filter({ hasText: 'All together' })).toContainText('about US$');

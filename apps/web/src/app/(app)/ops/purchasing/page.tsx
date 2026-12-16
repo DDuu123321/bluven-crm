@@ -35,7 +35,7 @@ function Orders({ rows, empty }: { rows: PurchaseOrderRow[]; empty: string }) {
                 {po.unitsArrived} of {po.units} here
               </span>
             )}
-            {po.freightCents !== null && <div className="text-xs text-slate-500">Freight {formatCents(po.freightCents)}</div>}
+            {po.freightCents !== null && <div className="text-xs text-slate-500">Freight {formatCents(po.freightCents)} ex GST</div>}
           </Td>
           <Td>
             <PaymentBadge po={po} />
@@ -74,6 +74,9 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
             <LinkButton href="/ops/purchasing/equipment" variant="secondary" size="sm">
               Equipment
             </LinkButton>
+            <LinkButton href="/ops/purchasing/stock" variant="secondary" size="sm">
+              Stock
+            </LinkButton>
             <LinkButton href="/ops/purchasing/new" variant="primary" size="sm">
               Enter a purchase order
             </LinkButton>
@@ -92,15 +95,15 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
       {tab === 'needs' && (
         <Card>
           {needs.length === 0 ? (
-            <EmptyState title="Nothing is waiting to be ordered">Equipment appears here when it is listed on a job that is being arranged and is neither taken from stock nor on a purchase order.</EmptyState>
+            <EmptyState title="Nothing is waiting to be ordered">Goods appear here when they are on the list of a job that is being arranged, and are neither taken from stock, nor supplied another way, nor on a purchase order.</EmptyState>
           ) : (
             // A plain form: the ticked lines travel in the address of the next page.
             <form action="/ops/purchasing/new" method="get">
-              <Table head={['', 'Order', 'Customer', 'Equipment', 'To order']}>
+              <Table head={['', 'Order', 'Customer', 'Goods', 'To order']}>
                 {needs.map((n) => (
-                  <tr key={n.needId} className="hover:bg-slate-50/60">
+                  <tr key={n.needId} className={n.blocked ? 'bg-slate-50/60' : 'hover:bg-slate-50/60'}>
                     <Td className="w-8">
-                      <input type="checkbox" name="need" value={n.needId} aria-label={`${n.orderNo}: ${n.missing} × ${n.equipment}`} className="size-4 rounded border-slate-300 accent-brand-600" />
+                      {!n.blocked && <input type="checkbox" name="need" value={n.needId} aria-label={`${n.orderNo}: ${n.missing} × ${n.equipment}`} className="size-4 rounded border-slate-300 accent-brand-600" />}
                     </Td>
                     <Td>
                       <Link href={`/ops/orders/${n.orderId}#equipment`} className="font-medium text-brand-700 hover:underline">
@@ -108,7 +111,12 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
                       </Link>
                     </Td>
                     <Td className="text-slate-700">{n.customerName}</Td>
-                    <Td className="text-slate-900">{n.equipment}</Td>
+                    <Td>
+                      <div className={n.blocked ? 'text-slate-500' : 'text-slate-900'}>{n.equipment}</div>
+                      {n.blocked && (
+                        <div className="text-xs text-amber-700">{n.blocked === 'CHECK' ? 'Check the job’s list against the quote before ordering.' : 'Match it to the catalogue on the job before ordering.'}</div>
+                      )}
+                    </Td>
                     <Td className="tabular-nums text-slate-900">{n.missing}</Td>
                   </tr>
                 ))}

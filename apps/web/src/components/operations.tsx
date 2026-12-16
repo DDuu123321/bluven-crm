@@ -2,9 +2,9 @@
 // salesperson and the managers (who read it).
 import type { ReactNode } from 'react';
 import Link from 'next/link';
-import { REBATE_METHOD_LABEL, SUPPLY_STATE_LABEL, formatCents, formatDateOnly, type JobNeed, type JobSupplyView, type NoticeView, type OperationsView, type OpsItem, type PaymentState, type SupplyState } from '@bluven/core';
+import { JOB_COST_KIND_LABEL, LINE_KIND_LABEL, REBATE_METHOD_LABEL, SUPPLY_STATE_LABEL, formatCents, formatDateOnly, lineKey, type JobCostView, type JobLine, type JobSupplyView, type NoticeView, type OperationsView, type OpsItem, type PaymentState, type SupplyState } from '@bluven/core';
 import { ActionButton } from '@/components/client';
-import { Badge, Dl, cx, type Tone } from '@/components/ui';
+import { Alert, Badge, Card, CardBody, CardHeader, Dl, cx, type Tone } from '@/components/ui';
 import { fmtDate, fmtDateTime } from '@/lib/fmt';
 import type { ActionResult } from '@/lib/action-types';
 
@@ -33,47 +33,70 @@ export function OpsItemList({ items }: { items: OpsItem[] }) {
   );
 }
 
-const SUPPLY_TONE: Record<SupplyState, Tone> = { UNLISTED: 'slate', TO_ORDER: 'amber', ORDERED: 'blue', ARRIVED: 'green' };
+const SUPPLY_TONE: Record<SupplyState, Tone> = { UNLISTED: 'slate', TO_CHECK: 'violet', TO_ORDER: 'amber', ORDERED: 'blue', ARRIVED: 'green' };
 
-/** How a job stands for its equipment. Nothing for a job that does not follow its list. */
-export function SupplyBadge({ state }: { state: SupplyState | null }) {
+/** How a job stands for its goods. Nothing for a job that does not follow its list. `label` says more for a job that is ready. */
+export function SupplyBadge({ state, label }: { state: SupplyState | null; label?: string }) {
   if (!state) return <span className="text-xs text-slate-400">Not listed here</span>;
-  return <Badge tone={SUPPLY_TONE[state]}>{SUPPLY_STATE_LABEL[state]}</Badge>;
+  return <Badge tone={SUPPLY_TONE[state]}>{label ?? SUPPLY_STATE_LABEL[state]}</Badge>;
 }
 
-/** Where one line of a job's equipment stands: still to order, on its way, or here. */
-export function NeedBadge({ need }: { need: JobNeed }) {
-  if (need.missing > 0) return <Badge tone="amber">{need.missing} to order</Badge>;
-  if (need.awaited > 0) return <Badge tone="blue">Waiting for {need.awaited}</Badge>;
+/** Where one line of a job's list stands: work or a fee, goods still to order, on their way, or here. */
+export function LineBadge({ line }: { line: JobLine }) {
+  if (line.kind !== 'GOODS') return <Badge>{LINE_KIND_LABEL[line.kind]}</Badge>;
+  if (line.missing > 0) return <Badge tone="amber">{line.missing} to order</Badge>;
+  if (line.awaited > 0) return <Badge tone="blue">Waiting for {line.awaited}</Badge>;
+  if (line.fromStock === 0 && line.ordered === 0) return <Badge>Comes another way</Badge>;
   return <Badge tone="green">Here</Badge>;
 }
 
-/** Where the units of one line come from, in words: "5 from stock, 10 ordered, 10 arrived". */
-export function needSources(need: JobNeed): string {
-  const parts = [need.fromStock > 0 ? `${need.fromStock} from stock` : '', need.ordered > 0 ? `${need.ordered} ordered` : '', need.arrived > 0 ? `${need.arrived} arrived` : ''].filter(Boolean);
+/** Where the units of a goods line come from, in words: "5 from stock at Main warehouse, 10 ordered, 10 arrived". */
+export function lineSources(line: JobLine): string {
+  if (line.kind !== 'GOODS') return '';
+  const parts = [
+    line.fromStock > 0 ? `${line.fromStock} from stock${line.stockWarehouse ? ` at ${line.stockWarehouse}` : ''}` : '',
+    line.otherSupply > 0 ? `${line.otherSupply} come${line.otherSupply === 1 ? 's' : ''} another way` : '',
+    line.ordered > 0 ? `${line.ordered} ordered` : '',
+    line.arrived > 0 ? `${line.arrived} arrived` : '',
+    line.lost > 0 ? `${line.lost} damaged or lost` : '',
+  ].filter(Boolean);
   return parts.join(', ') || 'Nothing ordered yet';
 }
 
-/** The lines of a job's equipment: how many of what, where they come from, and how each stands. */
-export function NeedList({ needs, actions }: { needs: JobNeed[]; /** For operations: what can be done with each line. */ actions?: (need: JobNeed) => ReactNode }) {
+/** The lines of a job's list: how many of what, where goods come from, and how each stands. */
+export function JobLineList({ lines, actions }: { lines: JobLine[]; /** For operations: what can be done with each line. */ actions?: (line: JobLine) => ReactNode }) {
   return (
     <ul className="divide-y divide-slate-100">
-      {needs.map((n) => (
-        <li key={n.id} className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 px-4 py-2.5">
-          <div className="min-w-0">
-            <p className="text-sm font-medium text-slate-900">
-              {n.quantity} × {n.name}
-            </p>
-            <p className="text-sm text-slate-500">{needSources(n)}</p>
-          </div>
-          <div className="flex shrink-0 items-center gap-3">
-            <NeedBadge need={n} />
-            {actions?.(n)}
-          </div>
-        </li>
-      ))}
+      {lines.map((l) => {
+        const sources = lineSources(l);
+        // The line's own words, where the catalogue calls it something else: the quote's, or those operations listed it as.
+        const own = l.equipmentId && l.text && lineKey(l.text) !== lineKey(l.name) ? `${l.source === 'QUOTE' ? 'On the quote' : 'Listed as'}: ${l.text}` : '';
+        return (
+          <li key={l.id} className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 px-4 py-2.5">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-slate-900">
+                {l.quantity} × {l.name}
+              </p>
+              {own && <p className="text-xs text-slate-500">{own}</p>}
+              {l.kind === 'GOODS' && !l.equipmentId && <p className="text-xs text-amber-700">Not matched to the catalogue yet</p>}
+              {sources && <p className="text-sm text-slate-500">{sources}</p>}
+            </div>
+            <div className="flex shrink-0 items-center gap-3">
+              <LineBadge line={l} />
+              {actions?.(l)}
+            </div>
+          </li>
+        );
+      })}
     </ul>
   );
+}
+
+/** Where a line of a purchase order came in, in words. */
+function arrivedWords(l: JobSupplyView['purchaseOrders'][number]['lines'][number]): string {
+  if (!l.arrivedOn) return '';
+  const where = l.arrivedPlace === 'SITE' ? ', on site' : l.warehouse ? `, at ${l.warehouse}` : '';
+  return ` (arrived ${formatDateOnly(l.arrivedOn)}${where})`;
 }
 
 /** The purchase orders that have something for a job, one line each. */
@@ -90,21 +113,113 @@ export function JobPurchaseOrders({ purchaseOrders, linked, className }: { purch
           ) : (
             <span className="font-medium text-slate-900">PO {po.poNumber}</span>
           )}
-          , {po.supplier}, ordered {formatDateOnly(po.orderedOn)}: {po.lines.map((l) => `${l.quantity} × ${l.equipment}${l.arrivedOn ? ` (arrived ${formatDateOnly(l.arrivedOn)})` : ''}`).join(', ')}
+          , {po.supplier}, ordered {formatDateOnly(po.orderedOn)}: {po.lines.map((l) => `${l.quantity} × ${l.equipment}${arrivedWords(l)}`).join(', ')}
         </li>
       ))}
     </ul>
   );
 }
 
-/** The equipment a job needs and the purchase orders that have something for it, to read. */
+/** A job's list and the purchase orders that have something for it, to read. */
 export function SupplyLines({ supply, linked }: { supply: JobSupplyView; /** For operations, who can open a purchase order. */ linked?: boolean }) {
-  if (supply.needs.length === 0) return <p className="px-4 py-3 text-sm text-slate-500">{supply.tracked ? 'Nothing is listed yet.' : 'This job was accepted before equipment was listed here.'}</p>;
+  if (supply.lines.length === 0) return <p className="px-4 py-3 text-sm text-slate-500">{supply.tracked ? 'Nothing is listed yet.' : 'This job was accepted before its goods were listed here.'}</p>;
   return (
     <>
-      <NeedList needs={supply.needs} />
+      <JobLineList lines={supply.lines} />
       <JobPurchaseOrders purchaseOrders={supply.purchaseOrders} linked={linked} className="border-t border-slate-100 px-4 py-2.5" />
     </>
+  );
+}
+
+/**
+ * What a job costs us, without GST: its goods at their purchase price, the freight that brought
+ * them in, shared out by weight, and the costs entered by hand. Figures that are missing are
+ * named and left out of the total. For operations and the managers only.
+ */
+export function JobCostCard({
+  cost,
+  entry,
+  actions,
+}: {
+  cost: JobCostView;
+  /** For operations: the button that enters a cost by hand. */
+  entry?: ReactNode;
+  /** For operations: what can be done with a cost entered by hand. */
+  actions?: (m: JobCostView['manual'][number]) => ReactNode;
+}) {
+  const row = (key: string, label: ReactNode, amount: ReactNode, extra?: ReactNode) => (
+    <li key={key} className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 px-4 py-2 text-sm">
+      <div className="min-w-0 text-slate-700">{label}</div>
+      <div className="flex shrink-0 items-center gap-3">
+        <span className="tabular-nums text-slate-900">{amount}</span>
+        {extra}
+      </div>
+    </li>
+  );
+  // Why a line costs more units than the job needs: what its list asks for, less what comes another way.
+  const beyond = (g: JobCostView['goods'][number]) => [g.writtenOff > 0 ? `${g.writtenOff} written off` : '', g.extra > 0 ? `${g.extra} more than needed went to the site` : ''].filter(Boolean).join(', ');
+  const empty = cost.goods.length === 0 && cost.freight.length === 0 && cost.manual.length === 0;
+  return (
+    <Card id="cost">
+      <CardHeader
+        title="What this job costs us"
+        description="Without GST. The goods at their purchase price, the freight that brought them in shared out by weight, and the costs entered by hand. Only operations and the managers see this."
+        actions={entry}
+      />
+      {empty ? (
+        <p className="px-4 py-3 text-sm text-slate-500">Nothing to cost yet: no goods are listed and no cost has been entered.</p>
+      ) : (
+        <ul className="divide-y divide-slate-100">
+          {cost.goods.map((g, i) =>
+            row(
+              `g${i}`,
+              <>
+                {g.units} × {g.name}
+                {beyond(g) && <span className="text-slate-500"> ({beyond(g)})</span>}
+                {g.priceCents !== null && <span className="text-slate-500"> at {formatCents(g.priceCents)}</span>}
+                {g.priceFixed && <span className="text-xs text-slate-500"> · price fixed at the final payment</span>}
+              </>,
+              g.amountCents !== null ? formatCents(g.amountCents) : <span className="text-amber-700">No price</span>,
+            ),
+          )}
+          {cost.freight.map((f, i) => row(`f${i}`, <>Freight in: {f.label}</>, formatCents(f.amountCents)))}
+          {cost.manual.map((m) =>
+            row(
+              m.id,
+              <>
+                {JOB_COST_KIND_LABEL[m.kind]}
+                {m.note && <span className="text-slate-500"> · {m.note}</span>}
+              </>,
+              formatCents(m.amountCents),
+              actions?.(m),
+            ),
+          )}
+          <li className="flex items-center justify-between gap-3 bg-slate-50/60 px-4 py-2.5 text-sm font-semibold text-slate-900">
+            <span>Total{cost.warnings.length > 0 ? ' so far' : ''}</span>
+            <span className="tabular-nums">{formatCents(cost.totalCents)}</span>
+          </li>
+        </ul>
+      )}
+      {(cost.warnings.length > 0 || cost.notes.length > 0 || (cost.pricesFixedAt && cost.goods.some((g) => g.priceFixed))) && (
+        <CardBody className="space-y-2 border-t border-slate-100">
+          {cost.warnings.length > 0 && (
+            <Alert tone="amber" title="Not in the total yet">
+              <ul className="list-disc space-y-0.5 pl-4">
+                {cost.warnings.map((w) => (
+                  <li key={w}>{w}</li>
+                ))}
+              </ul>
+            </Alert>
+          )}
+          {cost.notes.map((n) => (
+            <p key={n} className="text-xs text-slate-500">
+              {n}
+            </p>
+          ))}
+          {cost.pricesFixedAt && cost.goods.some((g) => g.priceFixed) && <p className="text-xs text-slate-500">The prices of the goods were fixed when the final payment came in, {fmtDate(cost.pricesFixedAt)}. Until then they follow the catalogue.</p>}
+        </CardBody>
+      )}
+    </Card>
   );
 }
 

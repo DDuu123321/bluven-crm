@@ -34,7 +34,7 @@ export default async function AssistantSettingsPage() {
     <>
       <PageHeader
         title="AI assistant"
-        description="Summaries of orders, drafts for e-mails, a first look at what customers attach, reading electricity bills, and the brief operations get with each order. Everything it writes is marked as written by AI and is checked by a person before it is used."
+        description="Summaries of orders, drafts for e-mails, a first look at what customers attach, reading electricity bills, the brief operations get with each order, and reading the quote the customer accepted for the job’s list. Everything it writes or reads is marked as such and is checked by a person before it is used."
       />
       <div className="mb-4 space-y-2">
         {!configured && (
@@ -66,8 +66,8 @@ export default async function AssistantSettingsPage() {
               ]}
             />
             <p className="mt-3 text-xs text-slate-500">
-              What is sent to the model: the record of the one order being worked on (enquiry, notes, timeline, e-mails with that customer, quote figures) and, for a bill or an attachment, the file itself. The phone numbers and e-mail addresses on the customer’s record are
-              left out, though an e-mail or a bill can of course contain them. Nothing about other customers is sent.
+              What is sent to the model: the record of the one order being worked on (enquiry, notes, timeline, e-mails with that customer, quote figures) and, for a bill or an attachment, the file itself. To read the quote a customer accepted, that quote or the
+              contract they signed is sent, with the names in the equipment catalogue. The phone numbers and e-mail addresses on the customer’s record are left out, though an e-mail, a bill or a quote can of course contain them. Nothing about other customers is sent.
             </p>
           </CardBody>
         </Card>
@@ -78,6 +78,7 @@ export default async function AssistantSettingsPage() {
             <ActionForm action={updateAssistantAction} keepValues stayOpen className="space-y-3">
               <fieldset disabled={!canEdit} className="space-y-3">
                 <Checkbox name="autoBrief" defaultChecked={settings.autoBrief} label="Write the brief for operations when an order is pushed" />
+                <Checkbox name="readQuotes" defaultChecked={settings.readQuotes} label="Read the quote the customer accepted when an order is pushed, for the job’s list" />
                 <Checkbox name="readAttachments" defaultChecked={settings.readAttachments} label="Look at what customers attach to their e-mails and suggest the folder" />
                 <Checkbox name="readBills" defaultChecked={settings.readBills} label="Read electricity bills as they are filed, and fill in an empty NMI and retailer" />
                 <Checkbox name="autoSummary" defaultChecked={settings.autoSummary} label="Rewrite an order’s summary when the customer writes" />

@@ -3,20 +3,30 @@
 import {
   acceptHandoff,
   addInstallerToJob,
+  addJobCost,
+  addJobLine,
   addOpsNote,
   addPurchaseLine,
+  applyQuoteDifference,
   askForBalance,
   confirmFinalPayment,
   confirmInstallDate,
   createEquipment,
   createInstaller,
+  changeJobLine,
   createPurchaseOrder,
   createSupplier,
+  createWarehouse,
   deletePurchaseOrder,
+  linkJobLine,
   markJobDone,
+  markListChecked,
   markPurchaseArrived,
   markPurchasePaid,
-  removeJobEquipment,
+  recordHeldGoodsOut,
+  recordStockCount,
+  removeJobCost,
+  removeJobLine,
   removePurchaseLine,
   retryNotice,
   returnHandoff,
@@ -28,15 +38,18 @@ import {
   undoPurchaseArrival,
   updateEquipment,
   updateInstaller,
+  updateJobCost,
   updateOpsJob,
   updatePurchaseOrder,
   updateSupplier,
+  updateWarehouse,
   ValidationError,
 } from '@bluven/core';
-import { sendOrderEmail } from '@bluven/integrations';
+import { readQuoteNow, sendOrderEmail } from '@bluven/integrations';
 import { INVALID_REQUEST, runAction, validArgs } from '@/lib/action';
 import type { ActionResult } from '@/lib/action-types';
-import { bool, dateOnly, int, list, money, str } from '@/lib/form';
+import { requireAssistant } from '@/lib/assistant';
+import { bool, dateOnly, int, kilo, list, money, str } from '@/lib/form';
 
 // ---- taking an order on, or sending it back
 
@@ -218,20 +231,179 @@ export async function retryNoticeAction(noticeId: string): Promise<ActionResult>
   });
 }
 
-// ---- the equipment a job needs
+// ---- what the customer bought: the job's list
 
-/** Puts a piece of equipment on the job's list, or changes how many it needs and how many come from stock. */
+/** Where the units of a goods line come from, as the form gives it. Work and fees come from nowhere. */
+const lineSupply = (formData: FormData) => {
+  const fromStock = int(formData, 'fromStock') ?? 0;
+  return { fromStock, stockWarehouseId: fromStock > 0 ? str(formData, 'stockWarehouseId') || null : null, otherSupply: int(formData, 'otherSupply') ?? 0 };
+};
+
+/** Puts goods from the catalogue on the job's list. */
 export async function setJobEquipmentAction(orderId: string, formData: FormData): Promise<ActionResult> {
   if (!validArgs(orderId, formData)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
-    await setJobEquipment(ctx, { orderId, equipmentId: str(formData, 'equipmentId'), quantity: int(formData, 'quantity') ?? 0, fromStock: int(formData, 'fromStock') ?? 0 });
+    await setJobEquipment(ctx, { orderId, equipmentId: str(formData, 'equipmentId'), quantity: int(formData, 'quantity') ?? 0, ...lineSupply(formData) });
   });
 }
 
-export async function removeJobEquipmentAction(orderId: string, needId: string): Promise<ActionResult> {
-  if (!validArgs(orderId, needId)) return INVALID_REQUEST;
+/** Puts work, a fee, or goods that are not in the catalogue yet on the job's list. */
+export async function addJobLineAction(orderId: string, formData: FormData): Promise<ActionResult> {
+  if (!validArgs(orderId, formData)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
-    await removeJobEquipment(ctx, { orderId, needId });
+    await addJobLine(ctx, { orderId, kind: str(formData, 'kind'), text: str(formData, 'text'), quantity: int(formData, 'quantity') ?? 0 });
+  });
+}
+
+/** Changes a line: how many, where goods come from, what it says, and for a line not in the catalogue what kind it is. */
+export async function changeJobLineAction(orderId: string, lineId: string, formData: FormData): Promise<ActionResult> {
+  if (!validArgs(orderId, lineId, formData)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    const kind = formData.has('kind') ? str(formData, 'kind') : undefined;
+    // Work and fees come from nowhere: a line that becomes one leaves what was said about its supply behind.
+    const goods = kind === undefined || kind === 'GOODS';
+    await changeJobLine(ctx, {
+      orderId,
+      lineId,
+      quantity: int(formData, 'quantity') ?? 0,
+      ...(formData.has('text') ? { text: str(formData, 'text') } : {}),
+      ...(kind !== undefined ? { kind } : {}),
+      ...(formData.has('fromStock') ? lineSupply(formData) : {}),
+      ...(formData.has('otherSupply') ? { otherSupply: goods ? (int(formData, 'otherSupply') ?? 0) : 0 } : {}),
+    });
+  });
+}
+
+/** Matches a goods line to its entry in the catalogue, or to none. */
+export async function linkJobLineAction(orderId: string, lineId: string, formData: FormData): Promise<ActionResult> {
+  if (!validArgs(orderId, lineId, formData)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    const equipmentId = str(formData, 'equipmentId');
+    if (!equipmentId) throw new ValidationError('Please correct the highlighted fields.', { equipmentId: 'Choose the entry in the catalogue.' });
+    await linkJobLine(ctx, { orderId, lineId, equipmentId });
+  });
+}
+
+export async function unlinkJobLineAction(orderId: string, lineId: string): Promise<ActionResult> {
+  if (!validArgs(orderId, lineId)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await linkJobLine(ctx, { orderId, lineId, equipmentId: null });
+  });
+}
+
+export async function removeJobLineAction(orderId: string, lineId: string): Promise<ActionResult> {
+  if (!validArgs(orderId, lineId)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await removeJobLine(ctx, { orderId, lineId });
+  });
+}
+
+/** Operations has been through the list and set it against the quote. */
+export async function markListCheckedAction(orderId: string): Promise<ActionResult> {
+  if (!validArgs(orderId)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await markListChecked(ctx, { orderId });
+  });
+}
+
+/**
+ * Has the assistant read the accepted quote again, in place of what it read before. On a job being
+ * arranged, the reading is set against the list straight away.
+ */
+export async function readQuoteAction(orderId: string): Promise<ActionResult> {
+  if (!validArgs(orderId)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    const reading = await readQuoteNow(ctx, requireAssistant(), orderId);
+    // Files left out, such as pages past the most that are read for one quote: the assistant's notes name them.
+    const unread = reading.filesNotRead;
+    const left = unread === 0 ? '' : ` ${unread} file${unread === 1 ? '' : 's'} could not be read: the assistant’s notes name ${unread === 1 ? 'it' : 'them'}.`;
+    if (reading.status === 'NOT_A_QUOTE') return { message: `The file on record as the quote does not look like one.${left}` };
+    if (reading.status !== 'READ') return { message: 'The quote could not be read.' };
+    const n = reading.items.length;
+    return { message: `${n === 0 ? 'Read, but nothing on it could be listed.' : `Read: ${n} item${n === 1 ? '' : 's'}.`}${left}` };
+  });
+}
+
+/** Takes one difference between the quote and the list over onto the list. */
+export async function applyQuoteDifferenceAction(orderId: string, key: string): Promise<ActionResult> {
+  // A difference's key is no id: it has a colon in it, and the quote's words for a thing to add. It
+  // is only compared with the keys worked out for the order, so any string of a sane length will do.
+  if (!validArgs(orderId) || typeof key !== 'string' || key.length === 0 || key.length > 1000) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await applyQuoteDifference(ctx, { orderId, key });
+  });
+}
+
+/** Goods held for the job at a warehouse went to the site, or were found damaged or lost. */
+export async function heldGoodsOutAction(orderId: string, formData: FormData): Promise<ActionResult> {
+  if (!validArgs(orderId, formData)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await recordHeldGoodsOut(ctx, {
+      orderId,
+      equipmentId: str(formData, 'equipmentId'),
+      warehouseId: str(formData, 'warehouseId'),
+      quantity: int(formData, 'quantity') ?? 0,
+      reason: str(formData, 'reason'),
+      note: str(formData, 'note'),
+    });
+  });
+}
+
+// ---- what a job costs
+
+const costFields = (formData: FormData) => ({ kind: str(formData, 'kind'), amountCents: money(formData, 'amount'), note: str(formData, 'note') });
+
+export async function addJobCostAction(orderId: string, formData: FormData): Promise<ActionResult> {
+  if (!validArgs(orderId, formData)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await addJobCost(ctx, { orderId, ...costFields(formData) });
+  });
+}
+
+export async function updateJobCostAction(costId: string, formData: FormData): Promise<ActionResult> {
+  if (!validArgs(costId, formData)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await updateJobCost(ctx, { costId, ...costFields(formData) });
+  });
+}
+
+export async function removeJobCostAction(costId: string): Promise<ActionResult> {
+  if (!validArgs(costId)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await removeJobCost(ctx, { costId });
+  });
+}
+
+// ---- warehouses and the stock on their shelves
+
+export async function createWarehouseAction(formData: FormData): Promise<ActionResult> {
+  if (!validArgs(formData)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    const warehouse = await createWarehouse(ctx, { name: str(formData, 'name') });
+    return { message: `${warehouse.name} is on the list.` };
+  });
+}
+
+export async function updateWarehouseAction(warehouseId: string, formData: FormData): Promise<ActionResult> {
+  if (!validArgs(warehouseId, formData)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await updateWarehouse(ctx, { warehouseId, name: str(formData, 'name'), isActive: bool(formData, 'isActive') });
+  });
+}
+
+/** What was counted on a warehouse's shelves: a field "count-<equipment>" for each item counted. Items left empty were not counted. */
+export async function recordStockCountAction(warehouseId: string, formData: FormData): Promise<ActionResult> {
+  if (!validArgs(warehouseId, formData)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    const counts: { equipmentId: string; counted: number }[] = [];
+    for (const key of new Set(formData.keys())) {
+      if (!key.startsWith('count-')) continue;
+      const counted = int(formData, key);
+      if (counted !== null) counts.push({ equipmentId: key.slice('count-'.length), counted });
+    }
+    const result = await recordStockCount(ctx, { warehouseId, counts, note: str(formData, 'note') });
+    const items = `${result.counted} item${result.counted === 1 ? '' : 's'} counted`;
+    return { message: result.changed === 0 ? `${items}, all as on record.` : `${items}. ${result.changed} differed from the record, which now reads as counted.` };
   });
 }
 
@@ -255,7 +427,7 @@ export async function updateSupplierAction(supplierId: string, formData: FormDat
 export async function createEquipmentAction(formData: FormData): Promise<ActionResult> {
   if (!validArgs(formData)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
-    const equipment = await createEquipment(ctx, { category: str(formData, 'category'), name: str(formData, 'name') });
+    const equipment = await createEquipment(ctx, { category: str(formData, 'category'), name: str(formData, 'name'), priceCents: money(formData, 'price'), weightGrams: kilo(formData, 'weight') });
     return { message: `${equipment.name} is in the catalogue.` };
   });
 }
@@ -263,7 +435,7 @@ export async function createEquipmentAction(formData: FormData): Promise<ActionR
 export async function updateEquipmentAction(equipmentId: string, formData: FormData): Promise<ActionResult> {
   if (!validArgs(equipmentId, formData)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
-    await updateEquipment(ctx, { equipmentId, category: str(formData, 'category'), name: str(formData, 'name'), isActive: bool(formData, 'isActive') });
+    await updateEquipment(ctx, { equipmentId, category: str(formData, 'category'), name: str(formData, 'name'), priceCents: money(formData, 'price'), weightGrams: kilo(formData, 'weight'), isActive: bool(formData, 'isActive') });
   });
 }
 
@@ -308,11 +480,17 @@ export async function removePurchaseLineAction(lineId: string): Promise<ActionRe
   });
 }
 
-/** Goods of a purchase order have arrived: the lines that were ticked. */
+/**
+ * Goods of a purchase order have arrived: the lines that were ticked, each group where it came in.
+ * A field "place-<group>" for each job on the order, and "place-stock" for the lines for stock:
+ * "SITE" or a warehouse.
+ */
 export async function markPurchaseArrivedAction(purchaseOrderId: string, formData: FormData): Promise<ActionResult> {
   if (!validArgs(purchaseOrderId, formData)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
-    await markPurchaseArrived(ctx, { purchaseOrderId, lineIds: list(formData, 'lineIds'), arrivedOn: dateOnly(formData, 'arrivedOn'), freightCents: money(formData, 'freight') });
+    const places: Record<string, string> = {};
+    for (const key of new Set(formData.keys())) if (key.startsWith('place-')) places[key.slice('place-'.length)] = str(formData, key);
+    await markPurchaseArrived(ctx, { purchaseOrderId, lineIds: list(formData, 'lineIds'), arrivedOn: dateOnly(formData, 'arrivedOn'), freightCents: money(formData, 'freight'), places });
     return { message: 'Marked as arrived.' };
   });
 }

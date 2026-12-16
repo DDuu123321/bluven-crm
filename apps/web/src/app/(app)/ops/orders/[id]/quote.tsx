@@ -1,0 +1,88 @@
+import type { ReactNode } from 'react';
+import { LINE_KIND_LABEL, lineKey, partsWords, type AcceptedReading } from '@bluven/core';
+import { ActionButton } from '@/components/client';
+import { Badge, Card, CardBody, CardHeader } from '@/components/ui';
+import { readQuoteAction } from '../../actions';
+import { AssistantNotes, readingNotes, readingWords } from './equipment';
+
+/** Has the assistant read the accepted quote, or read it again. Only where the assistant is set up. */
+export function QuoteReader({ orderId, read, waiting }: { orderId: string; read: boolean; waiting: boolean }) {
+  return (
+    <>
+      {waiting && <span>The assistant reads it within a few minutes of the push.</span>}
+      <ActionButton action={readQuoteAction.bind(null, orderId)} variant="link" size="sm">
+        {read ? 'Read it again' : 'Read the quote'}
+      </ActionButton>
+    </>
+  );
+}
+
+/**
+ * What the quote of the submission waiting to be accepted lists, as the assistant read it. To
+ * read only: once the order is accepted, a job's empty list is taken from it and checked. A job
+ * that has a list already, from a submission accepted before, keeps it, to be checked against
+ * this quote.
+ */
+export function QuoteToAccept({
+  reading,
+  reader,
+  hasList,
+}: {
+  reading: AcceptedReading | null;
+  reader?: ReactNode;
+  /** The order has a job whose list has something on it, from a submission accepted before. */
+  hasList: boolean;
+}) {
+  const notes = readingNotes(reading);
+  const onAccept = hasList
+    ? 'This job already has a list: accepting the order keeps it, and marks it to be checked against this quote before anything more is ordered.'
+    : 'When you accept the order, the job’s list is taken from it, and you check it before anything is ordered.';
+  return (
+    <Card id="quote-lists">
+      <CardHeader
+        title={
+          <span className="flex items-center gap-2">
+            What the quote lists <Badge tone="violet">Read by AI</Badge>
+          </span>
+        }
+        description={`As the assistant read it from the quote of this submission. It can be wrong: the quote is the record. ${onAccept}`}
+      />
+      {reading?.status === 'READ' && reading.items.length > 0 ? (
+        <ul className="divide-y divide-slate-100">
+          {reading.items.map((item, i) => (
+            <li key={i} className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 px-4 py-2.5">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-slate-900">
+                  {item.quantity} × {item.name}
+                </p>
+                {item.parts ? (
+                  <p className="text-xs text-slate-500">{partsWords(item)}</p>
+                ) : (
+                  item.equipmentId && lineKey(item.text) !== lineKey(item.name) && <p className="text-xs text-slate-500">On the quote: {item.text}</p>
+                )}
+              </div>
+              {item.kind !== 'GOODS' ? <Badge>{LINE_KIND_LABEL[item.kind]}</Badge> : !item.equipmentId && <Badge tone="amber">Not in the catalogue</Badge>}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <CardBody className="text-sm text-slate-600">{reading?.status === 'READ' ? 'The quote was read, but nothing on it could be listed.' : readingWords(reading)}</CardBody>
+      )}
+      {notes && (
+        <CardBody className="border-t border-slate-100 text-sm text-slate-700">
+          <AssistantNotes notes={notes} />
+        </CardBody>
+      )}
+      {((reading?.documentIds.length ?? 0) > 0 || reader) && (
+        <CardBody className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-slate-100 text-sm">
+          {(reading?.documentIds ?? []).map((documentId, i) => (
+            <a key={documentId} href={`/api/documents/${documentId}`} target="_blank" rel="noreferrer" className="font-medium text-brand-700 hover:underline">
+              Open the quote{i > 0 ? ` (${i + 1})` : ''}
+            </a>
+          ))}
+          {reader && <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">{reader}</span>}
+        </CardBody>
+      )}
+    </Card>
+  );
+}

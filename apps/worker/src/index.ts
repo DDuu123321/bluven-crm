@@ -160,7 +160,7 @@ if (mail) {
 const assistant = assistantModel();
 if (assistant) {
   jobs.push({
-    // Briefs for orders just pushed, a look at new attachments, new bills, summaries after a customer wrote.
+    // Briefs for orders just pushed and the quotes they were sold on, a look at new attachments, new bills, summaries after a customer wrote.
     name: 'assistant',
     everyMs: MINUTE,
     run: async () => {
@@ -168,7 +168,7 @@ if (assistant) {
       if (!r) return undefined;
       if (r.setupProblem) return `not working, waiting for the key or the account to be fixed: ${r.setupProblem}`;
       if (r.serviceDown && r.failed === 0) return undefined; // waiting out an outage that was reported when it was found
-      const done = some([[r.briefs, 'briefs for operations'], [r.attachments, 'attachments looked at'], [r.bills, 'bills read'], [r.summaries, 'summaries rewritten'], [r.failed, 'requests failed']]);
+      const done = some([[r.briefs, 'briefs for operations'], [r.quotes, 'quotes read'], [r.attachments, 'attachments looked at'], [r.bills, 'bills read'], [r.summaries, 'summaries rewritten'], [r.failed, 'requests failed']]);
       return [done, r.serviceDown ? `the service could not be reached, waiting a few minutes: ${r.serviceDown}` : '', r.allowanceUsedUp ? 'the day’s allowance for automatic requests is used up' : ''].filter(Boolean).join('; ') || undefined;
     },
   });

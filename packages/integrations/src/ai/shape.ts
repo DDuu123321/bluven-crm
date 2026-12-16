@@ -1,6 +1,14 @@
 // Small helpers for checking the shape of what the model answered. The service already holds the
 // model to the schema; these make sure nothing unexpected reaches the database or a page anyway.
+import { storableText } from '@bluven/core';
 import { unusable } from './runs';
+
+/**
+ * Text as it is kept: trimmed, cut to `max` characters, and without what the database cannot store,
+ * such as a NUL the model copied from a broken file. An answer that cannot be stored would be asked
+ * for again and again.
+ */
+const kept = (v: string, max: number): string => storableText(v.trim(), max).trim();
 
 export function record(value: unknown, what = 'answer'): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw unusable(`The ${what} is not an object.`);
@@ -11,7 +19,7 @@ export function record(value: unknown, what = 'answer'): Record<string, unknown>
 export function text(o: Record<string, unknown>, key: string, max = 2_000): string {
   const v = o[key];
   if (typeof v !== 'string') throw unusable(`“${key}” is missing.`);
-  return v.trim().slice(0, max);
+  return kept(v, max);
 }
 
 /** A string field that may be null. */
@@ -19,7 +27,7 @@ export function optionalText(o: Record<string, unknown>, key: string, max = 500)
   const v = o[key];
   if (v === null || v === undefined) return '';
   if (typeof v !== 'string') throw unusable(`“${key}” is not text.`);
-  return v.trim().slice(0, max);
+  return kept(v, max);
 }
 
 /** A number field that may be null. Anything that is not a finite number of a sensible size reads as null. */
@@ -34,7 +42,7 @@ export function textList(o: Record<string, unknown>, key: string, maxItems = 12,
   if (!Array.isArray(v)) throw unusable(`“${key}” is not a list.`);
   return v
     .filter((item): item is string => typeof item === 'string')
-    .map((item) => item.trim().slice(0, max))
+    .map((item) => kept(item, max))
     .filter(Boolean)
     .slice(0, maxItems);
 }

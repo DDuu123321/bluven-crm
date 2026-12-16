@@ -6,6 +6,7 @@ import {
   EQUIPMENT_CATEGORIES,
   EQUIPMENT_CATEGORY_LABEL,
   NotFoundError,
+  arrivalGroup,
   can,
   dateOnlyString,
   formatCents,
@@ -14,6 +15,7 @@ import {
   listEquipment,
   listJobsBeingArranged,
   listSuppliers,
+  listWarehouses,
   type PurchaseOrderView,
 } from '@bluven/core';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
@@ -47,10 +49,17 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
     if (e instanceof NotFoundError) notFound();
     throw e;
   }
-  const [suppliers, equipment, jobs] = await Promise.all([listSuppliers(ctx.db, { all: true }), listEquipment(ctx.db), listJobsBeingArranged(ctx)]);
+  const [suppliers, equipment, jobs, warehouses] = await Promise.all([listSuppliers(ctx.db, { all: true }), listEquipment(ctx.db), listJobsBeingArranged(ctx), listWarehouses(ctx.db)]);
   // A supplier that was switched off since stays a choice on the order that has it.
   const choices = suppliers.filter((s) => s.isActive || s.id === po.supplierId);
   const waiting = po.lines.filter((l) => !l.arrivedOn);
+  // Where the goods still to come come in: one choice for each job on the order, and one for what is for stock.
+  const groups: { key: string; label: string; job: PurchaseOrderView['lines'][number]['job'] }[] = [];
+  for (const l of waiting) {
+    const key = arrivalGroup(l.job?.orderId ?? null);
+    if (!groups.some((g) => g.key === key)) groups.push({ key, label: l.job ? `${l.job.orderNo}, ${l.job.customerName}` : 'Stock', job: l.job });
+  }
+  const stockWaits = groups.some((g) => !g.job);
   const today = inputDate(new Date());
   const units = po.lines.reduce((sum, l) => sum + l.quantity, 0);
   const unitsHere = po.lines.reduce((sum, l) => sum + (l.arrivedOn ? l.quantity : 0), 0);
@@ -134,7 +143,17 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
                 {po.lines.map((l) => (
                   <tr key={l.id}>
                     <Td className="w-8">
-                      {!l.arrivedOn && <input type="checkbox" name="lineIds" value={l.id} defaultChecked aria-label={`${l.quantity} × ${l.equipment} has arrived`} className="size-4 rounded border-slate-300 accent-brand-600" />}
+                      {!l.arrivedOn && (
+                        <input
+                          type="checkbox"
+                          name="lineIds"
+                          value={l.id}
+                          // Goods for stock come in at a warehouse: with none on the list, they cannot be marked yet.
+                          defaultChecked={!!l.job || warehouses.length > 0}
+                          aria-label={`${l.quantity} × ${l.equipment} has arrived`}
+                          className="size-4 rounded border-slate-300 accent-brand-600"
+                        />
+                      )}
                     </Td>
                     <Td>
                       <div className="font-medium text-slate-900">
@@ -154,12 +173,23 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
                         )}
                       </div>
                     </Td>
-                    <Td className="whitespace-nowrap">{l.arrivedOn ? <Badge tone="green">{formatDateOnly(l.arrivedOn)}</Badge> : <span className="text-slate-400">Not yet</span>}</Td>
+                    <Td className="whitespace-nowrap">
+                      {l.arrivedOn ? (
+                        <>
+                          <Badge tone="green">{formatDateOnly(l.arrivedOn)}</Badge>
+                          <div className="mt-0.5 text-xs text-slate-500">{l.arrivedPlace === 'SITE' ? 'On site' : (l.warehouse ?? '')}</div>
+                        </>
+                      ) : (
+                        <span className="text-slate-400">Not yet</span>
+                      )}
+                    </Td>
                     <Td className="text-right whitespace-nowrap">
                       {l.arrivedOn ? (
-                        <ActionButton action={undoPurchaseArrivalAction.bind(null, l.id)} variant="link" size="sm" confirm={`Mark ${l.quantity} × ${l.equipment} as not arrived after all?`}>
-                          Not arrived after all
-                        </ActionButton>
+                        l.canUndo && (
+                          <ActionButton action={undoPurchaseArrivalAction.bind(null, l.id)} variant="link" size="sm" confirm={`Mark ${l.quantity} × ${l.equipment} as not arrived after all?`}>
+                            Not arrived after all
+                          </ActionButton>
+                        )
                       ) : (
                         <ActionButton action={removePurchaseLineAction.bind(null, l.id)} variant="link-danger" size="sm" confirm={`Take ${l.quantity} × ${l.equipment} off this order?`}>
                           Remove
@@ -172,6 +202,38 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
               {waiting.length > 0 && (
                 <div className="space-y-3 border-t border-slate-100 px-4 py-3">
                   <FieldError name="lineIds" />
+                  <fieldset>
+                    <legend className="mb-1.5 text-xs font-medium text-slate-600">Where they came in</legend>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      {groups.map((g) => (
+                        <div key={g.key}>
+                          <Label htmlFor={`place-${g.key}`}>{g.job ? `For ${g.label}` : 'For stock'}</Label>
+                          {!g.job && warehouses.length === 0 ? (
+                            <p className="mt-1 text-sm text-amber-700">
+                              Goods for stock come in at a warehouse, and none is on the list yet.{' '}
+                              <Link href="/ops/purchasing/stock" className="font-medium text-brand-700 hover:underline">
+                                Add one
+                              </Link>
+                              .
+                            </p>
+                          ) : (
+                            <Select id={`place-${g.key}`} name={`place-${g.key}`} defaultValue={g.job?.deliveryMode === 'DELIVERY' || warehouses.length === 0 ? 'SITE' : (warehouses[0]?.id ?? '')} required>
+                              {g.job && <option value="SITE">On the customer’s site</option>}
+                              {warehouses.map((w) => (
+                                <option key={w.id} value={w.id}>
+                                  {w.name}
+                                </option>
+                              ))}
+                            </Select>
+                          )}
+                          <FieldError name={`place-${g.key}`} />
+                        </div>
+                      ))}
+                    </div>
+                    <p className="mt-1.5 text-xs text-slate-500">
+                      What comes in at a warehouse is held there for its job until it is sent to the site. When the job is marked done, what it still holds counts as used, up to what it needs; anything beyond that goes back to free stock.
+                    </p>
+                  </fieldset>
                   <div className="flex flex-wrap items-end gap-3">
                     <div>
                       <Label htmlFor="arrived-on">Arrived on</Label>
@@ -179,7 +241,7 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
                     </div>
                     <div>
                       <Label htmlFor="arrived-freight" optional>
-                        Freight ($)
+                        Freight, without GST ($)
                       </Label>
                       <Input id="arrived-freight" name="freight" inputMode="decimal" defaultValue={dollars(po.freightCents)} className="w-32" />
                     </div>
@@ -187,7 +249,10 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
                   </div>
                   <FieldError name="arrivedOn" />
                   <FieldError name="freight" />
-                  <p className="text-xs text-slate-500">The freight is what it cost to bring this order in, as one amount for the order. It can be filled in later.</p>
+                  <p className="text-xs text-slate-500">
+                    The freight is what it cost to bring this order in, as one amount for the order. It is shared out over its lines by weight. It can be filled in later.
+                  </p>
+                  {stockWaits && warehouses.length === 0 && <p className="text-xs text-amber-700">The lines for stock are not ticked: they can be marked as arrived once a warehouse is on the list.</p>}
                   <FormMessage />
                 </div>
               )}
@@ -269,7 +334,7 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
                       </div>
                       <div>
                         <Label htmlFor="edit-freight" optional>
-                          Freight ($)
+                          Freight, without GST ($)
                         </Label>
                         <Input id="edit-freight" name="freight" inputMode="decimal" defaultValue={dollars(po.freightCents)} />
                         <FieldError name="freight" />
@@ -299,7 +364,7 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
                   ['Supplier’s quote number', po.quoteNumber],
                   ['Ordered on', formatDateOnly(po.orderedOn)],
                   ['Pay by', formatDateOnly(po.payBy)],
-                  ['Freight', po.freightCents === null ? <span className="text-slate-400">Not noted</span> : formatCents(po.freightCents)],
+                  ['Freight, without GST', po.freightCents === null ? <span className="text-slate-400">Not noted</span> : formatCents(po.freightCents)],
                   ...(po.note ? ([['Note', <span key="note" className="whitespace-pre-wrap">{po.note}</span>]] as [string, ReactNode][]) : []),
                 ]}
               />

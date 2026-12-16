@@ -30,7 +30,7 @@ import {
 import { quotedLine } from './context';
 import { READABLE_TYPES, isReadableType, loadForModel } from './files';
 import { AiError, type AiModel } from './model';
-import { getAssistantSettings, rejectionSettles, runAi, type AssistantLanguage } from './runs';
+import { answerNotStored, getAssistantSettings, rejectionSettles, runAi, type AssistantLanguage } from './runs';
 import { S, optionalDate, optionalNumber, optionalText, record } from './shape';
 import { LANGUAGE_NAME } from './summary';
 
@@ -287,14 +287,19 @@ export async function readBill(ctx: Ctx, input: { documentId: string; again?: bo
   }
   const settings = await getAssistantSettings(ctx.db);
   try {
-    const { value, model: servedBy } = await runAi(
+    const { value, model: servedBy, runId } = await runAi(
       ctx,
       model,
       { kind: 'bill', orderId: doc.orderId, subjectId: doc.id },
       { system: billSystemPrompt(settings.language), content: [file.input, { type: 'text', text: `File name: ${quotedLine(doc.fileName)}` }], schema: BILL_SCHEMA, effort: 'medium', interactive: ctx.actor.kind === 'user' },
       parseBill,
     );
-    return await save(value, servedBy);
+    try {
+      return await save(value, servedBy);
+    } catch (e) {
+      // An answer that could not be kept is held against its request, so the bill rests like after any other failure.
+      throw await answerNotStored(ctx.db, runId, e);
+    }
   } catch (e) {
     // A file the model will not open is recorded as such, so the background process leaves it
     // alone. One the service would not take is recorded only once that is known to be about the file.

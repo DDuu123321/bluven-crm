@@ -1,16 +1,19 @@
-// What the assistant does without being asked: briefs for orders just pushed, a look at new
-// attachments, reading new bills, and fresh summaries after a customer has written.
+// What the assistant does without being asked: briefs for orders just pushed, reading the quote
+// the customer accepted for them, a look at new attachments, reading new bills, and fresh
+// summaries after a customer has written.
 import { Prisma, type Db } from '@bluven/db';
 import { nowOf, withJobLock, type Ctx } from '@bluven/core';
 import { pendingAttachments, readAttachment } from './attachments';
 import { pendingBills, readBill } from './bills';
 import { pendingBriefs, writeHandoffBrief } from './brief';
 import { AiError, type AiModel } from './model';
+import { pendingQuotes, readQuote } from './quote';
 import { AUTOMATIC_REQUESTS_PER_ORDER_PER_DAY, automaticAllowanceLeft, automaticRequestsByOrder, closeAbandonedRuns, dueSubjects, getAssistantSettings, servicePause, type AiKind } from './runs';
 import { summariseOrder } from './summary';
 
 export interface AssistantWork {
   briefs: number;
+  quotes: number;
   attachments: number;
   bills: number;
   summaries: number;
@@ -58,10 +61,10 @@ const CANDIDATES_PER_SLOT = 10;
  * one order cannot use up the allowance of all, and the whole round stops at the day's allowance
  * or when the service itself is in trouble. Returns null when another process is already at it.
  */
-export async function runAssistantWork(ctx: Ctx, model: AiModel, limits = { briefs: 2, attachments: 4, bills: 2, summaries: 2 }): Promise<AssistantWork | null> {
+export async function runAssistantWork(ctx: Ctx, model: AiModel, limits = { briefs: 2, quotes: 2, attachments: 4, bills: 2, summaries: 2 }): Promise<AssistantWork | null> {
   return withJobLock(ctx.db, LOCK_KEY, async () => {
     const settings = await getAssistantSettings(ctx.db);
-    const result: AssistantWork = { briefs: 0, attachments: 0, bills: 0, summaries: 0, failed: 0, allowanceUsedUp: false, setupProblem: null, serviceDown: null };
+    const result: AssistantWork = { briefs: 0, quotes: 0, attachments: 0, bills: 0, summaries: 0, failed: 0, allowanceUsedUp: false, setupProblem: null, serviceDown: null };
     // Requests a stopped server left open are closed first, so that their items come up again.
     await closeAbandonedRuns(ctx.db, nowOf(ctx));
     // A wrong key, or a service that is down, fails every request the same way: wait for it to
@@ -115,6 +118,11 @@ export async function runAssistantWork(ctx: Ctx, model: AiModel, limits = { brie
     if (settings.autoBrief) {
       for (const pkg of await choose('brief', await pendingBriefs(ctx.db, nowOf(ctx), limits.briefs * CANDIDATES_PER_SLOT), limits.briefs)) {
         await attempt('brief', pkg, async () => !!(await writeHandoffBrief(ctx, { orderId: pkg.orderId }, model)), () => result.briefs++);
+      }
+    }
+    if (settings.readQuotes) {
+      for (const pkg of await choose('quote', await pendingQuotes(ctx.db, nowOf(ctx), limits.quotes * CANDIDATES_PER_SLOT), limits.quotes)) {
+        await attempt('quote', pkg, async () => (await readQuote(ctx, { packageId: pkg.id }, model)).asked, () => result.quotes++);
       }
     }
     if (settings.readAttachments) {

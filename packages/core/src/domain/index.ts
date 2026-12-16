@@ -2,6 +2,9 @@
 // so it can be imported from browser code.
 export * from './stages';
 export * from './purchasing';
+export * from './stock';
+export * from './cost';
+export * from './quotelist';
 export * from './operations';
 export * from './permissions';
 export * from './normalize';

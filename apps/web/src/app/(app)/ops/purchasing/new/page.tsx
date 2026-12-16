@@ -94,22 +94,29 @@ export default async function NewPurchaseOrderPage({ searchParams }: { searchPar
             {needs.length === 0 ? (
               <EmptyState title="No job is waiting for an order">The order can be entered all the same: add its lines, for stock, on the next page.</EmptyState>
             ) : (
-              <Table head={['', 'Order', 'Customer', 'Equipment', 'To order']}>
+              <Table head={['', 'Order', 'Customer', 'Goods', 'To order']}>
                 {needs.map((n) => (
-                  <tr key={n.needId} className="hover:bg-slate-50/60">
+                  <tr key={n.needId} className={n.blocked ? 'bg-slate-50/60' : 'hover:bg-slate-50/60'}>
                     <Td className="w-8">
-                      <input
-                        type="checkbox"
-                        name="needIds"
-                        value={n.needId}
-                        defaultChecked={tickedNeeds.has(n.needId) || tickedJobs.has(n.orderId)}
-                        aria-label={`${n.orderNo}: ${n.missing} × ${n.equipment}`}
-                        className="size-4 rounded border-slate-300 accent-brand-600"
-                      />
+                      {!n.blocked && (
+                        <input
+                          type="checkbox"
+                          name="needIds"
+                          value={n.needId}
+                          defaultChecked={tickedNeeds.has(n.needId) || tickedJobs.has(n.orderId)}
+                          aria-label={`${n.orderNo}: ${n.missing} × ${n.equipment}`}
+                          className="size-4 rounded border-slate-300 accent-brand-600"
+                        />
+                      )}
                     </Td>
                     <Td className="font-medium text-slate-900">{n.orderNo}</Td>
                     <Td className="text-slate-700">{n.customerName}</Td>
-                    <Td className="text-slate-900">{n.equipment}</Td>
+                    <Td>
+                      <div className={n.blocked ? 'text-slate-500' : 'text-slate-900'}>{n.equipment}</div>
+                      {n.blocked && (
+                        <div className="text-xs text-amber-700">{n.blocked === 'CHECK' ? 'Check the job’s list against the quote before ordering.' : 'Match it to the catalogue on the job before ordering.'}</div>
+                      )}
+                    </Td>
                     <Td className="tabular-nums text-slate-900">{n.missing}</Td>
                   </tr>
                 ))}

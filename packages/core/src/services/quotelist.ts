@@ -1,0 +1,176 @@
+// The quote the customer accepted, as the job's list sees it. When operations accept an order,
+// and whenever the quote is read for an order they have accepted, its reading is set against the
+// job's list: an empty list is written from it, a list that reads differently, or leaves a line in
+// doubt, is marked to be checked. Reading the quote itself is in the integrations package.
+import { Prisma, type DbOrTx, type Tx } from '@bluven/db';
+import { nowOf, actorId, type Ctx } from '../context';
+import {
+  compareWithList,
+  differenceWords,
+  matchQuoteItems,
+  partsWords,
+  quoteItemsOf,
+  sameReadings,
+  supplyDetail,
+  type MatchedItem,
+  type QuoteCompareOptions,
+  type QuoteDifference,
+} from '../domain';
+import { newId } from '../ids';
+import { audit } from './audit';
+import { noteOnJobs, times } from './joblist';
+import { jobLines, jobSupplies, supplyStates } from './supply';
+
+export interface AcceptedReading {
+  packageId: string;
+  readingId: string;
+  status: string;
+  notes: string;
+  readAt: Date;
+  /** The files that were read: the quote the customer accepted. */
+  documentIds: string[];
+  /** What it lists, matched to the catalogue as it stands: nothing unless it is READ. */
+  items: MatchedItem[];
+  /** What it lists as the reader stored it, before any matching. */
+  stored: Prisma.JsonValue;
+}
+
+/**
+ * The reading of the order's latest submission, matched to the catalogue as it stands. Null when
+ * it has not been read. Before operations accept the order, they look at it to see what they
+ * take on.
+ */
+export async function latestQuoteReading(db: DbOrTx, orderId: string): Promise<(AcceptedReading & { decision: string }) | null> {
+  const latest = await db.handoffPackage.findFirst({ where: { orderId }, orderBy: { version: 'desc' }, select: { id: true, decision: true } });
+  if (!latest) return null;
+  const reading = await db.quoteReading.findUnique({ where: { packageId: latest.id } });
+  if (!reading) return null;
+  const catalogue = await db.equipment.findMany({ select: { id: true, name: true, isActive: true } });
+  return {
+    packageId: latest.id,
+    decision: latest.decision,
+    readingId: reading.id,
+    status: reading.status,
+    notes: reading.notes,
+    readAt: reading.createdAt,
+    documentIds: reading.documentIds,
+    items: reading.status === 'READ' ? matchQuoteItems(quoteItemsOf(reading.items), catalogue) : [],
+    stored: reading.items,
+  };
+}
+
+/**
+ * The reading of the submission operations accepted last, matched to the catalogue as it stands.
+ * Null when the order's latest submission is not an accepted one, or has not been read.
+ */
+export async function acceptedQuoteReading(db: DbOrTx, orderId: string): Promise<AcceptedReading | null> {
+  const reading = await latestQuoteReading(db, orderId);
+  if (!reading) return null;
+  const { decision, ...accepted } = reading;
+  return decision === 'ACCEPTED' ? accepted : null;
+}
+
+/**
+ * Where the accepted quote and the job's list part. None for a quote that was not read, or was read
+ * and found nothing that could be listed: such a reading says nothing about the list.
+ */
+export async function quoteDifferences(db: DbOrTx, orderId: string, options: QuoteCompareOptions = {}): Promise<{ reading: AcceptedReading | null; differences: QuoteDifference[] }> {
+  const reading = await acceptedQuoteReading(db, orderId);
+  if (!reading || reading.status !== 'READ' || reading.items.length === 0) return { reading, differences: [] };
+  const lines = (await jobLines(db, [orderId])).get(orderId) ?? [];
+  return { reading, differences: compareWithList(reading.items, lines, options) };
+}
+
+/** What is known of the reading being set against the list, besides the reading itself. */
+export interface QuoteReadingChange {
+  /** Operations have just accepted the order again, with the submission of this number. */
+  acceptedAgain?: number;
+  /** The reading of the same submission that this one replaces. Null or left out: it had not been read before. */
+  before?: { status: string; items: unknown } | null;
+}
+
+/** The assistant's notes on a reading, for the timeline: what it says operations should know, and the files it did not read. */
+const notesWords = (reading: AcceptedReading | null): string => {
+  const notes = reading && (reading.status === 'READ' || reading.status === 'NOT_A_QUOTE') ? reading.notes.trim() : '';
+  return notes ? `From the assistant: ${notes}` : '';
+};
+
+/**
+ * Whether items as the reader stored them list what `reading` lists. Both as the reader stored them,
+ * compared by sameReadings: matched to the catalogue as it stands, after an item the reader gave no
+ * entry in one has taken the entry it gave the same item in the other. So an entry added, renamed or
+ * switched off since does not make the two differ while the reader gives the item the same entry in
+ * both, or none in one of them. What is stored is not changed.
+ */
+async function listsTheSame(tx: Tx, stored: unknown, reading: AcceptedReading): Promise<boolean> {
+  const catalogue = await tx.equipment.findMany({ select: { id: true, name: true, isActive: true } });
+  return sameReadings(quoteItemsOf(stored), quoteItemsOf(reading.stored), catalogue);
+}
+
+/**
+ * Sets the reading of the accepted quote against the job's list. The caller holds the order's
+ * lock. Only for a job that is being arranged and follows its list. An empty list is written from
+ * the quote; a list that reads differently from it, or has the number taken for a thing whose lines
+ * may all be separate (UNSURE), is marked to be checked, unless the reading lists what the one
+ * operations last checked the list against listed, or what the reading it replaces listed, as
+ * sameReadings compares two readings: operations has been through that already. When operations
+ * accept the order again, the job first forgets the reading its list was last checked against,
+ * whatever the list holds: that was the quote of an earlier submission. A list that was there then
+ * is marked to be checked whatever the new submission's quote says, read or not. The job keeps
+ * which of these it was, so that the page can say what to look for. Either way, nothing on it is
+ * ordered and nobody is booked until operations has been through it.
+ */
+export async function applyQuoteReading(tx: Tx, ctx: Ctx, orderId: string, change: QuoteReadingChange = {}): Promise<void> {
+  // Accepted again: the list was last checked against an earlier submission's quote, so the job
+  // forgets that reading before anything else, whatever the list holds.
+  if (change.acceptedAgain) await tx.opsJob.update({ where: { orderId }, data: { listCheckedItems: Prisma.DbNull } });
+  const order = await tx.order.findUnique({ where: { id: orderId }, select: { id: true, orderNo: true, customerId: true, stage: true, sideState: true, opsJob: { select: { supplyTracked: true, listCheckDue: true, listCheckedItems: true } } } });
+  if (!order?.opsJob?.supplyTracked || order.stage !== 'IN_PROGRESS' || order.sideState !== 'NONE') return;
+  const { reading, differences } = await quoteDifferences(tx, orderId, { unsure: true });
+  // What the quote lists, as read. Nothing for a reading that found nothing, or none yet.
+  const items = reading?.status === 'READ' ? reading.items : [];
+  const read = items.length > 0;
+  const lines = (await jobLines(tx, [orderId])).get(orderId) ?? [];
+  const before = await supplyStates(tx, [orderId]);
+  const notes = notesWords(reading);
+  const now = nowOf(ctx);
+  if (lines.length === 0) {
+    if (!read) return;
+    await tx.jobEquipment.createMany({
+      data: items.map((item, i) => ({
+        id: newId('jeq'),
+        orderId,
+        kind: item.kind,
+        equipmentId: item.equipmentId,
+        text: item.text,
+        source: 'QUOTE',
+        quantity: item.quantity,
+        // One after the other, in the quote's order.
+        createdAt: new Date(now.getTime() + i),
+        updatedById: actorId(ctx),
+      })),
+    });
+    await tx.opsJob.update({ where: { orderId }, data: { listCheckDue: true, listCheckReason: 'WRITTEN' } });
+    const supply = (await jobSupplies(tx, [orderId])).get(orderId)!.supply;
+    const listed = items.map((i) => [times(i.quantity, i.name), partsWords(i)].filter(Boolean).join('. '));
+    await noteOnJobs(tx, ctx, [{ orderId, summary: 'The list was written from the quote', body: [...listed, `Check it against the quote before ordering. Goods: ${supplyDetail(supply)}`, notes].filter(Boolean).join('\n') }], before);
+    await audit(tx, ctx, { action: 'ops.list_from_quote', entityType: 'OpsJob', entityId: orderId, orderId, customerId: order.customerId, summary: `${order.orderNo}: the list was written from the quote`, after: { items } });
+    return;
+  }
+  // Lines in doubt are said with the differences. A reading that found nothing has none.
+  const said = differences.map(differenceWords);
+  if (change.acceptedAgain) {
+    await tx.opsJob.update({ where: { orderId }, data: { listCheckDue: true, listCheckReason: 'ACCEPTED_AGAIN' } });
+    const body = [`Accepted again with submission ${change.acceptedAgain}. Check the list against that submission’s quote before ordering.`, ...said, notes];
+    await noteOnJobs(tx, ctx, [{ orderId, summary: 'Accepted again: the list is to be checked', body: body.filter(Boolean).join('\n') }], before);
+    await audit(tx, ctx, { action: 'ops.list_recheck', entityType: 'OpsJob', entityId: orderId, orderId, customerId: order.customerId, summary: `${order.orderNo}: accepted again with submission ${change.acceptedAgain}, the list is to be checked`, after: { version: change.acceptedAgain, differences: said } });
+    return;
+  }
+  if (!reading || !read || differences.length === 0 || order.opsJob.listCheckDue) return;
+  const checkedWith = order.opsJob.listCheckedItems;
+  if (checkedWith !== null && (await listsTheSame(tx, checkedWith, reading))) return;
+  if (change.before?.status === 'READ' && (await listsTheSame(tx, change.before.items, reading))) return;
+  await tx.opsJob.update({ where: { orderId }, data: { listCheckDue: true, listCheckReason: 'DIFFERS' } });
+  await noteOnJobs(tx, ctx, [{ orderId, summary: 'The quote reads differently from the list', body: [...said, 'Go through the list before ordering.', notes].filter(Boolean).join('\n') }], before);
+  await audit(tx, ctx, { action: 'ops.list_differs', entityType: 'OpsJob', entityId: orderId, orderId, customerId: order.customerId, summary: `${order.orderNo}: the quote reads differently from the list`, after: { differences: said } });
+}

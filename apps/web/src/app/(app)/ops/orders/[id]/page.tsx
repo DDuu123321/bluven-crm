@@ -21,16 +21,21 @@ import {
   formatDateOnly,
   formatKw,
   formatKwh,
+  getJobCost,
   getOperationsSettings,
   getOperationsView,
   getOrderDocuments,
   getOrderHandoff,
   getOrderHeader,
   getOrderTimeline,
+  latestQuoteReading,
   listEquipment,
   listInstallers,
+  listStock,
+  listWarehouses,
   opsFolderBlockReason,
   parseDateOnly,
+  quoteDifferences,
   rebateApplies,
   replySubject,
   type HandoffSnapshot,
@@ -38,7 +43,7 @@ import {
   type OrderHeader,
 } from '@bluven/core';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
-import { assistantConfigured, getAssistantSettings, getOrderBills, getOrderMail, getOrderSummary, getOwnMailbox, storedBrief, zohoSettings } from '@bluven/integrations';
+import { assistantConfigured, getAssistantSettings, getOrderBills, getOrderMail, getOrderSummary, getOwnMailbox, getQuoteReading, storedBrief, zohoSettings } from '@bluven/integrations';
 import { BillsCard, BriefCard, SummaryCard } from '@/components/assistant';
 import { DocTile } from '@/components/doc-tile';
 import { EmailList } from '@/components/email-list';
@@ -68,7 +73,9 @@ import {
   sendScheduleNoticeAction,
   updateOpsJobAction,
 } from '../../actions';
-import { EquipmentCard } from './equipment';
+import { OpsJobCost } from './cost';
+import { JobListCard, type FreeStock } from './equipment';
+import { QuoteReader, QuoteToAccept } from './quote';
 
 export const metadata: Metadata = { title: 'Order with operations' };
 
@@ -107,15 +114,32 @@ export default async function OpsOrderPage({ params }: { params: Promise<{ id: s
   const canAddFiles = opsFolderBlockReason(order) === null;
   const job = view?.job;
   const openItems = view ? view.items.filter((i) => !i.done) : [];
+  // What is still on order for the job becomes stock when it is marked done. Said before, in case it went to the site unmarked.
+  const stillOnOrder = view ? stillOnOrderWords(view.supply.purchaseOrders) : '';
   const datesSettled = !!view && view.datesSettled;
   // The electricians to choose from. One who was switched off since stays a choice on the job that has them.
   const installers = canChange ? await listInstallers(ctx.db) : [];
   const chosen = job?.installerId && !installers.some((i) => i.id === job.installerId) ? { id: job.installerId, name: `${view!.items.find((i) => i.key === 'installer')!.detail} (no longer on the list)` } : null;
-  // What can be listed on the job, while it is being arranged.
-  const catalogue = arranging && view ? await listEquipment(ctx.db) : [];
+  // What can be listed on the job, while it is being arranged, and what is free in stock to take.
+  const [catalogue, warehouses, stock] = arranging && view ? await Promise.all([listEquipment(ctx.db), listWarehouses(ctx.db), listStock(ctx)]) : [[], [], []];
+  const freeStock: FreeStock = new Map();
+  for (const w of stock) {
+    if (!w.warehouse.isActive) continue;
+    for (const item of w.items) freeStock.set(item.equipmentId, [...(freeStock.get(item.equipmentId) ?? []), { warehouseId: w.warehouse.id, warehouse: w.warehouse.name, free: item.free }]);
+  }
+  // The quote operations accepted, as it was read, and where the list differs from it. Before they accept, what the quote lists.
+  // A line in doubt shows only while the list is to be checked: marking it as checked settles it,
+  // or a quote with a summary and its detail would show one for good.
+  const quote = view ? await quoteDifferences(ctx.db, order.id, { unsure: view.supply.checkDue }) : { reading: null, differences: [] };
+  const quoteToAccept = pending ? await latestQuoteReading(ctx.db, order.id) : null;
+  // What the job costs us, once operations has taken it on.
+  const cost = view ? await getJobCost(ctx, order.id) : null;
   // The goods come first: until they are all here, nobody is booked and no date is set. What is booked already can still be taken back.
+  // Before the goods, a list that is still to be checked against the quote holds the job up as well.
   const waitsForGoods = !!view && view.waitsForGoods;
-  const goodsFirst = 'Once everything this job needs has arrived.';
+  const listFirst = !!view && view.waitsForGoods && view.supply.state === 'TO_CHECK';
+  const goodsFirst = listFirst ? 'Once the list is checked against the quote and everything has arrived.' : 'Once everything this job needs has arrived.';
+  const heldBack = listFirst ? 'The list is to be checked against the quote' : 'The goods are not all here';
   // Sales says before the push whether the job comes with a rebate. Operations can correct it while the order is with them.
   const hasRebate = order.hasRebate;
   const withRebate = rebateApplies(hasRebate);
@@ -151,6 +175,9 @@ export default async function OpsOrderPage({ params }: { params: Promise<{ id: s
   // Shortly after a push the brief is on its way; later, a missing one has to be asked for.
   const now = new Date();
   const briefOnItsWay = assistant && latest.decision === 'PENDING' && now.getTime() - latest.pushedAt.getTime() < 10 * 60_000 && (await getAssistantSettings(ctx.db)).autoBrief;
+  // The assistant reads the quote soon after the push. Operations can have it read again, before they accept and while they arrange the job.
+  const quoteState = assistant && (pending || (arranging && !!view)) ? await getQuoteReading(ctx, order.id) : null;
+  const quoteReader = quoteState ? <QuoteReader orderId={order.id} read={!!quoteState.reading} waiting={quoteState.waiting} /> : undefined;
 
   return (
     <>
@@ -287,7 +314,7 @@ export default async function OpsOrderPage({ params }: { params: Promise<{ id: s
               <ActionButton
                 action={markJobDoneAction.bind(null, order.id)}
                 variant="primary"
-                confirm={`Mark the installation for ${order.orderNo} as done?${settings.notices.JOB_DONE.enabled ? ' The customer is thanked.' : ''} The balance is asked for later, once the certificate of compliance is on file.${openItems.length > 0 ? ` Still open on the job: ${openItems.map((i) => i.label.toLowerCase()).join(', ')}.` : ''}`}
+                confirm={`Mark the installation for ${order.orderNo} as done?${settings.notices.JOB_DONE.enabled ? ' The customer is thanked.' : ''} The balance is asked for later, once the certificate of compliance is on file.${openItems.length > 0 ? ` Still open on the job: ${openItems.map((i) => i.label.toLowerCase()).join(', ')}.` : ''}${stillOnOrder ? ` Still on order for this job: ${stillOnOrder}. Once it is done, they are for stock. If they went to the site, mark them as arrived there first.` : ''}`}
               >
                 Job done
               </ActionButton>
@@ -335,7 +362,20 @@ export default async function OpsOrderPage({ params }: { params: Promise<{ id: s
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <div className="space-y-4">
-          {view && <EquipmentCard orderId={order.id} view={view} canChange={arranging} catalogue={catalogue} legacyStock={view.items.find((i) => i.key === 'purchase')!.detail} />}
+          {pending && (quoteToAccept || quoteReader) && <QuoteToAccept reading={quoteToAccept} reader={quoteReader} hasList={!!view && view.supply.lines.length > 0} />}
+          {view && (
+            <JobListCard
+              orderId={order.id}
+              view={view}
+              canChange={arranging}
+              catalogue={catalogue}
+              warehouses={warehouses}
+              freeStock={freeStock}
+              quote={quote}
+              reader={quoteReader}
+              legacyStock={view.items.find((i) => i.key === 'purchase')!.detail}
+            />
+          )}
           {view && job && (
             <Card id="job">
               <CardHeader
@@ -400,14 +440,14 @@ export default async function OpsOrderPage({ params }: { params: Promise<{ id: s
                             </option>
                           ))}
                         </Select>
-                        {waitsForGoods && <p className="mt-1 text-xs text-slate-500">{job.installerId ? 'The goods are not all here: the electrician can be taken off, not changed.' : goodsFirst}</p>}
+                        {waitsForGoods && <p className="mt-1 text-xs text-slate-500">{job.installerId ? `${heldBack}: the electrician can be taken off, not changed.` : goodsFirst}</p>}
                         <FieldError name="installerId" />
                       </div>
                       <div>
                         <Label htmlFor="job-date">Installation date</Label>
                         <Input id="job-date" name="installDate" type="date" defaultValue={dateOnlyString(job.installDate)} disabled={waitsForGoods && !job.installDate} />
                         <p className="mt-1 text-xs text-slate-500">
-                          {waitsForGoods ? (job.installDate ? 'The goods are not all here: the date can be taken off, not moved.' : goodsFirst) : 'Once the customer has agreed to it, say so below. A date that moves has to be agreed again.'}
+                          {waitsForGoods ? (job.installDate ? `${heldBack}: the date can be taken off, not moved.` : goodsFirst) : 'Once the customer has agreed to it, say so below. A date that moves has to be agreed again.'}
                         </p>
                         <FieldError name="installDate" />
                       </div>
@@ -737,6 +777,7 @@ export default async function OpsOrderPage({ params }: { params: Promise<{ id: s
               />
             </CardBody>
           </Card>
+          {cost && <OpsJobCost orderId={order.id} cost={cost} />}
           <Card>
             <CardHeader title="Checklist at the time of the push" />
             <ul className="divide-y divide-slate-100">
@@ -850,6 +891,28 @@ export default async function OpsOrderPage({ params }: { params: Promise<{ id: s
       </div>
     </>
   );
+}
+
+/**
+ * What is still on order for a job, for the confirm before it is marked done: each item once, all
+ * of it added up, with the purchase orders it is on, oldest first. The items are set apart by
+ * semicolons, as an item's purchase orders are listed with commas. Empty when everything ordered
+ * for the job has come in.
+ */
+function stillOnOrderWords(purchaseOrders: readonly { poNumber: string; lines: readonly { equipment: string; quantity: number; arrivedOn: Date | null }[] }[]): string {
+  const items = new Map<string, { quantity: number; orders: string[] }>();
+  // The purchase orders come latest first.
+  for (const po of [...purchaseOrders].reverse()) {
+    for (const l of po.lines) {
+      if (l.arrivedOn) continue;
+      const item = items.get(l.equipment) ?? { quantity: 0, orders: [] };
+      item.quantity += l.quantity;
+      if (!item.orders.includes(po.poNumber)) item.orders.push(po.poNumber);
+      items.set(l.equipment, item);
+    }
+  }
+  const and = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}` : (xs[0] ?? ''));
+  return [...items].map(([name, item]) => `${item.quantity} × ${name} on ${and(item.orders.map((n) => `PO ${n}`))}`).join('; ');
 }
 
 /** The balance is in the account: closing the job, with what arrived if that is known. */

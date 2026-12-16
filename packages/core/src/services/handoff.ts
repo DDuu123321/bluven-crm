@@ -11,6 +11,7 @@ import { confirmDepositReceived } from './deposits';
 import { queueNotice } from './notices';
 import { managerIds, notifyRoles, notifyUsers } from './notify';
 import { lockOrder, lockOrderForStaff, lockOrderForWork, loadOrderState, opsFolderBlockReason, orderHref, syncOrderStage, touchStaffActivity, workBlockReason } from './orders';
+import { applyQuoteReading } from './quotelist';
 import { CURRENT_DOCUMENT } from './reference';
 import { completeSystemTasks } from './timeline';
 
@@ -386,6 +387,10 @@ export async function acceptHandoff(ctx: Ctx, input: { orderId: string; depositR
     await confirmDepositReceived(tx, ctx, order);
     await completeSystemTasks(tx, ctx, order.id, ['RETURNED']);
     await syncOrderStage(tx, ctx, order.id);
+    // What the customer bought, as the quote was read: an empty list is written from it, a list that reads differently is to be checked.
+    // A job accepted again after it went back to sales forgets what its list was last checked against, and a list it has is
+    // checked against the new submission's quote, whatever it reads.
+    await applyQuoteReading(tx, ctx, order.id, first ? {} : { acceptedAgain: pkg.version });
     await audit(tx, ctx, {
       action: 'handoff.accept',
       entityType: 'HandoffPackage',

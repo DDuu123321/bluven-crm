@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   acceptHandoff,
+  addJobLine,
   addOpsNote,
   askForBalance,
   assignOrders,
@@ -12,6 +13,7 @@ import {
   createPurchaseOrder,
   createQuote,
   createSupplier,
+  createWarehouse,
   createTask,
   getHandoffChecklist,
   getOperationsView,
@@ -33,6 +35,7 @@ import {
   sendScheduleNotice,
   setIntent,
   setHasRebate,
+  recordStockCount,
   setJobEquipment,
   setRebateApplied,
   setRebateReceived,
@@ -285,13 +288,18 @@ describe('the journey from a lead to a closed job', () => {
     // ---- goods first: nothing is booked for a job whose equipment is not all here
     const notHere = { fieldErrors: { installerId: expect.stringContaining('not all here yet'), installDate: expect.stringContaining('not all here yet') } };
     await expect(updateOpsJob(as(ops, clock), booked)).rejects.toMatchObject(notHere);
-    // Operations lists what the job needs: the panels have to be ordered, the inverter is on the shelf.
+    // Operations lists what the customer bought: the panels have to be ordered, the inverter is on the shelf of the
+    // warehouse, counted there when the stock was first taken.
     const supplier = await createSupplier(as(ops, clock), { name: 'Southern Supply', termsDays: 30 });
     const panels = await createEquipment(as(ops, clock), { category: 'PANEL', name: 'Helio 440 W panel' });
     const inverter = await createEquipment(as(ops, clock), { category: 'INVERTER', name: 'Corona 6 kW inverter' });
+    const warehouse = await createWarehouse(as(ops, clock), { name: 'Main warehouse' });
+    await recordStockCount(as(ops, clock), { warehouseId: warehouse.id, counts: [{ equipmentId: inverter.id, counted: 3 }], note: 'Opening stock' });
     await expect(setJobEquipment(as(sam, clock), { orderId, equipmentId: panels.id, quantity: 15, fromStock: 0 })).rejects.toMatchObject({ code: 'forbidden' });
     await setJobEquipment(as(ops, clock), { orderId, equipmentId: panels.id, quantity: 15, fromStock: 0 });
-    await setJobEquipment(as(ops, clock), { orderId, equipmentId: inverter.id, quantity: 1, fromStock: 1 });
+    await setJobEquipment(as(ops, clock), { orderId, equipmentId: inverter.id, quantity: 1, fromStock: 1, stockWarehouseId: warehouse.id });
+    // Work on site is on the list too, with nothing to order for it.
+    await addJobLine(as(ops, clock), { orderId, kind: 'WORK', text: 'Backup circuit for the fridge', quantity: 1 });
     expect((await getOperationsView(as(ops, clock), orderId))!).toMatchObject({ waitsForGoods: true, supply: { state: 'TO_ORDER' } });
     const toOrder = await listOpenNeeds(as(ops, clock));
     expect(toOrder).toMatchObject([{ orderId, equipment: 'Helio 440 W panel', missing: 15 }]);
@@ -304,9 +312,10 @@ describe('the journey from a lead to a closed job', () => {
     expect(await listOpenNeeds(as(ops, clock))).toEqual([]);
     // Ordered is not here: still nothing to book.
     await expect(updateOpsJob(as(ops, clock), booked)).rejects.toMatchObject(notHere);
-    await markPurchaseArrived(as(ops, clock), { purchaseOrderId: po.id, lineIds: purchase.lines.map((l) => l.id), arrivedOn: today, freightCents: 12_000 });
+    // The supplier delivered the panels to the site.
+    await markPurchaseArrived(as(ops, clock), { purchaseOrderId: po.id, lineIds: purchase.lines.map((l) => l.id), arrivedOn: today, freightCents: 12_000, places: { [orderId]: 'SITE' } });
     purchase = await getPurchaseOrder(as(ops, clock), po.id);
-    expect(purchase).toMatchObject({ freightCents: 12_000, lines: [{ arrivedOn: today }] });
+    expect(purchase).toMatchObject({ freightCents: 12_000, lines: [{ arrivedOn: today, arrivedPlace: 'SITE' }] });
     expect((await getOperationsView(as(ops, clock), orderId))!).toMatchObject({ waitsForGoods: false, supply: { state: 'ARRIVED' } });
     // Operations is told that the job can be booked now, in the CRM only. The salesperson is told nothing of any of it.
     expect(await db.notification.findFirstOrThrow({ where: { userId: ops.id, type: 'ops.goods_arrived' } })).toMatchObject({ title: expect.stringContaining('the goods are here'), emailStatus: 'NONE', href: `/ops/orders/${orderId}#job` });

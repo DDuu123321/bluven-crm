@@ -435,7 +435,7 @@ model Order {
   idleLevel           Int      @default(0)
 
   // ---- handoff
-  handoffNotes String @default("")
+  handoffNotes String   @default("")
   /// Whether the job comes with a rebate. Sales says so before the push, and operations can correct
   /// it. Null on orders from before the question was asked: they are handled as jobs with a rebate.
   hasRebate    Boolean?
@@ -449,22 +449,25 @@ model Order {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  quotes        Quote[]
-  contracts     Contract[]
-  deposits      Deposit[]
-  documents     Document[]
-  activities    Activity[]
-  tasks         Task[]
-  handoffs      HandoffPackage[]
-  receipts      LeadReceipt[]
-  notifications Notification[]
-  emailMessages EmailMessage[]
-  summary       OrderSummary?
-  billReadings  BillReading[]
-  opsJob        OpsJob?
-  notices       CustomerNotice[]
-  equipment     JobEquipment[]
-  purchaseLines PurchaseOrderLine[]
+  quotes         Quote[]
+  contracts      Contract[]
+  deposits       Deposit[]
+  documents      Document[]
+  activities     Activity[]
+  tasks          Task[]
+  handoffs       HandoffPackage[]
+  receipts       LeadReceipt[]
+  notifications  Notification[]
+  emailMessages  EmailMessage[]
+  summary        OrderSummary?
+  billReadings   BillReading[]
+  opsJob         OpsJob?
+  notices        CustomerNotice[]
+  equipment      JobEquipment[]
+  purchaseLines  PurchaseOrderLine[]
+  stockMovements StockMovement[]
+  jobCosts       JobCost[]
+  quoteReadings  QuoteReading[]
 
   // ---- document retention (counted from the day the order ended)
   /// Set by "Keep for another year": none of this order's documents expires before this moment.
@@ -758,6 +761,8 @@ model HandoffPackage {
   briefAt       DateTime?
   briefModel    String?
 
+  quoteReading QuoteReading?
+
   @@unique([orderId, version])
   @@index([decision, pushedAt])
 }
@@ -773,27 +778,43 @@ model OpsJob {
   order   Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
 
   /// Connection approval: "TODO", "APPLIED", "APPROVED" or "NOT_REQUIRED".
-  caStatus           String    @default("TODO")
-  caReference        String    @default("")
+  caStatus                 String     @default("TODO")
+  caReference              String     @default("")
   /// Where the job was assigned for the certificates: "formbay", "greendeal", "bridgeselect" or "other". Null: not assigned yet.
-  stcPlatform        String?
-  stcReference       String    @default("")
+  stcPlatform              String?
+  stcReference             String     @default("")
   /// The electrician who does the installation, chosen from the list operations keeps.
-  installerId        String?
-  installer          Installer? @relation(fields: [installerId], references: [id])
-  installDate        DateTime? @db.Date
+  installerId              String?
+  installer                Installer? @relation(fields: [installerId], references: [id])
+  installDate              DateTime?  @db.Date
   /// When the customer agreed to the installation date as it stands. Cleared when the date changes.
   installDateConfirmedAt   DateTime?
   installDateConfirmedById String?
   /// "DELIVERY" (with the expected day in deliveryEta) or "PICKUP" by the installer. Null: not arranged yet.
-  deliveryMode       String?
-  deliveryEta        DateTime? @db.Date
+  deliveryMode             String?
+  deliveryEta              DateTime?  @db.Date
   /// Whether the job follows its list of equipment: what is listed, ordered and arrived. False for a
   /// job accepted before equipment was listed here, until its first piece of equipment is listed.
-  supplyTracked      Boolean   @default(true)
+  supplyTracked            Boolean    @default(true)
   /// What was noted about the stock before equipment was listed here: "UNDECIDED", "IN_STOCK",
   /// "TO_ORDER" or "ORDERED". Only read for a job that does not follow its list of equipment.
-  purchaseStatus     String    @default("UNDECIDED")
+  purchaseStatus           String     @default("UNDECIDED")
+  /// The list was written or changed from the quote, or the quote reads differently from it, and
+  /// operations has not been through it yet. While it is, nothing on it is ordered and nobody is booked.
+  listCheckDue             Boolean    @default(false)
+  /// Why the list is to be checked: "WRITTEN" (written from the quote when operations accepted the
+  /// order), "DIFFERS" (the quote reads differently from it) or "ACCEPTED_AGAIN" (operations accepted
+  /// the order again, with a later submission). Null while it is not to be checked, and for a list
+  /// marked before this was kept.
+  listCheckReason          String?
+  listCheckedAt            DateTime?
+  listCheckedById          String?
+  /// What the reading of the accepted quote listed when the list was last marked as checked, as the
+  /// reader stored it (the items of QuoteReading). A later reading that lists the same, both matched
+  /// to the catalogue as it stands then, has nothing new to check. Null when no reading of that quote
+  /// listed anything then (not read yet, not readable, or nothing found), and once operations accept
+  /// the order again: the list was checked against an earlier submission's quote.
+  listCheckedItems         Json?
 
   // ---- after the installation
   rebateAppliedAt       DateTime?
@@ -867,30 +888,134 @@ model Equipment {
   category    String
   /// Make and model, as operations writes it.
   name        String
+  /// What one costs us, without GST, as operations keeps it. Null: not entered yet.
+  priceCents  Int?
+  /// What one weighs, in grams. The freight of a purchase order is shared out by weight. Null: not entered yet.
+  weightGrams Int?
   isActive    Boolean  @default(true)
   createdAt   DateTime @default(now())
   createdById String?
 
-  needs JobEquipment[]
-  lines PurchaseOrderLine[]
+  needs     JobEquipment[]
+  lines     PurchaseOrderLine[]
+  movements StockMovement[]
 }
 
-/// What a job needs: so many of one piece of equipment. Whether the job has been ordered for, and
-/// whether its goods have arrived, is worked out from these and the lines of the purchase orders.
+/// A line of what the customer bought, as the job's list has it: goods, work done on site, or a fee
+/// on the quote. Whether the job has been ordered for, and whether its goods have arrived, is worked
+/// out from the goods lines and the lines of the purchase orders. Checks in the migration keep the
+/// numbers consistent (see 20261216090000_stock_and_cost).
 model JobEquipment {
-  id          String    @id
-  orderId     String
-  order       Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  equipmentId String
-  equipment   Equipment @relation(fields: [equipmentId], references: [id])
-  quantity    Int
-  /// How many of them are taken from stock rather than ordered.
-  fromStock   Int       @default(0)
-  createdAt   DateTime  @default(now())
-  updatedById String?
+  id               String     @id
+  orderId          String
+  order            Order      @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  /// "GOODS", "WORK" (done on site, nothing to order) or "FEE" (a fee on the quote).
+  kind             String     @default("GOODS")
+  /// The catalogue entry of a goods line. Null: work, a fee, or goods not in the catalogue yet.
+  equipmentId      String?
+  equipment        Equipment? @relation(fields: [equipmentId], references: [id], onDelete: Restrict)
+  /// The wording on the quote for a line read from it, or what operations wrote.
+  text             String     @default("")
+  /// "QUOTE": written from the reading of the quote. "MANUAL": put on by operations.
+  source           String     @default("MANUAL")
+  quantity         Int
+  /// How many of them are taken from stock, at `stockWarehouseId`.
+  fromStock        Int        @default(0)
+  stockWarehouseId String?
+  stockWarehouse   Warehouse? @relation(fields: [stockWarehouseId], references: [id], onDelete: Restrict)
+  /// How many come another way: the electrician brings them, the customer has them, or they come with another item.
+  otherSupply      Int        @default(0)
+  /// The price of one, ex GST, as it stood when the final payment was confirmed. Null: the catalogue's price.
+  unitPriceCents   Int?
+  createdAt        DateTime   @default(now())
+  updatedById      String?
 
   @@unique([orderId, equipmentId])
   @@index([equipmentId])
+  @@index([stockWarehouseId])
+}
+
+/// A place where goods are kept. Operations adds one the first time and chooses it afterwards.
+model Warehouse {
+  id          String   @id
+  name        String
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  createdById String?
+
+  stockLines JobEquipment[]
+  arrivals   PurchaseOrderLine[]
+  movements  StockMovement[]
+}
+
+/// What the stock records besides the arrivals and the units jobs take from it, which are read from
+/// the lines themselves: a count, and goods that left a warehouse for a job. How much is on the
+/// shelf, held for jobs and free is worked out from these and those lines (see stock.ts).
+model StockMovement {
+  id          String    @id
+  equipmentId String
+  equipment   Equipment @relation(fields: [equipmentId], references: [id])
+  warehouseId String
+  warehouse   Warehouse @relation(fields: [warehouseId], references: [id])
+  /// The job the goods were held for. Null for a count.
+  orderId     String?
+  order       Order?    @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  /// "COUNT": a stocktake. "SENT": went to the site. "USED": used by the job when it was marked done.
+  /// "LOST": damaged or lost.
+  reason      String
+  /// Units in (positive) or out (negative).
+  quantity    Int
+  /// For a count: what was on the shelf.
+  counted     Int?
+  note        String    @default("")
+  createdAt   DateTime  @default(now())
+  createdById String?
+
+  @@index([equipmentId, warehouseId])
+  @@index([orderId])
+  @@index([warehouseId, createdAt])
+}
+
+/// A cost of a job that is not goods from the catalogue: the delivery from our warehouse to the
+/// customer, the installation, anything else. Without GST. Operations and the managers see it.
+model JobCost {
+  id          String   @id
+  orderId     String
+  order       Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  /// "DELIVERY", "INSTALLATION" or "OTHER".
+  kind        String
+  amountCents Int
+  note        String   @default("")
+  createdAt   DateTime @default(now())
+  createdById String?
+  updatedAt   DateTime @updatedAt
+
+  @@index([orderId])
+}
+
+/// What the assistant read from the quote the customer accepted, for one submission to operations.
+/// Every outcome is kept, so that a submission is read once unless operations asks again.
+model QuoteReading {
+  id          String         @id
+  orderId     String
+  order       Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  packageId   String         @unique
+  package     HandoffPackage @relation(fields: [packageId], references: [id], onDelete: Cascade)
+  /// "READ", "NO_FILE" (nothing to read), "UNREADABLE" (too large or of a kind that cannot be read)
+  /// or "NOT_A_QUOTE".
+  status      String
+  /// The files of the accepted quote at the time, in the order they were given, whether or not
+  /// all of them could be sent: the notes name any that were not read.
+  documentIds String[]
+  /// [{ text, quantity, kind, catalogueId }]: what the customer bought, as the quote lists it.
+  items       Json
+  notes       String         @default("")
+  /// The model that read it. Empty when nothing was sent.
+  model       String         @default("")
+  createdAt   DateTime       @default(now())
+  createdById String?
+
+  @@index([orderId])
 }
 
 /// An order placed with a supplier. It is entered once it has been placed: our number, the number
@@ -910,7 +1035,8 @@ model PurchaseOrder {
   paidMarkedById String?
   /// When operations was reminded that the payment falls due. Cleared when the day moves.
   payRemindedAt  DateTime?
-  /// What it cost to bring the goods in, entered when they arrive.
+  /// What it cost to bring the goods in, without GST, entered when they arrive. Shared out over the
+  /// lines by weight.
   freightCents   Int?
   note           String    @default("")
   createdAt      DateTime  @default(now())
@@ -925,23 +1051,36 @@ model PurchaseOrder {
 
 /// So many of one piece of equipment on a purchase order, for one job or for stock.
 model PurchaseOrderLine {
-  id                String        @id
-  purchaseOrderId   String
-  purchaseOrder     PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
-  equipmentId       String
-  equipment         Equipment     @relation(fields: [equipmentId], references: [id])
-  quantity          Int
+  id                 String        @id
+  purchaseOrderId    String
+  purchaseOrder      PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  equipmentId        String
+  equipment          Equipment     @relation(fields: [equipmentId], references: [id])
+  quantity           Int
   /// The job these are for. Null: for stock.
-  orderId           String?
-  order             Order?        @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  orderId            String?
+  order              Order?        @relation(fields: [orderId], references: [id], onDelete: SetNull)
   /// The day operations marked them as arrived.
-  arrivedOn         DateTime?     @db.Date
-  arrivedMarkedById String?
-  createdAt         DateTime      @default(now())
+  arrivedOn          DateTime?     @db.Date
+  arrivedMarkedById  String?
+  /// Where they arrived: "WAREHOUSE" (at `arrivedWarehouseId`) or "SITE". Null while not arrived.
+  arrivedPlace       String?
+  arrivedWarehouseId String?
+  arrivedWarehouse   Warehouse?    @relation(fields: [arrivedWarehouseId], references: [id], onDelete: Restrict)
+  /// The moment a line ordered for a job became stock: the job was cancelled, or the job's line for
+  /// them was taken off its list or turned out not to be that entry, whether its goods were still on
+  /// order or had come in at a warehouse (what came in on the job's site stays the job's); or the job
+  /// was done while they were still on order. Its freight counts in the stock's only for a job closed
+  /// after that moment: a job closed before it keeps the figure it had. The order whose cancellation
+  /// made the line stock counts its freight too, at that same moment. Null for a line that was for
+  /// stock from the start.
+  stockSince         DateTime?
+  createdAt          DateTime      @default(now())
 
   @@index([purchaseOrderId])
   @@index([orderId])
   @@index([equipmentId])
+  @@index([arrivedWarehouseId])
 }
 
 /// An e-mail the CRM sends to the customer by itself at a fixed point: the welcome when operations
@@ -1204,7 +1343,7 @@ enum AiRunStatus {
 /// One request to the language model: what it was for, what it used and how it ended.
 model AiRun {
   id               String      @id
-  /// "summary", "reply", "attachment", "bill" or "brief".
+  /// "summary", "reply", "attachment", "bill", "brief" or "quote".
   kind             String
   orderId          String?
   /// The attachment, document or handoff package the request was about.

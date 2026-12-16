@@ -29,11 +29,13 @@ const kindOf = (system: string): string =>
       ? 'bill'
       : system.startsWith('You write the handover brief')
         ? 'brief'
-        : system.startsWith('You help a salesperson')
-          ? 'reply'
-          : system.startsWith('You work inside the customer system')
-            ? 'summary'
-            : 'unknown';
+        : system.startsWith('You read the quote a customer of Bluven accepted')
+          ? 'quote'
+          : system.startsWith('You help a salesperson')
+            ? 'reply'
+            : system.startsWith('You work inside the customer system')
+              ? 'summary'
+              : 'unknown';
 
 function answer(kind: string, text: string): unknown {
   switch (kind) {
@@ -78,6 +80,18 @@ function answer(kind: string, text: string): unknown {
         customer: ['Prefers e-mail'],
         promises: ['Installation before summer'],
         open: ['Supply phase is not recorded'],
+      };
+    case 'quote':
+      // Read as a quote for panels, a backup circuit and freight. The panels are worded unlike
+      // anything in the catalogue and not matched to it, whatever the tests before put there.
+      return {
+        isQuote: true,
+        items: [
+          { text: 'Mono 440W solar panels', quantity: 15, kind: 'GOODS', catalogueId: null },
+          { text: 'Backup circuit for the fridge', quantity: 1, kind: 'WORK', catalogueId: null },
+          { text: 'Freight', quantity: 1, kind: 'FEE', catalogueId: null },
+        ],
+        notes: '',
       };
     default:
       return {};

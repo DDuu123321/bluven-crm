@@ -7,6 +7,7 @@ import { ConflictError, FieldErrors, ForbiddenError, NotFoundError, ValidationEr
 import { newId } from '../ids';
 import { addActivity } from './activity';
 import { audit } from './audit';
+import { releaseStockOfCancelledJob } from './joblist';
 import { managerIds, notifyRoles, notifyUsers } from './notify';
 import { accessFacts, lockOrder, lockOrderForStaff, loadOrderState, orderHref, syncOrderStage, touchStaffActivity, type OrderState } from './orders';
 
@@ -218,11 +219,17 @@ export async function cancelOrder(ctx: Ctx, input: { orderId: string; note: stri
     }
     // Nothing more goes to the customer by itself.
     await tx.customerNotice.updateMany({ where: { orderId: order.id, status: 'PENDING' }, data: { status: 'SKIPPED', nextAttemptAt: null, note: 'The order was cancelled before this went out.' } });
+    // Whatever stage it is in now: what operations took from stock or ordered for it is not for this
+    // job any more. What goes to stock does so at the moment written as the cancellation.
+    const stock = await releaseStockOfCancelledJob(tx, ctx, order.id, now);
     await tx.order.update({
       where: { id: order.id },
       data: { sideState: 'CANCELLED', cancelledAt: now, cancelNote: note, refundStatus: refundStatus!, onHoldUntil: null },
     });
     await cancelOpenTasks(tx, order.id);
+    if (stock.length > 0) {
+      await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'HANDOFF', summary: 'Stock after the cancellation', body: stock.join('\n'), payload: { items: ['purchase'] }, opsSide: true });
+    }
     await addActivity(tx, ctx, {
       customerId: order.customerId,
       orderId: order.id,
@@ -251,8 +258,14 @@ export async function cancelOrder(ctx: Ctx, input: { orderId: string; note: stri
       href: orderHref(order.id),
       orderId: order.id,
     });
-    if (afterAcceptance) {
-      await notifyRoles(tx, ctx, ['OPS'], { type: 'handoff.withdrawn', title: `${order.orderNo} was cancelled`, body: note, href: `/ops/orders/${order.id}`, orderId: order.id });
+    if (afterAcceptance || stock.length > 0) {
+      await notifyRoles(tx, ctx, ['OPS'], {
+        type: 'handoff.withdrawn',
+        title: `${order.orderNo} was cancelled`,
+        body: stock.length > 0 ? `${note}\n${stock.join('\n')}` : note,
+        href: `/ops/orders/${order.id}`,
+        orderId: order.id,
+      });
     }
     if (refundStatus === 'PENDING') {
       await notifyRoles(tx, ctx, ['FINANCE'], {

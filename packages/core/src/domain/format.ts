@@ -206,3 +206,17 @@ export function formatBytes(bytes: number): string {
 export function fullName(c: { firstName: string; lastName?: string | null }): string {
   return [c.firstName, c.lastName ?? ''].map((s) => s.trim()).filter(Boolean).join(' ');
 }
+
+// NUL, which PostgreSQL refuses in text and in JSON, and half of a character that takes two (a lone
+// surrogate), which it refuses in JSON. The other control characters but tab and newline go too:
+// they mean nothing on a page.
+const UNSTORABLE = /[\u0000-\u0008\u000B-\u001F]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
+/**
+ * Text from outside, such as what a language model wrote, without the characters the database
+ * cannot keep. Cut to `max` characters when it is longer, without leaving half a character at the end.
+ */
+export function storableText(text: string, max = Infinity): string {
+  const clean = text.replace(UNSTORABLE, '');
+  return clean.length <= max ? clean : clean.slice(0, max).replace(UNSTORABLE, '');
+}

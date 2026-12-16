@@ -56,7 +56,7 @@ const db = testDb();
 let w: World;
 let model: FakeModel;
 
-type Kind = 'summary' | 'reply' | 'attachment' | 'bill' | 'brief';
+type Kind = 'summary' | 'reply' | 'attachment' | 'bill' | 'brief' | 'quote';
 
 const kindOf = (request: AiRequest): Kind =>
   request.system.startsWith('You sort the files')
@@ -65,9 +65,11 @@ const kindOf = (request: AiRequest): Kind =>
       ? 'bill'
       : request.system.startsWith('You write the handover brief')
         ? 'brief'
-        : request.system.startsWith('You help a salesperson')
-          ? 'reply'
-          : 'summary';
+        : request.system.startsWith('You read the quote a customer of Bluven accepted')
+          ? 'quote'
+          : request.system.startsWith('You help a salesperson')
+            ? 'reply'
+            : 'summary';
 
 const SUMMARY = {
   headline: 'Quote sent, waiting for Jane to decide.',
@@ -95,6 +97,16 @@ const BILL = {
   notes: '',
 };
 const BRIEF = { overview: 'Jane Smith bought a 6.6 kW system.', system: ['6.6 kW solar', '$9,000 in total, $900 deposit paid'], site: ['House in Parramatta'], customer: ['Prefers calls after 4 pm'], promises: [], open: ['Roof type not recorded'] };
+/** The quote as it is read by default. A test sets `model.answers.quote` for other items. */
+const QUOTE = {
+  isQuote: true,
+  items: [
+    { text: 'Helio 440 W panel', quantity: 15, kind: 'GOODS', catalogueId: null },
+    { text: 'Volta 5 kW hybrid inverter', quantity: 1, kind: 'GOODS', catalogueId: null },
+    { text: 'Freight', quantity: 1, kind: 'FEE', catalogueId: null },
+  ],
+  notes: '',
+};
 
 /** A stand-in for the model: answers by the kind of request and remembers what it was asked. */
 class FakeModel implements AiModel {
@@ -106,7 +118,7 @@ class FakeModel implements AiModel {
     this.requests.push(request);
     const kind = kindOf(request);
     if (this.fail[kind]) throw this.fail[kind];
-    const defaults: Record<Kind, unknown> = { summary: SUMMARY, reply: { subject: 'Something else', body: 'Hi Jane,\n\nThanks for your message.\n\nSam' }, attachment: { folder: 'electricity_bill', confidence: 'high', description: 'AGL electricity bill' }, bill: BILL, brief: BRIEF };
+    const defaults: Record<Kind, unknown> = { summary: SUMMARY, reply: { subject: 'Something else', body: 'Hi Jane,\n\nThanks for your message.\n\nSam' }, attachment: { folder: 'electricity_bill', confidence: 'high', description: 'AGL electricity bill' }, bill: BILL, brief: BRIEF, quote: QUOTE };
     return { output: this.answers[kind] ?? defaults[kind], usage: { inputTokens: 1_000, outputTokens: 200, cacheReadTokens: 0, cacheWriteTokens: 0 }, model: this.name };
   }
   of(kind: Kind): AiRequest[] {
@@ -826,6 +838,25 @@ describe('an electricity bill', () => {
     await expect(readBill(as(w.fin, w.clock), { documentId: billId }, model)).rejects.toThrow('Document not found.');
   });
 
+  it('that cannot be kept once the model has answered is recorded as a failed request, and rests like after any other failure', async () => {
+    const { orderId } = await orderAt(w, 'OPENED');
+    const documentId = await uploadBill(orderId);
+    // The database refuses the reading, as it refuses text with a NUL in it.
+    await db.$executeRawUnsafe(`CREATE FUNCTION test_refuse_bill() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'unsupported Unicode escape sequence' USING ERRCODE = '22P05'; END; $$ LANGUAGE plpgsql`);
+    await db.$executeRawUnsafe(`CREATE TRIGGER test_refuse_bill_t BEFORE INSERT OR UPDATE ON "BillReading" FOR EACH ROW EXECUTE FUNCTION test_refuse_bill()`);
+    try {
+      await expect(readBill(system(), { documentId }, model)).rejects.toMatchObject({ failure: 'unreadable' });
+    } finally {
+      await db.$executeRawUnsafe(`DROP TRIGGER test_refuse_bill_t ON "BillReading"`);
+      await db.$executeRawUnsafe(`DROP FUNCTION test_refuse_bill()`);
+    }
+    expect(await db.billReading.count()).toBe(0);
+    expect(await db.aiRun.findFirstOrThrow({ where: { kind: 'bill', subjectId: documentId } })).toMatchObject({ status: 'FAILED', failure: 'unreadable', error: expect.stringContaining('The answer could not be stored:') });
+    expect(await mayAttempt(db, 'bill', documentId, w.clock.now())).toBe(false);
+    w.clock.advanceMinutes(10);
+    expect(await mayAttempt(db, 'bill', documentId, w.clock.now())).toBe(true);
+  });
+
   it('of a kind that cannot be read is left to a person, and does not keep the bills behind it from being read', async () => {
     const { orderId } = await orderAt(w, 'OPENED');
     const typeId = (await docType('electricity_bill')).id;
@@ -911,26 +942,27 @@ describe('what the assistant does by itself', () => {
     return { orderId, attachmentId: mail.attachmentIds[0]! };
   }
 
-  it('writes the brief, looks at attachments, reads bills and refreshes summaries, each once', async () => {
+  it('writes the brief, reads the quote, looks at attachments, reads bills and refreshes summaries, each once', async () => {
     const { orderId, attachmentId } = await busyOrder();
     // The customer's e-mail has only just arrived: the summary waits for a moment of quiet.
     let work = (await runAssistantWork(system(), model))!;
-    expect(work).toMatchObject({ briefs: 1, attachments: 1, bills: 1, summaries: 0, failed: 0, allowanceUsedUp: false, setupProblem: null });
+    expect(work).toMatchObject({ briefs: 1, quotes: 1, attachments: 1, bills: 1, summaries: 0, failed: 0, allowanceUsedUp: false, setupProblem: null });
     w.clock.advanceMinutes(3);
     work = (await runAssistantWork(system(), model))!;
-    expect(work).toMatchObject({ briefs: 0, attachments: 0, bills: 0, summaries: 1 });
-    expect(model.requests.map(kindOf)).toEqual(['brief', 'attachment', 'bill', 'summary']);
+    expect(work).toMatchObject({ briefs: 0, quotes: 0, attachments: 0, bills: 0, summaries: 1 });
+    expect(model.requests.map(kindOf)).toEqual(['brief', 'quote', 'attachment', 'bill', 'summary']);
 
     expect((await db.handoffPackage.findFirstOrThrow({ where: { orderId } })).briefAt).not.toBeNull();
+    expect(await db.quoteReading.findFirstOrThrow({ where: { orderId } })).toMatchObject({ status: 'READ', items: QUOTE.items });
     expect((await db.emailAttachment.findUniqueOrThrow({ where: { id: attachmentId } })).aiKind).toBe('electricity_bill');
     expect(await db.billReading.count({ where: { orderId } })).toBe(1);
     expect(await db.orderSummary.count({ where: { orderId } })).toBe(1);
-    expect(await db.aiRun.count({ where: { userId: null, status: 'OK' } })).toBe(4);
+    expect(await db.aiRun.count({ where: { userId: null, status: 'OK' } })).toBe(5);
 
     // Nothing is left to do, so nothing is asked.
     w.clock.advanceMinutes(5);
-    expect(await runAssistantWork(system(), model)).toMatchObject({ briefs: 0, attachments: 0, bills: 0, summaries: 0 });
-    expect(model.requests).toHaveLength(4);
+    expect(await runAssistantWork(system(), model)).toMatchObject({ briefs: 0, quotes: 0, attachments: 0, bills: 0, summaries: 0 });
+    expect(model.requests).toHaveLength(5);
 
     // The customer writes again: the summary is written again, once.
     await customerMail(orderId, { body: 'One more question about the warranty.' });
@@ -945,8 +977,8 @@ describe('what the assistant does by itself', () => {
     await busyOrder();
     w.clock.advanceMinutes(3);
     const admin = await makeUser(['ADMIN'], 'Ada Admin');
-    await updateAssistantSettings(as(admin, w.clock), { ...(await getAssistantSettings(db)), readAttachments: false, autoSummary: false, autoBrief: false });
-    expect(await runAssistantWork(system(), model)).toMatchObject({ briefs: 0, attachments: 0, bills: 1, summaries: 0 });
+    await updateAssistantSettings(as(admin, w.clock), { ...(await getAssistantSettings(db)), readAttachments: false, autoSummary: false, autoBrief: false, readQuotes: false });
+    expect(await runAssistantWork(system(), model)).toMatchObject({ briefs: 0, quotes: 0, attachments: 0, bills: 1, summaries: 0 });
     expect(model.requests.map(kindOf)).toEqual(['bill']);
   });
 
@@ -955,7 +987,7 @@ describe('what the assistant does by itself', () => {
     w.clock.advanceMinutes(3);
     const admin = await makeUser(['ADMIN'], 'Ada Admin');
     await updateAssistantSettings(as(admin, w.clock), { ...(await getAssistantSettings(db)), dailyAutomaticLimit: 2 });
-    expect(await runAssistantWork(system(), model)).toMatchObject({ briefs: 1, attachments: 1, bills: 0, summaries: 0, allowanceUsedUp: true });
+    expect(await runAssistantWork(system(), model)).toMatchObject({ briefs: 1, quotes: 1, attachments: 0, bills: 0, summaries: 0, allowanceUsedUp: true });
     expect(model.requests).toHaveLength(2);
     // What a person asks for is not held back by the allowance for automatic work.
     const { orderId } = await db.handoffPackage.findFirstOrThrow({ select: { orderId: true } });
@@ -963,21 +995,21 @@ describe('what the assistant does by itself', () => {
     expect(await runAssistantWork(system(), model)).toMatchObject({ bills: 0, allowanceUsedUp: true });
     w.clock.advanceDays(1);
     w.clock.advanceMinutes(1);
-    expect(await runAssistantWork(system(), model)).toMatchObject({ bills: 1, allowanceUsedUp: false });
+    expect(await runAssistantWork(system(), model)).toMatchObject({ attachments: 1, bills: 1, allowanceUsedUp: false });
   });
 
   it('does not let one item’s failure stop the rest', async () => {
     await busyOrder();
     w.clock.advanceMinutes(3);
     model.fail.attachment = new AiError('The assistant’s answer could not be used.', 'unreadable', 'not the shape that was asked for');
-    expect(await runAssistantWork(system(), model)).toMatchObject({ briefs: 1, attachments: 0, bills: 1, summaries: 1, failed: 1, setupProblem: null, serviceDown: null });
+    expect(await runAssistantWork(system(), model)).toMatchObject({ briefs: 1, quotes: 1, attachments: 0, bills: 1, summaries: 1, failed: 1, setupProblem: null, serviceDown: null });
   });
 
   it('stops the round when the key is wrong, and waits for it to be fixed', async () => {
     await busyOrder();
     model.fail.brief = new AiError('The assistant is not working.', 'setup', 'invalid x-api-key');
     let work = (await runAssistantWork(system(), model))!;
-    expect(work).toMatchObject({ briefs: 0, attachments: 0, bills: 0, summaries: 0, failed: 1, setupProblem: 'invalid x-api-key' });
+    expect(work).toMatchObject({ briefs: 0, quotes: 0, attachments: 0, bills: 0, summaries: 0, failed: 1, setupProblem: 'invalid x-api-key' });
     expect(model.requests).toHaveLength(1);
     expect(await db.aiRun.findFirstOrThrow({ where: { kind: 'brief' } })).toMatchObject({ status: 'FAILED', failure: 'setup' });
     // For the next quarter of an hour nothing is tried at all, instead of one failing request a minute.
@@ -995,16 +1027,16 @@ describe('what the assistant does by itself', () => {
     // Once the key works everything is caught up on in the next round.
     w.clock.advanceMinutes(16);
     model.fail.brief = undefined;
-    expect(await runAssistantWork(system(), model)).toMatchObject({ briefs: 1, attachments: 1, bills: 1, summaries: 1, setupProblem: null });
+    expect(await runAssistantWork(system(), model)).toMatchObject({ briefs: 1, quotes: 1, attachments: 1, bills: 1, summaries: 1, setupProblem: null });
   });
 
   it('stops the round when the service cannot be reached, and holds that against no item', async () => {
     const first = await busyOrder();
     w.clock.advanceMinutes(3);
     const down = new AiError('The assistant could not be reached just now.', 'unavailable', '529 overloaded');
-    model.fail = { brief: down, attachment: down, bill: down, summary: down };
+    model.fail = { brief: down, quote: down, attachment: down, bill: down, summary: down };
     // 9:00. The first request of the round finds the service down; the others are not sent.
-    expect(await runAssistantWork(system(), model)).toMatchObject({ briefs: 0, attachments: 0, bills: 0, summaries: 0, failed: 1, serviceDown: '529 overloaded', setupProblem: null });
+    expect(await runAssistantWork(system(), model)).toMatchObject({ briefs: 0, quotes: 0, attachments: 0, bills: 0, summaries: 0, failed: 1, serviceDown: '529 overloaded', setupProblem: null });
     expect(model.requests).toHaveLength(1);
     // For five minutes nothing is asked at all.
     w.clock.advanceMinutes(4);
@@ -1019,7 +1051,7 @@ describe('what the assistant does by itself', () => {
     // Never more than one in five minutes, and each item at its own, slower pace.
     expect(model.requests.length).toBeGreaterThan(8);
     expect(model.requests.length).toBeLessThanOrEqual(31);
-    expect(new Set(model.requests.map(kindOf))).toEqual(new Set(['brief', 'attachment', 'bill', 'summary']));
+    expect(new Set(model.requests.map(kindOf))).toEqual(new Set(['brief', 'quote', 'attachment', 'bill', 'summary']));
 
     // 11:30. It is back. An order pushed now gets its brief in the very next round: it does not
     // stand behind the items that failed during the outage.
@@ -1027,18 +1059,18 @@ describe('what the assistant does by itself', () => {
     const second = await orderAt(w, 'READY', { phone: '0400 555 666', email: 'second@example.com', address: '2 Other Rd' });
     await pushOrder(sam(), { orderId: second.orderId });
     w.clock.advanceMinutes(6);
-    const done = { briefs: 0, attachments: 0, bills: 0, summaries: 0 };
+    const done = { briefs: 0, quotes: 0, attachments: 0, bills: 0, summaries: 0 };
     const round = async () => {
       w.clock.advanceMinutes(1);
       const work = (await runAssistantWork(system(), model))!;
       expect(work.failed).toBe(0);
-      for (const key of ['briefs', 'attachments', 'bills', 'summaries'] as const) done[key] += work[key];
+      for (const key of ['briefs', 'quotes', 'attachments', 'bills', 'summaries'] as const) done[key] += work[key];
     };
     await round();
     expect((await db.handoffPackage.findFirstOrThrow({ where: { orderId: second.orderId } })).briefAt).not.toBeNull();
     // And what failed during the outage is not put off until tomorrow: within the hour all of it is done.
     for (let minute = 0; minute < 60; minute++) await round();
-    expect(done).toEqual({ briefs: 2, attachments: 1, bills: 2, summaries: 1 });
+    expect(done).toEqual({ briefs: 2, quotes: 2, attachments: 1, bills: 2, summaries: 1 });
     expect((await db.handoffPackage.findFirstOrThrow({ where: { orderId: first.orderId } })).briefAt).not.toBeNull();
   });
 

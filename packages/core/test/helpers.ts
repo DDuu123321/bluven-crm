@@ -137,10 +137,14 @@ export function lead(over: Record<string, unknown> = {}): Record<string, unknown
 
 /**
  * Puts what a job needs on its list as taken from stock, so that nothing holds up booking its
- * electrician and its date. Written straight to the tables, to leave the job's timeline alone.
+ * electrician and its date. The units are counted onto a shelf first. Written straight to the
+ * tables, to leave the job's timeline alone.
  */
 export async function goodsFromStock(orderId: string): Promise<void> {
   const d = testDb();
   const equipment = (await d.equipment.findFirst({ where: { name: 'Shelf panel 400 W' } })) ?? (await d.equipment.create({ data: { id: newId('eqp'), category: 'PANEL', name: 'Shelf panel 400 W' } }));
-  if ((await d.jobEquipment.count({ where: { orderId, equipmentId: equipment.id } })) === 0) await d.jobEquipment.create({ data: { id: newId('jeq'), orderId, equipmentId: equipment.id, quantity: 12, fromStock: 12 } });
+  const warehouse = (await d.warehouse.findFirst({ where: { name: 'Test shelf' } })) ?? (await d.warehouse.create({ data: { id: newId('whs'), name: 'Test shelf' } }));
+  if ((await d.jobEquipment.count({ where: { orderId, equipmentId: equipment.id } })) > 0) return;
+  await d.stockMovement.create({ data: { id: newId('stk'), equipmentId: equipment.id, warehouseId: warehouse.id, reason: 'COUNT', quantity: 12, counted: 12 } });
+  await d.jobEquipment.create({ data: { id: newId('jeq'), orderId, equipmentId: equipment.id, quantity: 12, fromStock: 12, stockWarehouseId: warehouse.id } });
 }

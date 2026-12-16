@@ -16,5 +16,6 @@ export * from './ai/reply';
 export * from './ai/attachments';
 export * from './ai/bills';
 export * from './ai/brief';
+export * from './ai/quote';
 export * from './ai/jobs';
 export * from './mail/templates';

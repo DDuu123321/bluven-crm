@@ -1,7 +1,7 @@
 // What operations keeps track of between accepting an order and closing the job, and the
 // working-day arithmetic for the reminders after the installation. Pure functions, safe for
 // browser code.
-import { supplyDetail, supplyState, type SupplyNeed } from './purchasing';
+import { supplyDetail, supplyState, type JobSupply } from './purchasing';
 
 export const CA_STATUSES = ['TODO', 'APPLIED', 'APPROVED', 'NOT_REQUIRED'] as const;
 export type CaStatus = (typeof CA_STATUSES)[number];
@@ -53,10 +53,10 @@ export interface OpsJobFacts {
   deliveryMode: string | null;
   deliveryEta: Date | null;
   /**
-   * The equipment the job needs, with what is ordered and what has arrived. Null for a job from
-   * before equipment was listed: that one goes by `purchaseStatus`.
+   * The job's list, with what is ordered and what has arrived. Null for a job from before the
+   * list was kept here: that one goes by `purchaseStatus`.
    */
-  supply: readonly SupplyNeed[] | null;
+  supply: JobSupply | null;
   purchaseStatus: string;
 }
 
@@ -129,7 +129,7 @@ export function opsItems(job: OpsJobFacts): OpsItem[] {
       ? {
           // Settled once everything the job needs is here: that is what the electrician and the customer wait for.
           key: 'purchase',
-          label: 'Equipment',
+          label: 'Goods',
           done: supplyState(job.supply) === 'ARRIVED',
           detail: supplyDetail(job.supply),
         }

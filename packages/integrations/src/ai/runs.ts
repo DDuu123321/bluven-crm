@@ -1,10 +1,10 @@
 // Every request to the model goes through here: it is recorded with what it used and how it
 // ended, and background work is held back when it keeps failing or has used up the day's allowance.
 import { Prisma, type Db } from '@bluven/db';
-import { FieldErrors, ForbiddenError, ValidationError, actorId, audit, can, inTx, isManager, newId, nowOf, requireUser, type Ctx } from '@bluven/core';
+import { FieldErrors, ForbiddenError, ValidationError, actorId, audit, can, inTx, isManager, newId, nowOf, requireUser, storableText, type Ctx } from '@bluven/core';
 import { AI_MESSAGES, AiError, type AiModel, type AiRequest, type AiUsage } from './model';
 
-export const AI_KINDS = ['summary', 'reply', 'attachment', 'bill', 'brief'] as const;
+export const AI_KINDS = ['summary', 'reply', 'attachment', 'bill', 'brief', 'quote'] as const;
 export type AiKind = (typeof AI_KINDS)[number];
 
 export const AI_KIND_LABEL: Record<AiKind, string> = {
@@ -13,6 +13,7 @@ export const AI_KIND_LABEL: Record<AiKind, string> = {
   attachment: 'Recognising e-mail attachments',
   bill: 'Reading electricity bills',
   brief: 'Briefs for operations',
+  quote: 'Reading accepted quotes',
 };
 
 // ---------------------------------------------------------------------------
@@ -31,6 +32,8 @@ export interface AssistantSettings {
   autoSummary: boolean;
   /** Write the brief for operations when an order is pushed. */
   autoBrief: boolean;
+  /** Read the quote the customer accepted when an order is pushed, for the job's list. */
+  readQuotes: boolean;
   /** The language summaries and briefs are written in. Reply drafts follow the customer's language. */
   language: AssistantLanguage;
   /** The most requests the background process may make by itself in any 24 hours. */
@@ -42,6 +45,7 @@ export const DEFAULT_ASSISTANT_SETTINGS: AssistantSettings = {
   readBills: true,
   autoSummary: true,
   autoBrief: true,
+  readQuotes: true,
   language: 'en',
   dailyAutomaticLimit: 300,
 };
@@ -50,13 +54,14 @@ const SETTINGS_KEY = 'assistant';
 
 function sanitize(value: unknown): AssistantSettings {
   const v = (typeof value === 'object' && value !== null ? value : {}) as Partial<Record<keyof AssistantSettings, unknown>>;
-  const flag = (key: 'readAttachments' | 'readBills' | 'autoSummary' | 'autoBrief') => (typeof v[key] === 'boolean' ? v[key] : DEFAULT_ASSISTANT_SETTINGS[key]);
+  const flag = (key: 'readAttachments' | 'readBills' | 'autoSummary' | 'autoBrief' | 'readQuotes') => (typeof v[key] === 'boolean' ? v[key] : DEFAULT_ASSISTANT_SETTINGS[key]);
   const limit = typeof v.dailyAutomaticLimit === 'number' && Number.isInteger(v.dailyAutomaticLimit) && v.dailyAutomaticLimit >= 0 ? v.dailyAutomaticLimit : DEFAULT_ASSISTANT_SETTINGS.dailyAutomaticLimit;
   return {
     readAttachments: flag('readAttachments'),
     readBills: flag('readBills'),
     autoSummary: flag('autoSummary'),
     autoBrief: flag('autoBrief'),
+    readQuotes: flag('readQuotes'),
     language: v.language === 'zh' ? 'zh' : 'en',
     dailyAutomaticLimit: limit,
   };
@@ -106,14 +111,16 @@ const PERSON_LOCK_SPACE = 7607;
 
 /**
  * Sends one request, checks the answer and records the outcome. `parse` turns the raw answer
- * into the value the caller wants and throws (see `unusable`) when it cannot.
+ * into the value the caller wants and throws (see `unusable`) when it cannot. `runId` is the
+ * request's record, for a caller that finds afterwards that the answer cannot be kept (see
+ * answerNotStored).
  *
  * The request is on record before it is sent, as STARTED, and the record is completed when the
  * answer is in. For a person, counting the last hour's requests and adding this one happen
  * under a lock of that person's own, so that requests sent at the same moment are counted one
  * after another and the limit holds however they arrive.
  */
-export async function runAi<T>(ctx: Ctx, model: AiModel, meta: AiRunMeta, request: AiRequest, parse: (output: unknown) => T): Promise<{ value: T; model: string }> {
+export async function runAi<T>(ctx: Ctx, model: AiModel, meta: AiRunMeta, request: AiRequest, parse: (output: unknown) => T): Promise<{ value: T; model: string; runId: string }> {
   const asker = actorId(ctx);
   const id = newId('air');
   const opening = { id, kind: meta.kind, orderId: meta.orderId ?? null, subjectId: meta.subjectId ?? null, userId: asker, model: model.name, status: 'STARTED' as const, createdAt: nowOf(ctx) };
@@ -164,7 +171,19 @@ export async function runAi<T>(ctx: Ctx, model: AiModel, meta: AiRunMeta, reques
     throw failure;
   }
   await record('OK', response.usage, response.model, null);
-  return { value, model: response.model };
+  return { value, model: response.model, runId: id };
+}
+
+/**
+ * An answer that came back and could not be stored after all, for example one the database
+ * refused. Its request is recorded as failed, as an answer that could not be used: background
+ * work then rests the item as after any other failure, instead of asking for the same answer
+ * every round, and the failure is on the usage page. Returns the error to throw.
+ */
+export async function answerNotStored(db: Db, runId: string, e: unknown): Promise<AiError> {
+  const detail = storableText(`The answer could not be stored: ${e instanceof Error ? e.message : String(e)}`, 1000);
+  await db.aiRun.update({ where: { id: runId }, data: { status: 'FAILED', failure: 'unreadable', error: detail } });
+  return new AiError(AI_MESSAGES.unreadable, 'unreadable', detail);
 }
 
 // ---------------------------------------------------------------------------
