@@ -277,21 +277,23 @@ Files API included.
 
 The CRM is served at `https://crm.bluven.com.au`, next to the website (`www`). The DNS of
 `bluven.com.au` is kept at Crazy Domains; the records to add are in the deployment guide.
-There are two supported ways to host it:
+It is to be hosted on **Railway**, like the website's CMS; that was decided on 16 December 2026. The
+`Dockerfile` built without a target gives one image that migrates the database and runs the web
+server and the worker together (`deploy/start.mjs`), with a volume mounted at `/data` for the
+files.
 
-- **Railway**, like the website's CMS. The `Dockerfile` built without a target gives one image
-  that migrates the database and runs the web server and the worker together
-  (`deploy/start.mjs`), with a volume mounted at `/data` for the files.
-- **Your own server** with Docker Compose: PostgreSQL, the web application, the worker and Caddy
-  for HTTPS as separate containers. The short version:
+The procedure, the DNS records, working on Railway day to day (variables, logs, rolling back,
+restoring a backup), connecting the website's leads, the first-time set-up inside the CRM, backups
+and upgrades are in [docs/deployment-guide.md](docs/deployment-guide.md).
 
-  ```bash
-  cp deploy/env.production.example .env    # a database password and the first admin
-  docker compose up -d --build
-  ```
+The repository also keeps a Docker Compose set-up for a server of your own, which is not the one
+in use: PostgreSQL, the web application, the worker and Caddy for HTTPS as separate containers. It
+is described in the appendix of the deployment guide. The short version:
 
-Both procedures, the DNS record, connecting the website's leads, the first-time set-up inside the
-CRM, backups and upgrades are in [docs/deployment-guide.md](docs/deployment-guide.md).
+```bash
+cp deploy/env.production.example .env    # a database password and the first admin
+docker compose up -d --build
+```
 
 ## Configuration
 

@@ -1,7 +1,7 @@
 # Bluven CRM 部署与上线指南
 
-版本：v1.6
-日期：2026-12-16
+版本：v1.7
+日期：2026-12-17
 读者：负责安装、上线和日常维护系统的人
 
 ---
@@ -16,7 +16,7 @@ CRM 的地址是 **`https://crm.bluven.com.au`**。它和网站用同一个域�
 |---|---|---|
 | `bluven.com.au`、`www.bluven.com.au` | 网站 | Netlify |
 | 待和网站一侧确认，见下 | 网站后台（Payload） | Railway |
-| `crm.bluven.com.au` | CRM（本系统） | 见下面两种方式 |
+| `crm.bluven.com.au` | CRM（本系统） | Railway，见第 2 节 |
 
 2026-12-16 查了 `bluven.com.au` 公开的 DNS 记录：
 
@@ -29,25 +29,43 @@ CRM 的地址是 **`https://crm.bluven.com.au`**。它和网站用同一个域�
 
 CRM 不放在 `www.bluven.com.au/某个路径` 下面，原因有两个：网站在 Netlify 上，Netlify 转发不了几百 MB 的资料上传；内部系统和对外网站共用一个地址，网站上任何一处脚本漏洞都可能波及 CRM 的登录状态。
 
-### 两种部署方式
+### 部署在 Railway
 
-| | 方式 A：Railway | 方式 B：自己的服务器 |
+2026-12-16 定下来：CRM 部署在 Railway 上，和网站后台同一个平台。本指南从这一版起只按 Railway 写。代码仍然支持部署到自己的服务器，那一套现在不用，放在最后的附录里。
+
+| 事项 | 在 Railway 上怎么做 | 在哪一节 |
 |---|---|---|
-| 适合 | 已经在用 Railway 跑网站后台，想全部在网页上点完 | 有一台 Linux 服务器，愿意用命令行 |
-| 怎么部署 | 连接 GitHub 仓库，推送代码即自动部署 | `docker compose up -d --build` |
-| HTTPS 证书 | Railway 自动签发 | 自带的 Caddy 自动签发 |
-| 资料存在哪 | Railway 磁盘（Volume），可在线扩容 | 服务器磁盘 |
-| 备份 | Railway 面板里开启定时备份 | `deploy/backup.sh` 加 cron |
-| 外发邮件 | Railway 屏蔽 SMTP，通过网站的邮件中继发送 | 直接 SMTP，或同样走中继 |
-| 单个文件上传 | 须在 5 分钟内传完（Railway 的限制） | 默认上限 500 MB |
+| 部署 | 连接 GitHub 仓库，推送代码即自动构建和部署 | 2.1、2.8 |
+| 数据库 | 项目里加一个 PostgreSQL 服务 | 2.2 |
+| 资料存在哪 | 挂在 CRM 服务上的磁盘（Volume），可在线扩容 | 2.3 |
+| 变量 | 服务的 Variables 页，改完要点 Deploy 才生效 | 2.4、3.1 |
+| HTTPS 证书 | Railway 自动签发 | 2.6 |
+| 备份 | 数据库和磁盘各开定时备份 | 2.7、3.4 |
+| 外发邮件 | 通过网站的邮件中继发送 | 第 9 节 |
+| 单个文件上传 | 须在 5 分钟内传完（Railway 的限制） | 2.9 |
 
-**建议用方式 A。** 你们的网站后台已经在 Railway 上，账号、操作习惯和排错经验都可以直接沿用。2026-12-16 已定用方式 A。
+**账号用哪个计划。** Railway 按计划收月费，再按用量计费。和 CRM 有关的差别如下，是 2026-12-17 在 Railway 的官网和文档上查的，以官网为准：
+
+| | Hobby | Pro |
+|---|---|---|
+| 月费 | 5 美元，含 5 美元用量 | 20 美元，含 20 美元用量 |
+| 磁盘最大 | 5 GB | 默认 50 GB，可以自己扩到 1 TB |
+| 新建的数据库 | 定时备份默认不开，要自己开 | 每天、每周、每月三档备份默认开着 |
+| 外发 SMTP | 屏蔽 | 可用 |
+| 日志保留 | 7 天 | 30 天 |
+| 能回滚到的旧版本 | 72 小时内的 | 120 小时内的 |
+| 自定义域名 | 每个服务 2 个 | 每个服务 20 个 |
+| 工作区成员（多人协作） | 没有 | 有 |
+
+试运行用 Hobby 就够。正式启用前建议用 Pro，主要是因为磁盘：5 GB 装不下多少照片、合同和账单。先看账号现在是哪个计划。费用怎么算见 3.6。
+
+**资料存在哪个国家。** Railway 没有澳大利亚的机房，可选的地区是美国西部（加利福尼亚）、美国东部（弗吉尼亚）、欧洲西部（阿姆斯特丹）和东南亚（新加坡）。**建议选新加坡**，离澳大利亚最近。数据库里的客户资料和磁盘上的文件都存在所选的地区，也就是澳大利亚境外。公司的隐私政策应当写明这一点，拿不准就问一下法律顾问。地区要在第一次部署时就选好：服务挂了磁盘之后再换地区，磁盘要整个迁过去，迁的时候 CRM 停机。做法见第 2 节开头和 2.1、2.2。
 
 ### 哪些实测过，哪些没有
 
-- 两种方式用的镜像都在 Docker 里构建并运行过：数据库迁移、登录、接线索、上传与缩略图、从网站拉线索、备份、恢复、命令行重置密码。
-- 方式 B 的整套 Compose（含 Caddy 的 HTTPS）在本机完整跑过。
-- 方式 A 用的单容器镜像在本机按 Railway 的条件跑过（平台指定端口、磁盘属主为 root、外部 Postgres）。**但没有在 Railway 平台本身部署过**，第 2 节的页面步骤是按 Railway 2026 年 11 月的官方文档写的，按钮名称可能略有出入。
+- Railway 用的单容器镜像在本机的 Docker 里构建并运行过：数据库迁移、登录、接线索、上传与缩略图、从网站拉线索、命令行重置密码。也按 Railway 的条件跑过：平台指定端口、磁盘属主为 root、外部 Postgres。
+- **没有在 Railway 平台本身部署过。** 第 2、3 节的页面步骤在 2026-12-17 对照 Railway 的官方文档核对过，按钮名称可能略有出入。Railway 的备份和恢复、回滚、`railway ssh` 都还没有实际用过。
+- 附录里自己服务器的那一套（Compose、Caddy 的 HTTPS、备份和恢复脚本）在本机完整跑过。
 - Pylon 已用真实账号只读验证过（见第 6 节）。正式域名的证书签发没有做过。客户邮件（第 7 节）是对着一个替身 Zoho 服务测的，没有连过真实的 Zoho 账号；限速、会话编号和撤销授权这几处是按 Zoho 2026 年 11 月的官方文档写的，Zoho 被要求慢一点时到底怎么回答，文档没有写，只能等真实使用时确认。AI 助手（第 8 节）是对着一个替身模型服务测的，没有用真实密钥调用过。从网站拉线索是对着一个按网站代码写的替身接口测的，没有连过真实的网站后台；邮件中继同样是对着替身测的。
 
 ### 先在自己电脑上看一看（演示数据）
@@ -82,38 +100,53 @@ CRM 不放在 `www.bluven.com.au/某个路径` 下面，原因有两个：网站
 
 ---
 
-## 2. 方式 A：部署到 Railway
+## 2. 部署到 Railway
 
-步骤和当初部署网站后台基本相同。全程在网页上操作。
+全程在 Railway 的网页上操作，步骤和当初部署网站后台基本相同。
+
+**开始之前准备好：**
+
+- 能进 Railway 项目的账号，并且知道它是哪个计划（见第 1 节）。
+- Crazy Domains 的登录，2.6 加 DNS 记录时用。
+- 第一个管理员的邮箱。
+- 在 Railway 的账号设置（Account Settings）里把首选地区（preferred region）改成 **Southeast Asia (Singapore)**。新建的服务默认建在首选地区，先改好，后面建的 CRM 服务和数据库就都在新加坡。这一项只影响以后新建的服务，已有的服务不动。找不到这一项的话先跳过，建好服务后在各自的 Settings 里改地区，见 2.1 和 2.2。
+
+**在 Railway 上，改动要点 Deploy 才生效。** 在画布上加磁盘、改变量、改服务的设置，改动先攒着，画布上方出现一条提示，写着有几处改动。点 **Details** 可以看改了什么，点 **Deploy** 才真正生效，受影响的服务会重新部署。Networking 里的域名设置例外，改了立即生效。改了却没生效，多半是忘了点 Deploy。下面各步写明了在哪里点。
 
 ### 2.1 从 GitHub 创建服务
 
 1. 打开 Railway，进入放网站后台的那个项目（放在同一个项目里最方便，也可以新建项目）。
-2. 点 **+ Create** → **GitHub Repo** → 选 `DDuu123321/bluven-crm`。如果列表里没有，按提示在 GitHub 授权页把这个仓库勾上。
-3. 在服务的 **Settings → Source** 里确认分支。**Root Directory 留空**：仓库根目录有 `Dockerfile`，Railway 会自动用它构建，构建日志里会出现 "Using detected Dockerfile"。
+2. 点画布右上角的 **+ New**（有的版本写作 **+ Create**，也可以按 Ctrl/Cmd + K）→ **GitHub Repo** → 选 `DDuu123321/bluven-crm`。如果列表里没有，按提示在 GitHub 授权页把这个仓库勾上。
+3. 点开新建的服务，在 **Settings** 里确认三件事：
+   - **Source** 里的分支是仓库的默认分支，现在仓库里也只有这一个分支。以后推送到这个分支，Railway 就自动构建并部署。
+   - **Root Directory 留空**。仓库根目录有 `Dockerfile`，Railway 会自动用它构建，构建日志里会出现 "Using detected Dockerfile!"。
+   - 地区（Region）是 **Southeast Asia (Singapore)**。不是的话现在就改。等加了磁盘再改，就要迁磁盘、停机。
 4. 构建、启动命令都不用填。镜像启动时会自己完成三件事：升级数据库结构、写入基础数据和第一个管理员、同时启动网页服务和后台任务。
 
-第一次构建会失败或起不来，因为还没有数据库和变量，继续往下做。
+第一次部署会起不来，因为还没有数据库和变量，部署日志里写的是 `DATABASE_URL is not set`。继续往下做。
 
 ### 2.2 添加 PostgreSQL
 
-项目画布上点 **+ Create → Database → Add PostgreSQL**，等它变绿。
+点 **+ New → Database → Add PostgreSQL**，等它变绿。然后点开它，在 **Settings** 里核对地区也是 Southeast Asia (Singapore)，和 CRM 服务在同一个地区。
 
-CRM 用自己独立的数据库，**不要和网站后台共用同一个 Postgres**。
+- CRM 用自己独立的数据库，**不要和网站后台共用同一个 Postgres**。
+- 数据库默认只有项目内部连得上，CRM 走的就是内部网络。不要在它的 **Settings → Networking** 里打开 Public Access：CRM 用不着，打开之后数据库从公网也连得上，流量还要另外计费。
 
 ### 2.3 添加磁盘
 
 资料（照片、合同、账单）存在磁盘上。不加磁盘的话，每次重新部署文件都会丢。
 
-1. 点 CRM 服务卡片，右键或在 **Settings** 里找到 **Volume**，添加一块磁盘。
+1. 在画布空白处点右键（或按 Ctrl/Cmd + K），选添加 **Volume**，按提示选 CRM 服务。
 2. **Mount path 填 `/data`**。
-3. 容量先用默认的，之后可以在线扩容，不需要停机。Hobby 计划默认 5 GB，Pro 默认 50 GB，Pro 可自助扩到 1 TB。
+3. 先不用点 Deploy，和 2.4 的变量一起点。
 
-不需要设置 `RAILWAY_RUN_UID`。镜像启动时会自己把磁盘交给应用使用。
+容量：Hobby 计划的磁盘最大 5 GB。Pro 默认 50 GB，不够时点开这块磁盘，在它的设置里点 **Live Resize** 扩容，不用停机，最大可以自己扩到 1 TB。只能扩大，不能缩小。磁盘按实际用掉的空间计费，每 GB 每月 0.15 美元。不要等到满了再扩：满了之后扩容，服务会重启一次。
+
+一个服务只能挂一块磁盘。不需要设置 `RAILWAY_RUN_UID`，镜像启动时会自己把磁盘交给应用使用。
 
 ### 2.4 填变量
 
-CRM 服务 → **Variables** → **Raw Editor**，粘贴下面整块，把三处 `<...>` 换成真实值。等号后面空着的几项现在不填，空着就是这项功能先不开：
+CRM 服务 → **Variables** → **RAW Editor**，粘贴下面整块，把三处 `<...>` 换成真实值。等号后面空着的几项现在不填，空着就是这项功能先不开：
 
 ```env
 DATABASE_URL=${{Postgres.DATABASE_URL}}
@@ -141,6 +174,8 @@ ZOHO_CLIENT_SECRET=
 GEMINI_API_KEY=
 ```
 
+粘贴后点画布上方的 **Deploy**。2.3 的磁盘和这里的变量一起生效，Railway 重新部署 CRM。
+
 要点：
 
 - `DATABASE_URL=${{Postgres.DATABASE_URL}}` 原样粘贴。如果数据库服务的名字不是 `Postgres`，把花括号里的名字改成它的名字。
@@ -155,23 +190,22 @@ GEMINI_API_KEY=
 - 以后填的时候，等号后面只写值本身，不要留说明文字或尖括号。一项填了任何东西，CRM 一般就当它已经设好，照着去用。AI 助手的密钥例外：密钥里有空格、换行或中文，或者整个在尖括号里，CRM 不用它，AI 助手保持关闭，原因写在 Administration → AI assistant 页面上。
 - `BLUVEN_LEADS_URL` 和 `MAIL_RELAY_URL` 同样要填完整的地址，以 `https://` 开头。其中一项填错时，CRM 照常运行，只是对应的功能不工作：后台任务启动时的日志里，那一项的地址写成 an address that is not valid；网站线索的地址在 Administration → Intake channels 上也这样显示。
 - 这些值只填在 Railway 的 Variables 里，不要写进代码或文档。
-
-保存后 Railway 会自动重新部署。
+- 密钥这类值可以封存：在那个变量右边的 ⋮ 菜单里点 **Seal**。封存后值照常传给 CRM，但 Railway 的页面上和接口里再也看不到，也不能解封，要换只能重新填一遍。封存过的变量在 RAW Editor 里改不了。
 
 ### 2.5 生成临时域名并测试
 
-1. 服务 → **Settings → Networking → Public Networking** → **Generate Domain**，端口选 `3000`，得到 `xxxx.up.railway.app`。
-2. （推荐）同一页的 **Healthcheck Path** 填 `/api/intake/health`，这样 Railway 会等新版本真正起来才切换。
-3. 看 **Deployments** 里最新一次的日志，成功的标志依次是：
+1. 服务 → **Settings → Networking → Public Networking** → **Generate Domain**，得到 `xxxx.up.railway.app`。要求选端口时选 `3000`。
+2. （推荐）在 **Settings** 里把 **Healthcheck Path** 填成 `/api/intake/health`，点 Deploy。以后每次部署，Railway 会等这个地址答出正常结果才算部署成功；5 分钟内答不出来，这次部署标为失败。它只在部署时检查，平时不替人盯着系统是否活着，日常检查见第 10 节。
+3. 点开 **Deployments** 里最新的一次，看 Deploy Logs，成功的标志依次是：
    - `[start] database migrations`，后面是 `All migrations have been successfully applied.`
    - `[start] reference data`，后面是 `Created the first admin account: ...`
    - `[start] web server on port 3000, worker running; files in /data/storage`
    - `worker started (...)`
 4. 浏览器打开 `https://xxxx.up.railway.app/api/intake/health`，应显示 `{"ok":true}`。
 5. 打开 `https://xxxx.up.railway.app`，用变量里的管理员邮箱和临时密码登录，按提示设置自己的密码。
-6. 随便建一条线索，在 Documents 页上传一张照片，确认能看到缩略图。然后在 Railway 里手动 Redeploy 一次，回来看照片还在不在。在，说明文件确实存进了磁盘。
+6. 随便建一条线索，在 Documents 页上传一张照片，确认能看到缩略图。然后在这次部署右边的 ⋮ 菜单里点 **Redeploy**，等它重新起来，回来看照片还在不在。在，说明文件确实存进了磁盘。
 
-登录成功后，可以把 `SEED_ADMIN_PASSWORD` 这个变量删掉。它只在数据库里一个用户都没有时才起作用。
+登录成功后，可以把 `SEED_ADMIN_PASSWORD` 这个变量删掉，删完同样要点 Deploy。它只在数据库里一个用户都没有时才起作用。
 
 ### 2.6 绑定 crm.bluven.com.au
 
@@ -183,22 +217,43 @@ GEMINI_API_KEY=
 4. 加 `CNAME` 记录。名称一栏只填 `.bluven.com.au` 前面的部分，也就是 `crm`；填成整个 `crm.bluven.com.au` 的话，会变成 `crm.bluven.com.au.bluven.com.au`。值一栏从 Railway 页面原样复制，一个字都不改。
 5. 加 `TXT` 记录。名称同样只填 `.bluven.com.au` 前面的部分：Railway 显示的名字去掉 `.bluven.com.au`，例如 `_railway-verify.crm`。值同样从 Railway 原样复制。
 6. 已有的根域名、`www` 和 MX（邮件）记录都不要动。它们管着网站和公司邮箱。
-7. Crazy Domains 的改动一般 15 分钟到几个小时生效。等 Railway 页面上的状态变绿，证书会自动签发。
+7. Crazy Domains 的改动一般 15 分钟到几个小时生效，Railway 的文档说最长可能要 72 小时。生效之后 Railway 页面上的状态变绿，证书一般在一小时内自动签发。
 8. 打开 `https://crm.bluven.com.au` 登录确认。
 
 Crazy Domains 的菜单名称可能和这里写的略有出入，以页面为准。
 
 ### 2.7 开启备份
 
-数据在两个地方：Postgres 的数据库和 CRM 服务的磁盘。两个都要备份。
+数据在两个地方：Postgres 服务的数据库和 CRM 服务的磁盘。两个都要备份。Railway 的备份是给磁盘拍快照，数据库的数据也在它自己的磁盘上，所以两边的做法一样。
 
-在 Railway 里分别打开 Postgres 服务和 CRM 服务的 **Backups** 页，各开一个每天的定时备份。恢复也在同一页操作。
+1. 点开 Postgres 服务，打开 **Backups** 页，把 Daily、Weekly、Monthly 三档定时备份都打开。Pro 计划下新建的数据库默认已经开着，核对一下即可。
+2. 点开 CRM 服务，同样在 **Backups** 页把三档都打开。它默认一档都没开。
 
-**至少演练一次恢复**，确认备份真的能用。恢复数据库和恢复磁盘要选同一天的备份。
+| 档 | 多久备份一次 | 留多久 |
+|---|---|---|
+| Daily | 每 24 小时 | 6 天 |
+| Weekly | 每 7 天 | 27 天 |
+| Monthly | 每 30 天 | 89 天 |
+
+三档都要开的原因：被误删的资料 30 天后才从磁盘上移除（见第 11 节）。只开每天那一档的话，文件移除 6 天之后就找不回来了。
+
+要知道的几点：
+
+- 备份留在 Railway 里，只能恢复到同一个项目的同一个环境，Railway 之外没有副本。清空（Wipe）一块磁盘会连它的备份一起删掉。想在 Railway 之外再留一份，现在没有现成的做法，需要时和开发者商量。
+- 备份按磁盘的价格计费，只算每份备份独有的那部分数据。
+- 同一页可以手动备份一次，升级前建议先做。手动备份的大小上限是磁盘容量的一半。
+
+**正式启用之前至少演练一次恢复**，确认备份真的能用。做法见 3.4。
 
 ### 2.8 升级
 
 把新代码推送到 Railway 跟踪的分支，Railway 会自动重新构建并部署。数据库结构的变更在新版本启动时自动执行。
+
+- 升级前先在两个服务的 Backups 页各手动备份一次。
+- 因为挂了磁盘，重新部署时会有几十秒的中断（Railway 不允许新旧两个版本同时挂同一块磁盘）。挑没人用的时间推送。
+- 部署完看一眼 Deploy Logs 里那四行成功的标志（见 2.5）。新版本起不来时怎么办，见 3.3。
+
+下面几条说的是从旧版本升级时，数据库迁移会自动做的换算。第一次部署的数据库是空的，用不到；带着旧数据升级时才相关。
 
 从流程改版之前的版本升级时，数据库迁移会自动把已有订单换算到新的阶段：按订单上已经发生的事实重新计算，例如"已联系"变为"跟进中"，"已报价""已签约"变为"方案已发"，"定金待确认""定金已确认"变为"已付定金"，"运营已接收"变为"运营处理中"。不需要手工处理，升级前照常备份即可。
 
@@ -208,116 +263,102 @@ Crazy Domains 的菜单名称可能和这里写的略有出入，以页面为准
 
 从 2026-12-15 只有订货和到货、还没有库存的那一版升级时，迁移会给已经标了到货的订货单行补上到货地点：工单已经完工或取消的，记为到了客户现场；其余的，连同工单写明从库存出的件数，记到新建的一个仓库，名叫 Warehouse（没有这类记录就不建）。还在办的工单从库存拿的件数，在这个仓库记成一条期初盘点，备注写的是 Opening stock: what jobs had taken from stock before stock was kept per warehouse。这个仓库可以在 Purchasing → Stock 里进去点 Rename or switch off 改名；架子上实际有多少，以运营盘的数为准。订货单行还多记一样：为工单订的货是在哪一刻改成库存的（日期和时间）；工单多记清单要不要对照报价单核对、为什么，以及运营核对清单时报价单读出来的是什么。已有的记录这些都空着，不需要手工处理：升级之前就改成了库存的货，和一开始就给库存的一样，按到货那天算进库存的平均运费；已有的清单都不标要核对，要不要核对、为什么，从升级之后才开始记；核对时报价单读出来的是什么，从升级之后第一次核对才开始记，在那之前，重读出来的只和它替换的那一次比，一样的不再标。
 
-因为挂了磁盘，重新部署时会有几十秒的中断（Railway 不允许新旧两个版本同时挂同一块磁盘）。挑没人用的时间推送。
-
 ### 2.9 在 Railway 上要知道的几件事
 
 - **上传。** Railway 要求一个请求的上传部分在 5 分钟内完成。照片和 PDF 没问题，几百 MB 的视频在慢网络下可能失败，所以上面把 `MAX_UPLOAD_MB` 设成了 200。
-- **邮件。** Railway 屏蔽了外发 SMTP（网站后台已经踩过这个坑），CRM 的通知邮件要通过网站的邮件中继发送，见第 9 节。客户邮件（第 7 节）走的是 Zoho 的网页接口，不受这个限制。系统内的通知不受影响。
+- **邮件。** Railway 在 Hobby 及以下的计划上屏蔽外发 SMTP（网站后台已经踩过这个坑），Pro 及以上才放开。CRM 的通知邮件通过网站的邮件中继发送，哪个计划都能用，见第 9 节。客户邮件（第 7 节）走的是 Zoho 的网页接口，不受这个限制。系统内的通知不受影响。
 - **只能跑一个副本。** 挂了磁盘的服务不能开多副本，CRM 也不需要。
-- **进程。** 网页服务和后台任务在同一个容器里。任何一个意外退出，容器都会退出并由 Railway 重启。
+- **进程。** 网页服务和后台任务在同一个容器里。任何一个意外退出，容器都会退出并由 Railway 重启。Railway 默认最多连续重启 10 次，还起不来就停在那里，要人去看日志（见 3.2）。
+- **不要打开 Serverless。** 服务 Settings 里的 Serverless（以前叫 App Sleeping）会让闲着的服务休眠。CRM 的后台任务要一直跑，这一项保持关闭。
 
 ---
 
-## 3. 方式 B：部署到自己的服务器
+## 3. 在 Railway 上的日常操作
 
-### 3.1 需要准备什么
+部署之后会反复用到的几样操作。这一节是按 Railway 2026-12-17 的官方文档写的，还没有在 Railway 上实际做过，按钮名称以页面为准。
 
-| 项目 | 要求 |
+### 3.1 改变量
+
+1. 点开 CRM 服务 → **Variables**，新增或修改。
+2. 点画布上方的 **Deploy**。不点的话改动只是攒着，CRM 还在用旧的值。
+3. CRM 会重新部署，中断几十秒，和升级时一样。所以几项变量尽量一次改完再点 Deploy，并且挑没人用的时间。
+
+后面各节说"填进 Railway 的 Variables"，指的都是这三步。
+
+### 3.2 看日志和用量
+
+- **部署日志。** 点开 CRM 服务 → **Deployments** → 点最新的一次。**Deploy Logs** 是程序运行时写的，CRM 的启动过程（`[start]` 开头的几行）和后台任务的日志都在这里。**Build Logs** 是构建镜像时的。**Network Logs** 里有每个网页请求。
+- **跨服务搜索。** 项目顶部的 **Observability** 可以在所有服务的日志里搜。
+- **保留多久。** Hobby 7 天，Pro 30 天。要留着的日志及时复制出来。
+- **用量。** 服务的 **Metrics** 页有 CPU、内存、公网流量和磁盘用量（Volume Usage）。Railway 的文档里没有提到磁盘快满时会提醒，要自己看，见第 10 节。
+
+### 3.3 重新部署和回滚
+
+在服务的 **Deployments** 页，每一次部署右边有 ⋮ 菜单：
+
+- **Redeploy**：用同一份代码和设置再部署一次。
+- **Rollback**：在以前的某一次部署上点，换回那一次的镜像和当时的变量。
+
+推送了代码但 Railway 没有自动部署时，按 Ctrl/Cmd + K，输入 Deploy Latest Commit。
+
+新版本起不来时：
+
+1. 先看这次部署的 Deploy Logs。`[start]` 开头的行会写明卡在哪一步，比如某个变量没填、`APP_URL` 填得不对、数据库迁移失败。
+2. 是变量的问题，改对后点 Deploy。
+3. 是新代码的问题，一时修不好，在上一次成功的部署上点 Rollback，先让大家能用。
+
+回滚要知道的两点：
+
+- **回滚换回的是镜像和变量，数据库不会跟着退回去。** 数据库是另一个服务。新版本已经做过的数据库结构变更还在，旧代码不一定能在新结构上正常工作。所以回滚只当应急用，回滚后把情况告诉开发者，尽快修好再部署。
+- 只能回滚到镜像还留着的版本：Hobby 是 72 小时内的，Pro 是 120 小时内的。更早的版本菜单里没有 Rollback，只能 Redeploy，那会按当时的代码和变量重新构建。
+
+### 3.4 恢复备份
+
+恢复会把磁盘换成备份那一刻的内容，那之后新增的数据就不在了。恢复数据库和恢复资料是分开的两次操作，一般两边都要做。演练放在正式启用之前，系统里还只有测试数据的时候做。
+
+1. 点开要恢复的服务（Postgres 或 CRM）→ **Backups**。
+2. 按日期找到要用的那份备份，点 **Restore**。
+3. 等几秒到几分钟。画布上方出现待生效的改动，点 **Details** 看一眼，再点 **Deploy**。
+4. 服务带着恢复出来的磁盘重新启动。恢复出来的是一块新磁盘，名字带着备份的日期，挂在原来的位置。原来那块还留着，只是没有挂载。
+5. 另一个服务照做一遍。
+6. 登录 CRM，打开一张有资料的订单，确认数据和文件都对。
+
+要知道的几点：
+
+- **两边选时间最接近的一对备份。** 差几个小时的话，磁盘选晚的那一份：磁盘上多出几个文件没有影响，少了文件，订单里对应的资料会打不开。
+- 恢复之后，新磁盘上只带着到这份备份为止的备份，更新的那些备份留在原来那块磁盘上。所以原来那块磁盘先别删，确认恢复无误、也用不着更新的备份之后再删。
+- 删掉的磁盘 48 小时内还能找回，Railway 会发一封带恢复链接的邮件。过了就没有了。
+- 只能恢复到同一个项目的同一个环境。
+
+### 3.5 连进容器执行命令
+
+少数操作要在 CRM 的容器里执行命令，比如唯一的管理员忘了密码（见第 11 节）。用 Railway 的命令行工具：
+
+1. 在自己电脑上安装：`npm i -g @railway/cli`（要先装 Node.js）。Mac 上也可以用 `brew install railway`。
+2. 执行 `railway login`，按提示在浏览器里登录。
+3. 在任意一个文件夹里执行 `railway link`，按提示选工作区、项目、环境和 CRM 服务。
+4. 执行 `railway ssh`，进到 CRM 的容器里。第一次用时，它会提示登记一把本机的 SSH 密钥，照着做。
+5. 执行要跑的命令，完了输入 `exit` 退出。
+
+只跑一条命令的话，可以写成 `railway ssh -- 命令`。这条路还没有实际走过，命令报错的话把提示发给开发者。
+
+### 3.6 费用和花费上限
+
+Railway 的账单是月费加用量，月费里含同样金额的用量（Hobby 5 美元，Pro 20 美元）。用量的单价（2026-12-17）：
+
+| 项目 | 单价 |
 |---|---|
-| 服务器 | 一台 Linux 云服务器，建议 2 核 CPU、4 GB 内存起步，给资料留足空间（先按 100 GB 规划） |
-| 软件 | Docker 和 Docker Compose 插件 |
-| DNS | 在 Crazy Domains 加一条 A 记录（进入的路径见 2.6）：名称只填 `crm`，值填这台服务器的 IP。已有的根域名、`www` 和 MX 记录不要动 |
-| 端口 | 对外开放 80 和 443 |
+| 内存 | 每 GB 每月 10 美元 |
+| CPU | 每核每月 20 美元 |
+| 磁盘 | 每 GB 每月 0.15 美元，按实际用掉的空间算；备份同价，只算每份独有的数据 |
+| 公网流出的流量 | 每 GB 0.05 美元 |
 
-HTTPS 证书由自带的 Caddy 自动申请和续期，前提是 `crm.bluven.com.au` 已经解析到这台服务器，并且 80、443 端口可以从公网访问。
+CRM 和它的数据库实际用多少内存和 CPU，没有在 Railway 上量过。部署后在两个服务的 Metrics 页看，当月的花费在工作区的 Usage 页看。
 
-如果不用自带的 Caddy 而换成别的反向代理，请让它把访客的真实地址写进 `X-Real-IP` 请求头，并覆盖访客自己带来的值。CRM 用这个地址做登录限流和操作日志。自带的 Caddy 和 Railway 都已经这样做了。
+Usage 页的 **Set Usage Limits** 可以设两种上限，要工作区的管理员才能设：
 
-### 3.2 第一次部署
-
-```bash
-git clone https://github.com/DDuu123321/bluven-crm.git /opt/bluven-crm
-cd /opt/bluven-crm
-cp deploy/env.production.example .env
-```
-
-编辑 `.env`，至少填这几项：
-
-| 变量 | 填什么 |
-|---|---|
-| `CRM_DOMAIN` | `crm.bluven.com.au`（模板里已填好） |
-| `POSTGRES_PASSWORD` | 数据库密码，只用字母和数字。可以用 `openssl rand -hex 24` 生成 |
-| `SEED_ADMIN_EMAIL` | 第一个管理员的邮箱 |
-| `SEED_ADMIN_NAME` | 管理员姓名 |
-| `SEED_ADMIN_PASSWORD` | 临时密码，至少 10 位。第一次登录时系统会要求改掉 |
-
-其余项见第 4、6、7、8、9 节。
-
-启动：
-
-```bash
-docker compose up -d --build
-```
-
-第一次会构建镜像，需要几分钟。之后看状态：
-
-```bash
-docker compose ps                 # web、worker、db、caddy 应为 running，migrate 应为 exited (0)
-docker compose logs -f web        # 看 web 日志
-docker compose logs -f worker     # 看后台任务日志
-```
-
-浏览器打开 `https://crm.bluven.com.au`，用 `.env` 里的管理员邮箱和临时密码登录，按提示设置自己的密码。
-
-`.env` 里有数据库密码等敏感信息，只留在服务器上，不要提交到仓库。
-
-### 3.3 备份与恢复
-
-数据在两个地方：数据库（Docker 卷 `db-data`）和上传的资料（Docker 卷 `storage`）。两个都要备份。
-
-```bash
-cd /opt/bluven-crm
-./deploy/backup.sh            # 备份到 ./backups，默认保留 14 天
-```
-
-默认只保留 14 天的备份。被误删的资料 30 天后才从磁盘上移除，要保证那时还找得回来，备份至少留 45 天：在命令前加上 `KEEP_DAYS=45`，下面 cron 里的那一行同样加上。
-
-建议用 cron 每晚跑一次：
-
-```
-15 2 * * *  cd /opt/bluven-crm && KEEP_DAYS=45 ./deploy/backup.sh >> backups/backup.log 2>&1
-```
-
-**备份文件留在同一台服务器上是不够的。** 再用 rsync 或云存储工具把 `backups` 目录同步到别处。
-
-恢复会覆盖现有数据。先停掉 web 和 worker，恢复完再启动：
-
-```bash
-docker compose stop web worker
-
-# 数据库
-docker compose exec -T db pg_restore -U bluven -d bluven --clean --if-exists < backups/db-时间戳.dump
-
-# 资料
-docker compose run --rm -T --no-deps worker tar -C /data -xzf - < backups/storage-时间戳.tar.gz
-
-docker compose start worker web
-```
-
-数据库和资料要用同一次备份的两个文件，时间戳相同。恢复演练至少做一次。在一台全新的服务器上恢复：先按 3.2 把系统启动起来，再执行上面的步骤。
-
-### 3.4 升级
-
-```bash
-cd /opt/bluven-crm
-./deploy/backup.sh                 # 先备份
-git pull
-docker compose up -d --build       # 重新构建并启动；数据库结构变更会自动执行
-docker compose ps
-```
-
-`migrate` 这个一次性容器负责数据库结构升级，它成功退出后 web 和 worker 才会启动。从流程改版之前的版本升级时，已有订单会自动换算到新的阶段，见 2.8 的说明。
+- **Custom email alert**：到了金额发邮件提醒，服务不受影响。建议设一个。
+- **Hard limit**：到了金额，**工作区里所有服务全部下线**，网站后台如果在同一个工作区也会一起停，要调高或取消上限才恢复。不建议设。要设的话留足余量，最低 10 美元。
 
 ---
 
@@ -333,8 +374,8 @@ docker compose ps
    node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
    ```
 
-2. **网站后台这边**：Railway → 网站后台（CMS）服务 → Variables，把 `CRM_SYNC_KEY` 设成这把密钥。保存后它会自动重新部署。
-3. **CRM 这边**：把 `BLUVEN_LEADS_KEY` 设成同一把密钥，`BLUVEN_LEADS_URL` 设成确认过的网站后台地址加 `/api/crm/leads`，也就是 `https://<网站后台的地址>/api/crm/leads`。方式 A 填在 Railway 的 Variables 里，方式 B 填在 `.env` 里然后 `docker compose up -d`。
+2. **网站后台这边**：Railway → 网站后台（CMS）服务 → Variables，把 `CRM_SYNC_KEY` 设成这把密钥，点 Deploy，它会重新部署。
+3. **CRM 这边**：把 `BLUVEN_LEADS_KEY` 设成同一把密钥，`BLUVEN_LEADS_URL` 设成确认过的网站后台地址加 `/api/crm/leads`，也就是 `https://<网站后台的地址>/api/crm/leads`。两项填在 CRM 服务的 Variables 里，点 Deploy（见 3.1）。
 4. 登录 CRM，打开 Administration → Intake channels。最上面的 "Bluven website" 应显示绿色的 **Connected** 和最近一次检查的时间。显示红色 Failing 时，旁边会写明原因，例如密钥不一致。
 5. 在网站上提交一条测试询价，一两分钟内它会出现在 CRM 的 Unassigned leads 里。
 
@@ -395,7 +436,7 @@ Pylon 那边，进入 Settings → Integrations & API → API settings：
    `solar_projects.created`、`solar_projects.updated`、`solar_designs.created`、`solar_designs.updated`、`web_proposals.signed`、`gateway_payments.created`。
    Pylon 会显示一次 secret，把它填进 `PYLON_WEBHOOK_SECRET`，同样只显示一次，当场复制。这一步要等 CRM 已经部署在上面那个地址之后才能做。不做也不影响功能，事件会在一分钟内到达。
 
-变量填在哪：方式 A 是 Railway 的 Variables，保存后自动生效；方式 B 是服务器的 `.env`，然后执行 `docker compose up -d`。
+两个变量填在 Railway 上 CRM 服务的 Variables 里，点 Deploy 后生效（见 3.1）。
 
 回到 CRM 的 Administration → Pylon，"Connection" 一栏的 API token 应显示 Configured，"Reading Pylon’s events" 应显示最近一次读取的时间。这个页面也列出与订单有关的事件和处理结果，失败的可以点 Try again。
 
@@ -413,7 +454,7 @@ Pylon 那边，进入 Settings → Integrations & API → API settings：
 
 ## 7. 接入客户邮件（Zoho Mail）
 
-接好之后，每个销售把自己的 Zoho 邮箱连到 CRM。他和客户的邮件自动出现在对应的订单里，也可以直接在订单里写信和回信，信从他自己的邮箱发出，Zoho 的已发送里照常有一份。
+接好之后，每个销售把自己的 Zoho 邮箱连到 CRM。销售和客户的邮件自动出现在对应的订单里，也可以直接在订单里写信和回信，信从销售自己的邮箱发出，Zoho 的已发送里照常有一份。
 
 这里说的是**销售和客户之间的邮件**，和第 9 节的系统通知邮件是两回事，互不影响。
 
@@ -428,7 +469,7 @@ Pylon 那边，进入 Settings → Integrations & API → API settings：
    - Homepage URL：`https://crm.bluven.com.au`
    - Authorized Redirect URIs：`https://crm.bluven.com.au/api/zoho/callback`
 4. 点 Create。页面给出 Client ID 和 Client Secret。
-5. 把这两个值填进 `ZOHO_CLIENT_ID` 和 `ZOHO_CLIENT_SECRET`。方式 A 填在 Railway 的 Variables，保存后自动生效。方式 B 填在服务器的 `.env`，然后执行 `docker compose up -d`。
+5. 把这两个值填进 `ZOHO_CLIENT_ID` 和 `ZOHO_CLIENT_SECRET`：Railway 上 CRM 服务的 Variables，点 Deploy 后生效（见 3.1）。
 
 回到 CRM 的 Administration → Email，"Client id and secret" 应显示 Entered。这只表示两个值已经填上，填得对不对要等第一个人连接邮箱时才知道。这个页面上也写着要填的回调地址，以它为准。
 
@@ -468,11 +509,11 @@ Pylon 那边，进入 Settings → Integrations & API → API settings：
 
 - **不要随意重新生成 Client Secret。** 各人邮箱的授权是用它加密保存的。换了之后原来的授权全部读不出来，所有人都要在 Mailbox 页重新点一次 Connect again。CRM 会在各人的 Mailbox 页和通知里提示。
 - **Zoho 限制请求频率。** Zoho 公布的上限是每分钟 30 次接口请求，超过后会被锁一段时间，多久不公开。CRM 读邮箱时把请求均匀隔开，所有邮箱合计默认每分钟最多 24 次，可用 `ZOHO_REQUESTS_PER_MINUTE` 调整。如果 Zoho 仍然要求慢一点，CRM 会全部暂停 10 分钟，再被要求就 20、40、60 分钟，Administration → Email 顶部会写明暂停到几点。暂停期间不丢邮件，恢复后接着读；从 CRM 发信不受影响。
-- 服务器上的 Zoho 设置本身不对时（Client ID、Client Secret 或数据中心地址），CRM 不会让大家重新连接，只是暂停读取，并在 Administration → Email 里写明原因。改对之后自动恢复。
+- 变量里的 Zoho 设置本身不对时（Client ID、Client Secret 或数据中心地址），CRM 不会让大家重新连接，只是暂停读取，并在 Administration → Email 里写明原因。改对之后自动恢复。
 - 某个人不再有销售、经理或运营角色，或者账号被停用，这个人的邮箱会在一分钟内自动断开，授权同时撤销。已经在订单里的邮件保留。
 - 断开邮箱时 CRM 会通知 Zoho 撤销授权。Zoho 没有确认时页面会提示：这时 CRM 手里已经没有授权了，想彻底放心可以到 Zoho 账号的 Connected Apps 里手动移除。
 - 个别邮件读不了时不影响其他邮件。系统试三次后放弃，把它列在本人的 Mailbox 页和 Administration → Email 里，邮件本身还在邮箱里。
-- 某个人改了 Zoho 密码、在 Zoho 里撤销了授权、或者账号被停用，他的邮箱会显示 Needs connecting again，本人重新连接一次即可。其他人不受影响。
+- 某个人改了 Zoho 密码、在 Zoho 里撤销了授权、或者账号被停用，这个人的邮箱会显示 Needs connecting again，本人重新连接一次即可。其他人不受影响。
 - 一个邮箱只能被一个 CRM 用户连接。
 - 如果公司的 Zoho 账号不在澳大利亚数据中心，另外设置 `ZOHO_ACCOUNTS_URL` 和 `ZOHO_MAIL_URL`，例如 `https://accounts.zoho.com` 和 `https://mail.zoho.com`，并到对应数据中心的 API console 登记。
 
@@ -525,7 +566,7 @@ Gemini 接口按用量付费，需要一个密钥。密钥在 Google AI Studio �
 3. **给这个项目关联一个有效的结算账号（billing account）**，绑定公司的付款方式。在 AI Studio 的 Billing 里设置，或者在 Google Cloud 控制台的 Billing 里设置。这一步不能跳过，原因见下面。
 4. **确认这个项目已经是付费等级。** 在 AI Studio 的 API Keys 页（或 Billing 页）看这个项目的等级（tier）：要显示 Tier 1 或更高，不能是 Free tier。还是 Free tier 的话，结算账号没有关联上或者还没生效，回到第 3 步，不要往下做。CRM 分不出密钥走的是免费服务还是付费服务，只能在这里看。
 5. 在这个项目下新建密钥，名称写 `bluven-crm`，当场复制。
-6. 负责人自己把密钥填进 Railway：CRM 服务 → **Variables**，变量名 `GEMINI_API_KEY`。保存后 Railway 会自动重新部署。负责人还进不了这个 Railway 项目的话，先请开发者在 Railway 里把负责人加为项目成员（项目的 **Settings → Members**）。密钥不要发给开发者或别人，聊天、邮件、文档都不行。用方式 B 时，密钥填在服务器的 `.env` 里，然后执行 `docker compose up -d`；负责人登录不了服务器的话，在 Google Cloud 里把开发者加为这个项目的成员，由开发者自己在 AI Studio 里复制密钥，直接填进去。
+6. 负责人自己把密钥填进 Railway：CRM 服务 → **Variables**，变量名 `GEMINI_API_KEY`，填好后点画布上方的 **Deploy**，CRM 会重新部署（见 3.1）。不想让别人在 Railway 的页面上看到这把密钥的话，在这个变量右边的 ⋮ 菜单里点 **Seal** 封存，见 2.4；能连进容器执行命令的人仍然读得到。负责人还进不了这个 Railway 项目的话，先请开发者在 Railway 里把负责人邀请进这个项目：项目的 **Settings → Members**，用工作区的话是工作区设置里的 **People**（要 Pro 计划）。角色不要给 Viewer，Viewer 看不到变量。密钥不要发给开发者或别人，聊天、邮件、文档都不行。
 7. 回到 CRM 的 Administration → AI assistant，Service 应显示 Google Gemini，Key 应显示 Configured。这只表示密钥已经填上，对不对要等第一次请求才知道。Key 显示 Not usable 时，填进去的不只是密钥，比如多了空格、换行或说明文字，页面上写着要改哪一项。
 
 **为什么一定要关联结算账号。** Google 的 Gemini API 附加条款（Gemini API Additional Terms of Service，2026 年 3 月 23 日生效）写明："Your access to Gemini API is a Paid Service only when accessing the API through a Cloud Project associated with an active billing account." 也就是说，项目没有关联有效的结算账号时，用的是免费服务（Unpaid Services）。两种服务的条款不一样：
@@ -535,7 +576,7 @@ Gemini 接口按用量付费，需要一个密钥。密钥在 Google AI Studio �
 
 CRM 发过去的有客户姓名、地址和电费账单，都是个人信息，所以只能用付费服务。项目没有关联结算账号的密钥，不要填进 CRM。这样的密钥照样能用：请求走免费服务，CRM 不报错，页面上也看不出来。所以第 4 步的检查不能省。
 
-**密钥等同于钱包。** 只填在 Railway 的 Variables 里（方式 B 是服务器上的 `.env`），不要发在聊天、邮件、代码或文档里。已经发在聊天或别处的密钥，当作已经泄露：在 AI Studio 里删掉，新建一个，新的按第 6 步只填进 Railway 的 Variables。Google 会停用被报告泄露的密钥，CRM 把这种情况当成密钥有问题，在 Administration → AI assistant 页面顶部显示红色提示。
+**密钥等同于钱包。** 只填在 Railway 的 Variables 里，不要发在聊天、邮件、代码或文档里。已经发在聊天或别处的密钥，当作已经泄露：在 AI Studio 里删掉，新建一个，新的按第 6 步只填进 Railway 的 Variables。Google 会停用被报告泄露的密钥，CRM 把这种情况当成密钥有问题，在 Administration → AI assistant 页面顶部显示红色提示。
 
 **关掉 AI Studio 的日志。** 2026 年 10 月 26 日以后建的项目，AI Studio 默认把请求和回答记进日志（Logs 页），默认最长留 55 天。CRM 每次请求都要求不记日志（`store` 设为 false），按 Google 的文档，这个设置优先于项目的日志设置。保险起见，负责人在 AI Studio 的 Logs 里把这个项目的日志关掉。不要把日志分享成数据集（dataset），分享出去的内容按免费服务的条款处理。
 
@@ -618,7 +659,7 @@ Anthropic 的接口保留着，作为另一个选择。要换过去：
 1. 打开 `https://platform.claude.com`，用公司邮箱注册并登录。旧地址 `console.anthropic.com` 会自动跳到这里。
 2. 在 Billing 里绑定付款方式或预充值。没有余额时接口会拒绝请求。
 3. 在 API Keys 里新建一个密钥，名称写 `bluven-crm`。**密钥只在创建时显示一次**，当场复制。
-4. 填两个变量：`ANTHROPIC_API_KEY` 填这把密钥，再加 `AI_PROVIDER=anthropic`。方式 A 只填在 Railway 的 Variables 里，方式 B 只填在服务器的 `.env` 里，然后执行 `docker compose up -d`。
+4. 填两个变量：`ANTHROPIC_API_KEY` 填这把密钥，再加 `AI_PROVIDER=anthropic`。只填在 Railway 的 Variables 里，点 Deploy 后生效。
 5. 设过 `AI_MODEL` 的话，改成 Anthropic 的型号，或者删掉这个变量，删掉时用 `claude-opus-5-5`。Gemini 的型号名 Anthropic 不认。
 6. Administration → AI assistant 的 Service 应显示 Anthropic，Key 应显示 Configured。
 
@@ -640,18 +681,18 @@ Anthropic 的接口保留着，作为另一个选择。要换过去：
 
 ### 通知邮件
 
-系统内的通知始终有效。如果还想让通知同时发到邮箱，有两种发法，配一种即可。
+系统内的通知始终有效。如果还想让通知同时发到邮箱，在 Railway 上通过网站的邮件中继发送。
 
-**通过网站的邮件中继（方式 A 必须用这个）。** 网站已经有一个发信中继，网站后台就是用它发邮件的。CRM 用同一个：
+**通过网站的邮件中继。** 网站已经有一个发信中继，网站后台就是用它发邮件的。CRM 用同一个：
 
 ```
 MAIL_RELAY_URL=<和网站后台 CMS 服务里的 MAIL_RELAY_URL 相同>
 MAIL_RELAY_KEY=<和网站后台 CMS 服务里的 MAIL_RELAY_KEY 相同>
 ```
 
-两个值到 Railway 的网站后台服务的 Variables 里照抄。发件人由中继决定，就是网站现在发通知用的那个邮箱。
+两个值到 Railway 的网站后台服务的 Variables 里照抄，填进 CRM 服务的 Variables，点 Deploy（见 3.1）。发件人由中继决定，就是网站现在发通知用的那个邮箱。
 
-**直接 SMTP（只适用于方式 B）。**
+**直接 SMTP（不建议）。** Railway 在 Hobby 及以下的计划上屏蔽外发 SMTP，Pro 及以上才能用，而且没有在 Railway 上试过。真要用，变量是：
 
 ```
 SMTP_URL=smtps://crm%40bluven.com.au:应用专用密码@smtp.zoho.com.au:465
@@ -668,7 +709,7 @@ MAIL_FROM=Bluven CRM <crm@bluven.com.au>
 
 `APP_TIMEZONE` 默认 `Australia/Sydney`，决定界面上的日期时间和"今天"是哪一天。
 
-`MAX_UPLOAD_MB` 是资料页上传单个文件的上限，方式 B 默认 500。如果调大，同时把 `deploy/Caddyfile` 里的 `max_size` 调到比它略大。方式 A 建议保持 200，原因见 2.9。
+`MAX_UPLOAD_MB` 是资料页上传单个文件的上限。在 Railway 上保持 2.4 里填的 200，原因见 2.9。
 
 报价文件、签字版和定金凭证走的是另一条上传通道，固定为一次提交合计不超过 60 MB、最多 10 个文件，不受 `MAX_UPLOAD_MB` 影响。
 
@@ -679,13 +720,15 @@ MAIL_FROM=Bluven CRM <crm@bluven.com.au>
 | 看什么 | 怎么看 | 正常的样子 |
 |---|---|---|
 | 系统是否活着 | 浏览器打开 `https://crm.bluven.com.au/api/intake/health` | 显示 `{"ok":true}` |
-| 服务状态 | 方式 A：Railway 面板里服务是绿色。方式 B：`docker compose ps` | 都在运行 |
+| 服务状态 | Railway 的项目画布 | CRM 和 Postgres 两个服务都是绿色，CRM 最新的一次部署是成功的 |
 | 网站线索 | CRM 的 Administration → Intake channels | "Bluven website" 显示 Connected，检查时间在几分钟内 |
-| 后台任务 | 方式 A：Railway 的部署日志。方式 B：`docker compose logs --since 1h worker` | 有提醒、回池、新线索时才有日志，没有报错 |
+| 后台任务 | CRM 服务最新一次部署的 Deploy Logs（见 3.2） | 有提醒、回池、新线索时才有日志，没有报错 |
 | Pylon 事件 | CRM 的 Administration → Pylon | 没有 Failed，最近收到事件的时间合理 |
 | 客户邮件 | CRM 的 Administration → Email | 每个邮箱都是 Working，Last read 在几分钟内 |
 | AI 助手 | CRM 的 Administration → AI assistant | Failed 一栏是 0 或很少，"Requests that did not succeed" 里没有新的记录 |
-| 磁盘空间 | 方式 A：Railway 磁盘的用量。方式 B：`df -h` | 留有余量 |
+| 磁盘空间 | CRM 和 Postgres 两个服务 Metrics 页里的 Volume Usage | 留有余量。CRM 的磁盘用过七成就扩容，见 2.3 |
+| 备份 | 两个服务的 Backups 页 | 最近一天内各有一份新的备份 |
+| 花费 | Railway 工作区的 Usage 页 | 和上个月相比没有突然变多 |
 
 后台任务负责的事：从网站取线索、闲置 5 / 8 / 10 天的提醒和回池、暂缓到期自动恢复、待办到期提醒、完工后提醒运营申请补贴、要尾款和查看尾款、订货单最晚付款日前一天提醒运营付款、把自动邮件发给客户、通知邮件和每日摘要、处理 Pylon 事件、读取已连接的邮箱、AI 助手自动做的那几件事、资料到期提醒，以及把删除满 30 天的文件从磁盘上移除。**后台任务不在运行时这些都不会发生**，但不影响大家正常使用系统，恢复运行后会补上。
 
@@ -694,25 +737,19 @@ MAIL_FROM=Bluven CRM <crm@bluven.com.au>
 ## 11. 常见问题
 
 **打不开，或者证书错误。**
-确认 `crm` 这条 DNS 记录已生效。方式 A 看 Railway 的 Custom Domain 状态是否变绿，CNAME 和 TXT 两条记录是否都加了。方式 B 确认 80 和 443 端口对公网开放，然后看 `docker compose logs caddy`。
+确认 `crm` 这条 DNS 记录已生效：看 Railway 的 Custom Domain 状态是否变绿，CNAME 和 TXT 两条记录是否都加了，只加 CNAME 的话会一直是 404。再看 CRM 服务最新的一次部署是不是成功的，见 3.2。
 
 **登录后马上又被退回登录页。**
-请用 `https://` 开头的正式地址访问。`APP_URL` 以 `https://` 开头时，登录凭证只在 HTTPS 下有效，用 `http://` 打开就会登录不上。方式 A 的 `APP_URL` 写成 `https://crm.bluven.com.au`；方式 B 的 `CRM_DOMAIN` 只填域名 `crm.bluven.com.au`，不要带 `https://`，系统会自己加上。
+请用 `https://` 开头的正式地址访问。`APP_URL` 以 `https://` 开头时，登录凭证只在 HTTPS 下有效，用 `http://` 打开就会登录不上。`APP_URL` 写成 `https://crm.bluven.com.au`。
+
+**改了变量，CRM 没有变化。**
+在 Railway 上改变量之后，要点画布上方的 **Deploy** 才生效，见 3.1。点过了还是不对，看最新一次部署的 Deploy Logs：`APP_URL` 这类必填的变量填错时，CRM 不会启动，日志里写着是哪一项。
 
 **Intake channels 页显示 Failing。**
 页面上会写原因。最常见的是两边的密钥不一致：CRM 的 `BLUVEN_LEADS_KEY` 必须和网站后台的 `CRM_SYNC_KEY` 完全相同。提示 "not switched on there" 说明网站后台那边还没设 `CRM_SYNC_KEY`。
 
 **忘记密码。**
-管理员在 Administration → Users 里点 Reset password，设一个新的临时密码。如果唯一的管理员自己忘了密码，在服务器上执行下面的命令。系统会生成一个临时密码并只显示这一次，同时解除该账号的锁定；登录后系统会要求改掉。
-
-方式 B：
-
-```bash
-cd /opt/bluven-crm
-docker compose run --rm migrate sh -c 'cd /repo/packages/core && node --import tsx src/cli/reset-password.ts 管理员邮箱'
-```
-
-方式 A：用 Railway 的命令行工具连进 CRM 服务的容器（`railway ssh`），然后执行：
+管理员在 Administration → Users 里点 Reset password，设一个新的临时密码。如果唯一的管理员自己忘了密码，按 3.5 用 `railway ssh` 连进 CRM 的容器，执行下面的命令。系统会生成一个临时密码并只显示这一次，同时解除该账号的锁定；登录后系统会要求改掉。
 
 ```bash
 cd /repo/packages/core && node --import tsx src/cli/reset-password.ts 管理员邮箱
@@ -722,17 +759,17 @@ cd /repo/packages/core && node --import tsx src/cli/reset-password.ts 管理员�
 同一个邮箱 5 分钟内输错 5 次，会暂停几分钟。之后每再错一次，账号锁定的时间加倍，最长 15 分钟。输对一次即恢复正常。着急的话请管理员在 Users 里重置密码，重置会同时解除锁定。已经登录的人不受影响。
 
 **上传大文件失败。**
-方式 A：文件要在 5 分钟内传完，换个快一点的网络，或者把视频压缩后再传。方式 B：检查 `MAX_UPLOAD_MB` 和 `deploy/Caddyfile` 里的 `max_size`，以及磁盘空间。报价文件、签字版和定金凭证被拒绝时，看是不是一次提交超过了 60 MB，这个上限是固定的。
+文件要在 5 分钟内传完，换个快一点的网络，或者把视频压缩后再传。单个文件也不能超过 `MAX_UPLOAD_MB`，2.4 里填的是 200。再看 CRM 的磁盘是不是满了（第 10 节）。报价文件、签字版和定金凭证被拒绝时，看是不是一次提交超过了 60 MB，这个上限是固定的。
 
 **收不到通知邮件。**
-方式 A 只能走邮件中继，直接填 `SMTP_URL` 是发不出去的。检查 `MAIL_RELAY_URL` 和 `MAIL_RELAY_KEY` 是否和网站后台的一致。系统内的通知不受影响。
+检查 `MAIL_RELAY_URL` 和 `MAIL_RELAY_KEY` 是否和网站后台的一致，改完有没有点 Deploy。只填了 `SMTP_URL` 的话，在 Hobby 计划下发不出去，见第 9 节。系统内的通知不受影响。
 
 **连接邮箱时 Zoho 提示 Invalid Redirect Uri，或者跳回来显示出错。**
 Zoho 自己的页面提示 Invalid Redirect Uri：登记的回调地址和 CRM 的地址不一致。到 `api-console.zoho.com.au` 打开那个 Client，把 Authorized Redirect URIs 改成 Administration → Email 页面上显示的那一串。
 
 跳回 CRM 之后的提示各有原因：
 
-- "Zoho does not accept the settings this server has for it"：`ZOHO_CLIENT_ID`、`ZOHO_CLIENT_SECRET` 填错，或者数据中心地址不对。重试没有用，要改服务器上的设置。
+- "Zoho does not accept the settings this server has for it"：`ZOHO_CLIENT_ID`、`ZOHO_CLIENT_SECRET` 填错，或者数据中心地址不对。重试没有用，要改 Railway 里的变量。
 - "Zoho did not accept the sign-in"：授权码过期或无效，重新点一次连接。
 - "Zoho asked us to wait"：短时间内试得太多，十分钟后再连。
 - "already connected by another user"：这个邮箱已经被另一个 CRM 用户连接了。
@@ -747,16 +784,135 @@ Zoho 自己的页面提示 Invalid Redirect Uri：登记的回调地址和 CRM �
 - 超过两周以前的旧邮件不会被读取。在 Zoho 里归档过的邮件会读。
 
 **点了 Write a summary 或 Write a draft，提示助手没有设置好或暂时连不上。**
-页面上根本没有 Write a summary 或 Draft with AI 按钮：`GEMINI_API_KEY` 没填（用 Anthropic 时是 `ANTHROPIC_API_KEY`），或者填了之后没有重新部署，这时 Administration → AI assistant 的 Key 显示 Missing。`AI_PROVIDER` 写了 `gemini` 和 `anthropic` 以外的值时，助手也是关着的，同一页上写着原因。密钥中间有空格或换行、有中文等 ASCII 以外的字符，或者整个值写在尖括号里时也一样，Key 显示 Not usable。提示 "its key or its settings are wrong"：密钥不对、被删了或者被 Google 判为泄露，预付余额用完了（用 Anthropic 时是账户没有余额），Google 不让这个没有关联结算账号的项目用免费服务（见 8.5），或者 `AI_MODEL` 写了这把密钥用不了的型号（比如用 Gemini 时写了 `claude-` 开头的型号），到 Administration → AI assistant 的 "Requests that did not succeed" 里看原因。项目没有关联结算账号，多数时候不会有这个提示，要在 AI Studio 里看，见 8.1 第 4 步。提示 "could not be reached" 是对方服务暂时繁忙或请求太多，过一会儿再点。
+页面上根本没有 Write a summary 或 Draft with AI 按钮：`GEMINI_API_KEY` 没填（用 Anthropic 时是 `ANTHROPIC_API_KEY`），或者填了之后没有点 Deploy，这时 Administration → AI assistant 的 Key 显示 Missing。`AI_PROVIDER` 写了 `gemini` 和 `anthropic` 以外的值时，助手也是关着的，同一页上写着原因。密钥中间有空格或换行、有中文等 ASCII 以外的字符，或者整个值写在尖括号里时也一样，Key 显示 Not usable。提示 "its key or its settings are wrong"：密钥不对、被删了或者被 Google 判为泄露，预付余额用完了（用 Anthropic 时是账户没有余额），Google 不让这个没有关联结算账号的项目用免费服务（见 8.5），或者 `AI_MODEL` 写了这把密钥用不了的型号（比如用 Gemini 时写了 `claude-` 开头的型号），到 Administration → AI assistant 的 "Requests that did not succeed" 里看原因。项目没有关联结算账号，多数时候不会有这个提示，要在 AI Studio 里看，见 8.1 第 4 步。提示 "could not be reached" 是对方服务暂时繁忙或请求太多，过一会儿再点。
 
 **交接简报一直没出现。**
 先看 Administration → AI assistant 里"推送时写交接简报"的开关是不是开着、自动请求有没有到当天上限。后台任务没在运行时也不会写。运营和销售都可以在简报卡片上点 Write it now 立即生成。
 
 **资料被误删了。**
-删除后的 30 天内文件还在磁盘上，只是从订单里隐藏了，开发者可以在数据库里恢复。满 30 天后文件已经移除，只能从备份里找。所以备份至少要保留一个月以上：`deploy/backup.sh` 默认只留 14 天，按 3.3 节用 `KEEP_DAYS=45` 运行。
+删除后的 30 天内文件还在磁盘上，只是从订单里隐藏了，开发者可以在数据库里恢复。满 30 天后文件已经移除，只能从备份里找。这要把整块磁盘恢复到旧的时刻，取出文件，再换回现在的磁盘，期间 CRM 要停用，交给开发者做。能找回多久以前的，取决于开了哪几档备份：每周和每月两档要开着，见 2.7。
 
 **每日摘要没收到。**
 摘要在早上 7 点之后发，只发给在 Notifications 页勾选了它的人。它列出上一次摘要之后新产生、还没读的通知，没有新的就不发。它和普通通知邮件走同一条发信通道，先确认普通通知邮件能收到。
 
 **想看某张订单谁改过什么。**
 经理打开订单的 History 标签页，或者在 Administration → Audit log 按订单号搜索，可以导出 CSV。
+
+---
+
+## 附录：部署到自己的服务器（现在不用）
+
+2026-12-16 定用 Railway 之后，这一套不是上线的做法。代码里还留着（`docker-compose.yml`、`deploy/Caddyfile`、`deploy/backup.sh`、`deploy/env.production.example`），以后要换到自己的服务器时照这里做。正文各节里说填进 Railway Variables 的变量，在这里都填在服务器的 `.env` 里，改完执行 `docker compose up -d`。
+
+### A.1 需要准备什么
+
+| 项目 | 要求 |
+|---|---|
+| 服务器 | 一台 Linux 云服务器，建议 2 核 CPU、4 GB 内存起步，给资料留足空间（先按 100 GB 规划） |
+| 软件 | Docker 和 Docker Compose 插件 |
+| DNS | 在 Crazy Domains 加一条 A 记录（进入的路径见 2.6）：名称只填 `crm`，值填这台服务器的 IP。已有的根域名、`www` 和 MX 记录不要动 |
+| 端口 | 对外开放 80 和 443 |
+
+HTTPS 证书由自带的 Caddy 自动申请和续期，前提是 `crm.bluven.com.au` 已经解析到这台服务器，并且 80、443 端口可以从公网访问。
+
+如果不用自带的 Caddy 而换成别的反向代理，请让它把访客的真实地址写进 `X-Real-IP` 请求头，并覆盖访客自己带来的值。CRM 用这个地址做登录限流和操作日志。自带的 Caddy 和 Railway 都已经这样做了。
+
+### A.2 第一次部署
+
+```bash
+git clone https://github.com/DDuu123321/bluven-crm.git /opt/bluven-crm
+cd /opt/bluven-crm
+cp deploy/env.production.example .env
+```
+
+编辑 `.env`，至少填这几项：
+
+| 变量 | 填什么 |
+|---|---|
+| `CRM_DOMAIN` | `crm.bluven.com.au`（模板里已填好）。只填域名，不带 `https://`，系统会自己加上 |
+| `POSTGRES_PASSWORD` | 数据库密码，只用字母和数字。可以用 `openssl rand -hex 24` 生成 |
+| `SEED_ADMIN_EMAIL` | 第一个管理员的邮箱 |
+| `SEED_ADMIN_NAME` | 管理员姓名 |
+| `SEED_ADMIN_PASSWORD` | 临时密码，至少 10 位。第一次登录时系统会要求改掉 |
+
+其余项见第 4、6、7、8、9 节。
+
+启动：
+
+```bash
+docker compose up -d --build
+```
+
+第一次会构建镜像，需要几分钟。之后看状态：
+
+```bash
+docker compose ps                 # web、worker、db、caddy 应为 running，migrate 应为 exited (0)
+docker compose logs -f web        # 看 web 日志
+docker compose logs -f worker     # 看后台任务日志
+```
+
+浏览器打开 `https://crm.bluven.com.au`，用 `.env` 里的管理员邮箱和临时密码登录，按提示设置自己的密码。
+
+`.env` 里有数据库密码等敏感信息，只留在服务器上，不要提交到仓库。
+
+### A.3 备份与恢复
+
+数据在两个地方：数据库（Docker 卷 `db-data`）和上传的资料（Docker 卷 `storage`）。两个都要备份。
+
+```bash
+cd /opt/bluven-crm
+./deploy/backup.sh            # 备份到 ./backups，默认保留 14 天
+```
+
+默认只保留 14 天的备份。被误删的资料 30 天后才从磁盘上移除，要保证那时还找得回来，备份至少留 45 天：在命令前加上 `KEEP_DAYS=45`，下面 cron 里的那一行同样加上。
+
+建议用 cron 每晚跑一次：
+
+```
+15 2 * * *  cd /opt/bluven-crm && KEEP_DAYS=45 ./deploy/backup.sh >> backups/backup.log 2>&1
+```
+
+**备份文件留在同一台服务器上是不够的。** 再用 rsync 或云存储工具把 `backups` 目录同步到别处。
+
+恢复会覆盖现有数据。先停掉 web 和 worker，恢复完再启动：
+
+```bash
+docker compose stop web worker
+
+# 数据库
+docker compose exec -T db pg_restore -U bluven -d bluven --clean --if-exists < backups/db-时间戳.dump
+
+# 资料
+docker compose run --rm -T --no-deps worker tar -C /data -xzf - < backups/storage-时间戳.tar.gz
+
+docker compose start worker web
+```
+
+数据库和资料要用同一次备份的两个文件，时间戳相同。恢复演练至少做一次。在一台全新的服务器上恢复：先按 A.2 把系统启动起来，再执行上面的步骤。
+
+### A.4 升级
+
+```bash
+cd /opt/bluven-crm
+./deploy/backup.sh                 # 先备份
+git pull
+docker compose up -d --build       # 重新构建并启动；数据库结构变更会自动执行
+docker compose ps
+```
+
+`migrate` 这个一次性容器负责数据库结构升级，它成功退出后 web 和 worker 才会启动。从旧版本升级时迁移自动做的换算，见 2.8 的说明。
+
+### A.5 和正文不一样的地方
+
+- **通知邮件。** 可以走邮件中继，也可以直接用 SMTP，变量见第 9 节。
+- **上传上限。** `MAX_UPLOAD_MB` 默认 500。调大时，同时把 `deploy/Caddyfile` 里的 `max_size` 调到比它略大。
+- **日常检查。** 服务状态看 `docker compose ps`，后台任务看 `docker compose logs --since 1h worker`，磁盘空间看 `df -h`。
+- **打不开，或者证书错误。** 确认 80 和 443 端口对公网开放，然后看 `docker compose logs caddy`。
+- **唯一的管理员忘了密码。** 在服务器上执行下面的命令。系统会生成一个临时密码并只显示这一次，同时解除该账号的锁定。
+
+  ```bash
+  cd /opt/bluven-crm
+  docker compose run --rm migrate sh -c 'cd /repo/packages/core && node --import tsx src/cli/reset-password.ts 管理员邮箱'
+  ```
+
+- **资料被误删满 30 天之后。** 只能从备份里找，所以备份按 A.3 用 `KEEP_DAYS=45` 留够天数。
