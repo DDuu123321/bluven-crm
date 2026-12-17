@@ -61,6 +61,7 @@ or less than was paid). What comes before go-live, and who does it:
 | [docs/deployment-guide.md](docs/deployment-guide.md) | Whoever installs and runs the system | 中文 |
 | [docs/bluven-lead-forwarding-spec.md](docs/bluven-lead-forwarding-spec.md) | Whoever maintains the Bluven website: how its leads reach the CRM | 中文 |
 | [docs/sales-crm-design.md](docs/sales-crm-design.md) | Developers: design, data model, rules, phases | 中文 |
+| [docs/hotline-research.md](docs/hotline-research.md) | Everyone: research on connecting the company hotline to the CRM; nothing decided or built | 中文 |
 
 ## Repository layout
 
