@@ -37,9 +37,11 @@ installation entered by hand), seen by operations and managers only. The busines
 the open questions on 15 December; the defaults still to be confirmed are listed in
 [docs/meeting-2026-12-01.md](docs/meeting-2026-12-01.md). On 16 December it was decided to run the
 CRM on Railway and the assistant on Google's Gemini API; the assistant was moved to Gemini the same
-day, with Anthropic's API kept as the alternative. What is built and tested is the whole
-flow: sales, operations up to the closed job, customer e-mail through Zoho Mail, the AI assistant,
-document retention, the report and e-mail templates. Pylon has been checked
+day, with Anthropic's API kept as the alternative. On 18 December it was decided to connect the
+company hotline to the CRM, with three lines (sales, operations, after-sales) and no call
+recording; the phone provider has not been chosen and none of it is built. What is built and
+tested is the whole flow: sales, operations up to the closed job, customer e-mail through Zoho
+Mail, the AI assistant, document retention, the report and e-mail templates. Pylon has been checked
 read-only against the real account; its webhook and gateway payments have not been seen there yet.
 Zoho Mail (including the automatic e-mails to customers), the assistant, the website's lead feed and
 the notification mail relay have only been run against local stand-ins, never against the real
@@ -61,7 +63,7 @@ or less than was paid). What comes before go-live, and who does it:
 | [docs/deployment-guide.md](docs/deployment-guide.md) | Whoever installs and runs the system | 中文 |
 | [docs/bluven-lead-forwarding-spec.md](docs/bluven-lead-forwarding-spec.md) | Whoever maintains the Bluven website: how its leads reach the CRM | 中文 |
 | [docs/sales-crm-design.md](docs/sales-crm-design.md) | Developers: design, data model, rules, phases | 中文 |
-| [docs/hotline-research.md](docs/hotline-research.md) | Everyone: research on connecting the company hotline to the CRM; nothing decided or built | 中文 |
+| [docs/hotline-research.md](docs/hotline-research.md) | Everyone: connecting the company hotline to the CRM: the research, what was decided on 18 December and what is still open; not built | 中文 |
 
 ## Repository layout
 
