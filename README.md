@@ -13,8 +13,9 @@ certificate of compliance goes on file and sales is asked to collect the balance
 job closed. The customer is written to automatically at three points. From the push onwards the
 salesperson sees the order's stage and its turning points, not what operations arrange.
 
-**Status (20 December 2026):** the flow is built; the system is not in use yet. The next step is
-the first deployment, on Railway.
+**Status (20 December 2026):** the flow is built, and it was deployed on Railway on 20 December; the
+system is not in use yet. The deployment step still lacks the certificate for `crm.bluven.com.au`,
+the backups of the database and the disk, a restore drill and a spending alert.
 
 - **Built and covered by tests:** the whole flow from lead to closed job: sales, operations
   (with ordering, deliveries, stock and what each job costs), payments, customer e-mail through
@@ -28,15 +29,24 @@ the first deployment, on Railway.
   and so were the ones the fixes of 20 December were tried on. The documents were read against the
   code, and what the guide says about Railway against Railway's own documentation. Nothing was
   found that would stop the deployment; what differed was corrected, and the small defects that
-  turned up were fixed with tests. Nothing has run on Railway itself yet.
-- **Real services:** Pylon has been checked read-only against the real account; its webhook and
-  gateway payments have not been seen there yet. Zoho Mail (including the automatic e-mails to
-  customers), the assistant (Google's Gemini API by default since 16 December, Anthropic's API kept
-  as the alternative), the website's lead feed and the notification mail relay have only been run
+  turned up were fixed with tests.
+- **Deployed on Railway on 20 December:** in a project of its own, on the Hobby plan, in Southeast
+  Asia, from the `main` branch. On the temporary address: the four start-up markers, the first
+  admin, sign-in and password change, the audit log, a lead, an upload, and the upload still there
+  after a redeploy. The DNS records for `crm` are in place; the certificate has not been issued yet.
+  What the deployment turned up, to go into the guide, is listed in
+  [docs/project-status.md](docs/project-status.md) under step 2.
+- **Real services:** Pylon has been checked read-only against the real account, and since
+  20 December the deployed system reads its events every minute; its webhook and gateway payments
+  have not been seen there yet. The assistant (Google's Gemini API by default since 16 December,
+  Anthropic's API kept as the alternative) has its real key on Railway since 20 December, on a paid
+  project; its six features have not been tried one by one yet. Zoho Mail (including the automatic
+  e-mails to customers), the website's lead feed and the notification mail relay have only been run
   against local stand-ins, never against the real services.
 - **Decided, not built:** connecting the company hotline to the CRM (18 December), with three
   lines (sales, operations, after-sales), no call recording, and a summary of each call on the
-  timeline. The phone provider has not been chosen.
+  timeline. The phone provider has not been chosen; what to ask RingCentral is in
+  [docs/ringcentral-questions.md](docs/ringcentral-questions.md).
 - **Not built:** a connection to accounting software, a time zone per customer or salesperson,
   public holidays in working-day counts, a self-service page for customers, creating Pylon projects
   through the API, converting HEIC photos, a layout for phones, and following which units a job
@@ -58,6 +68,7 @@ What comes before go-live, who does it, and what to have at hand on the day of t
 | [docs/bluven-lead-forwarding-spec.md](docs/bluven-lead-forwarding-spec.md) | Whoever maintains the Bluven website: how its leads reach the CRM | 中文 |
 | [docs/sales-crm-design.md](docs/sales-crm-design.md) | Developers: design, data model, rules, phases | 中文 |
 | [docs/hotline-research.md](docs/hotline-research.md) | Everyone: connecting the company hotline to the CRM: the research, what was decided on 18 December and what is still open; not built | 中文 |
+| [docs/ringcentral-questions.md](docs/ringcentral-questions.md) | Whoever meets RingCentral: how to introduce the business, every question to ask with the answer hoped for, and the follow-up e-mail | 中文 |
 
 ## Repository layout
 
