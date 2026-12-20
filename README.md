@@ -36,9 +36,10 @@ the backups of the database and the disk, a restore drill and a spending alert.
   with thumbnails, and the uploads still there after a redeploy. The DNS records for `crm` are in place; the certificate has not been issued yet.
   What the deployment turned up, to go into the guide, is listed in
   [docs/project-status.md](docs/project-status.md) under step 2.
-- **New look, not deployed yet:** on 20 December the interface was redone in Bluven's colours, with
-  a new sign-in page and a dark theme that each person can choose. The flow and the wording did not
-  change. It is not on Railway yet.
+- **New look:** on 20 December the interface was redone in Bluven's colours, with a new sign-in
+  page and a dark theme that each person can choose. The flow and the wording did not change. It
+  was merged into `main` the same day, which Railway deploys; the remaining pages are still to be
+  gone through one by one for details.
 - **Real services:** Pylon has been checked read-only against the real account, and since
   20 December the deployed system reads its events every minute; its webhook and gateway payments
   have not been seen there yet. The assistant (Google's Gemini API by default since 16 December,
