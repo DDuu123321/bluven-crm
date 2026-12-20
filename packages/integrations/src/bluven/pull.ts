@@ -118,6 +118,11 @@ function pullAddress(address: string): URL {
 async function fetchPage(opts: BluvenPullOptions, since: string): Promise<WebsiteLead[]> {
   const url = pullAddress(opts.url);
   url.searchParams.set('since', since);
+  // What a failure says is kept, shown on the Intake channels page and sent to the administrators.
+  // A key copied onto two lines cannot go into a header, and the error that refuses it repeats the
+  // header word for word; so that key is turned away first, and the key is taken out of anything
+  // else that is said.
+  if (/[\r\n]/.test(opts.key)) throw new PullError('BLUVEN_LEADS_KEY has a line break in the middle. Copy the key again so that it is on one line.');
   let response: Response;
   try {
     response = await (opts.fetchImpl ?? fetch)(url, {
@@ -126,7 +131,8 @@ async function fetchPage(opts: BluvenPullOptions, since: string): Promise<Websit
       redirect: 'error',
     });
   } catch (e) {
-    throw new PullError(`The website could not be reached: ${e instanceof Error ? e.message : String(e)}`);
+    const said = e instanceof Error ? e.message : String(e);
+    throw new PullError(`The website could not be reached: ${opts.key ? said.split(opts.key).join('[removed]') : said}`);
   }
   if (response.status === 401 || response.status === 403) throw new PullError('The website refused the key. BLUVEN_LEADS_KEY here must equal CRM_SYNC_KEY on the website.');
   if (response.status === 503) throw new PullError('The website answered that lead sync is not switched on there (CRM_SYNC_KEY is not set on the website).');

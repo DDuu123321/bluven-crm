@@ -292,6 +292,26 @@ describe('pulling leads from the website', () => {
     expect(await getBluvenPullState(db)).toMatchObject({ consecutiveFailures: 0, alerted: false, lastError: null });
   });
 
+  it('never repeats the key in what it keeps and sends, not even when a request is refused for it', async () => {
+    // A key copied onto two lines cannot go into a header. It is turned away before anything is
+    // sent, and what is said names the variable, not the key.
+    for (let i = 0; i < 5; i++) {
+      clock.advanceMinutes(1);
+      await pullBluvenLeads(ctx, { url: site.url, key: 'first-half-of-the-key\nsecond-half-of-the-key' });
+    }
+    expect(await getBluvenPullState(db)).toMatchObject({ consecutiveFailures: 5, alerted: true, lastError: 'BLUVEN_LEADS_KEY has a line break in the middle. Copy the key again so that it is on one line.' });
+    expect(site.requests).toEqual([]);
+    expect((await db.notification.findFirstOrThrow({ where: { type: 'intake.pull_failing' } })).body).not.toContain('half-of-the-key');
+
+    // Any other error that quotes the key loses it before it is kept.
+    const quoting = (async () => {
+      throw new TypeError(`a request with "Bearer ${KEY}" was refused`);
+    }) as typeof fetch;
+    clock.advanceMinutes(1);
+    await pullBluvenLeads(ctx, { url: site.url, key: KEY, fetchImpl: quoting });
+    expect((await getBluvenPullState(db))!.lastError).toBe('The website could not be reached: a request with "Bearer [removed]" was refused');
+  });
+
   it('maps a website item to a lead', () => {
     expect(websiteItemToLead({ kind: 'quote', externalId: 'quote:1', source: 'WEBSITE_QUOTE', title: 'Solar + Heat pump', firstName: 'A' })).toEqual({
       externalId: 'quote:1',

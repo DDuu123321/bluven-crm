@@ -55,6 +55,12 @@ if (!isWebAddress(process.env.APP_URL.trim())) {
 // their defaults.
 const timeZone = process.env.APP_TIMEZONE?.trim();
 if (timeZone) {
+  // An offset such as +10:00 is known here too, but the pages take it as ten hours east of
+  // Greenwich and the database, which puts the reports into days and weeks, as ten hours west.
+  // Only the name of a place means the same to both.
+  if (/^[+-]/.test(timeZone)) {
+    fail('APP_TIMEZONE has to be the name of a place, such as Australia/Sydney or Australia/Brisbane, not an offset such as +10:00. Correct it and deploy again.');
+  }
   try {
     new Intl.DateTimeFormat('en-AU', { timeZone });
   } catch {

@@ -204,6 +204,11 @@ describe('what else the single container checks before it starts', () => {
     for (const zone of ['Australia/Sidney', 'Sydney', 'AEST+10']) expect(startWith({ APP_TIMEZONE: zone })).toContain('APP_TIMEZONE is not a time zone this server knows');
   });
 
+  it('does not start with an offset in place of a place, which the pages and the database read in opposite directions', () => {
+    // All of these are time zones to the server; the database takes +10:00 as ten hours west.
+    for (const zone of ['+10:00', '+10', '+1000', ' +10:30 ', '-05:00']) expect(startWith({ APP_TIMEZONE: zone })).toContain('APP_TIMEZONE has to be the name of a place, such as Australia/Sydney');
+  });
+
   it('takes an upload limit that is a number above zero, and an empty one', () => {
     for (const limit of ['200', ' 500 ', '0.5', '']) expect(startWith({ MAX_UPLOAD_MB: limit })).toContain('the storage folder');
   });

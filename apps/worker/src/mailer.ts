@@ -57,14 +57,32 @@ function smtpSender(transport: Transporter, from: string): MailSender {
   };
 }
 
+/**
+ * Why SMTP_URL cannot be used, or '' when it can. nodemailer reads the address itself, and when it
+ * cannot, its error carries the whole address, password and all, for the job’s log to print every
+ * minute. So the address is read here first, and what is said about it leaves the address out.
+ */
+function smtpUrlProblem(url: string): string {
+  try {
+    new URL(url);
+    return '';
+  } catch {
+    return 'SMTP_URL is not a valid address. It has the form smtps://user:password@host:465, and an @ / ? # or : in the user name or the password is written as %40 %2F %3F %23 or %3A.';
+  }
+}
+
 function getSender(): MailSender | null {
   if (sender !== undefined) return sender;
   const config = getConfig();
   const route = notificationEmailRoute(config);
   if (route === 'relay') sender = relaySender(config.mailRelay.url, config.mailRelay.key);
-  // Short timeouts: a host that silently drops SMTP must not pin the job for minutes per message.
-  else if (route === 'smtp') sender = smtpSender(nodemailer.createTransport({ url: config.smtpUrl, connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 20_000 }), config.mailFrom);
-  else sender = null;
+  else if (route === 'smtp') {
+    const problem = smtpUrlProblem(config.smtpUrl);
+    // An address that cannot be read fails each message with the reason, as a server that refuses
+    // them would: the reason is kept where failures are reported, and the messages are tried again.
+    // Short timeouts: a host that silently drops SMTP must not pin the job for minutes per message.
+    sender = problem ? () => Promise.reject(new Error(problem)) : smtpSender(nodemailer.createTransport({ url: config.smtpUrl, connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 20_000 }), config.mailFrom);
+  } else sender = null;
   return sender;
 }
 
@@ -81,7 +99,10 @@ export function describeMailSetup(): string {
   // The relay needs its address and its key. With one of the two it is not used, and that is
   // said: on a host that blocks SMTP the relay is the only way out.
   const halfRelay = config.mailRelay.url || config.mailRelay.key ? missingOfPair(['MAIL_RELAY_URL', config.mailRelay.url], ['MAIL_RELAY_KEY', config.mailRelay.key]) : '';
-  if (route === 'smtp') return halfRelay ? `on, by SMTP (the relay is not used: ${halfRelay})` : 'on, by SMTP';
+  if (route === 'smtp') {
+    const problem = smtpUrlProblem(config.smtpUrl);
+    return `on, by SMTP${halfRelay ? ` (the relay is not used: ${halfRelay})` : ''}${problem ? `, but nothing will go out: ${problem}` : ''}`;
+  }
   return halfRelay ? `off (${halfRelay})` : 'off (neither MAIL_RELAY_URL nor SMTP_URL is set)';
 }
 

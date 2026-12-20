@@ -943,6 +943,25 @@ describe('API client', () => {
     await expect(client.download('https://app.getpylon.com/files/loop')).rejects.toMatchObject({ retryable: false, message: expect.stringContaining('too many times') });
   });
 
+  it('never repeats the token in what it says, not even when a request is refused for it', async () => {
+    // A token copied onto two lines cannot go into a header. It is turned away before anything is sent.
+    let calls = 0;
+    const counting = (async () => {
+      calls++;
+      return Response.json({});
+    }) as typeof fetch;
+    const split = new PylonClient({ apiBase: 'https://api.getpylon.com', apiToken: 'first-half-of-the-token\nsecond-half-of-the-token', fetchImpl: counting });
+    await expect(split.getSolarProject('prj_1')).rejects.toMatchObject({ retryable: true, message: 'PYLON_API_TOKEN has a line break in the middle. Copy the token again so that it is on one line.' });
+    expect(calls).toBe(0);
+
+    // Any other error that quotes the token loses it.
+    const quoting = (async () => {
+      throw new TypeError('a request with "Bearer token-for-tests" was refused');
+    }) as typeof fetch;
+    const client = new PylonClient({ apiBase: 'https://api.getpylon.com', apiToken: 'token-for-tests', fetchImpl: quoting });
+    await expect(client.getSolarProject('prj_1')).rejects.toMatchObject({ retryable: true, message: 'Could not reach Pylon: a request with "Bearer [removed]" was refused' });
+  });
+
   it('sends the token only to the configured host and classifies failures', async () => {
     const seen: { url: string; auth: string | null }[] = [];
     let status = 200;

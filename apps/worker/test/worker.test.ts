@@ -438,6 +438,21 @@ describe('a relay that is only half set up, and a reason that quotes a secret', 
     expect(note).toMatchObject({ emailStatus: 'PENDING', emailAttempts: 1, emailError: 'Headers.append: "[removed]" is an invalid header value.' });
   });
 
+  it('says nothing of an SMTP address it cannot read, at start-up or when sending', async () => {
+    // A password with a / and a # in it that were not written as %2F and %23. The address cannot be
+    // read, and the error the mail library would throw for it carries all of it.
+    set({ MAIL_RELAY_URL: '', MAIL_RELAY_KEY: '', SMTP_URL: 'smtps://crm%40example.com.au:Ab/cd#123@smtp.example.com.au:465' });
+    const reason = 'SMTP_URL is not a valid address. It has the form smtps://user:password@host:465, and an @ / ? # or : in the user name or the password is written as %40 %2F %3F %23 or %3A.';
+    expect(describeMailSetup()).toBe(`on, by SMTP, but nothing will go out: ${reason}`);
+    const sam = await makeUser(['SALES']);
+    await notifyUsers(db, systemCtx(db, 'System', () => new Date('2026-11-10T01:00:00Z')), [sam.id], { type: 't', title: 'Hello' });
+    // Each message fails with the reason and is tried again later, as with a server that refuses it.
+    expect(await sendNotificationEmails(db, new Date('2026-11-10T01:05:00Z'))).toEqual({ sent: 0, skipped: 0, failed: 1, firstError: reason });
+    expect(await db.notification.findFirstOrThrow()).toMatchObject({ emailStatus: 'PENDING', emailAttempts: 1, emailError: reason });
+    set({ MAIL_RELAY_URL: 'https://www.bluven.example/api/send-mail', MAIL_RELAY_KEY: '', SMTP_URL: 'smtps://crm%40example.com.au:Ab/cd#123@smtp.example.com.au:465' });
+    expect(describeMailSetup()).toBe(`on, by SMTP (the relay is not used: MAIL_RELAY_URL is set, MAIL_RELAY_KEY is not), but nothing will go out: ${reason}`);
+  });
+
   it('keeps the mail account’s password out of it too, and puts a long reason on one short line', async () => {
     set({ MAIL_RELAY_URL: '', MAIL_RELAY_KEY: '', SMTP_URL: 'smtp://crm%40example.com.au:app-pass%2Fword@127.0.0.1:1' });
     const detail = 'x'.repeat(600);

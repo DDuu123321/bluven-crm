@@ -172,20 +172,25 @@ export class PylonClient implements PylonApi {
   }
 
   private async get(pathOrUrl: string): Promise<Json> {
-    if (!this.opts.apiToken) throw new PylonApiError('The Pylon API token is not configured.', null, true);
+    const token = this.opts.apiToken;
+    if (!token) throw new PylonApiError('The Pylon API token is not configured.', null, true);
+    // What a failure says is kept with the event and can be shown to staff. A token copied onto two
+    // lines cannot go into a header, and the error that refuses it repeats the header word for
+    // word; so that token is turned away first, and the token is taken out of anything else said.
+    if (/[\r\n]/.test(token)) throw new PylonApiError('PYLON_API_TOKEN has a line break in the middle. Copy the token again so that it is on one line.', null, true);
     const url = pathOrUrl.startsWith('http') ? pathOrUrl : `${this.base}${pathOrUrl}`;
     // Never send the token anywhere but the configured API host.
     if (new URL(url).origin !== new URL(this.base).origin) throw new PylonApiError(`Refusing to call ${new URL(url).origin} with the Pylon token.`, null, false);
     let res: Response;
     try {
       res = await this.fetchImpl(url, {
-        headers: { Authorization: `Bearer ${this.opts.apiToken}`, Accept: 'application/vnd.api+json' },
+        headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.api+json' },
         signal: AbortSignal.timeout(this.timeoutMs),
         // The API has no reason to send us elsewhere, and the token must not follow a redirect.
         redirect: 'error',
       });
     } catch (e) {
-      throw new PylonApiError(`Could not reach Pylon: ${e instanceof Error ? e.message : 'network error'}`, null, true);
+      throw new PylonApiError(`Could not reach Pylon: ${e instanceof Error ? e.message.split(token).join('[removed]') : 'network error'}`, null, true);
     }
     if (!res.ok) {
       const retryable = res.status === 401 || res.status === 403 || res.status === 408 || res.status === 429 || res.status >= 500;
