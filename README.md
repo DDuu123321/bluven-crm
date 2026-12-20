@@ -279,7 +279,9 @@ It is to be hosted on **Railway**, like the website's CMS; that was decided on 1
 server and the worker together (`deploy/start.mjs`), with a volume mounted at `/data` for the
 files. Before anything is started the script checks the settings that would otherwise fail later
 (`DATABASE_URL`, `APP_URL`, `APP_TIMEZONE`, `MAX_UPLOAD_MB`), says in the log which one is wrong,
-and waits up to a minute for the database to take connections.
+and waits up to a minute for the database to take connections. Railway deploys the `main` branch,
+which is the repository's default branch; work is done on another branch and merged into `main`
+when it is to go live.
 
 The procedure, the DNS records, working on Railway day to day (variables, logs, rolling back,
 restoring a backup), connecting the website's leads, the first-time set-up inside the CRM, backups
