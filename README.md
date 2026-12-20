@@ -13,44 +13,37 @@ certificate of compliance goes on file and sales is asked to collect the balance
 job closed. The customer is written to automatically at three points. From the push onwards the
 salesperson sees the order's stage and its turning points, not what operations arrange.
 
-**Status (16 December 2026):** the flow is built; the system is not in use yet. A meeting on
-1 December asked for changes to everything from the deposit onwards; all are built, ordering,
-deliveries, stock and costs included.
-Built on 13 December, leaving the agreed rules as they were: whether a job comes with a rebate
-(asked at the push) and what is noted about the rebate, a list of electricians, an installation
-date confirmed with the customer, a reminder to apply for the connection approval, the certificate
-of compliance filed on its own and announced to the salesperson, a welcome text per state, and
-operations writing to the customer from the order through a mailbox of their own. Decided and built
-on 14 December, changing a rule each: the deposit is still checked by operations and ticked by hand
-(nothing verifies it automatically), operations either accept or refuse what sales pushed, the
-balance is asked for only once the certificate of compliance is on file, and after the hand-over
-sales no longer sees operations' side of the order. Also decided on 14 December, and built on
-15 and 16 December: ordering, deliveries, stock and costs are part of this system. Each job lists
-everything on the quote the customer accepted (goods, work on site such as a backup circuit, fees
-such as freight); the assistant reads the quote when the order is pushed, and operations check the
-list before anything is ordered or booked. Then: suppliers and a catalogue with prices and weights,
-purchase orders for one job or several, arrivals at a warehouse or on the customer's site, no
-electrician or installation date until a job's list is checked and its goods are in, a reminder
-the day before a supplier is due to be paid, stock per warehouse with counts (operations only), and
-what each job costs us (goods at their price, inbound freight shared by weight, delivery and
-installation entered by hand), seen by operations and managers only. The business answered most of
-the open questions on 15 December; the defaults still to be confirmed are listed in
-[docs/meeting-2026-12-01.md](docs/meeting-2026-12-01.md). On 16 December it was decided to run the
-CRM on Railway and the assistant on Google's Gemini API; the assistant was moved to Gemini the same
-day, with Anthropic's API kept as the alternative. On 18 December it was decided to connect the
-company hotline to the CRM, with three lines (sales, operations, after-sales) and no call
-recording; the phone provider has not been chosen and none of it is built. What is built and
-tested is the whole flow: sales, operations up to the closed job, customer e-mail through Zoho
-Mail, the AI assistant, document retention, the report and e-mail templates. Pylon has been checked
-read-only against the real account; its webhook and gateway payments have not been seen there yet.
-Zoho Mail (including the automatic e-mails to customers), the assistant, the website's lead feed and
-the notification mail relay have only been run against local stand-ins, never against the real
-services. Not built: a connection to accounting software, a time zone per customer
-or salesperson, public holidays in working-day counts, a self-service page for customers, creating
-Pylon projects through the API, converting HEIC photos, a layout for phones, and following which
-units a job takes from stock (each unit taken carries the stock's average freight, and a job that
-is done is charged for what its list needs, so in a few cases what the jobs carry adds up to more
-or less than was paid). What comes before go-live, and who does it:
+**Status (19 December 2026):** the flow is built; the system is not in use yet. The next step is
+the first deployment, on Railway.
+
+- **Built and covered by tests:** the whole flow from lead to closed job: sales, operations
+  (with ordering, deliveries, stock and what each job costs), payments, customer e-mail through
+  Zoho Mail, the AI assistant, document retention, the report and e-mail templates. Everything the
+  meeting of 1 December asked for is in. The defaults the business has still to confirm are listed
+  in [docs/meeting-2026-12-01.md](docs/meeting-2026-12-01.md).
+- **Checked on 18 and 19 December, before deploying:** the type check, the lint, the build, 779
+  unit and integration tests and 37 browser tests pass. The production image was built from the
+  committed files and taken twice through the first-deployment steps of the guide on an empty
+  database: start-up, first sign-in, an upload, a redeploy. The documents were read against the
+  code, and what the guide says about Railway against Railway's own documentation. Nothing was
+  found that would stop the deployment; what differed was corrected, and the small defects that
+  turned up were fixed with tests. Nothing has run on Railway itself yet.
+- **Real services:** Pylon has been checked read-only against the real account; its webhook and
+  gateway payments have not been seen there yet. Zoho Mail (including the automatic e-mails to
+  customers), the assistant (Google's Gemini API by default since 16 December, Anthropic's API kept
+  as the alternative), the website's lead feed and the notification mail relay have only been run
+  against local stand-ins, never against the real services.
+- **Decided, not built:** connecting the company hotline to the CRM (18 December), with three
+  lines (sales, operations, after-sales), no call recording, and a summary of each call on the
+  timeline. The phone provider has not been chosen.
+- **Not built:** a connection to accounting software, a time zone per customer or salesperson,
+  public holidays in working-day counts, a self-service page for customers, creating Pylon projects
+  through the API, converting HEIC photos, a layout for phones, and following which units a job
+  takes from stock (each unit taken carries the stock's average freight, and a job that is done is
+  charged for what its list needs, so in a few cases what the jobs carry adds up to more or less
+  than was paid).
+
+What comes before go-live, who does it, and what to have at hand on the day of the deployment:
 [docs/project-status.md](docs/project-status.md).
 
 ## Documentation
@@ -283,7 +276,9 @@ The CRM is served at `https://crm.bluven.com.au`, next to the website (`www`). T
 It is to be hosted on **Railway**, like the website's CMS; that was decided on 16 December 2026. The
 `Dockerfile` built without a target gives one image that migrates the database and runs the web
 server and the worker together (`deploy/start.mjs`), with a volume mounted at `/data` for the
-files.
+files. Before anything is started the script checks the settings that would otherwise fail later
+(`DATABASE_URL`, `APP_URL`, `APP_TIMEZONE`, `MAX_UPLOAD_MB`), says in the log which one is wrong,
+and waits up to a minute for the database to take connections.
 
 The procedure, the DNS records, working on Railway day to day (variables, logs, rolling back,
 restoring a backup), connecting the website's leads, the first-time set-up inside the CRM, backups

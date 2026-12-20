@@ -1,7 +1,7 @@
 # Bluven CRM 部署与上线指南
 
-版本：v1.7
-日期：2026-12-17
+版本：v1.8
+日期：2026-12-19
 读者：负责安装、上线和日常维护系统的人
 
 ---
@@ -42,7 +42,7 @@ CRM 不放在 `www.bluven.com.au/某个路径` 下面，原因有两个：网站
 | HTTPS 证书 | Railway 自动签发 | 2.6 |
 | 备份 | 数据库和磁盘各开定时备份 | 2.7、3.4 |
 | 外发邮件 | 通过网站的邮件中继发送 | 第 9 节 |
-| 单个文件上传 | 须在 5 分钟内传完（Railway 的限制） | 2.9 |
+| 单个文件上传 | 须在 5 分钟内传完（Railway 和 CRM 自己的网页服务都有这个时限） | 2.9 |
 
 **账号用哪个计划。** Railway 按计划收月费，再按用量计费。和 CRM 有关的差别如下，是 2026-12-17 在 Railway 的官网和文档上查的，以官网为准：
 
@@ -55,7 +55,7 @@ CRM 不放在 `www.bluven.com.au/某个路径` 下面，原因有两个：网站
 | 日志保留 | 7 天 | 30 天 |
 | 能回滚到的旧版本 | 72 小时内的 | 120 小时内的 |
 | 自定义域名 | 每个服务 2 个 | 每个服务 20 个 |
-| 工作区成员（多人协作） | 没有 | 有 |
+| 多人协作 | 每个项目最多 3 个成员 | 工作区成员，人数不限，不另收费 |
 
 试运行用 Hobby 就够。正式启用前建议用 Pro，主要是因为磁盘：5 GB 装不下多少照片、合同和账单。先看账号现在是哪个计划。费用怎么算见 3.6。
 
@@ -64,7 +64,16 @@ CRM 不放在 `www.bluven.com.au/某个路径` 下面，原因有两个：网站
 ### 哪些实测过，哪些没有
 
 - Railway 用的单容器镜像在本机的 Docker 里构建并运行过：数据库迁移、登录、接线索、上传与缩略图、从网站拉线索、命令行重置密码。也按 Railway 的条件跑过：平台指定端口、磁盘属主为 root、外部 Postgres。
-- **没有在 Railway 平台本身部署过。** 第 2、3 节的页面步骤在 2026-12-17 对照 Railway 的官方文档核对过，按钮名称可能略有出入。Railway 的备份和恢复、回滚、`railway ssh` 都还没有实际用过。
+- 2026-12-18 按第 2 节的顺序把第一次部署完整演练了一遍：用仓库里提交的代码构建镜像，空的数据库，属主为 root 的空磁盘，2.4 的那一组变量，前面放一层 HTTPS 转发充当临时域名。2.5 的每一步都走到了：四个成功标志、健康检查、用临时密码登录并改密码、上传照片并看到缩略图、重新部署后照片还在。另外试了变量填错和数据库连不上时日志里写什么、150 MB 的文件能传而超过 200 MB 的被拒绝、在容器里重置密码的命令。演练里改了两处：2.5 试上传那一步原来的写法照着做不了，已经改写；数据库连不上时启动会立刻失败，现在先等最多一分钟。
+- 2026-12-19 把核对和演练里发现的问题改完之后，重建镜像，在另一个空数据库和空磁盘上把 2.5 现在的写法从头到尾又走了一遍，包括第 6 步核对来访地址和第 7 步的五小步。重新部署之后取回的照片原件和传上去的逐字节相同；删掉 `SEED_ADMIN_PASSWORD` 再部署之后，照常能登录。这一遍又改了两处：第 6 步原来写最上面一条是登录，实际上改密码的那一条排在它上面；上传中途断开时，日志里原来是一段意外错误和堆栈，现在是一行说明。最后一遍用的镜像是用提交到仓库里的代码构建的。新改的几处也在镜像上试了：
+  - 时区、上传上限、管理员的邮箱、姓名和临时密码填错时，启动被拦下，日志里写着是哪一项。
+  - 数据库晚 20 秒才连得上时，启动等到了它；一直连不上时，等满一分钟后退出。
+  - 上一次没传完的文件在启动时被清掉，之后照常能上传。
+  - 网站线索的地址少了 `https://` 时，Intake channels 页显示 Failing 和原因，第 5 次失败后管理员收到通知。通知邮件被一个替身中继以 401 拒绝时，原因出现在日志里。
+  - 连续输错 5 次之后，在 Users 页面重置的账号马上能登录，用命令行重置的仍要等。
+  - 报价的表单不带长度、分块发来时能传，空的和超过 60 MB 的被拒绝。
+  - 直接对 CRM 的网页服务慢速上传：297 秒传完的成功；更慢的在 5 分钟多一点被断开，两次分别在第 326 和第 328 秒，没传完的那一半随即被清掉。
+- **没有在 Railway 平台本身部署过。** 第 2、3 节的页面步骤在 2026-12-17 对照 Railway 的官方文档核对过，2026-12-18 又核对一遍并改了几处，按钮名称可能略有出入。Railway 的备份和恢复、回滚、`railway ssh` 都还没有实际用过。数据库只能经 IPv6 连接的情况（见第 11 节）也没有测过。
 - 附录里自己服务器的那一套（Compose、Caddy 的 HTTPS、备份和恢复脚本）在本机完整跑过。
 - Pylon 已用真实账号只读验证过（见第 6 节）。正式域名的证书签发没有做过。客户邮件（第 7 节）是对着一个替身 Zoho 服务测的，没有连过真实的 Zoho 账号；限速、会话编号和撤销授权这几处是按 Zoho 2026 年 11 月的官方文档写的，Zoho 被要求慢一点时到底怎么回答，文档没有写，只能等真实使用时确认。AI 助手（第 8 节）是对着一个替身模型服务测的，没有用真实密钥调用过。从网站拉线索是对着一个按网站代码写的替身接口测的，没有连过真实的网站后台；邮件中继同样是对着替身测的。
 
@@ -90,7 +99,7 @@ CRM 不放在 `www.bluven.com.au/某个路径` 下面，原因有两个：网站
 | `sam@bluven.demo`、`alex@bluven.demo` | 销售 | 自己的订单、任务和提醒 |
 | `finance@bluven.demo` | 财务 | 定金、应收尾款和已到账的尾款 |
 | `ops@bluven.demo` | 运营 | 待接收的订单、安排中的工单、已安装待尾款的工单 |
-| `admin@bluven.demo` | 管理员 | 用户、规则和各项接入设置 |
+| `admin@bluven.demo` | 管理员 | 报表；用户、规则和各项接入设置在左侧菜单的 Administration 里 |
 
 演示数据是 16 张处在不同阶段的订单：两条未分配线索、一条已分派还没开工的线索，以及跟进中、设计方案、方案已发（其中一张六天没动静，能看到闲置提醒）、已付定金（一张资料夹齐全可以推送，一张还差资料）、已推送待接收、运营处理中、已安装待尾款（合规证书已归档，已请销售要尾款，尾款已逾期）、已完成各一两张，另有丢单和暂缓各一张。已推送待接收的那张，订单页上能看到助手从报价单读出来的内容；运营处理中的那张，清单是从报价单写进来的，防撞柱从仓库出，面板和逆变器到了仓库，电池还没到，所以还不能选电工和安装日期；已完成的那张能看到每单成本。采购页里有两家虚构的供应商、几个虚构的型号（价格和重量也是编的）和两个仓库及其期初库存。演示里没有接客户邮件、Pylon 和通知邮件，对应页面会显示"未设置"；自动发给客户的邮件会写好留在订单上，注明没有发出。AI 助手默认也是关着的。终端里或代码文件夹的 `.env` 文件里设了 `GEMINI_API_KEY` 或 `ANTHROPIC_API_KEY` 时，它会打开，把演示订单的内容发给对应的服务，并按用量收费。
 
@@ -154,6 +163,7 @@ APP_URL=https://crm.bluven.com.au
 PORT=3000
 APP_TIMEZONE=Australia/Sydney
 MAX_UPLOAD_MB=200
+RAILWAY_DEPLOYMENT_DRAINING_SECONDS=30
 
 SEED_ADMIN_EMAIL=<第一个管理员的邮箱>
 SEED_ADMIN_NAME=<管理员姓名>
@@ -181,29 +191,45 @@ GEMINI_API_KEY=
 - `DATABASE_URL=${{Postgres.DATABASE_URL}}` 原样粘贴。如果数据库服务的名字不是 `Postgres`，把花括号里的名字改成它的名字。
 - `APP_URL` 填最终的正式地址，开头的 `https://` 要带上，后面什么都不加，比如 `https://crm.bluven.com.au`。不要从浏览器地址栏复制登录后的地址，那样会带上 `/login` 之类的路径。它用于通知邮件里的链接，链接是在它后面接上路径拼成的。填得不对，比如少了 `https://`，或者后面带了路径，CRM 不会启动，部署日志里写着是这一项、该怎么填。
 - `PORT=3000` 要和下一步生成域名时选的端口一致。
+- `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=30` 是给 Railway 看的，CRM 自己不读它。重新部署时 Railway 先通知旧的那一份停下，按它的文档，默认一秒都不等就强行结束。写了这一行，它最多等 30 秒，后台任务能把手上的事做完再停。CRM 空闲时一收到通知就停，不会多等。
+- `SEED_ADMIN_EMAIL`、`SEED_ADMIN_NAME` 和 `SEED_ADMIN_PASSWORD` 三项只在第一次启动、数据库里还没有用户时用到。临时密码至少 10 位，里面至少有 4 个不同的字符，不能就是管理员的邮箱。邮箱不是一个邮箱地址，姓名或密码还是上面尖括号里的说明文字，或者临时密码不合这几条时，CRM 不会启动，部署日志里写着是哪一项，比如 `SEED_ADMIN_PASSWORD: Use at least 10 characters.`。改对后点 Deploy。
+- `SEED_ADMIN_EMAIL` 这一行空着或者没有时，CRM 照常启动，但不建管理员，部署日志里是 `SEED_ADMIN_EMAIL is not set: no admin account was created.`，这时没有账号能登录。把三项填上再点 Deploy 即可。
+- `APP_TIMEZONE` 和 `MAX_UPLOAD_MB` 照上面的值填。时区写成了这台服务器不认识的名字，或者上传上限不是一个大于 0 的数字（比如写成 `200MB`）时，CRM 不会启动，部署日志里写着是哪一项。
+- Railway 如果不接受等号后面空着的行，把那几行删掉即可，以后要用哪一项再加。Railway 的文档没有写空值怎么处理，这一点要到实际粘贴时才知道。
 - 空着的几项，各在后面的章节里说怎么填：
   - `BLUVEN_LEADS_URL` 和 `BLUVEN_LEADS_KEY`：网站线索，见第 4 节。要等网站后台的地址确认了再填。两项没填全时，CRM 不去取线索，别的部分照常。
   - `MAIL_RELAY_URL` 和 `MAIL_RELAY_KEY`：通知邮件，见第 9 节。
   - `PYLON_API_TOKEN` 和 `PYLON_WEBHOOK_SECRET`：Pylon，见第 6 节。
   - `ZOHO_CLIENT_ID` 和 `ZOHO_CLIENT_SECRET`：客户邮件，见第 7 节。
   - `GEMINI_API_KEY`：AI 助手，见第 8 节。默认用 Google Gemini。另一个选择是 Anthropic：填 `ANTHROPIC_API_KEY`，再加一行 `AI_PROVIDER=anthropic`，见 8.6。
+- 网站线索、通知邮件和客户邮件都是两项一起才起作用。只填了其中一项时，那项功能不开，别的部分照常。后台任务启动时的日志里，`worker started` 下面那一行写着缺的是哪一个，比如 `MAIL_RELAY_URL is set, MAIL_RELAY_KEY is not`。
 - 以后填的时候，等号后面只写值本身，不要留说明文字或尖括号。一项填了任何东西，CRM 一般就当它已经设好，照着去用。AI 助手的密钥例外：密钥里有空格、换行或中文，或者整个在尖括号里，CRM 不用它，AI 助手保持关闭，原因写在 Administration → AI assistant 页面上。
-- `BLUVEN_LEADS_URL` 和 `MAIL_RELAY_URL` 同样要填完整的地址，以 `https://` 开头。其中一项填错时，CRM 照常运行，只是对应的功能不工作：后台任务启动时的日志里，那一项的地址写成 an address that is not valid；网站线索的地址在 Administration → Intake channels 上也这样显示。
+- `BLUVEN_LEADS_URL` 和 `MAIL_RELAY_URL` 同样要填完整的地址，以 `https://` 开头。其中一项填错时，CRM 照常运行，只是对应的功能不工作：后台任务启动时的日志里，那一项的地址写成 an address that is not valid；网站线索的地址在 Administration → Intake channels 上也这样显示，状态是红色的 Failing，旁边写着原因，连续 5 次之后管理员会收到通知。
 - 这些值只填在 Railway 的 Variables 里，不要写进代码或文档。
 - 密钥这类值可以封存：在那个变量右边的 ⋮ 菜单里点 **Seal**。封存后值照常传给 CRM，但 Railway 的页面上和接口里再也看不到，也不能解封，要换只能重新填一遍。封存过的变量在 RAW Editor 里改不了。
 
 ### 2.5 生成临时域名并测试
 
 1. 服务 → **Settings → Networking → Public Networking** → **Generate Domain**，得到 `xxxx.up.railway.app`。要求选端口时选 `3000`。
-2. （推荐）在 **Settings** 里把 **Healthcheck Path** 填成 `/api/intake/health`，点 Deploy。以后每次部署，Railway 会等这个地址答出正常结果才算部署成功；5 分钟内答不出来，这次部署标为失败。它只在部署时检查，平时不替人盯着系统是否活着，日常检查见第 10 节。
+2. （推荐）在 **Settings** 里把 **Healthcheck Path** 填成 `/api/intake/health`，点 Deploy。以后每次部署，Railway 会等这个地址答出正常结果才算部署成功；5 分钟内答不出来，这次部署标为失败。部署成功之后 Railway 还会接着检查这个地址：一再答不出来时，这次部署在 Deployments 页标为 Unresponsive，Railway 按重启策略重启 CRM，见 2.9。Railway 的文档没有说这时会通知谁，所以日常检查照做，见第 10 节。
 3. 点开 **Deployments** 里最新的一次，看 Deploy Logs，成功的标志依次是：
    - `[start] database migrations`，后面是 `All migrations have been successfully applied.`
    - `[start] reference data`，后面是 `Created the first admin account: ...`
    - `[start] web server on port 3000, worker running; files in /data/storage`
    - `worker started (...)`
+
+   第一次启动时最前面还有一行 `[start] handing /data/storage to the application user`，是在把磁盘交给应用。以后每次部署，前两个标志后面的话会不一样：没有新的数据库变更时是 `No pending migrations to apply.`，管理员建好之后是 `Users already exist: no admin account was created.`，都是正常的。重新部署时正好有人在上传的话，还会有一行 `[start] removing 1 unfinished upload left in /data/storage/.tmp`，是在清掉没传完的那一半，也是正常的。
 4. 浏览器打开 `https://xxxx.up.railway.app/api/intake/health`，应显示 `{"ok":true}`。
-5. 打开 `https://xxxx.up.railway.app`，用变量里的管理员邮箱和临时密码登录，按提示设置自己的密码。
-6. 随便建一条线索，在 Documents 页上传一张照片，确认能看到缩略图。然后在这次部署右边的 ⋮ 菜单里点 **Redeploy**，等它重新起来，回来看照片还在不在。在，说明文件确实存进了磁盘。
+5. 打开 `https://xxxx.up.railway.app`，用变量里的管理员邮箱和临时密码登录，按提示设置自己的密码。`APP_URL` 填的是正式地址，这时用临时域名登录和操作不受影响。
+6. 核对 CRM 记下的来访地址。打开 Administration → Audit log，最上面两条应当是自己刚才留下的：`姓名 changed their password`，它下面是 `姓名 signed in`。Who 一栏里，名字下面的小字是 CRM 看到的来访地址。它应当是自己现在上网用的公网地址，在搜索引擎里搜 what is my ip 能查到。宽带同时有 IPv4 和 IPv6 两种地址时，对上其中一种就行。`10.` 或 `192.168.` 开头的是内部地址，不对；空着也不对。登录限流和操作日志都按这个地址算。Railway 的文档说它的入口会把访客地址传给应用，但没有写访客自己伪造的值会不会被换掉，所以要看这一眼。对不上的话，先不要让同事开始用，把看到的地址告诉开发者。
+7. 试一次上传，确认文件确实存进了磁盘。第一个管理员只有 Admin 和 Manager 两个角色，而线索要派给带 Sales 角色的账号、由它开工之后才能上传文件，所以先给自己加上 Sales：
+   1. Administration → Users，在自己那一行点 Edit，勾上 Sales，点 Save。
+   2. 点左侧菜单最上面的 New lead，填名字和电话，最下面的 Salesperson 选自己，点 Save lead。
+   3. 打开的线索页上有一栏 Open this job：Lead source 随便选一项，点 Open job。
+   4. 点 Documents，在任意一栏点 Add files 传一张 JPG 或 PNG 照片，确认能看到缩略图。iPhone 默认拍的 HEIC 照片能存进去，但没有缩略图，这一步不要用它。
+   5. 回到 Railway，在这次部署右边的 ⋮ 菜单里点 **Redeploy**，等它重新起来，回来看照片还在不在。在，说明文件确实存进了磁盘。不在的话，回 2.3 看磁盘是不是挂在 `/data`。
+
+   这条测试线索删不掉。试完在线索页点 Mark as lost，原因选 Other，把它关掉。自己不做销售的话，回到 Users 把 Sales 去掉。
 
 登录成功后，可以把 `SEED_ADMIN_PASSWORD` 这个变量删掉，删完同样要点 Deploy。它只在数据库里一个用户都没有时才起作用。
 
@@ -252,6 +278,9 @@ Crazy Domains 的菜单名称可能和这里写的略有出入，以页面为准
 - 升级前先在两个服务的 Backups 页各手动备份一次。
 - 因为挂了磁盘，重新部署时会有几十秒的中断（Railway 不允许新旧两个版本同时挂同一块磁盘）。挑没人用的时间推送。
 - 部署完看一眼 Deploy Logs 里那四行成功的标志（见 2.5）。新版本起不来时怎么办，见 3.3。
+- 只改了文档的推送也会触发重新部署，CRM 同样中断几十秒。不想这样的话有两个办法，都在 CRM 服务的 **Settings** 里，按 Railway 的文档写的，还没有在 Railway 上试过：
+  - 填 **Watch Paths**，一行一条，共三行：`**`、`!/docs/**`、`!/*.md`。意思是任何文件变了都部署，`docs` 文件夹和根目录下的 `.md` 文件除外。只改文档的推送会被跳过，在 Deployments 页点 Show Skipped 能看到。
+  - 或者把自动部署关掉（Disable automatic deployments），每次要升级时按 Ctrl/Cmd + K，输入 Deploy Latest Commit。
 
 下面几条说的是从旧版本升级时，数据库迁移会自动做的换算。第一次部署的数据库是空的，用不到；带着旧数据升级时才相关。
 
@@ -265,10 +294,11 @@ Crazy Domains 的菜单名称可能和这里写的略有出入，以页面为准
 
 ### 2.9 在 Railway 上要知道的几件事
 
-- **上传。** Railway 要求一个请求的上传部分在 5 分钟内完成。照片和 PDF 没问题，几百 MB 的视频在慢网络下可能失败，所以上面把 `MAX_UPLOAD_MB` 设成了 200。
+- **上传。** 一个文件要在 5 分钟内传完。这个时限有两层：Railway 要求一个请求的上传部分在 5 分钟内完成；CRM 自己的网页服务也是一个请求 5 分钟没收完就断开，这一层部署在哪里都一样，要放宽得改代码。照片和 PDF 没问题，几百 MB 的视频在慢网络下可能失败，所以上面把 `MAX_UPLOAD_MB` 设成了 200。
 - **邮件。** Railway 在 Hobby 及以下的计划上屏蔽外发 SMTP（网站后台已经踩过这个坑），Pro 及以上才放开。CRM 的通知邮件通过网站的邮件中继发送，哪个计划都能用，见第 9 节。客户邮件（第 7 节）走的是 Zoho 的网页接口，不受这个限制。系统内的通知不受影响。
 - **只能跑一个副本。** 挂了磁盘的服务不能开多副本，CRM 也不需要。
 - **进程。** 网页服务和后台任务在同一个容器里。任何一个意外退出，容器都会退出并由 Railway 重启。Railway 默认最多连续重启 10 次，还起不来就停在那里，要人去看日志（见 3.2）。
+- **健康检查和数据库。** 2.5 里填的健康检查地址会顺带查一次数据库。按 Railway 的文档，部署成功之后它还在接着检查，所以数据库有一阵子连不上时，CRM 会被标为 Unresponsive 并重启。CRM 每次启动先等数据库，最多等一分钟，日志里是 `[start] waiting for the database at ...`；等不到就往下走，由数据库迁移那一步报错退出，再由 Railway 重启。数据库很快恢复的话 CRM 会自己回来。重启次数用完、CRM 停在 Crashed 的话，等数据库恢复后在最新那次部署上点 Redeploy，见 3.3。
 - **不要打开 Serverless。** 服务 Settings 里的 Serverless（以前叫 App Sleeping）会让闲着的服务休眠。CRM 的后台任务要一直跑，这一项保持关闭。
 
 ---
@@ -303,7 +333,7 @@ Crazy Domains 的菜单名称可能和这里写的略有出入，以页面为准
 
 新版本起不来时：
 
-1. 先看这次部署的 Deploy Logs。`[start]` 开头的行会写明卡在哪一步，比如某个变量没填、`APP_URL` 填得不对、数据库迁移失败。
+1. 先看这次部署的 Deploy Logs。`[start]` 开头的行会写明卡在哪一步，比如某个变量没填、`APP_URL` 填得不对、数据库连不上、数据库迁移失败。
 2. 是变量的问题，改对后点 Deploy。
 3. 是新代码的问题，一时修不好，在上一次成功的部署上点 Rollback，先让大家能用。
 
@@ -353,7 +383,7 @@ Railway 的账单是月费加用量，月费里含同样金额的用量（Hobby 
 | 磁盘 | 每 GB 每月 0.15 美元，按实际用掉的空间算；备份同价，只算每份独有的数据 |
 | 公网流出的流量 | 每 GB 0.05 美元 |
 
-CRM 和它的数据库实际用多少内存和 CPU，没有在 Railway 上量过。部署后在两个服务的 Metrics 页看，当月的花费在工作区的 Usage 页看。
+CRM 和它的数据库实际用多少内存和 CPU，没有在 Railway 上量过。2026-12-18 在本机演练时，CRM 这一个容器空闲时占 0.4 到 0.5 GB 内存，CPU 几乎不动；按上面的单价，光内存一项大约每月 4 到 5 美元。数据库的用量和有人使用时的数，部署后在两个服务的 Metrics 页看，当月的花费在工作区的 Usage 页看。
 
 Usage 页的 **Set Usage Limits** 可以设两种上限，要工作区的管理员才能设：
 
@@ -711,6 +741,8 @@ MAIL_FROM=Bluven CRM <crm@bluven.com.au>
 
 `MAX_UPLOAD_MB` 是资料页上传单个文件的上限。在 Railway 上保持 2.4 里填的 200，原因见 2.9。
 
+这两项填错时，Railway 上的 CRM 不会启动，部署日志里写着是哪一项，见 2.4。整行删掉则用默认值：时区是 `Australia/Sydney`，上限是 500。
+
 报价文件、签字版和定金凭证走的是另一条上传通道，固定为一次提交合计不超过 60 MB、最多 10 个文件，不受 `MAX_UPLOAD_MB` 影响。
 
 ---
@@ -745,6 +777,9 @@ MAIL_FROM=Bluven CRM <crm@bluven.com.au>
 **改了变量，CRM 没有变化。**
 在 Railway 上改变量之后，要点画布上方的 **Deploy** 才生效，见 3.1。点过了还是不对，看最新一次部署的 Deploy Logs：`APP_URL` 这类必填的变量填错时，CRM 不会启动，日志里写着是哪一项。
 
+**部署日志里先是 `waiting for the database`，一分钟后是 `Can't reach database server`。**
+CRM 连不上数据库。按这个顺序看：Postgres 服务是不是绿色的；`DATABASE_URL` 是不是 `${{Postgres.DATABASE_URL}}`，花括号里的名字和数据库服务的名字是不是一样；两个服务是不是在同一个项目的同一个环境里。都对还连不上的话，把这几行日志发给开发者。Railway 上 2025 年 10 月 16 日之前建的环境，内部网络的名字只解析到 IPv6 地址，这种情况没有实测过。
+
 **Intake channels 页显示 Failing。**
 页面上会写原因。最常见的是两边的密钥不一致：CRM 的 `BLUVEN_LEADS_KEY` 必须和网站后台的 `CRM_SYNC_KEY` 完全相同。提示 "not switched on there" 说明网站后台那边还没设 `CRM_SYNC_KEY`。
 
@@ -755,14 +790,20 @@ MAIL_FROM=Bluven CRM <crm@bluven.com.au>
 cd /repo/packages/core && node --import tsx src/cli/reset-password.ts 管理员邮箱
 ```
 
+这之前刚连续输错过 5 次的话，执行完命令还要等最多 5 分钟才能登录，提示是 Too many failed attempts。那几分钟的暂停记在网页服务的内存里，这条命令够不着它。在 Users 页面里重置的不用等。
+
 **连续输错密码后提示稍后再试。**
-同一个邮箱 5 分钟内输错 5 次，会暂停几分钟。之后每再错一次，账号锁定的时间加倍，最长 15 分钟。输对一次即恢复正常。着急的话请管理员在 Users 里重置密码，重置会同时解除锁定。已经登录的人不受影响。
+同一个邮箱 5 分钟内输错 5 次，会暂停几分钟。之后每再错一次，账号锁定的时间加倍，最长 15 分钟。输对一次即恢复正常。着急的话请管理员在 Users 里重置密码，重置会同时解除锁定和暂停。已经登录的人不受影响。
+
+另有一条按网络算的：同一个网络 10 分钟内登录超过 20 次，不论对错、不论哪个账号，这个网络的登录会暂停，提示是 Too many sign-in attempts from this network，最多 10 分钟后自己恢复。一个办公室共用一条宽带，算同一个网络。只有几个人在登录却常看到这个提示，说明 CRM 看到的来访地址不对，按 2.5 第 6 步核对。
 
 **上传大文件失败。**
-文件要在 5 分钟内传完，换个快一点的网络，或者把视频压缩后再传。单个文件也不能超过 `MAX_UPLOAD_MB`，2.4 里填的是 200。再看 CRM 的磁盘是不是满了（第 10 节）。报价文件、签字版和定金凭证被拒绝时，看是不是一次提交超过了 60 MB，这个上限是固定的。
+文件要在 5 分钟内传完，Railway 和 CRM 的网页服务都是这个时限，见 2.9。换个快一点的网络，或者把视频压缩后再传。上传在 CRM 这一层中途断开时，Deploy Logs 里有一行 `[api] a request ended before all of it had arrived`。同事中途关掉页面或者手机断网，留下的也是这一行，不是故障。单个文件也不能超过 `MAX_UPLOAD_MB`，2.4 里填的是 200。再看 CRM 的磁盘是不是满了（第 10 节）。报价文件、签字版和定金凭证被拒绝时，看是不是一次提交超过了 60 MB，这个上限是固定的。
 
 **收不到通知邮件。**
 检查 `MAIL_RELAY_URL` 和 `MAIL_RELAY_KEY` 是否和网站后台的一致，改完有没有点 Deploy。只填了 `SMTP_URL` 的话，在 Hobby 计划下发不出去，见第 9 节。系统内的通知不受影响。
+
+原因在 CRM 服务的 Deploy Logs 里（见 3.2）。后台任务启动时，`worker started` 下面那一行的 `notification emails:` 后面写着现在走哪条路；两项只填了一项时，写着缺的是哪一个。发不出去时，`notification-emails:` 开头的行写着失败了几封和第一封失败的原因，比如 `mail relay answered 401` 是密钥和网站后台的不一致。
 
 **连接邮箱时 Zoho 提示 Invalid Redirect Uri，或者跳回来显示出错。**
 Zoho 自己的页面提示 Invalid Redirect Uri：登记的回调地址和 CRM 的地址不一致。到 `api-console.zoho.com.au` 打开那个 Client，把 Authorized Redirect URIs 改成 Administration → Email 页面上显示的那一串。
@@ -815,7 +856,7 @@ Zoho 自己的页面提示 Invalid Redirect Uri：登记的回调地址和 CRM �
 
 HTTPS 证书由自带的 Caddy 自动申请和续期，前提是 `crm.bluven.com.au` 已经解析到这台服务器，并且 80、443 端口可以从公网访问。
 
-如果不用自带的 Caddy 而换成别的反向代理，请让它把访客的真实地址写进 `X-Real-IP` 请求头，并覆盖访客自己带来的值。CRM 用这个地址做登录限流和操作日志。自带的 Caddy 和 Railway 都已经这样做了。
+如果不用自带的 Caddy 而换成别的反向代理，请让它把访客的真实地址写进 `X-Real-IP` 请求头，并覆盖访客自己带来的值。CRM 用这个地址做登录限流和操作日志。自带的 Caddy 已经这样做了。Railway 的文档说它的入口会写这个请求头，但没有写访客自己带来的值会不会被覆盖，所以在 Railway 上第一次部署后要核对一次，见 2.5 第 6 步。
 
 ### A.2 第一次部署
 
@@ -905,7 +946,7 @@ docker compose ps
 ### A.5 和正文不一样的地方
 
 - **通知邮件。** 可以走邮件中继，也可以直接用 SMTP，变量见第 9 节。
-- **上传上限。** `MAX_UPLOAD_MB` 默认 500。调大时，同时把 `deploy/Caddyfile` 里的 `max_size` 调到比它略大。
+- **上传上限。** `MAX_UPLOAD_MB` 默认 500。调大时，同时把 `deploy/Caddyfile` 里的 `max_size` 调到比它略大。单个文件同样要在 5 分钟内传完，这是 CRM 的网页服务自己的时限。时区或上传上限填错时，这一套不会像 Railway 上那样拒绝启动：上限不是数字就按 500 算，时区不认识的话带日期的页面会打不开。
 - **日常检查。** 服务状态看 `docker compose ps`，后台任务看 `docker compose logs --since 1h worker`，磁盘空间看 `df -h`。
 - **打不开，或者证书错误。** 确认 80 和 443 端口对公网开放，然后看 `docker compose logs caddy`。
 - **唯一的管理员忘了密码。** 在服务器上执行下面的命令。系统会生成一个临时密码并只显示这一次，同时解除该账号的锁定。
