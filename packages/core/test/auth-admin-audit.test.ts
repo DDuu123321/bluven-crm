@@ -6,6 +6,7 @@ import {
   createLeadSource,
   createLostReason,
   createUser,
+  ensureFirstAdmin,
   getHandoffChecklist,
   getSessionUser,
   login,
@@ -212,6 +213,39 @@ describe('sign-in and sessions', () => {
     await resetUserPassword(as(admin), { userId: id, password: 'Temporary-pass-9' });
     expect(await getSessionUser(db, here.token)).toBeNull();
     expect((await db.user.findUniqueOrThrow({ where: { id } })).mustChangePassword).toBe(true);
+  });
+
+  it('lets someone in with the new password straight after an administrator reset it, although the old one was tried too often', async () => {
+    const { id } = await createUser(as(admin), { email: 'sam@bluven.test', name: 'Sam', roles: ['SALES'], password });
+    const clock = new Clock();
+    for (let i = 0; i < 5; i++) await login(db, { email: 'sam@bluven.test', password: `wrong-guess-${i}`, now: clock.now() }).catch(() => undefined);
+    await expect(login(db, { email: 'sam@bluven.test', password, now: clock.now() })).rejects.toMatchObject({ message: expect.stringContaining('Too many failed attempts') });
+    await resetUserPassword(as(admin), { userId: id, password: 'Temporary-pass-9' });
+    const { user } = await login(db, { email: 'Sam@Bluven.test', password: 'Temporary-pass-9', now: clock.now() });
+    expect(user).toMatchObject({ email: 'sam@bluven.test', mustChangePassword: true });
+  });
+
+  it('creates the first administrator once, and not from a template nobody filled in', async () => {
+    const first = { email: ' First.Admin@Bluven.test ', name: ' Fay First ', password };
+    // Somebody is there already: nothing is created and nothing is checked.
+    expect(await ensureFirstAdmin(db, { ...first, password: 'short' })).toBe('exists');
+    await db.session.deleteMany();
+    await db.user.deleteMany();
+
+    await expect(ensureFirstAdmin(db, { ...first, email: '<the first administrator>' })).rejects.toThrow('SEED_ADMIN_EMAIL is not a valid email address');
+    await expect(ensureFirstAdmin(db, { ...first, password: '<a temporary password of at least 10 characters>' })).rejects.toThrow('SEED_ADMIN_PASSWORD still holds the placeholder');
+    await expect(ensureFirstAdmin(db, { ...first, password: ' <临时密码，至少 10 位，第一次登录会被要求改掉> ' })).rejects.toThrow('SEED_ADMIN_PASSWORD still holds the placeholder');
+    await expect(ensureFirstAdmin(db, { ...first, name: '<管理员姓名>' })).rejects.toThrow('SEED_ADMIN_NAME still holds the placeholder');
+    await expect(ensureFirstAdmin(db, { ...first, password: 'short' })).rejects.toThrow('SEED_ADMIN_PASSWORD: Use at least 10 characters.');
+    await expect(ensureFirstAdmin(db, { ...first, password: '1111111111' })).rejects.toThrow('SEED_ADMIN_PASSWORD: Use a less repetitive password.');
+    await expect(ensureFirstAdmin(db, { ...first, password: 'first.admin@bluven.test' })).rejects.toThrow('SEED_ADMIN_PASSWORD: Do not use your email address as your password.');
+    expect(await db.user.count()).toBe(0);
+
+    expect(await ensureFirstAdmin(db, first)).toBe('created');
+    expect(await db.user.findFirstOrThrow()).toMatchObject({ email: 'first.admin@bluven.test', name: 'Fay First', roles: ['ADMIN', 'MANAGER'], mustChangePassword: true });
+    expect(await ensureFirstAdmin(db, first)).toBe('exists');
+    expect(await db.user.count()).toBe(1);
+    expect((await login(db, { email: 'first.admin@bluven.test', password })).user.mustChangePassword).toBe(true);
   });
 
   it('always keeps one active admin', async () => {

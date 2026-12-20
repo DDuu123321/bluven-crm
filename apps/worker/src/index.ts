@@ -2,7 +2,7 @@
 // idle reminders, holds that end, task reminders, the reminders after an installation and
 // before a supplier is to be paid,
 // notification emails, the e-mails to customers and Pylon events.
-import { AI_KEY_VARIABLE, AI_PROVIDER_LABEL, getConfig, hostOf, purgeExpiredSessions, runDocumentRetention, runHoldExpiry, runIdleRules, runOperationsReminders, runPurchasingReminders, runTaskReminders, systemCtx } from '@bluven/core';
+import { AI_KEY_VARIABLE, AI_PROVIDER_LABEL, getConfig, hostOf, missingOfPair, purgeExpiredSessions, runDocumentRetention, runHoldExpiry, runIdleRules, runOperationsReminders, runPurchasingReminders, runTaskReminders, systemCtx } from '@bluven/core';
 import { getDb } from '@bluven/db';
 import { PylonClient, assistantModel, createPacer, mailApiFactory, pollPylonEvents, processPylonEvents, pullBluvenLeads, purgePylonEvents, reconcilePylonEvents, runAssistantWork, sendCustomerNotices, setAsideCustomerNotices, syncAllMailboxes, zohoSettings } from '@bluven/integrations';
 import { describeMailSetup, sendDailySummaries, sendNotificationEmails } from './mailer';
@@ -40,7 +40,8 @@ const jobs: Job[] = [
     everyMs: MINUTE,
     run: async () => {
       const r = await sendNotificationEmails(db);
-      return some([[r.sent, 'emails sent'], [r.failed, 'emails failed']]);
+      const done = some([[r.sent, 'emails sent'], [r.failed, 'emails failed']]);
+      return done && r.firstError ? `${done}; the first that failed: ${r.firstError}` : done;
     },
   },
   {
@@ -197,8 +198,10 @@ if (website.url && website.key) {
 
 console.log(`[${new Date().toISOString()}] worker started (${jobs.map((j) => j.name).join(', ')})`);
 console.log(
-  `  time zone: ${config.timeZone} · notification emails: ${describeMailSetup()} · Pylon API: ${pylon ? 'on' : 'off (PYLON_API_TOKEN not set)'} · customer e-mail: ${mail ? `Zoho (${hostOf(mail.mailUrl)})` : 'off (ZOHO_CLIENT_ID and ZOHO_CLIENT_SECRET not set)'} · assistant: ${describeAssistant()} · website leads: ${
-    website.url && website.key ? `pulled from ${hostOf(website.url)}` : 'not pulled (BLUVEN_LEADS_URL and BLUVEN_LEADS_KEY not set)'
+  `  time zone: ${config.timeZone} · notification emails: ${describeMailSetup()} · Pylon API: ${pylon ? 'on' : 'off (PYLON_API_TOKEN not set)'} · customer e-mail: ${
+    mail ? `Zoho (${hostOf(mail.mailUrl)})` : `off (${missingOfPair(['ZOHO_CLIENT_ID', config.zoho.clientId], ['ZOHO_CLIENT_SECRET', config.zoho.clientSecret])})`
+  } · assistant: ${describeAssistant()} · website leads: ${
+    website.url && website.key ? `pulled from ${hostOf(website.url)}` : `not pulled (${missingOfPair(['BLUVEN_LEADS_URL', website.url], ['BLUVEN_LEADS_KEY', website.key])})`
   }`,
 );
 

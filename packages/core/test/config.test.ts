@@ -1,12 +1,12 @@
 // Which service the assistant uses, from the server's environment, how addresses from it are
-// described, and which address of the CRM the single container starts with.
-import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+// described, and what the single container checks and does before it starts anything.
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { getConfig, hostOf, resetConfigCache } from '../src';
+import { getConfig, hostOf, missingOfPair, resetConfigCache } from '../src';
 
 const NAMES = ['AI_PROVIDER', 'GEMINI_API_KEY', 'GEMINI_BASE_URL', 'ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'AI_MODEL'] as const;
 type Name = (typeof NAMES)[number];
@@ -139,6 +139,14 @@ describe('the host of an address from the settings', () => {
   });
 });
 
+describe('what is said of two settings that only work together', () => {
+  it('names the one that is missing when only the other is there, and never a value', () => {
+    expect(missingOfPair(['ZOHO_CLIENT_ID', ''], ['ZOHO_CLIENT_SECRET', ''])).toBe('ZOHO_CLIENT_ID and ZOHO_CLIENT_SECRET not set');
+    expect(missingOfPair(['ZOHO_CLIENT_ID', 'an-id'], ['ZOHO_CLIENT_SECRET', ''])).toBe('ZOHO_CLIENT_ID is set, ZOHO_CLIENT_SECRET is not');
+    expect(missingOfPair(['BLUVEN_LEADS_URL', ''], ['BLUVEN_LEADS_KEY', 'a-key-nobody-may-see'])).toBe('BLUVEN_LEADS_KEY is set, BLUVEN_LEADS_URL is not');
+  });
+});
+
 describe('the address of the CRM, as the single container checks it before it starts', () => {
   const script = fileURLToPath(new URL('../../../deploy/start.mjs', import.meta.url));
   let dir = '';
@@ -166,4 +174,87 @@ describe('the address of the CRM, as the single container checks it before it st
       expect(said).not.toContain('bluven.example');
     }
   });
+});
+
+describe('what else the single container checks before it starts', () => {
+  const script = fileURLToPath(new URL('../../../deploy/start.mjs', import.meta.url));
+  let dir = '';
+  beforeAll(() => {
+    dir = mkdtempSync(path.join(tmpdir(), 'bluven-start-'));
+    writeFileSync(path.join(dir, 'a-file'), '');
+  });
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  /** What the start script says with these settings. Uploads are to go inside a file, so settings it takes stop it at the next step, before the database. */
+  const startWith = (settings: Record<string, string>): string => {
+    const run = spawnSync(process.execPath, [script], {
+      env: { DATABASE_URL: 'postgresql://unused@127.0.0.1:1/none', APP_URL: 'https://crm.bluven.example', STORAGE_DIR: path.join(dir, 'a-file', 'storage'), ...settings },
+      encoding: 'utf8',
+      timeout: 20_000,
+    });
+    expect(run.status).toBe(1);
+    return run.stderr;
+  };
+
+  it('takes a time zone the server knows, and an empty one', () => {
+    for (const zone of ['Australia/Sydney', ' Australia/Perth ', 'UTC', '']) expect(startWith({ APP_TIMEZONE: zone })).toContain('the storage folder');
+  });
+
+  it('does not start with a time zone the server does not know', () => {
+    for (const zone of ['Australia/Sidney', 'Sydney', 'AEST+10']) expect(startWith({ APP_TIMEZONE: zone })).toContain('APP_TIMEZONE is not a time zone this server knows');
+  });
+
+  it('takes an upload limit that is a number above zero, and an empty one', () => {
+    for (const limit of ['200', ' 500 ', '0.5', '']) expect(startWith({ MAX_UPLOAD_MB: limit })).toContain('the storage folder');
+  });
+
+  it('does not start with an upload limit that is not a number above zero', () => {
+    for (const limit of ['200MB', '200 MB', 'two hundred', '0', '-5', 'Infinity']) expect(startWith({ MAX_UPLOAD_MB: limit })).toContain('MAX_UPLOAD_MB has to be a number of megabytes');
+  });
+});
+
+describe('what the single container does before the database is there', () => {
+  const script = fileURLToPath(new URL('../../../deploy/start.mjs', import.meta.url));
+  let dir = '';
+  beforeAll(() => {
+    dir = mkdtempSync(path.join(tmpdir(), 'bluven-start-'));
+  });
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  it('removes what an interrupted upload left, waits for the database, and leaves at once when asked to stop', async () => {
+    const storage = path.join(dir, 'storage');
+    mkdirSync(path.join(storage, '.tmp'), { recursive: true });
+    writeFileSync(path.join(storage, '.tmp', '1-abc.upload'), 'half a file');
+    writeFileSync(path.join(storage, 'kept.pdf'), 'a stored file');
+    // Nothing listens on port 1, so the database never answers.
+    const child = spawn(process.execPath, [script], {
+      env: { PATH: process.env.PATH ?? '', DATABASE_URL: 'postgresql://unused@127.0.0.1:1/none', APP_URL: 'https://crm.bluven.example', STORAGE_DIR: storage },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let said = '';
+    const ended = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)));
+    const waiting = new Promise<void>((resolve, reject) => {
+      const giveUp = setTimeout(() => reject(new Error(`the start script did not get as far as waiting: ${said}`)), 15_000);
+      const read = (chunk: Buffer) => {
+        said += chunk.toString();
+        if (said.includes('waiting for the database at 127.0.0.1:1')) {
+          clearTimeout(giveUp);
+          resolve();
+        }
+      };
+      child.stdout.on('data', read);
+      child.stderr.on('data', read);
+    });
+    try {
+      await waiting;
+      expect(said).toContain('removing 1 unfinished upload left in');
+      expect(existsSync(path.join(storage, '.tmp'))).toBe(false);
+      expect(existsSync(path.join(storage, 'kept.pdf'))).toBe(true);
+      child.kill('SIGTERM');
+      expect(await ended).toBe(0);
+      expect(said).not.toContain('database migrations');
+    } finally {
+      child.kill('SIGKILL');
+    }
+  }, 30_000);
 });

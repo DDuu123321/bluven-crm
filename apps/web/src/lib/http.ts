@@ -1,7 +1,7 @@
 import 'server-only';
 import { Readable } from 'node:stream';
 import type { ReadableStream as NodeWebStream } from 'node:stream/web';
-import { AppError, ValidationError, getConfig, stageUpload, cleanupStaged, type Ctx, type SessionUser, type StagedFile } from '@bluven/core';
+import { AppError, ValidationError, bodyWasCutOff, getConfig, readFormBody, stageUpload, cleanupStaged, type Ctx, type SessionUser, type StagedFile } from '@bluven/core';
 import { ctxFor, getCurrentUser, getCurrentUserPassive } from './session';
 import type { ActionResult } from './action-types';
 
@@ -13,6 +13,12 @@ export function json(body: ActionResult | Record<string, unknown>, status = 200)
 export function errorResponse(e: unknown): Response {
   if (e instanceof ValidationError) return json({ ok: false, error: e.message, fieldErrors: e.fieldErrors }, 400);
   if (e instanceof AppError) return json({ ok: false, error: e.message }, e.status);
+  // The sender went away while the body was still arriving. Nobody is left to read this answer
+  // and nothing is wrong on our side, so the log gets one line and no stack trace.
+  if (bodyWasCutOff(e)) {
+    console.warn('[api] a request ended before all of it had arrived: the connection closed, or the upload took longer than the five minutes the server waits');
+    return json({ ok: false, error: 'The upload did not arrive completely. Please try again.' }, 400);
+  }
   console.error('[api] unexpected error', e);
   return json({ ok: false, error: 'Something went wrong on our side. Please try again.' }, 500);
 }
@@ -55,12 +61,15 @@ export function bodyStream(request: Request): Readable {
 /** Form endpoints with attachments (contract, deposit proof, quote) are capped well below the general upload limit. */
 export const FORM_UPLOAD_LIMIT = 60 * 1024 * 1024;
 
-/** Parses a multipart form, refusing oversized requests before reading them into memory. */
+/**
+ * Parses a multipart form, refusing oversized requests before reading them into memory. A form
+ * that arrives without its length, as a proxy may pass it on, is read up to the limit instead.
+ */
 export async function readForm(request: Request): Promise<FormData> {
-  const length = Number(request.headers.get('content-length') ?? '0');
-  if (!Number.isFinite(length) || length <= 0) throw new ValidationError('The form is empty.');
-  if (length > FORM_UPLOAD_LIMIT) throw new ValidationError(`The attached files are too large. Keep them under ${FORM_UPLOAD_LIMIT / 1024 / 1024} MB in total.`);
-  return request.formData();
+  const form = await readFormBody(request, FORM_UPLOAD_LIMIT);
+  if (form === 'empty') throw new ValidationError('The form is empty.');
+  if (form === 'too-large') throw new ValidationError(`The attached files are too large. Keep them under ${FORM_UPLOAD_LIMIT / 1024 / 1024} MB in total.`);
+  return form;
 }
 
 /** No form in this application needs more attachments than this. */

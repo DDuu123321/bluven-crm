@@ -7,7 +7,7 @@
 //   SMTP_URL                          talk to the mail server directly.
 import nodemailer, { type Transporter } from 'nodemailer';
 import type { Db, Prisma } from '@bluven/db';
-import { NOTIFICATION_KINDS, NOTIFICATION_KIND_LABEL, getConfig, hostOf, localDateTimeInput, notificationEmailRoute, notificationKind, parseDateOnly, withJobLock, type NotificationKind } from '@bluven/core';
+import { NOTIFICATION_KINDS, NOTIFICATION_KIND_LABEL, getConfig, hostOf, localDateTimeInput, missingOfPair, notificationEmailRoute, notificationKind, parseDateOnly, withJobLock, type NotificationKind } from '@bluven/core';
 
 /** Give the person a moment to see it in the app before an email goes out. */
 const GRACE_MS = 2 * 60_000;
@@ -41,6 +41,11 @@ function relaySender(url: string, key: string): MailSender {
       body: JSON.stringify({ to: mail.to.address, subject: mail.subject, html: mail.html }),
       signal: AbortSignal.timeout(RELAY_TIMEOUT_MS),
       redirect: 'error',
+    }).catch((e: unknown) => {
+      // "fetch failed" alone says nothing. Whether the name was not found, the connection was
+      // refused or the certificate did not fit is one level down, so that is added.
+      const cause = e instanceof Error ? (e as { cause?: unknown }).cause : undefined;
+      throw e instanceof Error && cause instanceof Error && cause.message && !e.message.includes(cause.message) ? new Error(`${e.message}: ${cause.message}`) : e;
     });
     if (!response.ok) throw new Error(`mail relay answered ${response.status}: ${(await response.text().catch(() => '')).slice(0, 200)}`);
   };
@@ -73,9 +78,35 @@ export function describeMailSetup(): string {
   const config = getConfig();
   const route = notificationEmailRoute(config);
   if (route === 'relay') return `on, through the relay at ${hostOf(config.mailRelay.url)}`;
-  if (route === 'smtp') return 'on, by SMTP';
-  return 'off (neither MAIL_RELAY_URL nor SMTP_URL is set)';
+  // The relay needs its address and its key. With one of the two it is not used, and that is
+  // said: on a host that blocks SMTP the relay is the only way out.
+  const halfRelay = config.mailRelay.url || config.mailRelay.key ? missingOfPair(['MAIL_RELAY_URL', config.mailRelay.url], ['MAIL_RELAY_KEY', config.mailRelay.key]) : '';
+  if (route === 'smtp') return halfRelay ? `on, by SMTP (the relay is not used: ${halfRelay})` : 'on, by SMTP';
+  return halfRelay ? `off (${halfRelay})` : 'off (neither MAIL_RELAY_URL nor SMTP_URL is set)';
 }
+
+/**
+ * A reason for a failure as it may be kept and printed. An error can quote what it was given: a
+ * key with a line break in it comes back word for word in the message that refuses it. Neither
+ * the relay’s key nor the mail account’s password belongs in the database or in the log.
+ */
+function withoutSecrets(reason: string): string {
+  const config = getConfig();
+  const secrets = [config.mailRelay.key, config.smtpUrl];
+  try {
+    const { password } = new URL(config.smtpUrl);
+    secrets.push(password);
+    secrets.push(decodeURIComponent(password));
+  } catch {
+    // Not an address, or a password that is not written the way an address needs it: nothing more to look for.
+  }
+  let text = reason;
+  for (const secret of secrets) if (secret.length >= 4) text = text.split(secret).join('[removed]');
+  return text;
+}
+
+/** How much of a reason goes into a line of the log. */
+const SHOWN_OF_REASON = 300;
 
 function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -85,6 +116,12 @@ export interface MailRunResult {
   sent: number;
   skipped: number;
   failed: number;
+  /**
+   * Why the first of the failed ones could not be sent, on one line, for the log. Each message
+   * keeps its own reason in the database; this one is what tells a key that is refused from a
+   * relay that is down without anybody having to look there. Left out when nothing failed.
+   */
+  firstError?: string;
 }
 
 /** Sends the emails that are due. Safe to run from several workers: only one runs at a time. */
@@ -136,11 +173,13 @@ export async function sendNotificationEmails(db: Db, now: Date = new Date()): Pr
         await db.notification.update({ where: { id: n.id }, data: { emailStatus: 'SENT', emailAttempts: attempts, emailLastAttemptAt: now, emailError: null } });
         result.sent++;
       } catch (e) {
+        const reason = withoutSecrets(e instanceof Error ? e.message : String(e)).slice(0, 500);
         await db.notification.update({
           where: { id: n.id },
-          data: { emailAttempts: attempts, emailLastAttemptAt: now, emailError: (e instanceof Error ? e.message : String(e)).slice(0, 500), emailStatus: attempts >= MAX_ATTEMPTS ? 'FAILED' : 'PENDING' },
+          data: { emailAttempts: attempts, emailLastAttemptAt: now, emailError: reason, emailStatus: attempts >= MAX_ATTEMPTS ? 'FAILED' : 'PENDING' },
         });
         result.failed++;
+        result.firstError ??= reason.replace(/\s+/g, ' ').trim().slice(0, SHOWN_OF_REASON);
       }
     }
     return true;
@@ -214,7 +253,7 @@ export async function sendDailySummaries(db: Db, now: Date = new Date()): Promis
         ]);
         result.sent++;
       } catch (e) {
-        console.error(`[${now.toISOString()}] daily summary for ${person.id} could not be sent`, e instanceof Error ? e.message : e);
+        console.error(`[${now.toISOString()}] daily summary for ${person.id} could not be sent`, withoutSecrets(e instanceof Error ? e.message : String(e)));
         result.failed++;
       }
     }

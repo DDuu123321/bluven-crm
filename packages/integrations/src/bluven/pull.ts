@@ -96,8 +96,27 @@ async function saveState(db: Db, state: BluvenPullState): Promise<void> {
 
 class PullError extends Error {}
 
+/**
+ * The address to ask, or the failure to report. An address typed without https:// is not one, and
+ * building it must not throw anything but a PullError: any other error leaves the run before the
+ * failure is recorded, so the page would go on saying that it waits for the first check and the
+ * administrators would never be told.
+ */
+function pullAddress(address: string): URL {
+  let url: URL | null = null;
+  try {
+    url = new URL(address);
+  } catch {
+    // Said below.
+  }
+  if (!url || (url.protocol !== 'https:' && url.protocol !== 'http:') || !url.host) {
+    throw new PullError('BLUVEN_LEADS_URL is not a full address. It has to start with https:// and end in /api/crm/leads.');
+  }
+  return url;
+}
+
 async function fetchPage(opts: BluvenPullOptions, since: string): Promise<WebsiteLead[]> {
-  const url = new URL(opts.url);
+  const url = pullAddress(opts.url);
   url.searchParams.set('since', since);
   let response: Response;
   try {

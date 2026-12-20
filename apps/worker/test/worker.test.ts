@@ -66,7 +66,8 @@ describe('notification emails', () => {
     const pending = (title: string) => db.notification.findFirstOrThrow({ where: { title } });
     await notifyUsers(db, ctx(), [sam.id], { type: 't', title: 'Hello' });
     failNext = 1;
-    expect(await sendNotificationEmails(db, later)).toEqual({ sent: 0, skipped: 0, failed: 1 });
+    // The reason of the first failure comes back with the counts: the worker puts it in its log.
+    expect(await sendNotificationEmails(db, later)).toEqual({ sent: 0, skipped: 0, failed: 1, firstError: 'SMTP connection refused' });
     expect(await pending('Hello')).toMatchObject({ emailStatus: 'PENDING', emailAttempts: 1, emailError: 'SMTP connection refused' });
     // Not hammered: a minute later nothing is tried, two minutes after the failure it goes out.
     expect(await sendNotificationEmails(db, after(1))).toEqual({ sent: 0, skipped: 0, failed: 0 });
@@ -342,7 +343,7 @@ describe('notification emails through the website relay', () => {
 
     answer = 401;
     await notifyUsers(db, systemCtx(db, 'System', () => created), [sam.id], { type: 't', title: 'Second' });
-    expect(await sendNotificationEmails(db, new Date('2026-11-10T01:06:00Z'))).toEqual({ sent: 0, skipped: 0, failed: 1 });
+    expect(await sendNotificationEmails(db, new Date('2026-11-10T01:06:00Z'))).toEqual({ sent: 0, skipped: 0, failed: 1, firstError: 'mail relay answered 401: {"error":"unauthorized"}' });
     expect((await db.notification.findFirstOrThrow({ where: { title: 'Second' } })).emailError).toContain('mail relay answered 401');
   });
 });
@@ -379,13 +380,79 @@ describe('a relay address that is not valid', () => {
     const sam = await makeUser(['SALES']);
     await notifyUsers(db, systemCtx(db, 'System', () => new Date('2026-11-10T01:00:00Z')), [sam.id], { type: 't', title: 'Hello' });
     await notifyUsers(db, systemCtx(db, 'System', () => new Date('2026-11-10T01:00:00Z')), [sam.id], { type: 't', title: 'Again' });
-    expect(await sendNotificationEmails(db, new Date('2026-11-10T01:05:00Z'))).toEqual({ sent: 0, skipped: 0, failed: 2 });
+    expect(await sendNotificationEmails(db, new Date('2026-11-10T01:05:00Z'))).toEqual({ sent: 0, skipped: 0, failed: 2, firstError: 'Failed to parse URL from www.bluven.example/api/send-mail: Invalid URL' });
     const notes = await db.notification.findMany();
     expect(notes.map((n) => [n.emailStatus, n.emailAttempts])).toEqual([
       ['PENDING', 1],
       ['PENDING', 1],
     ]);
     expect(notes[0]!.emailError).toContain('Failed to parse URL from www.bluven.example/api/send-mail');
+  });
+});
+
+describe('a relay that is only half set up, and a reason that quotes a secret', () => {
+  const saved = { MAIL_RELAY_URL: process.env.MAIL_RELAY_URL, MAIL_RELAY_KEY: process.env.MAIL_RELAY_KEY, SMTP_URL: process.env.SMTP_URL };
+  const set = (values: { MAIL_RELAY_URL: string; MAIL_RELAY_KEY: string; SMTP_URL: string }) => {
+    Object.assign(process.env, values);
+    resetConfigCache();
+    setMailSender(undefined);
+  };
+
+  beforeEach(async () => {
+    await resetDb();
+  });
+  afterEach(() => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    setMailSender(undefined);
+    resetConfigCache();
+  });
+
+  it('says at start-up which of the two is missing, and that SMTP is used meanwhile', () => {
+    const address = 'https://www.bluven.example/api/send-mail';
+    set({ MAIL_RELAY_URL: address, MAIL_RELAY_KEY: '', SMTP_URL: '' });
+    expect(describeMailSetup()).toBe('off (MAIL_RELAY_URL is set, MAIL_RELAY_KEY is not)');
+    set({ MAIL_RELAY_URL: '', MAIL_RELAY_KEY: 'relay-key-for-tests', SMTP_URL: '' });
+    expect(describeMailSetup()).toBe('off (MAIL_RELAY_KEY is set, MAIL_RELAY_URL is not)');
+    set({ MAIL_RELAY_URL: '', MAIL_RELAY_KEY: 'relay-key-for-tests', SMTP_URL: 'smtp://127.0.0.1:1' });
+    expect(describeMailSetup()).toBe('on, by SMTP (the relay is not used: MAIL_RELAY_KEY is set, MAIL_RELAY_URL is not)');
+    // The key is never part of what is said.
+    expect(describeMailSetup()).not.toContain('relay-key-for-tests');
+    set({ MAIL_RELAY_URL: '', MAIL_RELAY_KEY: '', SMTP_URL: 'smtp://127.0.0.1:1' });
+    expect(describeMailSetup()).toBe('on, by SMTP');
+    set({ MAIL_RELAY_URL: '', MAIL_RELAY_KEY: '', SMTP_URL: '' });
+    expect(describeMailSetup()).toBe('off (neither MAIL_RELAY_URL nor SMTP_URL is set)');
+  });
+
+  it('keeps the relay’s key out of the reason when the refusal repeats it', async () => {
+    // A key pasted with a line break in the middle cannot go into a header. The request is refused
+    // before it leaves, and the refusal quotes the key word for word.
+    set({ MAIL_RELAY_URL: 'https://www.bluven.example/api/send-mail', MAIL_RELAY_KEY: 'first-half-of-the-key\nsecond-half-of-the-key', SMTP_URL: '' });
+    const sam = await makeUser(['SALES']);
+    await notifyUsers(db, systemCtx(db, 'System', () => new Date('2026-11-10T01:00:00Z')), [sam.id], { type: 't', title: 'Hello' });
+    const run = await sendNotificationEmails(db, new Date('2026-11-10T01:05:00Z'));
+    expect(run).toEqual({ sent: 0, skipped: 0, failed: 1, firstError: 'Headers.append: "[removed]" is an invalid header value.' });
+    const note = await db.notification.findFirstOrThrow();
+    expect(note).toMatchObject({ emailStatus: 'PENDING', emailAttempts: 1, emailError: 'Headers.append: "[removed]" is an invalid header value.' });
+  });
+
+  it('keeps the mail account’s password out of it too, and puts a long reason on one short line', async () => {
+    set({ MAIL_RELAY_URL: '', MAIL_RELAY_KEY: '', SMTP_URL: 'smtp://crm%40example.com.au:app-pass%2Fword@127.0.0.1:1' });
+    const detail = 'x'.repeat(600);
+    setMailSender(async () => {
+      throw new Error(`could not sign in with app-pass/word\n  at smtp://crm%40example.com.au:app-pass%2Fword@127.0.0.1:1 (written app-pass%2Fword)\n${detail}`);
+    });
+    const sam = await makeUser(['SALES']);
+    await notifyUsers(db, systemCtx(db, 'System', () => new Date('2026-11-10T01:00:00Z')), [sam.id], { type: 't', title: 'Hello' });
+    await notifyUsers(db, systemCtx(db, 'System', () => new Date('2026-11-10T01:00:00Z')), [sam.id], { type: 't', title: 'Again' });
+    const run = await sendNotificationEmails(db, new Date('2026-11-10T01:05:00Z'));
+    const said = 'could not sign in with [removed] at [removed] (written [removed]) ';
+    expect(run).toEqual({ sent: 0, skipped: 0, failed: 2, firstError: (said + detail).slice(0, 300) });
+    const stored = (await db.notification.findFirstOrThrow({ where: { title: 'Hello' } })).emailError!;
+    expect(stored).toHaveLength(500);
+    expect(stored.startsWith('could not sign in with [removed]\n  at [removed] (written [removed])\n')).toBe(true);
   });
 });
 
@@ -451,7 +518,7 @@ describe('notification emails over SMTP', () => {
     setMailSender(undefined);
     const sam = await makeUser(['SALES']);
     await notifyUsers(db, systemCtx(db, 'System', () => new Date('2026-11-10T01:00:00Z')), [sam.id], { type: 't', title: 'Hello' });
-    expect(await sendNotificationEmails(db, new Date('2026-11-10T01:05:00Z'))).toEqual({ sent: 0, skipped: 0, failed: 1 });
+    expect(await sendNotificationEmails(db, new Date('2026-11-10T01:05:00Z'))).toEqual({ sent: 0, skipped: 0, failed: 1, firstError: expect.stringMatching(/ECONNREFUSED|connect/i) });
     const note = await db.notification.findFirstOrThrow();
     expect(note).toMatchObject({ emailStatus: 'PENDING', emailAttempts: 1 });
     expect(note.emailError).toMatch(/ECONNREFUSED|connect/i);

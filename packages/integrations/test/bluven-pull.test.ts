@@ -271,6 +271,27 @@ describe('pulling leads from the website', () => {
     expect(await db.notification.count({ where: { type: 'intake.pull_failing' } })).toBe(1);
   });
 
+  it('records an address that is not one as a failure, and tells the administrators like any other', async () => {
+    const mistyped = (url: string) => pullBluvenLeads(ctx, { url, key: KEY });
+    // Without https://, with nothing but a scheme, or with a scheme that is not the web's.
+    for (const url of ['website.test/api/crm/leads', 'https://', 'ftp://website.test/api/crm/leads', 'website.test:443/api/crm/leads']) {
+      clock.advanceMinutes(1);
+      expect(await mistyped(url)).toEqual({ fetched: 0, created: 0, duplicates: 0, alreadyReceived: 0, failed: 0 });
+      expect((await getBluvenPullState(db))!.lastError).toContain('BLUVEN_LEADS_URL is not a full address');
+    }
+    clock.advanceMinutes(1);
+    await mistyped('website.test/api/crm/leads');
+    expect(await getBluvenPullState(db)).toMatchObject({ consecutiveFailures: 5, alerted: true, lastOkAt: null });
+    expect((await db.notification.findMany({ where: { type: 'intake.pull_failing' } })).map((n) => n.userId)).toEqual([admin.id]);
+    expect(site.requests).toEqual([]);
+
+    // Corrected, the pull starts from where the first attempt put the mark.
+    site.rows.push({ kind: 'quote', id: 12, createdAt: at(1), firstName: 'After', phone: phone(12) });
+    clock.advanceMinutes(2);
+    expect(await pull()).toMatchObject({ created: 1 });
+    expect(await getBluvenPullState(db)).toMatchObject({ consecutiveFailures: 0, alerted: false, lastError: null });
+  });
+
   it('maps a website item to a lead', () => {
     expect(websiteItemToLead({ kind: 'quote', externalId: 'quote:1', source: 'WEBSITE_QUOTE', title: 'Solar + Heat pump', firstName: 'A' })).toEqual({
       externalId: 'quote:1',

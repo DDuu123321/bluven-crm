@@ -375,6 +375,15 @@ export async function resetUserPassword(ctx: Ctx, input: { userId: string; passw
     await tx.session.deleteMany({ where: { userId: user.id } });
     await audit(tx, ctx, { action: 'user.password_reset', entityType: 'User', entityId: user.id, summary: `Reset password for ${user.email}` });
   });
+  // Someone who is given a new password has usually just tried the old one too often. Without
+  // this the new one would be refused as well until the pause after those attempts has run out.
+  signInFailures.clear(user.email);
+}
+
+/** Whether a value is still the placeholder of a template: something in angle brackets that nobody replaced. */
+function leftAsPlaceholder(value: string): boolean {
+  const text = value.trim();
+  return text.startsWith('<') && text.endsWith('>');
 }
 
 /** Creates the first admin if no user exists yet. Used by the seed script. */
@@ -382,6 +391,10 @@ export async function ensureFirstAdmin(db: Db, input: { email: string; name: str
   if ((await db.user.count()) > 0) return 'exists';
   const email = normalizeEmail(input.email);
   if (!email) throw new Error('SEED_ADMIN_EMAIL is not a valid email address');
+  // The deployment guide prints its template for these values. A placeholder left in it would
+  // pass as a password, and it is one that anybody can read there.
+  if (leftAsPlaceholder(input.password)) throw new Error('SEED_ADMIN_PASSWORD still holds the placeholder in angle brackets. Put a temporary password of your own in its place.');
+  if (leftAsPlaceholder(input.name)) throw new Error('SEED_ADMIN_NAME still holds the placeholder in angle brackets. Put the administrator’s name in its place.');
   const problem = passwordProblem(input.password, email);
   if (problem) throw new Error(`SEED_ADMIN_PASSWORD: ${problem}`);
   const id = newId('usr');

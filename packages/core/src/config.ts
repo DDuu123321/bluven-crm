@@ -168,3 +168,15 @@ export function hostOf(address: string): string {
   const typed = address.length > SHOWN_OF_ADDRESS ? `${address.slice(0, SHOWN_OF_ADDRESS)}…` : address;
   return `an address that is not valid ("${typed}")`;
 }
+
+/**
+ * Why something that needs two settings is off, for a log line. When only one of the two is
+ * there it names the one that is missing. Said of both alike, a variable whose name was mistyped
+ * reads as if nothing had been filled in, and the person looks in the wrong place. Only the
+ * names are given, never a value.
+ */
+export function missingOfPair(first: [name: string, value: string], second: [name: string, value: string]): string {
+  if (!first[1] && !second[1]) return `${first[0]} and ${second[0]} not set`;
+  const [there, missing] = first[1] ? [first, second] : [second, first];
+  return `${there[0]} is set, ${missing[0]} is not`;
+}

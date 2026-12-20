@@ -68,10 +68,12 @@ export class FailureLimiter {
 /**
  * The visitor's address, as the proxy in front of the application reports it.
  *
- * `X-Real-IP` comes first: Railway's edge sets it, and so does the bundled Caddy configuration,
- * each replacing whatever the visitor sent. `X-Forwarded-For` is the fallback for other proxies.
- * Of its entries only the last one was written by the proxy next to us; the ones before it are
- * what the visitor claimed, so they are not used.
+ * `X-Real-IP` comes first. The bundled Caddy configuration sets it and replaces whatever the
+ * visitor sent. Railway's documentation says its edge sets it to the client's address; whether a
+ * value the visitor sent is replaced there it does not say, so the deployment guide has the
+ * address in the audit log looked at after the first sign-in. `X-Forwarded-For` is the fallback
+ * for other proxies. Of its entries only the last one was written by the proxy next to us; the
+ * ones before it are what the visitor claimed, so they are not used.
  *
  * Anything that is not an address is dropped: the value ends up in the audit log and in the
  * keys of the rate limits.
