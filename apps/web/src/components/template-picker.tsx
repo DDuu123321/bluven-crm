@@ -41,7 +41,7 @@ export function TemplatePicker({ templates, subjectId, bodyId, keepSubject }: { 
         id={`${bodyId}-template`}
         value={chosen}
         onChange={(e) => use(e.target.value)}
-        className="block h-9 w-full rounded-md border border-slate-300 bg-white px-3 pr-8 text-sm text-slate-900"
+        className="block h-9 w-full rounded-md border border-slate-300 bg-surface px-3 pr-8 text-sm text-slate-900"
       >
         <option value="">Choose a template…</option>
         {templates.map((t) => (

@@ -20,7 +20,7 @@ import { pylonDesignLink } from '@/lib/pylon-link';
 import { acceptQuoteAction, deleteQuoteAction, linkPylonAction, refreshPylonAction, unlinkPylonAction, updateQuoteAction, voidContractAction, withdrawDepositAction } from './actions';
 
 const fileInput =
-  'block w-full text-sm text-slate-700 file:mr-3 file:rounded-md file:border file:border-slate-300 file:bg-white file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-slate-700 hover:file:bg-slate-50';
+  'block w-full text-sm text-slate-700 file:mr-3 file:rounded-md file:border file:border-slate-300 file:bg-surface file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-slate-700 hover:file:bg-slate-50';
 
 type Deal = Awaited<ReturnType<typeof getOrderDeal>>;
 type Quote = Deal['quotes'][number];

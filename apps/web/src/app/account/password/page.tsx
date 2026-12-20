@@ -15,7 +15,7 @@ export default async function PasswordPage() {
       <div className="w-full max-w-sm">
         <h1 className="mb-1 text-xl font-semibold tracking-tight text-slate-900">Change your password</h1>
         <p className="mb-4 text-sm text-slate-500">Signed in as {user.email}</p>
-        <ActionForm action={changePasswordAction} keepValues className="space-y-4 rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+        <ActionForm action={changePasswordAction} keepValues className="space-y-4 rounded-xl border border-slate-200 bg-surface p-6 shadow-sm">
           {user.mustChangePassword && <Alert tone="amber">Your password was set by an administrator. Choose your own before you continue.</Alert>}
           <FormMessage />
           <div>

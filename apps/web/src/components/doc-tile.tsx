@@ -27,7 +27,7 @@ function kind(mimeType: string, fileName: string): string {
 export function DocTile({ doc, actions }: { doc: DocTileData; actions?: ReactNode }) {
   const href = `/api/documents/${doc.id}`;
   return (
-    <li className="flex gap-3 rounded-md border border-slate-200 bg-white p-2.5">
+    <li className="flex gap-3 rounded-md border border-slate-200 bg-surface p-2.5">
       <a href={href} target="_blank" rel="noreferrer" className="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded bg-slate-100 text-xs font-semibold text-slate-500 hover:opacity-80" title="Open in a new tab">
         {doc.hasThumb ? (
           // eslint-disable-next-line @next/next/no-img-element -- access-controlled thumbnail served by our own route

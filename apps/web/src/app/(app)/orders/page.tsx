@@ -202,14 +202,14 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
                     <div>{o.customer.phones[0]?.raw}</div>
                     <div className="text-xs text-slate-500">{o.customer.emails[0]?.email}</div>
                   </Td>
-                  <Td className="max-w-56 text-slate-600">{formatAddress(o.property) || <span className="text-slate-300">—</span>}</Td>
+                  <Td className="max-w-48 text-slate-600">{formatAddress(o.property) || <span className="text-slate-300">—</span>}</Td>
                   <Td>
                     <StageBadge stage={o.stage} sideState={o.sideState} />
                     {o.returnCount > 0 && !isWithOperations(o.stage) && <div className="mt-1 text-xs text-slate-500">Returned {o.returnCount}×</div>}
                     {o.sideState === 'ON_HOLD' && o.onHoldUntil && <div className="mt-1 text-xs text-slate-500">until {fmtDate(o.onHoldUntil)}</div>}
                   </Td>
                   {manager && <Td className="text-slate-600">{o.owner?.name ?? <Badge tone="amber">Unassigned</Badge>}</Td>}
-                  <Td className="text-slate-600">
+                  <Td className="max-w-36 text-slate-600">
                     {o.leadOrigin?.label ?? <span className="text-slate-400">Not recorded</span>}
                     <div className="text-xs text-slate-500">via {o.source.name}</div>
                   </Td>
@@ -251,7 +251,7 @@ function Chip({ href, active, count, warn, children }: { href: string; active: b
       aria-current={active ? 'true' : undefined}
       className={cx(
         'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset',
-        active ? 'bg-brand-600 text-white ring-brand-600' : warn ? 'bg-white text-amber-700 ring-amber-200 hover:bg-amber-50' : 'bg-white text-slate-600 ring-slate-200 hover:bg-slate-50',
+        active ? 'bg-brand-600 text-white ring-brand-600' : warn ? 'bg-surface text-amber-700 ring-amber-200 hover:bg-amber-50' : 'bg-surface text-slate-600 ring-slate-200 hover:bg-slate-50',
       )}
     >
       {children}

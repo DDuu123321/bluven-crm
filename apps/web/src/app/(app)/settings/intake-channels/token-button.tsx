@@ -37,7 +37,7 @@ export function TokenButton({ action, hasToken, sourceName }: { action: () => Pr
       {token && (
         <div role="status" className="mt-2 max-w-md rounded-md bg-amber-50 p-3 text-left text-xs text-amber-900 ring-1 ring-amber-200 ring-inset">
           <p className="font-medium">Copy this token now. It will not be shown again.</p>
-          <code className="mt-1.5 block rounded bg-white px-2 py-1.5 font-mono text-[11px] break-all text-slate-900 ring-1 ring-amber-200 ring-inset">{token}</code>
+          <code className="mt-1.5 block rounded bg-surface px-2 py-1.5 font-mono text-[11px] break-all text-slate-900 ring-1 ring-amber-200 ring-inset">{token}</code>
           <div className="mt-2 flex gap-2">
             <button
               type="button"

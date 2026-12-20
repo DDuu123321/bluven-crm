@@ -23,7 +23,7 @@ export default async function ImportPage() {
             <ActionForm action={importCsvAction} keepValues stayOpen className="space-y-4">
               <div>
                 <Label htmlFor="file">CSV file</Label>
-                <input id="file" name="file" type="file" accept=".csv,text/csv" required className="block w-full text-sm text-slate-700 file:mr-3 file:rounded-md file:border file:border-slate-300 file:bg-white file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-slate-700 hover:file:bg-slate-50" />
+                <input id="file" name="file" type="file" accept=".csv,text/csv" required className="block w-full text-sm text-slate-700 file:mr-3 file:rounded-md file:border file:border-slate-300 file:bg-surface file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-slate-700 hover:file:bg-slate-50" />
                 <FieldError name="file" />
               </div>
               <div className="max-w-sm">

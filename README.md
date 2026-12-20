@@ -36,6 +36,9 @@ the backups of the database and the disk, a restore drill and a spending alert.
   with thumbnails, and the uploads still there after a redeploy. The DNS records for `crm` are in place; the certificate has not been issued yet.
   What the deployment turned up, to go into the guide, is listed in
   [docs/project-status.md](docs/project-status.md) under step 2.
+- **New look, not deployed yet:** on 20 December the interface was redone in Bluven's colours, with
+  a new sign-in page and a dark theme that each person can choose. The flow and the wording did not
+  change. It is not on Railway yet.
 - **Real services:** Pylon has been checked read-only against the real account, and since
   20 December the deployed system reads its events every minute; its webhook and gateway payments
   have not been seen there yet. The assistant (Google's Gemini API by default since 16 December,
@@ -185,6 +188,14 @@ Things worth knowing before changing the code:
   Database triggers refuse UPDATE, DELETE and TRUNCATE on that table.
 - **Uploaded files** go to `STORAGE_DIR` on disk and are only served through `/api/documents/…`
   after an access check. Each view and download is logged.
+- **Colours come from variables, and there are two sets.** `apps/web/src/app/globals.css` defines
+  Bluven's palette as Tailwind theme variables (the logo's blue is `brand-600`, its yellow `sun-400`;
+  `canvas`, `surface` and `sidebar` are the page, card and sidebar backgrounds) and gives them other
+  values under `[data-theme='dark']`. Pages use the ordinary classes (`bg-surface`, `text-slate-900`,
+  `bg-brand-600`) and look right in both themes; write `bg-surface` rather than `bg-white`, and use
+  `hover:bg-brand-hover` for a filled button. Each person chooses Light, Dark or System in the menu
+  at the top right; the choice is kept in the `theme` cookie, which the root layout reads so the
+  first paint is already in the right colours.
 - **Next.js 16 differs from earlier versions** in its APIs, its conventions and its file layout.
   The documentation that matches the installed version is in `apps/web/node_modules/next/dist/docs/`.
 

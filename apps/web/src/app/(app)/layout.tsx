@@ -1,15 +1,32 @@
 import Form from 'next/form';
+import { cookies } from 'next/headers';
+import Image from 'next/image';
 import Link from 'next/link';
+import { Plus, Search } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { ROLE_LABEL, can, isManager } from '@bluven/core';
 import { AppNav, type NavSection } from '@/components/app-nav';
 import { UserMenu } from '@/components/user-menu';
 import { navCounts } from '@/lib/counts';
 import { requireSession } from '@/lib/session';
+import { THEME_COOKIE, parseThemePref } from '@/lib/theme';
+
+/** The logo mark and the product name, as one link home. */
+function Brand({ className }: { className?: string }) {
+  return (
+    <Link href="/" className={`flex items-center gap-2 ${className ?? ''}`}>
+      <Image src="/brand/bluven-mark.png" alt="" width={28} height={28} priority unoptimized className="size-7" />
+      <span className="text-[15px] font-semibold tracking-[-0.01em] text-slate-900">
+        Bluven <span className="font-medium text-slate-400">CRM</span>
+      </span>
+    </Link>
+  );
+}
 
 export default async function AppLayout({ children }: { children: ReactNode }) {
   const { user, ctx } = await requireSession();
   const counts = await navCounts(ctx, user);
+  const theme = parseThemePref((await cookies()).get(THEME_COOKIE)?.value);
 
   const sections: NavSection[] = [];
   if (can(user, 'orders.work')) {
@@ -50,13 +67,15 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   return (
     <div className="flex min-h-screen">
       {/* The column runs the full height of the page; its content stays in view while the page scrolls. */}
-      <aside className="hidden w-56 shrink-0 border-r border-slate-200 bg-white md:block">
-        <div className="sticky top-0 flex h-screen flex-col overflow-y-auto px-2 py-4">
-          <Link href="/" className="mb-5 px-3 text-lg font-semibold tracking-tight text-brand-700">
-            Bluven CRM
-          </Link>
+      <aside className="hidden w-56 shrink-0 border-r border-slate-200/70 bg-sidebar md:block">
+        <div className="sticky top-0 flex h-screen flex-col overflow-y-auto px-3 py-4">
+          <Brand className="mb-5 px-1.5" />
           {can(user, 'orders.create') && (
-            <Link href="/orders/new" className="mx-1 mb-5 flex h-9 items-center justify-center rounded-md bg-brand-600 text-sm font-medium text-white hover:bg-brand-700">
+            <Link
+              href="/orders/new"
+              className="mb-5 flex h-8 items-center justify-center gap-1.5 rounded-lg bg-brand-600 text-[13px] font-medium text-white shadow-button transition-colors hover:bg-brand-hover"
+            >
+              <Plus aria-hidden className="size-4" strokeWidth={2} />
               New lead
             </Link>
           )}
@@ -64,31 +83,30 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
         </div>
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-10 flex h-14 items-center justify-between gap-4 border-b border-slate-200 bg-white/95 px-4 backdrop-blur md:px-6">
-          <Link href="/" className="text-base font-semibold text-brand-700 md:hidden">
-            Bluven CRM
-          </Link>
+        <header className="sticky top-0 z-10 flex h-14 items-center justify-between gap-4 border-b border-slate-200/70 bg-canvas/80 px-4 backdrop-blur-md md:px-6 2xl:px-8">
+          <Brand className="md:hidden" />
           {can(user, 'orders.work') ? (
-            <Form action="/orders" className="hidden max-w-md flex-1 md:block">
+            <Form action="/orders" className="relative hidden max-w-md flex-1 md:block">
               <input type="hidden" name="view" value="all" />
+              <Search aria-hidden className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-slate-400" strokeWidth={1.75} />
               <input
                 type="search"
                 name="q"
                 aria-label="Search orders"
                 placeholder="Search name, phone, email, address or order number"
-                className="h-9 w-full rounded-md border border-slate-300 bg-slate-50 px-3 text-sm placeholder:text-slate-400 focus:bg-white"
+                className="h-9 w-full rounded-lg border border-slate-200 bg-surface pr-3 pl-9 text-sm shadow-xs transition-[border-color,box-shadow] placeholder:text-slate-400 focus:border-brand-500 focus:ring-3 focus:ring-brand-500/15 focus:outline-none"
               />
             </Form>
           ) : (
             <span />
           )}
-          <UserMenu name={user.name} roles={user.roles.map((r) => ROLE_LABEL[r]).join(', ')} mailbox={can(user, 'orders.work')} />
+          <UserMenu name={user.name} roles={user.roles.map((r) => ROLE_LABEL[r]).join(', ')} mailbox={can(user, 'orders.work')} theme={theme} />
         </header>
         {/* Small screens get the navigation as a strip under the header. */}
-        <div className="border-b border-slate-200 bg-white px-2 py-2 md:hidden">
+        <div className="border-b border-slate-200/70 bg-sidebar px-2 py-2 md:hidden">
           <AppNav sections={[{ items: sections.flatMap((s) => s.items) }]} initialCounts={counts} />
         </div>
-        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 md:px-6">{children}</main>
+        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-7 md:px-6 2xl:px-8">{children}</main>
       </div>
     </div>
   );

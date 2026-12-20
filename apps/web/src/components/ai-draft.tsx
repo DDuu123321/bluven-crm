@@ -60,7 +60,7 @@ export function AiDraft({ action, replyTo, subjectId, bodyId, needsWords }: { ac
           }}
           maxLength={2000}
           placeholder={needsWords ? 'For example: ask which week suits for the installation' : 'For example: the battery is $8,900 extra, valid this month'}
-          className="block h-9 min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400"
+          className="block h-9 min-w-0 flex-1 rounded-md border border-slate-300 bg-surface px-3 text-sm text-slate-900 placeholder:text-slate-400"
         />
         <button type="button" disabled={pending} onClick={draft} className={buttonClass('secondary')}>
           {pending ? 'Writing…' : 'Write a draft'}

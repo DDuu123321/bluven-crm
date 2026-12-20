@@ -1,5 +1,6 @@
 // Presentational building blocks. No client-side state in here.
 import Link from 'next/link';
+import { Check, Inbox } from 'lucide-react';
 import type { ComponentProps, ReactNode } from 'react';
 import { SIDE_STATE_LABEL, STAGE_LABEL, STAGE_STEPS, stageStepIndex, type OrderStage, type SideState } from '@bluven/core/domain';
 
@@ -17,16 +18,20 @@ export type ButtonSize = 'sm' | 'md';
 export function buttonClass(variant: ButtonVariant = 'secondary', size: ButtonSize = 'md'): string {
   // Link-style actions sit inline with text: no box, no fixed height.
   if (variant === 'link' || variant === 'link-danger') {
-    return cx('inline font-medium hover:underline disabled:cursor-not-allowed disabled:opacity-50', variant === 'link' ? 'text-brand-700' : 'text-red-600');
+    return cx(
+      'inline font-medium underline-offset-2 hover:underline disabled:cursor-not-allowed disabled:opacity-50',
+      variant === 'link' ? 'text-brand-700' : 'text-red-600',
+    );
   }
   return cx(
-    'inline-flex items-center justify-center gap-1.5 rounded-md font-medium whitespace-nowrap transition-colors',
+    'inline-flex items-center justify-center gap-1.5 font-medium whitespace-nowrap select-none',
+    'transition-[background-color,border-color,color,box-shadow] duration-150',
     'disabled:cursor-not-allowed disabled:opacity-50',
-    size === 'sm' ? 'h-7 px-2.5 text-xs' : 'h-9 px-3.5 text-sm',
-    variant === 'primary' && 'bg-brand-600 text-white hover:bg-brand-700',
-    variant === 'secondary' && 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50',
-    variant === 'danger' && 'border border-red-300 bg-white text-red-700 hover:bg-red-50',
-    variant === 'ghost' && 'text-slate-600 hover:bg-slate-100',
+    size === 'sm' ? 'h-7 rounded-md px-2.5 text-xs' : 'h-9 rounded-lg px-3.5 text-sm',
+    variant === 'primary' && 'bg-brand-600 text-white shadow-button hover:bg-brand-hover',
+    variant === 'secondary' && 'border border-slate-200 bg-surface text-slate-700 shadow-xs hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900',
+    variant === 'danger' && 'border border-red-200 bg-surface text-red-700 shadow-xs hover:border-red-300 hover:bg-red-50',
+    variant === 'ghost' && 'text-slate-600 hover:bg-slate-100 hover:text-slate-900',
   );
 }
 
@@ -42,8 +47,12 @@ export function LinkButton({ variant, size, className, ...props }: ComponentProp
 // Form controls
 // ---------------------------------------------------------------------------
 
-const control =
-  'block w-full rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 disabled:bg-slate-100 disabled:text-slate-500';
+const control = cx(
+  'block w-full rounded-lg border border-slate-300 bg-surface px-3 text-sm text-slate-900 shadow-xs placeholder:text-slate-400',
+  'transition-[border-color,box-shadow] duration-150 hover:border-slate-400/70',
+  'focus:border-brand-500 focus:ring-3 focus:ring-brand-500/15 focus:outline-none',
+  'disabled:bg-slate-50 disabled:text-slate-500 disabled:shadow-none',
+);
 
 export function Input({ className, ...props }: ComponentProps<'input'>) {
   return <input {...props} className={cx(control, 'h-9', className)} />;
@@ -72,7 +81,7 @@ export function Checkbox({ label, className, ...props }: ComponentProps<'input'>
 
 export function Label({ children, htmlFor, optional }: { children: ReactNode; htmlFor?: string; optional?: boolean }) {
   return (
-    <label htmlFor={htmlFor} className="mb-1 block text-xs font-medium text-slate-600">
+    <label htmlFor={htmlFor} className="mb-1.5 block text-xs font-medium text-slate-600">
       {children}
       {optional && <span className="ml-1 font-normal text-slate-400">optional</span>}
     </label>
@@ -85,16 +94,16 @@ export function Label({ children, htmlFor, optional }: { children: ReactNode; ht
 
 export function PageHeader({ title, description, actions, back }: { title: ReactNode; description?: ReactNode; actions?: ReactNode; back?: { href: string; label: string } }) {
   return (
-    <div className="mb-5">
+    <div className="mb-6">
       {back && (
-        <Link href={back.href} className="mb-2 inline-block text-xs text-slate-500 hover:text-slate-800">
+        <Link href={back.href} className="mb-2 inline-block text-xs font-medium text-slate-500 transition-colors hover:text-slate-900">
           ← {back.label}
         </Link>
       )}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-xl font-semibold tracking-tight text-slate-900">{title}</h1>
-          {description && <p className="mt-1 max-w-3xl text-sm text-slate-500">{description}</p>}
+          <h1 className="text-[22px] leading-tight font-semibold tracking-[-0.015em] text-slate-900">{title}</h1>
+          {description && <p className="mt-1.5 max-w-3xl text-sm leading-relaxed text-slate-500">{description}</p>}
         </div>
         {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
       </div>
@@ -104,7 +113,7 @@ export function PageHeader({ title, description, actions, back }: { title: React
 
 export function Card({ children, className, id }: { children: ReactNode; className?: string; id?: string }) {
   return (
-    <section id={id} className={cx('scroll-mt-20 rounded-lg border border-slate-200 bg-white', className)}>
+    <section id={id} className={cx('scroll-mt-20 rounded-xl border border-slate-200/80 bg-surface shadow-card', className)}>
       {children}
     </section>
   );
@@ -112,10 +121,10 @@ export function Card({ children, className, id }: { children: ReactNode; classNa
 
 export function CardHeader({ title, description, actions }: { title: ReactNode; description?: ReactNode; actions?: ReactNode }) {
   return (
-    <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 px-4 py-3">
+    <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 px-5 py-3.5">
       <div className="min-w-0">
-        <h2 className="text-sm font-semibold text-slate-900">{title}</h2>
-        {description && <p className="mt-0.5 text-xs text-slate-500">{description}</p>}
+        <h2 className="text-[13px] font-semibold tracking-[-0.005em] text-slate-900">{title}</h2>
+        {description && <p className="mt-0.5 text-xs leading-relaxed text-slate-500">{description}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
@@ -123,12 +132,15 @@ export function CardHeader({ title, description, actions }: { title: ReactNode; 
 }
 
 export function CardBody({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cx('px-4 py-4', className)}>{children}</div>;
+  return <div className={cx('px-5 py-4', className)}>{children}</div>;
 }
 
 export function EmptyState({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <div className="px-4 py-10 text-center">
+      <span aria-hidden className="mx-auto mb-3 flex size-10 items-center justify-center rounded-full bg-slate-100 text-slate-400 ring-1 ring-slate-200/70">
+        <Inbox className="size-[18px]" strokeWidth={1.75} />
+      </span>
       <p className="text-sm font-medium text-slate-700">{title}</p>
       {children && <div className="mx-auto mt-1 max-w-md text-sm text-slate-500">{children}</div>}
     </div>
@@ -138,17 +150,18 @@ export function EmptyState({ title, children }: { title: string; children?: Reac
 export type Tone = 'slate' | 'blue' | 'green' | 'amber' | 'red' | 'violet';
 
 const toneClass: Record<Tone, string> = {
-  slate: 'bg-slate-100 text-slate-700 ring-slate-200',
-  blue: 'bg-blue-50 text-blue-700 ring-blue-200',
-  green: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
-  amber: 'bg-amber-50 text-amber-800 ring-amber-200',
-  red: 'bg-red-50 text-red-700 ring-red-200',
-  violet: 'bg-violet-50 text-violet-700 ring-violet-200',
+  slate: 'bg-slate-100 text-slate-700 ring-slate-500/15',
+  blue: 'bg-blue-50 text-blue-700 ring-blue-600/20',
+  green: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20',
+  amber: 'bg-amber-50 text-amber-800 ring-amber-600/25',
+  red: 'bg-red-50 text-red-700 ring-red-600/20',
+  violet: 'bg-violet-50 text-violet-700 ring-violet-600/20',
 };
 
-export function Badge({ tone = 'slate', children, title }: { tone?: Tone; children: ReactNode; title?: string }) {
+export function Badge({ tone = 'slate', children, title, dot }: { tone?: Tone; children: ReactNode; title?: string; dot?: boolean }) {
   return (
-    <span title={title} className={cx('inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap ring-1 ring-inset', toneClass[tone])}>
+    <span title={title} className={cx('inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-xs font-medium whitespace-nowrap ring-1 ring-inset', toneClass[tone])}>
+      {dot && <span aria-hidden className="size-1.5 rounded-full bg-current opacity-80" />}
       {children}
     </span>
   );
@@ -156,7 +169,7 @@ export function Badge({ tone = 'slate', children, title }: { tone?: Tone; childr
 
 export function Alert({ tone = 'blue', title, children }: { tone?: Tone; title?: ReactNode; children?: ReactNode }) {
   return (
-    <div role={tone === 'red' ? 'alert' : 'status'} className={cx('rounded-md px-3 py-2.5 text-sm ring-1 ring-inset', toneClass[tone])}>
+    <div role={tone === 'red' ? 'alert' : 'status'} className={cx('rounded-lg px-3.5 py-3 text-sm ring-1 ring-inset', toneClass[tone])}>
       {title && <p className="font-medium">{title}</p>}
       {children && <div className={cx(title ? 'mt-0.5' : '')}>{children}</div>}
     </div>
@@ -179,7 +192,9 @@ const STAGE_TONE: Record<OrderStage, Tone> = {
 export function StageBadge({ stage, sideState }: { stage: OrderStage; sideState?: SideState }) {
   return (
     <span className="inline-flex flex-wrap items-center gap-1">
-      <Badge tone={STAGE_TONE[stage]}>{STAGE_LABEL[stage]}</Badge>
+      <Badge tone={STAGE_TONE[stage]} dot>
+        {STAGE_LABEL[stage]}
+      </Badge>
       {sideState && sideState !== 'NONE' && <Badge tone={sideState === 'ON_HOLD' ? 'amber' : 'red'}>{SIDE_STATE_LABEL[sideState]}</Badge>}
     </span>
   );
@@ -199,15 +214,21 @@ export function StageTracker({ stage }: { stage: OrderStage }) {
             <span
               className={cx(
                 'flex items-center gap-1.5 rounded-full px-2.5 py-1 font-medium',
-                here && (stage === 'RETURNED' ? 'bg-red-600 text-white' : 'bg-brand-600 text-white'),
+                here && (stage === 'RETURNED' ? 'bg-red-600 text-white shadow-button' : 'bg-brand-600 text-white shadow-button'),
                 done && 'bg-brand-50 text-brand-700',
-                !here && !done && 'bg-slate-100 text-slate-400',
+                !here && !done && 'text-slate-400 ring-1 ring-slate-200 ring-inset',
               )}
             >
-              <span aria-hidden className="tabular-nums opacity-70">{i + 1}</span>
+              {done ? (
+                <Check aria-hidden className="size-3" strokeWidth={2.5} />
+              ) : here ? (
+                <span aria-hidden className={cx('size-1.5 rounded-full', stage === 'RETURNED' ? 'bg-white' : 'bg-sun-400')} />
+              ) : (
+                <span aria-hidden className="tabular-nums opacity-70">{i + 1}</span>
+              )}
               {label}
             </span>
-            {i < STAGE_STEPS.length - 1 && <span aria-hidden className={cx('mx-1 h-px w-3 sm:w-5', done ? 'bg-brand-200' : 'bg-slate-200')} />}
+            {i < STAGE_STEPS.length - 1 && <span aria-hidden className={cx('mx-1 h-px w-3 sm:w-5', done ? 'bg-brand-300' : 'bg-slate-200')} />}
           </li>
         );
       })}
@@ -218,7 +239,7 @@ export function StageTracker({ stage }: { stage: OrderStage }) {
 /** Label / value rows. Empty values render as a dash. */
 export function Dl({ rows, className }: { rows: [label: ReactNode, value: ReactNode][]; className?: string }) {
   return (
-    <dl className={cx('grid grid-cols-[minmax(7rem,auto)_1fr] gap-x-4 gap-y-2 text-sm', className)}>
+    <dl className={cx('grid grid-cols-[minmax(7rem,auto)_1fr] gap-x-4 gap-y-2.5 text-sm', className)}>
       {rows.map(([label, value], i) => (
         <div key={i} className="contents">
           <dt className="text-slate-500">{label}</dt>
@@ -233,13 +254,15 @@ export function Stat({ label, value, hint, href, tone }: { label: string; value:
   const body = (
     <>
       <p className="text-xs font-medium text-slate-500">{label}</p>
-      <p className={cx('mt-1 text-2xl font-semibold tabular-nums', tone === 'bad' ? 'text-red-700' : tone === 'warn' ? 'text-amber-700' : 'text-slate-900')}>{value}</p>
-      {hint && <p className="mt-0.5 text-xs text-slate-500">{hint}</p>}
+      <p className={cx('mt-2 text-[26px] leading-none font-semibold tracking-tight tabular-nums', tone === 'bad' ? 'text-red-700' : tone === 'warn' ? 'text-amber-700' : 'text-slate-900')}>
+        {value}
+      </p>
+      {hint && <p className="mt-2 text-xs text-slate-500">{hint}</p>}
     </>
   );
-  const cls = 'block rounded-lg border border-slate-200 bg-white px-4 py-3';
+  const cls = 'block rounded-xl border border-slate-200/80 bg-surface px-4 py-3.5 shadow-card';
   return href ? (
-    <Link href={href} className={cx(cls, 'hover:border-brand-200 hover:bg-brand-50/40')}>
+    <Link href={href} className={cx(cls, 'transition-[border-color,box-shadow] duration-150 hover:border-brand-200 hover:shadow-md')}>
       {body}
     </Link>
   ) : (
@@ -249,7 +272,7 @@ export function Stat({ label, value, hint, href, tone }: { label: string; value:
 
 export function Tabs({ tabs, current }: { tabs: { key: string; label: ReactNode; href: string; count?: number }[]; current: string }) {
   return (
-    <nav className="mb-4 flex flex-wrap gap-1 border-b border-slate-200" aria-label="Sections">
+    <nav className="mb-5 flex flex-wrap gap-1 border-b border-slate-200" aria-label="Sections">
       {tabs.map((t) => (
         <Link
           key={t.key}
@@ -257,12 +280,12 @@ export function Tabs({ tabs, current }: { tabs: { key: string; label: ReactNode;
           scroll={false}
           aria-current={t.key === current ? 'page' : undefined}
           className={cx(
-            '-mb-px flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-medium',
-            t.key === current ? 'border-brand-600 text-brand-700' : 'border-transparent text-slate-500 hover:text-slate-800',
+            '-mb-px flex items-center gap-1.5 border-b-2 px-3 py-2.5 text-sm font-medium transition-colors',
+            t.key === current ? 'border-brand-600 text-slate-900' : 'border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-800',
           )}
         >
           {t.label}
-          {t.count !== undefined && t.count > 0 && <span className="rounded-full bg-slate-100 px-1.5 text-xs tabular-nums text-slate-600">{t.count}</span>}
+          {t.count !== undefined && t.count > 0 && <span className="rounded-md bg-slate-100 px-1.5 text-[11px] font-medium tabular-nums text-slate-600">{t.count}</span>}
         </Link>
       ))}
     </nav>
@@ -270,9 +293,9 @@ export function Tabs({ tabs, current }: { tabs: { key: string; label: ReactNode;
 }
 
 export function Pagination({ page, pageCount, total, hrefFor }: { page: number; pageCount: number; total: number; hrefFor: (page: number) => string }) {
-  if (pageCount <= 1) return <p className="px-4 py-3 text-xs text-slate-500">{total} {total === 1 ? 'result' : 'results'}</p>;
+  if (pageCount <= 1) return <p className="px-5 py-3 text-xs text-slate-500">{total} {total === 1 ? 'result' : 'results'}</p>;
   return (
-    <div className="flex items-center justify-between px-4 py-3 text-xs text-slate-500">
+    <div className="flex items-center justify-between px-5 py-3 text-xs text-slate-500">
       <span>
         {total} results · page {page} of {pageCount}
       </span>
@@ -298,15 +321,15 @@ export function Table({ head, children, className }: { head: ReactNode[]; childr
     <div className={cx('overflow-x-auto', className)}>
       <table className="w-full min-w-max border-collapse text-left text-sm">
         <thead>
-          <tr className="border-b border-slate-200 text-xs font-medium text-slate-500">
+          <tr className="border-b border-slate-200 text-xs text-slate-500">
             {head.map((h, i) => (
-              <th key={i} scope="col" className="px-4 py-2 font-medium whitespace-nowrap">
+              <th key={i} scope="col" className="px-3 py-2.5 font-medium whitespace-nowrap first:pl-5 last:pr-5">
                 {h}
               </th>
             ))}
           </tr>
         </thead>
-        <tbody className="divide-y divide-slate-100">{children}</tbody>
+        <tbody className="divide-y divide-slate-100 [&>tr]:transition-colors [&>tr:hover]:bg-slate-50/70">{children}</tbody>
       </table>
     </div>
   );
@@ -314,7 +337,7 @@ export function Table({ head, children, className }: { head: ReactNode[]; childr
 
 export function Td({ children, className, ...props }: ComponentProps<'td'>) {
   return (
-    <td {...props} className={cx('px-4 py-2.5 align-top', className)}>
+    <td {...props} className={cx('px-3 py-3 align-top first:pl-5 last:pr-5', className)}>
       {children}
     </td>
   );

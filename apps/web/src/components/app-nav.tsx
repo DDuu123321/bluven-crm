@@ -3,7 +3,38 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import {
+  Bell, Circle, ClipboardList, FileClock, FileText, LayoutDashboard, ListChecks, ListTodo, Mail, Package, Plug, ScrollText, Settings2, Signpost,
+  SlidersHorizontal, Sparkles, Sun, Upload, UserCog, UserPlus, Users, Wallet, Wrench, CircleX, type LucideIcon,
+} from 'lucide-react';
 import { cx } from './ui';
+
+/** An icon for each place in the menu. The server sends plain data, so the pictures are picked here. */
+const ICONS: Record<string, LucideIcon> = {
+  '/dashboard': LayoutDashboard,
+  '/orders': ClipboardList,
+  '/orders/unassigned': UserPlus,
+  '/tasks': ListTodo,
+  '/leads/import': Upload,
+  '/team': Users,
+  '/retention': FileClock,
+  '/finance': Wallet,
+  '/ops': Wrench,
+  '/ops/purchasing': Package,
+  '/notifications': Bell,
+  '/settings/lead-sources': Signpost,
+  '/settings/checklist': ListChecks,
+  '/settings/lost-reasons': CircleX,
+  '/settings/email-templates': FileText,
+  '/settings/users': UserCog,
+  '/settings/intake-channels': Plug,
+  '/settings/rules': SlidersHorizontal,
+  '/settings/operations': Settings2,
+  '/settings/pylon': Sun,
+  '/settings/email': Mail,
+  '/settings/assistant': Sparkles,
+  '/audit': ScrollText,
+};
 
 export interface NavItem {
   href: string;
@@ -77,24 +108,31 @@ export function AppNav({ sections, initialCounts }: { sections: NavSection[]; in
     <nav aria-label="Main" className="flex flex-col gap-5">
       {sections.map((section, i) => (
         <div key={i}>
-          {section.title && <p className="mb-1 px-3 text-[11px] font-semibold tracking-wide text-slate-400 uppercase">{section.title}</p>}
-          <ul className="flex flex-col gap-0.5">
+          {section.title && <p className="mb-1.5 px-2.5 text-[11px] font-medium tracking-wider text-slate-400 uppercase">{section.title}</p>}
+          <ul className="flex flex-col gap-px">
             {section.items.map((item) => {
               const active = isActive(pathname, item.href, hrefs);
               const count = item.countKey ? (counts[item.countKey] ?? 0) : 0;
+              const Icon = ICONS[item.href] ?? Circle;
               return (
                 <li key={item.href}>
                   <Link
                     href={item.href}
                     aria-current={active ? 'page' : undefined}
                     className={cx(
-                      'flex items-center justify-between rounded-md px-3 py-1.5 text-sm',
-                      active ? 'bg-brand-50 font-medium text-brand-700' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900',
+                      'group flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] transition-colors',
+                      active ? 'bg-surface font-medium text-slate-900 shadow-xs ring-1 ring-slate-200/80' : 'text-slate-600 hover:bg-slate-200/50 hover:text-slate-900',
                     )}
                   >
-                    <span>{item.label}</span>
+                    <Icon aria-hidden strokeWidth={1.75} className={cx('size-4 shrink-0', active ? 'text-brand-600' : 'text-slate-400 group-hover:text-slate-600')} />
+                    <span className="min-w-0 flex-1 truncate">{item.label}</span>
                     {count > 0 && (
-                      <span className={cx('rounded-full px-1.5 text-xs font-medium tabular-nums', item.urgent ? 'bg-red-100 text-red-700' : 'bg-slate-200 text-slate-700')}>
+                      <span
+                        className={cx(
+                          'rounded-md px-1.5 text-[11px] leading-[18px] font-medium tabular-nums',
+                          item.urgent ? 'bg-red-50 text-red-700 ring-1 ring-red-600/20 ring-inset' : 'bg-slate-200/70 text-slate-600',
+                        )}
+                      >
                         {count > 99 ? '99+' : count}
                       </span>
                     )}

@@ -95,7 +95,7 @@ export function Timeline({ entries }: { entries: TimelineEntry[] }) {
         const quiet = e.type === 'STAGE_CHANGE' || e.type === 'DOCUMENT' || e.type === 'ASSIGNMENT' || e.type === 'TASK';
         return (
           <li key={key} className="flex gap-3">
-            <span aria-hidden className={cx('mt-1.5 size-2.5 shrink-0 rounded-full ring-4 ring-white', style.dot)} />
+            <span aria-hidden className={cx('mt-1.5 size-2.5 shrink-0 rounded-full ring-4 ring-surface', style.dot)} />
             <div className="min-w-0 flex-1">
               <p className={cx('text-sm', quiet ? 'text-slate-600' : 'font-medium text-slate-900')}>
                 {more.length > 0 ? `${more.length + 1} file changes` : e.summary}

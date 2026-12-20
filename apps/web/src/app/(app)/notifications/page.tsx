@@ -27,7 +27,7 @@ export default async function NotificationsPage({ searchParams }: { searchParams
     const query = new URLSearchParams({ ...(k ? { kind: k } : {}), ...(u ? { show: 'unread' } : {}) }).toString();
     return query ? `/notifications?${query}` : '/notifications';
   };
-  const chip = (active: boolean) => cx('inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium ring-1 ring-inset', active ? 'bg-brand-600 text-white ring-brand-600' : 'bg-white text-slate-600 ring-slate-300 hover:bg-slate-50');
+  const chip = (active: boolean) => cx('inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium ring-1 ring-inset', active ? 'bg-brand-600 text-white ring-brand-600' : 'bg-surface text-slate-600 ring-slate-300 hover:bg-slate-50');
 
   return (
     <>

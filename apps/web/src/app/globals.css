@@ -1,37 +1,209 @@
 @import 'tailwindcss';
 
+/* `dark:` follows the theme the person picked (data-theme on <html>), not only the system setting. */
+@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+
+/*
+ * Colours.
+ *
+ * The brand is Bluven's: the blue of the logo (#08498d) and its sun yellow (#fec61f). The greys are
+ * tinted towards that navy, so text reads as ink rather than plain black.
+ *
+ * Pages use the ordinary Tailwind names (slate, brand, red, amber...). For the dark theme the same
+ * names are given darker or lighter values further down, so a page written once works in both.
+ * Three names exist only for this: `canvas` (behind everything), `surface` (cards, menus, inputs)
+ * and `sidebar`.
+ */
 @theme {
-  --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-  --color-brand-50: #eff6ff;
-  --color-brand-100: #dbeafe;
-  --color-brand-200: #bfdbfe;
-  --color-brand-500: #2f6fed;
-  --color-brand-600: #1f5bd6;
-  --color-brand-700: #1a4bb3;
-  --color-brand-900: #142f6b;
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+
+  --color-canvas: #f5f7fa;
+  --color-surface: #ffffff;
+  --color-sidebar: #eef1f5;
+
+  --color-slate-50: #f6f8fb;
+  --color-slate-100: #eef2f7;
+  --color-slate-200: #e3e8ef;
+  --color-slate-300: #cdd5df;
+  --color-slate-400: #98a4b5;
+  --color-slate-500: #677589;
+  --color-slate-600: #4b596d;
+  --color-slate-700: #344256;
+  --color-slate-800: #1e2b3e;
+  --color-slate-900: #0f1c30;
+  --color-slate-950: #0a1424;
+
+  --color-brand-50: #eff5fc;
+  --color-brand-100: #dce8f6;
+  --color-brand-200: #b9d1ee;
+  --color-brand-300: #8ab1e0;
+  --color-brand-400: #4f88c9;
+  --color-brand-500: #2468b2;
+  --color-brand-600: #08498d;
+  --color-brand-700: #063c76;
+  --color-brand-800: #08325f;
+  --color-brand-900: #0a2a4e;
+  --color-brand-950: #0a1828;
+  /* A filled brand button when the pointer is on it: darker in the light theme, brighter in the dark. */
+  --color-brand-hover: #063c76;
+
+  --color-sun-100: #fff3cc;
+  --color-sun-300: #ffdc6b;
+  --color-sun-400: #fed043;
+  --color-sun-500: #fec61f;
+  --color-sun-600: #e0a800;
+
+  --shadow-xs: 0 1px 2px 0 rgb(15 28 48 / 0.05);
+  --shadow-sm: 0 1px 2px 0 rgb(15 28 48 / 0.05), 0 1px 3px 0 rgb(15 28 48 / 0.07);
+  --shadow-md: 0 2px 4px -1px rgb(15 28 48 / 0.06), 0 4px 8px -2px rgb(15 28 48 / 0.08);
+  --shadow-lg: 0 4px 6px -2px rgb(15 28 48 / 0.05), 0 12px 24px -4px rgb(15 28 48 / 0.12);
+  --shadow-xl: 0 8px 12px -4px rgb(15 28 48 / 0.06), 0 24px 48px -12px rgb(15 28 48 / 0.18);
+  /* Cards: a hairline of shadow under the border, so they sit just above the page. */
+  --shadow-card: 0 1px 2px 0 rgb(15 28 48 / 0.04), 0 1px 1px 0 rgb(15 28 48 / 0.03);
+  /* The raised top edge of a filled button. */
+  --shadow-button: inset 0 1px 0 0 rgb(255 255 255 / 0.14), 0 1px 2px 0 rgb(10 24 40 / 0.22);
+}
+
+/* The dark theme: a deep navy page with lighter cards on it. */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --color-canvas: #0a1220;
+  --color-surface: #0f1a2b;
+  --color-sidebar: #08101c;
+
+  --color-slate-50: #142035;
+  --color-slate-100: #18263d;
+  --color-slate-200: #22324d;
+  --color-slate-300: #31435f;
+  --color-slate-400: #5f708b;
+  --color-slate-500: #8493aa;
+  --color-slate-600: #a4b1c4;
+  --color-slate-700: #c3ccda;
+  --color-slate-800: #dae1ea;
+  --color-slate-900: #edf1f6;
+  --color-slate-950: #f7f9fc;
+
+  --color-brand-50: #10233b;
+  --color-brand-100: #142c4a;
+  --color-brand-200: #1f3f66;
+  --color-brand-300: #2f5a8f;
+  --color-brand-400: #4f82c2;
+  --color-brand-500: #5f95d6;
+  --color-brand-600: #2b6cbb;
+  --color-brand-700: #9cc2f0;
+  --color-brand-800: #c4dbf6;
+  --color-brand-900: #e0ecfa;
+  --color-brand-950: #f0f6fd;
+  --color-brand-hover: #3a7ccb;
+
+  --color-red-50: oklch(26% 0.06 22);
+  --color-red-100: oklch(30% 0.08 22);
+  --color-red-200: oklch(38% 0.11 23);
+  --color-red-300: oklch(47% 0.14 24);
+  --color-red-400: oklch(60% 0.18 24);
+  --color-red-500: oklch(65% 0.2 25);
+  --color-red-600: oklch(58% 0.2 26);
+  --color-red-700: oklch(78% 0.13 20);
+  --color-red-800: oklch(84% 0.09 18);
+  --color-red-900: oklch(90% 0.05 17);
+
+  --color-amber-50: oklch(27% 0.05 70);
+  --color-amber-100: oklch(31% 0.065 70);
+  --color-amber-200: oklch(39% 0.08 72);
+  --color-amber-300: oklch(52% 0.11 74);
+  --color-amber-400: oklch(68% 0.15 75);
+  --color-amber-500: oklch(76% 0.16 76);
+  --color-amber-600: oklch(70% 0.15 70);
+  --color-amber-700: oklch(84% 0.13 82);
+  --color-amber-800: oklch(88% 0.1 85);
+  --color-amber-900: oklch(92% 0.06 90);
+
+  --color-emerald-50: oklch(26% 0.045 165);
+  --color-emerald-100: oklch(30% 0.06 165);
+  --color-emerald-200: oklch(37% 0.075 165);
+  --color-emerald-300: oklch(50% 0.1 164);
+  --color-emerald-400: oklch(65% 0.14 163);
+  --color-emerald-500: oklch(70% 0.15 162);
+  --color-emerald-600: oklch(62% 0.13 162);
+  --color-emerald-700: oklch(81% 0.12 163);
+  --color-emerald-800: oklch(87% 0.09 164);
+  --color-emerald-900: oklch(92% 0.05 166);
+
+  --color-violet-50: oklch(26% 0.06 293);
+  --color-violet-100: oklch(30% 0.08 293);
+  --color-violet-200: oklch(38% 0.11 293);
+  --color-violet-300: oklch(50% 0.15 293);
+  --color-violet-400: oklch(64% 0.18 293);
+  --color-violet-500: oklch(68% 0.18 293);
+  --color-violet-600: oklch(60% 0.19 293);
+  --color-violet-700: oklch(81% 0.11 294);
+  --color-violet-800: oklch(87% 0.08 295);
+  --color-violet-900: oklch(92% 0.05 295);
+
+  --color-blue-50: oklch(26% 0.05 258);
+  --color-blue-100: oklch(30% 0.07 258);
+  --color-blue-200: oklch(38% 0.09 258);
+  --color-blue-300: oklch(50% 0.13 258);
+  --color-blue-400: oklch(64% 0.15 258);
+  --color-blue-500: oklch(68% 0.16 258);
+  --color-blue-600: oklch(60% 0.17 260);
+  --color-blue-700: oklch(81% 0.1 255);
+  --color-blue-800: oklch(87% 0.07 253);
+  --color-blue-900: oklch(92% 0.04 252);
+
+  --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.3);
+  --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.3), 0 1px 3px 0 rgb(0 0 0 / 0.25);
+  --shadow-md: 0 2px 4px -1px rgb(0 0 0 / 0.35), 0 4px 8px -2px rgb(0 0 0 / 0.35);
+  --shadow-lg: 0 4px 6px -2px rgb(0 0 0 / 0.35), 0 12px 24px -4px rgb(0 0 0 / 0.5);
+  --shadow-xl: 0 8px 12px -4px rgb(0 0 0 / 0.4), 0 24px 48px -12px rgb(0 0 0 / 0.6);
+  --shadow-card: 0 1px 2px 0 rgb(0 0 0 / 0.25);
+  --shadow-button: inset 0 1px 0 0 rgb(255 255 255 / 0.12), 0 1px 2px 0 rgb(0 0 0 / 0.4);
 }
 
 html {
   color-scheme: light;
+  -webkit-text-size-adjust: 100%;
 }
 
 body {
-  @apply bg-slate-50 text-slate-900 antialiased;
+  @apply bg-canvas text-slate-900 antialiased;
   font-size: 14px;
+  /* Inter's alternates for an open 4, 6 and 9 and a single-storey a: calmer at small sizes. */
+  font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  letter-spacing: -0.003em;
+}
+
+/* Figures line up in columns wherever there are tables. */
+table {
+  font-variant-numeric: tabular-nums;
+}
+
+::selection {
+  background: color-mix(in oklab, var(--color-brand-500) 28%, transparent);
 }
 
 /* Native dialogs: centre them and dim the page behind. */
 dialog {
-  @apply m-auto rounded-xl border border-slate-200 bg-white p-0 shadow-xl;
+  @apply m-auto rounded-xl border border-slate-200 bg-surface p-0 text-slate-900 shadow-xl;
   max-width: min(42rem, calc(100vw - 2rem));
   width: 100%;
 }
 dialog::backdrop {
-  background: rgb(15 23 42 / 0.45);
+  background: rgb(10 20 36 / 0.5);
+  backdrop-filter: blur(2px);
 }
 
-/* One consistent focus ring for keyboard users. */
-:focus-visible {
-  outline: 2px solid var(--color-brand-500);
-  outline-offset: 2px;
+/* One consistent focus ring for keyboard users. In the base layer, so form fields can draw their own. */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--color-brand-500);
+    outline-offset: 2px;
+  }
+}
+
+/* Thin, quiet scrollbars that follow the theme. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-slate-300) transparent;
 }

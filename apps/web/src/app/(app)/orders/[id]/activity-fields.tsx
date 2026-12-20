@@ -30,7 +30,7 @@ export function ActivityFields({ nowLocal }: { nowLocal: string }) {
             onClick={() => setType(t.value)}
             className={cx(
               'rounded-full px-3 py-1 text-xs font-medium ring-1 ring-inset',
-              type === t.value ? 'bg-brand-600 text-white ring-brand-600' : 'bg-white text-slate-600 ring-slate-200 hover:bg-slate-50',
+              type === t.value ? 'bg-brand-600 text-white ring-brand-600' : 'bg-surface text-slate-600 ring-slate-200 hover:bg-slate-50',
             )}
           >
             {t.label}
