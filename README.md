@@ -21,11 +21,11 @@ the first deployment, on Railway.
   Zoho Mail, the AI assistant, document retention, the report and e-mail templates. Everything the
   meeting of 1 December asked for is in. The defaults the business has still to confirm are listed
   in [docs/meeting-2026-12-01.md](docs/meeting-2026-12-01.md).
-- **Checked from 18 to 20 December, before deploying:** the type check, the lint, the build, 783
+- **Checked from 18 to 20 December, before deploying:** the type check, the lint, the build, 787
   unit and integration tests and 37 browser tests pass. The production image was taken three times
   through the first-deployment steps of the guide on an empty database (start-up, first sign-in, an
   upload, a redeploy). The first and the last of those images were built from the committed files,
-  and so was the one the fixes of 20 December were tried on. The documents were read against the
+  and so were the ones the fixes of 20 December were tried on. The documents were read against the
   code, and what the guide says about Railway against Railway's own documentation. Nothing was
   found that would stop the deployment; what differed was corrected, and the small defects that
   turned up were fixed with tests. Nothing has run on Railway itself yet.
@@ -307,7 +307,7 @@ docker compose up -d --build
 | `BLUVEN_LEADS_URL`, `BLUVEN_LEADS_KEY` | Collect new leads from the Bluven website's CMS once a minute (`GET /api/crm/leads` there). The key equals `CRM_SYNC_KEY` on the CMS | off |
 | `BLUVEN_LEADS_SINCE` | First run only: also take over leads created since this time, as history | from now |
 | `MAIL_RELAY_URL`, `MAIL_RELAY_KEY` | Send notification emails through an HTTPS relay (the website's `/api/send-mail`). For hosts that block outgoing SMTP; wins over SMTP when both are set | off |
-| `SMTP_URL`, `MAIL_FROM` | Send notification emails by SMTP. An `@ / ? # :` in the user name or the password is written as `%40 %2F %3F %23 %3A` | off |
+| `SMTP_URL`, `MAIL_FROM` | Send notification emails by SMTP: `smtps://user:password@host:465`, with nothing after the port. An `@ / ? # : %` in the user name or the password is written as `%40 %2F %3F %23 %3A %25` | off |
 | `ZOHO_CLIENT_ID`, `ZOHO_CLIENT_SECRET` | Customer e-mail: the Zoho application through which each salesperson connects their own mailbox (redirect address `<APP_URL>/api/zoho/callback`). The automatic e-mails to customers go out through a connected mailbox too. The secret also protects the stored mailbox tokens | off |
 | `ZOHO_ACCOUNTS_URL`, `ZOHO_MAIL_URL` | Zoho's sign-in and mail addresses, for an account outside the Australian data centre | `accounts.zoho.com.au`, `mail.zoho.com.au` |
 | `ZOHO_REQUESTS_PER_MINUTE` | The most requests the worker sends Zoho in a minute while reading mailboxes, all mailboxes together. Zoho blocks an application that passes 30 | `24` |
