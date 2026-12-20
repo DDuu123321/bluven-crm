@@ -1,7 +1,7 @@
 # Bluven CRM 部署与上线指南
 
-版本：v1.8
-日期：2026-12-19
+版本：v1.9
+日期：2026-12-20
 读者：负责安装、上线和日常维护系统的人
 
 ---
@@ -73,6 +73,7 @@ CRM 不放在 `www.bluven.com.au/某个路径` 下面，原因有两个：网站
   - 连续输错 5 次之后，在 Users 页面重置的账号马上能登录，用命令行重置的仍要等。
   - 报价的表单不带长度、分块发来时能传，空的和超过 60 MB 的被拒绝。
   - 直接对 CRM 的网页服务慢速上传：297 秒传完的成功；更慢的在 5 分钟多一点被断开，两次分别在第 326 和第 328 秒，没传完的那一半随即被清掉。
+- 2026-12-20 推送之后又复查了一遍，改了三处代码，用改后提交的代码重建镜像试过：时区写成 `+10:00` 时启动被拦下，日志里写着是这一项；通知邮件的 `SMTP_URL` 写得读不出来、网站线索的密钥和 Pylon 的 token 断成两行时，CRM 照常启动，后台任务启动的那一行写明通知邮件发不出去，网站线索和 Pylon 的状态里记的原因是断成了两行，日志、数据库和通知里都找不到密码或密钥的任何一部分。
 - **没有在 Railway 平台本身部署过。** 第 2、3 节的页面步骤在 2026-12-17 对照 Railway 的官方文档核对过，2026-12-18 又核对一遍并改了几处，按钮名称可能略有出入。Railway 的备份和恢复、回滚、`railway ssh` 都还没有实际用过。数据库只能经 IPv6 连接的情况（见第 11 节）也没有测过。
 - 附录里自己服务器的那一套（Compose、Caddy 的 HTTPS、备份和恢复脚本）在本机完整跑过。
 - Pylon 已用真实账号只读验证过（见第 6 节）。正式域名的证书签发没有做过。客户邮件（第 7 节）是对着一个替身 Zoho 服务测的，没有连过真实的 Zoho 账号；限速、会话编号和撤销授权这几处是按 Zoho 2026 年 11 月的官方文档写的，Zoho 被要求慢一点时到底怎么回答，文档没有写，只能等真实使用时确认。AI 助手（第 8 节）是对着一个替身模型服务测的，没有用真实密钥调用过。从网站拉线索是对着一个按网站代码写的替身接口测的，没有连过真实的网站后台；邮件中继同样是对着替身测的。
@@ -194,7 +195,7 @@ GEMINI_API_KEY=
 - `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=30` 是给 Railway 看的，CRM 自己不读它。重新部署时 Railway 先通知旧的那一份停下，按它的文档，默认一秒都不等就强行结束。写了这一行，它最多等 30 秒，后台任务能把手上的事做完再停。CRM 空闲时一收到通知就停，不会多等。
 - `SEED_ADMIN_EMAIL`、`SEED_ADMIN_NAME` 和 `SEED_ADMIN_PASSWORD` 三项只在第一次启动、数据库里还没有用户时用到。临时密码至少 10 位，里面至少有 4 个不同的字符，不能就是管理员的邮箱。邮箱不是一个邮箱地址，姓名或密码还是上面尖括号里的说明文字，或者临时密码不合这几条时，CRM 不会启动，部署日志里写着是哪一项，比如 `SEED_ADMIN_PASSWORD: Use at least 10 characters.`。改对后点 Deploy。
 - `SEED_ADMIN_EMAIL` 这一行空着或者没有时，CRM 照常启动，但不建管理员，部署日志里是 `SEED_ADMIN_EMAIL is not set: no admin account was created.`，这时没有账号能登录。把三项填上再点 Deploy 即可。
-- `APP_TIMEZONE` 和 `MAX_UPLOAD_MB` 照上面的值填。时区写成了这台服务器不认识的名字，或者上传上限不是一个大于 0 的数字（比如写成 `200MB`）时，CRM 不会启动，部署日志里写着是哪一项。
+- `APP_TIMEZONE` 和 `MAX_UPLOAD_MB` 照上面的值填。时区写成了这台服务器不认识的名字或者 `+10:00` 这样的时差，或者上传上限不是一个大于 0 的数字（比如写成 `200MB`）时，CRM 不会启动，部署日志里写着是哪一项。
 - Railway 如果不接受等号后面空着的行，把那几行删掉即可，以后要用哪一项再加。Railway 的文档没有写空值怎么处理，这一点要到实际粘贴时才知道。
 - 空着的几项，各在后面的章节里说怎么填：
   - `BLUVEN_LEADS_URL` 和 `BLUVEN_LEADS_KEY`：网站线索，见第 4 节。要等网站后台的地址确认了再填。两项没填全时，CRM 不去取线索，别的部分照常。
@@ -729,7 +730,7 @@ SMTP_URL=smtps://crm%40bluven.com.au:应用专用密码@smtp.zoho.com.au:465
 MAIL_FROM=Bluven CRM <crm@bluven.com.au>
 ```
 
-邮箱里的 `@` 在这里要写成 `%40`。`MAIL_FROM` 的地址必须是这个 Zoho 账号自己的邮箱或别名，否则 Zoho 会拒发。建议在 Zoho 里为这个账号生成应用专用密码。
+邮箱里的 `@` 在这里要写成 `%40`。密码里有 `@` `/` `?` `#` `:` 的，分别写成 `%40` `%2F` `%3F` `%23` `%3A`。地址写得读不出来时，每封通知邮件都发不出去，日志里写着 `SMTP_URL is not a valid address`，不会写出地址和密码。`MAIL_FROM` 的地址必须是这个 Zoho 账号自己的邮箱或别名，否则 Zoho 会拒发。建议在 Zoho 里为这个账号生成应用专用密码。
 
 两种都配了的话，用中继。
 
@@ -737,7 +738,7 @@ MAIL_FROM=Bluven CRM <crm@bluven.com.au>
 
 ### 时区和上传上限
 
-`APP_TIMEZONE` 默认 `Australia/Sydney`，决定界面上的日期时间和"今天"是哪一天。
+`APP_TIMEZONE` 默认 `Australia/Sydney`，决定界面上的日期时间和"今天"是哪一天。要写地名，比如 `Australia/Brisbane`，不能写成 `+10:00` 这样的时差：网页和数据库对时差的正负理解相反，按天、按周、按月的统计会错开，写成 `+10:00` 时错开 20 小时。
 
 `MAX_UPLOAD_MB` 是资料页上传单个文件的上限。在 Railway 上保持 2.4 里填的 200，原因见 2.9。
 
@@ -781,7 +782,7 @@ MAIL_FROM=Bluven CRM <crm@bluven.com.au>
 CRM 连不上数据库。按这个顺序看：Postgres 服务是不是绿色的；`DATABASE_URL` 是不是 `${{Postgres.DATABASE_URL}}`，花括号里的名字和数据库服务的名字是不是一样；两个服务是不是在同一个项目的同一个环境里。都对还连不上的话，把这几行日志发给开发者。Railway 上 2025 年 10 月 16 日之前建的环境，内部网络的名字只解析到 IPv6 地址，这种情况没有实测过。
 
 **Intake channels 页显示 Failing。**
-页面上会写原因。最常见的是两边的密钥不一致：CRM 的 `BLUVEN_LEADS_KEY` 必须和网站后台的 `CRM_SYNC_KEY` 完全相同。提示 "not switched on there" 说明网站后台那边还没设 `CRM_SYNC_KEY`。
+页面上会写原因。最常见的是两边的密钥不一致：CRM 的 `BLUVEN_LEADS_KEY` 必须和网站后台的 `CRM_SYNC_KEY` 完全相同。提示 "not switched on there" 说明网站后台那边还没设 `CRM_SYNC_KEY`。提示 "has a line break in the middle" 说明复制密钥时断成了两行，重新复制成一行再点 Deploy。`PYLON_API_TOKEN` 断成两行时，Administration → Pylon 页上是同样的提示。页面、通知和日志里都不会写出密钥本身。
 
 **忘记密码。**
 管理员在 Administration → Users 里点 Reset password，设一个新的临时密码。如果唯一的管理员自己忘了密码，按 3.5 用 `railway ssh` 连进 CRM 的容器，执行下面的命令。系统会生成一个临时密码并只显示这一次，同时解除该账号的锁定；登录后系统会要求改掉。
@@ -803,7 +804,7 @@ cd /repo/packages/core && node --import tsx src/cli/reset-password.ts 管理员�
 **收不到通知邮件。**
 检查 `MAIL_RELAY_URL` 和 `MAIL_RELAY_KEY` 是否和网站后台的一致，改完有没有点 Deploy。只填了 `SMTP_URL` 的话，在 Hobby 计划下发不出去，见第 9 节。系统内的通知不受影响。
 
-原因在 CRM 服务的 Deploy Logs 里（见 3.2）。后台任务启动时，`worker started` 下面那一行的 `notification emails:` 后面写着现在走哪条路；两项只填了一项时，写着缺的是哪一个。发不出去时，`notification-emails:` 开头的行写着失败了几封和第一封失败的原因，比如 `mail relay answered 401` 是密钥和网站后台的不一致。
+原因在 CRM 服务的 Deploy Logs 里（见 3.2）。后台任务启动时，`worker started` 下面那一行的 `notification emails:` 后面写着现在走哪条路；两项只填了一项时，写着缺的是哪一个。发不出去时，带 `notification-emails:` 的那一行（前面是时间）写着失败了几封和第一封失败的原因，比如 `mail relay answered 401` 是密钥和网站后台的不一致。
 
 **连接邮箱时 Zoho 提示 Invalid Redirect Uri，或者跳回来显示出错。**
 Zoho 自己的页面提示 Invalid Redirect Uri：登记的回调地址和 CRM 的地址不一致。到 `api-console.zoho.com.au` 打开那个 Client，把 Authorized Redirect URIs 改成 Administration → Email 页面上显示的那一串。
@@ -946,7 +947,7 @@ docker compose ps
 ### A.5 和正文不一样的地方
 
 - **通知邮件。** 可以走邮件中继，也可以直接用 SMTP，变量见第 9 节。
-- **上传上限。** `MAX_UPLOAD_MB` 默认 500。调大时，同时把 `deploy/Caddyfile` 里的 `max_size` 调到比它略大。单个文件同样要在 5 分钟内传完，这是 CRM 的网页服务自己的时限。时区或上传上限填错时，这一套不会像 Railway 上那样拒绝启动：上限不是数字就按 500 算，时区不认识的话带日期的页面会打不开。
+- **上传上限。** `MAX_UPLOAD_MB` 默认 500。调大时，同时把 `deploy/Caddyfile` 里的 `max_size` 调到比它略大。单个文件同样要在 5 分钟内传完，这是 CRM 的网页服务自己的时限。时区或上传上限填错时，这一套不会像 Railway 上那样拒绝启动：上限不是数字就按 500 算，时区不认识的话带日期的页面会打不开，时区写成 `+10:00` 这样的时差的话按天、按周、按月的统计会错开。
 - **日常检查。** 服务状态看 `docker compose ps`，后台任务看 `docker compose logs --since 1h worker`，磁盘空间看 `df -h`。
 - **打不开，或者证书错误。** 确认 80 和 443 端口对公网开放，然后看 `docker compose logs caddy`。
 - **唯一的管理员忘了密码。** 在服务器上执行下面的命令。系统会生成一个临时密码并只显示这一次，同时解除该账号的锁定。
