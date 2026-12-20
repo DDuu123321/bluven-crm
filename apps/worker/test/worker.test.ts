@@ -438,11 +438,13 @@ describe('a relay that is only half set up, and a reason that quotes a secret', 
     expect(note).toMatchObject({ emailStatus: 'PENDING', emailAttempts: 1, emailError: 'Headers.append: "[removed]" is an invalid header value.' });
   });
 
+  const unreadable = 'SMTP_URL is not a valid address. It has the form smtps://user:password@host:465, and an @ / ? # : or % in the user name or the password is written as %40 %2F %3F %23 %3A or %25.';
+
   it('says nothing of an SMTP address it cannot read, at start-up or when sending', async () => {
     // A password with a / and a # in it that were not written as %2F and %23. The address cannot be
     // read, and the error the mail library would throw for it carries all of it.
     set({ MAIL_RELAY_URL: '', MAIL_RELAY_KEY: '', SMTP_URL: 'smtps://crm%40example.com.au:Ab/cd#123@smtp.example.com.au:465' });
-    const reason = 'SMTP_URL is not a valid address. It has the form smtps://user:password@host:465, and an @ / ? # or : in the user name or the password is written as %40 %2F %3F %23 or %3A.';
+    const reason = unreadable;
     expect(describeMailSetup()).toBe(`on, by SMTP, but nothing will go out: ${reason}`);
     const sam = await makeUser(['SALES']);
     await notifyUsers(db, systemCtx(db, 'System', () => new Date('2026-11-10T01:00:00Z')), [sam.id], { type: 't', title: 'Hello' });
@@ -451,6 +453,47 @@ describe('a relay that is only half set up, and a reason that quotes a secret', 
     expect(await db.notification.findFirstOrThrow()).toMatchObject({ emailStatus: 'PENDING', emailAttempts: 1, emailError: reason });
     set({ MAIL_RELAY_URL: 'https://www.bluven.example/api/send-mail', MAIL_RELAY_KEY: '', SMTP_URL: 'smtps://crm%40example.com.au:Ab/cd#123@smtp.example.com.au:465' });
     expect(describeMailSetup()).toBe(`on, by SMTP (the relay is not used: MAIL_RELAY_URL is set, MAIL_RELAY_KEY is not), but nothing will go out: ${reason}`);
+  });
+
+  it('takes an SMTP address only when it is read as it was written', async () => {
+    // Each of these gets past the URL parser. nodemailer refuses some of them with an error that
+    // repeats the whole address, and reads the others wrongly: a / # or ? in the password ends the
+    // address early, and with an @ before it, the part of the password after the @ is taken for the
+    // host and named when that host is not found.
+    const refused = [
+      'smtps://crm%40example.com.au:2026#Fake-pass-9@smtp.example.com.au:465',
+      'smtps://crm%40example.com.au:#Fake-pass-9@smtp.example.com.au:465',
+      'smtps://crm%40example.com.au:123/Fake-pass-9@smtp.example.com.au:465',
+      'smtps://crm%40example.com.au:Fake-pass-9@smtp%2Fexample.com.au:465',
+      'smtps://crm%40example.com.au:Solar@Fakehome#1@smtp.example.com.au:465',
+      'smtps://crm%40example.com.au:Solar@Fakehome/1@smtp.example.com.au:465',
+      'smtps://crm%40example.com.au:Solar@Fakehome?1@smtp.example.com.au:465',
+      // Without the // after the scheme, which nodemailer puts back before it reads the address.
+      'smtps:crm%40example.com.au:2026#Fake-pass-9@smtp.example.com.au:465',
+      // Not the address of a mail server at all.
+      'https://crm%40example.com.au:Fake-pass-9@smtp.example.com.au:465',
+    ];
+    for (const address of refused) {
+      await resetDb();
+      set({ MAIL_RELAY_URL: '', MAIL_RELAY_KEY: '', SMTP_URL: address });
+      expect(describeMailSetup(), address).toBe(`on, by SMTP, but nothing will go out: ${unreadable}`);
+      const sam = await makeUser(['SALES']);
+      await notifyUsers(db, systemCtx(db, 'System', () => new Date('2026-11-10T01:00:00Z')), [sam.id], { type: 't', title: 'Hello' });
+      expect(await sendNotificationEmails(db, new Date('2026-11-10T01:05:00Z')), address).toEqual({ sent: 0, skipped: 0, failed: 1, firstError: unreadable });
+      expect((await db.notification.findFirstOrThrow()).emailError, address).toBe(unreadable);
+    }
+    // Written in one of the ways that nodemailer reads as meant, the address is taken.
+    for (const address of [
+      'smtps://crm%40example.com.au:Fake-pass-9@smtp.example.com.au:465',
+      'smtps://crm%40example.com.au:Fake-pass-9@smtp.example.com.au:465/',
+      'smtps://crm%40example.com.au:Fake-pass-9@smtp.example.com.au:465?pool=true',
+      'smtps:crm%40example.com.au:Fake-pass-9@smtp.example.com.au:465',
+      'SMTPS://crm@example.com.au:Sol@r:pass-9@smtp.example.com.au:465',
+      'smtp://127.0.0.1:2525',
+    ]) {
+      set({ MAIL_RELAY_URL: '', MAIL_RELAY_KEY: '', SMTP_URL: address });
+      expect(describeMailSetup(), address).toBe('on, by SMTP');
+    }
   });
 
   it('keeps the mail account’s password out of it too, and puts a long reason on one short line', async () => {
@@ -519,6 +562,23 @@ describe('notification emails over SMTP', () => {
       expect(decoded).toContain(`Open in Bluven CRM: https://crm.example.com.au/notifications/${note.id}`);
       expect(decoded).toContain('Meter box photo is blurry &lt;retake it&gt;.');
       expect(decoded).toContain(`<a href="https://crm.example.com.au/notifications/${note.id}">Open in Bluven CRM</a>`);
+    } finally {
+      await smtp.close();
+    }
+  });
+
+  it('reads the address as nodemailer does: without the // after the scheme, and with an @ and a : left in the password', async () => {
+    const smtp = await startSmtpServer();
+    try {
+      process.env.SMTP_URL = `smtp:crm@example.com.au:Sol@r:pass@127.0.0.1:${smtp.port}`;
+      process.env.MAIL_FROM = 'Bluven CRM <crm@example.com.au>';
+      resetConfigCache();
+      setMailSender(undefined);
+      expect(describeMailSetup()).toBe('on, by SMTP');
+      const sam = await makeUser(['SALES']);
+      await notifyUsers(db, systemCtx(db, 'System', () => new Date('2026-11-10T01:00:00Z')), [sam.id], { type: 't', title: 'Hello' });
+      expect(await sendNotificationEmails(db, new Date('2026-11-10T01:05:00Z'))).toEqual({ sent: 1, skipped: 0, failed: 0 });
+      expect(smtp.deliveries[0]).toMatchObject({ user: 'crm@example.com.au', pass: 'Sol@r:pass', to: [sam.email] });
     } finally {
       await smtp.close();
     }

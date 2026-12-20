@@ -57,17 +57,49 @@ function smtpSender(transport: Transporter, from: string): MailSender {
   };
 }
 
+const SMTP_URL_PROBLEM =
+  'SMTP_URL is not a valid address. It has the form smtps://user:password@host:465, and an @ / ? # : or % in the user name or the password is written as %40 %2F %3F %23 %3A or %25.';
+
 /**
- * Why SMTP_URL cannot be used, or '' when it can. nodemailer reads the address itself, and when it
- * cannot, its error carries the whole address, password and all, for the job’s log to print every
- * minute. So the address is read here first, and what is said about it leaves the address out.
+ * SMTP_URL as nodemailer reads it: without the spaces and control characters around it, and with
+ * the // that it puts back after a scheme written without one (smtps:user:password@host:465).
  */
-function smtpUrlProblem(url: string): string {
+function smtpUrlAsRead(url: string): string {
+  let start = 0;
+  let end = url.length;
+  while (start < end && url.charCodeAt(start) <= 0x20) start++;
+  while (end > start && url.charCodeAt(end - 1) <= 0x20) end--;
+  const trimmed = url.slice(start, end);
+  const slashless = /^([a-zA-Z][a-zA-Z0-9+.-]*:)(?!\/\/)([\s\S]+)$/.exec(trimmed);
+  return slashless ? `${slashless[1]}//${slashless[2]}` : trimmed;
+}
+
+/**
+ * nodemailer, set up to send by SMTP_URL, or why it cannot be. nodemailer reads the address itself,
+ * and when it cannot, its error carries the whole address, password and all, for the job’s log to
+ * print every minute. Nor is an address it can read always read as meant: in a password with an @
+ * in it, followed by a / ? or #, the part after the @ is taken for the host, and the error for a
+ * host that is not found names it. So the address is read here first, the way nodemailer reads it,
+ * and is used only when it is read as written; nothing nodemailer says about it is passed on.
+ */
+function smtpTransport(url: string): Transporter | string {
+  const asRead = smtpUrlAsRead(url);
+  let parsed: URL;
   try {
-    new URL(url);
-    return '';
+    parsed = new URL(asRead);
   } catch {
-    return 'SMTP_URL is not a valid address. It has the form smtps://user:password@host:465, and an @ / ? # or : in the user name or the password is written as %40 %2F %3F %23 or %3A.';
+    return SMTP_URL_PROBLEM;
+  }
+  // The address ends with the host and the port. A path, a # or an @ after a ? is what is left
+  // over when a / # or ? in the user name or the password ended the address too soon.
+  const readAsWritten = parsed.hostname !== '' && ['', '/'].includes(parsed.pathname) && !asRead.includes('#') && !parsed.search.includes('@');
+  if (!readAsWritten || (parsed.protocol !== 'smtp:' && parsed.protocol !== 'smtps:')) return SMTP_URL_PROBLEM;
+  try {
+    // Short timeouts: a host that silently drops SMTP must not pin the job for minutes per message.
+    return nodemailer.createTransport({ url, connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 20_000 });
+  } catch {
+    // Something else it cannot take, such as a %2F in the host. What it says repeats the address.
+    return SMTP_URL_PROBLEM;
   }
 }
 
@@ -77,11 +109,10 @@ function getSender(): MailSender | null {
   const route = notificationEmailRoute(config);
   if (route === 'relay') sender = relaySender(config.mailRelay.url, config.mailRelay.key);
   else if (route === 'smtp') {
-    const problem = smtpUrlProblem(config.smtpUrl);
-    // An address that cannot be read fails each message with the reason, as a server that refuses
+    const transport = smtpTransport(config.smtpUrl);
+    // An address that cannot be used fails each message with the reason, as a server that refuses
     // them would: the reason is kept where failures are reported, and the messages are tried again.
-    // Short timeouts: a host that silently drops SMTP must not pin the job for minutes per message.
-    sender = problem ? () => Promise.reject(new Error(problem)) : smtpSender(nodemailer.createTransport({ url: config.smtpUrl, connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 20_000 }), config.mailFrom);
+    sender = typeof transport === 'string' ? () => Promise.reject(new Error(transport)) : smtpSender(transport, config.mailFrom);
   } else sender = null;
   return sender;
 }
@@ -100,7 +131,9 @@ export function describeMailSetup(): string {
   // said: on a host that blocks SMTP the relay is the only way out.
   const halfRelay = config.mailRelay.url || config.mailRelay.key ? missingOfPair(['MAIL_RELAY_URL', config.mailRelay.url], ['MAIL_RELAY_KEY', config.mailRelay.key]) : '';
   if (route === 'smtp') {
-    const problem = smtpUrlProblem(config.smtpUrl);
+    // Set up as for sending, so that what is said here is what happens to the first message.
+    const transport = smtpTransport(config.smtpUrl);
+    const problem = typeof transport === 'string' ? transport : '';
     return `on, by SMTP${halfRelay ? ` (the relay is not used: ${halfRelay})` : ''}${problem ? `, but nothing will go out: ${problem}` : ''}`;
   }
   return halfRelay ? `off (${halfRelay})` : 'off (neither MAIL_RELAY_URL nor SMTP_URL is set)';
@@ -115,7 +148,7 @@ function withoutSecrets(reason: string): string {
   const config = getConfig();
   const secrets = [config.mailRelay.key, config.smtpUrl];
   try {
-    const { password } = new URL(config.smtpUrl);
+    const { password } = new URL(smtpUrlAsRead(config.smtpUrl));
     secrets.push(password);
     secrets.push(decodeURIComponent(password));
   } catch {
