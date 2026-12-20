@@ -32,8 +32,8 @@ the backups of the database and the disk, a restore drill and a spending alert.
   turned up were fixed with tests.
 - **Deployed on Railway on 20 December:** in a project of its own, on the Hobby plan, in Southeast
   Asia, from the `main` branch. On the temporary address: the four start-up markers, the first
-  admin, sign-in and password change, the audit log, a lead, an upload, and the upload still there
-  after a redeploy. The DNS records for `crm` are in place; the certificate has not been issued yet.
+  admin, sign-in and password change, the audit log with the right visitor address, a lead, uploads
+  with thumbnails, and the uploads still there after a redeploy. The DNS records for `crm` are in place; the certificate has not been issued yet.
   What the deployment turned up, to go into the guide, is listed in
   [docs/project-status.md](docs/project-status.md) under step 2.
 - **Real services:** Pylon has been checked read-only against the real account, and since
