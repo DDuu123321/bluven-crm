@@ -58,7 +58,7 @@ function smtpSender(transport: Transporter, from: string): MailSender {
 }
 
 const SMTP_URL_PROBLEM =
-  'SMTP_URL is not a valid address. It has the form smtps://user:password@host:465, and an @ / ? # : or % in the user name or the password is written as %40 %2F %3F %23 %3A or %25.';
+  'SMTP_URL is not a valid address. It has the form smtps://user:password@host:465 with nothing after the port, and an @ / ? # : or % in the user name or the password is written as %40 %2F %3F %23 %3A or %25.';
 
 /**
  * SMTP_URL as nodemailer reads it: without the spaces and control characters around it, and with
@@ -81,6 +81,11 @@ function smtpUrlAsRead(url: string): string {
  * in it, followed by a / ? or #, the part after the @ is taken for the host, and the error for a
  * host that is not found names it. So the address is read here first, the way nodemailer reads it,
  * and is used only when it is read as written; nothing nodemailer says about it is passed on.
+ *
+ * Options after a ? are not taken either. nodemailer reads them into its settings, and some send
+ * the messages somewhere else or nowhere while they count as sent (jsonTransport, service,
+ * tls.host), replace the timeouts below, or are read in a way that prints what they hold: a proxy
+ * address that cannot be read is printed whole, with its password, by a warning from Node.
  */
 function smtpTransport(url: string): Transporter | string {
   const asRead = smtpUrlAsRead(url);
@@ -90,9 +95,9 @@ function smtpTransport(url: string): Transporter | string {
   } catch {
     return SMTP_URL_PROBLEM;
   }
-  // The address ends with the host and the port. A path, a # or an @ after a ? is what is left
-  // over when a / # or ? in the user name or the password ended the address too soon.
-  const readAsWritten = parsed.hostname !== '' && ['', '/'].includes(parsed.pathname) && !asRead.includes('#') && !parsed.search.includes('@');
+  // The address ends with the host and the port. A path, a ? or a # after them is either an option
+  // or what is left over when a / ? or # in the user name or the password ended the address too soon.
+  const readAsWritten = parsed.hostname !== '' && ['', '/'].includes(parsed.pathname) && !/[?#]/.test(asRead);
   if (!readAsWritten || (parsed.protocol !== 'smtp:' && parsed.protocol !== 'smtps:')) return SMTP_URL_PROBLEM;
   try {
     // Short timeouts: a host that silently drops SMTP must not pin the job for minutes per message.

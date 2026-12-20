@@ -438,7 +438,7 @@ describe('a relay that is only half set up, and a reason that quotes a secret', 
     expect(note).toMatchObject({ emailStatus: 'PENDING', emailAttempts: 1, emailError: 'Headers.append: "[removed]" is an invalid header value.' });
   });
 
-  const unreadable = 'SMTP_URL is not a valid address. It has the form smtps://user:password@host:465, and an @ / ? # : or % in the user name or the password is written as %40 %2F %3F %23 %3A or %25.';
+  const unreadable = 'SMTP_URL is not a valid address. It has the form smtps://user:password@host:465 with nothing after the port, and an @ / ? # : or % in the user name or the password is written as %40 %2F %3F %23 %3A or %25.';
 
   it('says nothing of an SMTP address it cannot read, at start-up or when sending', async () => {
     // A password with a / and a # in it that were not written as %2F and %23. The address cannot be
@@ -470,6 +470,13 @@ describe('a relay that is only half set up, and a reason that quotes a secret', 
       'smtps://crm%40example.com.au:Solar@Fakehome?1@smtp.example.com.au:465',
       // Without the // after the scheme, which nodemailer puts back before it reads the address.
       'smtps:crm%40example.com.au:2026#Fake-pass-9@smtp.example.com.au:465',
+      // Options after the port, which nodemailer would read into its settings. With these the
+      // messages would count as sent and go nowhere, or go to another server.
+      'smtp://crm%40example.com.au:Fake-pass-9@smtp.example.com.au:25?jsonTransport=true',
+      'smtps://crm%40example.com.au:Fake-pass-9@smtp.example.com.au:465?tls.host=127.0.0.1&tls.port=2525',
+      'smtps://crm%40example.com.au:Fake-pass-9@smtp.example.com.au:465?pool=true',
+      // No host at all: nodemailer would try the machine it runs on.
+      'smtp://',
       // Not the address of a mail server at all.
       'https://crm%40example.com.au:Fake-pass-9@smtp.example.com.au:465',
     ];
@@ -486,13 +493,43 @@ describe('a relay that is only half set up, and a reason that quotes a secret', 
     for (const address of [
       'smtps://crm%40example.com.au:Fake-pass-9@smtp.example.com.au:465',
       'smtps://crm%40example.com.au:Fake-pass-9@smtp.example.com.au:465/',
-      'smtps://crm%40example.com.au:Fake-pass-9@smtp.example.com.au:465?pool=true',
       'smtps:crm%40example.com.au:Fake-pass-9@smtp.example.com.au:465',
+      // Control characters around it, which nodemailer drops before it reads the address.
+      '\x01smtps:crm%40example.com.au:Fake-pass-9@smtp.example.com.au:465\x02',
       'SMTPS://crm@example.com.au:Sol@r:pass-9@smtp.example.com.au:465',
       'smtp://127.0.0.1:2525',
     ]) {
       set({ MAIL_RELAY_URL: '', MAIL_RELAY_KEY: '', SMTP_URL: address });
       expect(describeMailSetup(), address).toBe('on, by SMTP');
+    }
+  });
+
+  it('never hands nodemailer a proxy address to read, which Node would print with its password', () => {
+    // A proxy whose port was mistyped. nodemailer reads it with Node's old URL parser, which warns
+    // that the address is invalid and prints it in full, before nodemailer refuses it.
+    const warnings = vi.spyOn(process, 'emitWarning').mockImplementation(() => undefined);
+    try {
+      set({ MAIL_RELAY_URL: '', MAIL_RELAY_KEY: '', SMTP_URL: 'smtps://crm%40example.com.au:Fake-pass-9@smtp.example.com.au:465?proxy=http%3A%2F%2Fcrm%3AFake-pass-9%40proxy.example.com%3A3128%3A' });
+      expect(describeMailSetup()).toBe(`on, by SMTP, but nothing will go out: ${unreadable}`);
+      expect(warnings).not.toHaveBeenCalled();
+    } finally {
+      warnings.mockRestore();
+    }
+  });
+
+  it('finds the password to keep out also in an address without the //, and with control characters around it', async () => {
+    for (const address of ['smtp:crm%40example.com.au:app-pass%2Fword@127.0.0.1:1', '\x01smtp:crm%40example.com.au:app-pass%2Fword@127.0.0.1:1\x02']) {
+      await resetDb();
+      set({ MAIL_RELAY_URL: '', MAIL_RELAY_KEY: '', SMTP_URL: address });
+      // A server that repeats the password when it refuses it, as written and as it was sent.
+      setMailSender(async () => {
+        throw new Error('535 Authentication failed for crm@example.com.au with password app-pass/word (app-pass%2Fword)');
+      });
+      const sam = await makeUser(['SALES']);
+      await notifyUsers(db, systemCtx(db, 'System', () => new Date('2026-11-10T01:00:00Z')), [sam.id], { type: 't', title: 'Hello' });
+      const said = '535 Authentication failed for crm@example.com.au with password [removed] ([removed])';
+      expect(await sendNotificationEmails(db, new Date('2026-11-10T01:05:00Z')), address).toEqual({ sent: 0, skipped: 0, failed: 1, firstError: said });
+      expect((await db.notification.findFirstOrThrow()).emailError, address).toBe(said);
     }
   });
 
