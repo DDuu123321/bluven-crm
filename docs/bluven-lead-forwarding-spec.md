@@ -1,7 +1,7 @@
 # Bluven 网站 → CRM 线索对接说明
 
-版本：v2.2
-日期：2026-12-16
+版本：v2.3
+日期：2026-12-21
 读者：维护 Bluven 网站（仓库 `Website-Restructuring`）的人
 配套文档：`docs/sales-crm-design.md` 第 5 节，`docs/deployment-guide.md` 第 4 节
 
@@ -31,7 +31,7 @@
 只需要两边填同一把密钥，步骤见 `docs/deployment-guide.md` 第 4 节：
 
 - 网站后台（Railway 上的 CMS 服务）：`CRM_SYNC_KEY=<密钥>`
-- CRM：`BLUVEN_LEADS_URL=https://<网站后台的地址>/api/crm/leads`，`BLUVEN_LEADS_KEY=<同一把密钥>`。网站后台现在的地址要先和网站一侧确认：以前写的 `cms.bluven.com.au`，2026-12-16 查 DNS 没有这个名字
+- CRM：`BLUVEN_LEADS_URL=https://<网站后台的地址>/api/crm/leads`，`BLUVEN_LEADS_KEY=<同一把密钥>`。网站后台的地址是 Railway 给的默认域名，以 `.up.railway.app` 结尾，没有绑公司的域名，2026-12-21 查到。以前写的 `cms.bluven.com.au` 没有这个名字。同一天查到网站后台的 `CRM_SYNC_KEY` 已经设好：不带密钥去取，回答的是 401，不是 503。CRM 这边填它的值即可
 
 接通后在 CRM 的 Administration → Intake channels 页能看到连接状态、最近一次检查时间和最近一条线索的到达时间。
 
@@ -62,6 +62,10 @@ CRM 的做法：记住上次取到的最后一条的时间，下次从那个时�
 | `householdSize` `goals` `productPreference` | 原样带入 |
 
 **现在不带的**：物业类型、想要的系统和电池大小、月电费、购买时间、方便联系的时间、备注，以及评估问卷的答案和结论。这些在网站后台的线索里有，但接口没有输出。销售在 CRM 里看不到，需要的话要回网站后台查。
+
+网站上的 AI 助手 Sunny 把新客户的咨询转给销售时，如果客户留了电话，会在网站后台建一条询价，来源记为 AI 助手，CRM 照常取到。Sunny 对客户需要什么的总结放在这条询价的备注里，所以目前也带不过来。A.4 加上 `notes` 之后就有了。
+
+不进 CRM 的：Sunny 转给运营的已有订单咨询、转给售后的问题，以及售后表单（网站的 `/support`）。它们不是新线索，网站照旧发邮件给运营和售后。以上是 2026-12-21 对照网站代码查的。
 
 ## A.4 可选：让网站把信息带全
 

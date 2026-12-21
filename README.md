@@ -43,13 +43,15 @@ spending alert.
   was merged into `main` the same day, which Railway deploys; the remaining pages are still to be
   gone through one by one for details.
 - **Real services:** Pylon has been checked read-only against the real account, and since
-  20 December the deployed system reads its events every minute; its webhook and gateway payments
-  have not been seen there yet. The assistant (Google's Gemini API by default since 16 December,
+  20 December the deployed system reads its events every minute; its webhook was set up on
+  21 December, but no real webhook event or gateway payment has been seen there yet. The assistant (Google's Gemini API by default since 16 December,
   Anthropic's API kept as the alternative) has its real key on Railway since 20 December, on a paid
   project; its six features have not been tried one by one yet. Zoho Mail was registered and a
   mailbox connected on 21 December; mail on orders and the automatic e-mails to customers have not
   been tried there yet. The website's lead feed and the notification mail relay have only been run
-  against local stand-ins, never against the real services.
+  against local stand-ins, never against the real services. On 21 December the website's back end
+  was found on Railway's default domain, with its key for the CRM already set, so the lead feed
+  needs only that key and address on the CRM's side.
 - **Decided, not built:** connecting the company hotline to the CRM (18 December), with three
   lines (sales, operations, after-sales), no call recording, and a summary of each call on the
   timeline. The phone provider has not been chosen. RingCentral was met on 21 December: a
