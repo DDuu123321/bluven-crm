@@ -49,7 +49,9 @@ the backups of the database and the disk, a restore drill and a spending alert.
   against local stand-ins, never against the real services.
 - **Decided, not built:** connecting the company hotline to the CRM (18 December), with three
   lines (sales, operations, after-sales), no call recording, and a summary of each call on the
-  timeline. The phone provider has not been chosen; what to ask RingCentral is in
+  timeline. The phone provider has not been chosen. RingCentral was met on 21 December: a
+  demonstration is to be booked for the week of 11 January, and the provider is to be chosen in
+  January. The answers heard and the follow-up e-mail are in
   [docs/ringcentral-questions.md](docs/ringcentral-questions.md).
 - **Not built:** a connection to accounting software, a time zone per customer or salesperson,
   public holidays in working-day counts, a self-service page for customers, creating Pylon projects
@@ -72,7 +74,7 @@ What comes before go-live, who does it, and what to have at hand on the day of t
 | [docs/bluven-lead-forwarding-spec.md](docs/bluven-lead-forwarding-spec.md) | Whoever maintains the Bluven website: how its leads reach the CRM | 中文 |
 | [docs/sales-crm-design.md](docs/sales-crm-design.md) | Developers: design, data model, rules, phases | 中文 |
 | [docs/hotline-research.md](docs/hotline-research.md) | Everyone: connecting the company hotline to the CRM: the research, what was decided on 18 December and what is still open; not built | 中文 |
-| [docs/ringcentral-questions.md](docs/ringcentral-questions.md) | Whoever meets RingCentral: how to introduce the business, every question to ask with the answer hoped for, and the follow-up e-mail | 中文 |
+| [docs/ringcentral-questions.md](docs/ringcentral-questions.md) | Whoever meets RingCentral: how to introduce the business, every question to ask with the answer hoped for, the answers heard on 21 December and the follow-up e-mail | 中文 |
 
 ## Repository layout
 
