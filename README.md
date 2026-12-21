@@ -13,9 +13,10 @@ certificate of compliance goes on file and sales is asked to collect the balance
 job closed. The customer is written to automatically at three points. From the push onwards the
 salesperson sees the order's stage and its turning points, not what operations arrange.
 
-**Status (20 December 2026):** the flow is built, and it was deployed on Railway on 20 December; the
-system is not in use yet. The deployment step still lacks the certificate for `crm.bluven.com.au`,
-the backups of the database and the disk, a restore drill and a spending alert.
+**Status (21 December 2026):** the flow is built, and it was deployed on Railway on 20 December; the
+system is not in use yet. Since 21 December it answers at `https://crm.bluven.com.au`. The
+deployment step still lacks the backups of the database and the disk, a restore drill and a
+spending alert.
 
 - **Built and covered by tests:** the whole flow from lead to closed job: sales, operations
   (with ordering, deliveries, stock and what each job costs), payments, customer e-mail through
@@ -33,7 +34,8 @@ the backups of the database and the disk, a restore drill and a spending alert.
 - **Deployed on Railway on 20 December:** in a project of its own, on the Hobby plan, in Southeast
   Asia, from the `main` branch. On the temporary address: the four start-up markers, the first
   admin, sign-in and password change, the audit log with the right visitor address, a lead, uploads
-  with thumbnails, and the uploads still there after a redeploy. The DNS records for `crm` are in place; the certificate has not been issued yet.
+  with thumbnails, and the uploads still there after a redeploy. The certificate for `crm.bluven.com.au` was issued on
+  21 December.
   What the deployment turned up, to go into the guide, is listed in
   [docs/project-status.md](docs/project-status.md) under step 2.
 - **New look:** on 20 December the interface was redone in Bluven's colours, with a new sign-in
@@ -44,8 +46,9 @@ the backups of the database and the disk, a restore drill and a spending alert.
   20 December the deployed system reads its events every minute; its webhook and gateway payments
   have not been seen there yet. The assistant (Google's Gemini API by default since 16 December,
   Anthropic's API kept as the alternative) has its real key on Railway since 20 December, on a paid
-  project; its six features have not been tried one by one yet. Zoho Mail (including the automatic
-  e-mails to customers), the website's lead feed and the notification mail relay have only been run
+  project; its six features have not been tried one by one yet. Zoho Mail was registered and a
+  mailbox connected on 21 December; mail on orders and the automatic e-mails to customers have not
+  been tried there yet. The website's lead feed and the notification mail relay have only been run
   against local stand-ins, never against the real services.
 - **Decided, not built:** connecting the company hotline to the CRM (18 December), with three
   lines (sales, operations, after-sales), no call recording, and a summary of each call on the
