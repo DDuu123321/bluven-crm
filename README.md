@@ -49,10 +49,10 @@ spending alert.
   project; its six features have not been tried one by one yet. Zoho Mail was registered and a
   mailbox connected on 21 December; mail on orders and the automatic e-mails to customers have not
   been tried there yet. The website's lead feed and the notification mail relay have only been run
-  against local stand-ins, never against the real services. On 21 December the website's back end
-  was found with its key for the CRM already set, and `cms.bluven.com.au` was added to it on
-  Railway; once its DNS records are in, the lead feed needs only that key and address on the
-  CRM's side.
+  against local stand-ins, never against the real services. On 21 December the CRM was given the website back end's
+  address and key, on Railway's default domain until `cms.bluven.com.au` takes effect; leads
+  from before that day stay on the website. The website change that sends the CRM every detail of
+  a lead is on the website repository's `crm-lead-details` branch, not merged yet.
 - **Decided, not built:** connecting the company hotline to the CRM (18 December), with three
   lines (sales, operations, after-sales), no call recording, and a summary of each call on the
   timeline. The phone provider has not been chosen. RingCentral was met on 21 December: a

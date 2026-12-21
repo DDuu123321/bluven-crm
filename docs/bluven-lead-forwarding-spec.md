@@ -16,7 +16,7 @@
 | CRM 这边 | 已实现，已测试 | 已实现，已测试 |
 | CRM 停机时 | 线索留在网站，恢复后自动补上 | 靠网站自己的重试队列 |
 | 时效 | 最长 1 分钟 | 几秒 |
-| 带过来的信息 | 目前较少，改十几行可带全（见 A.4） | 完整 |
+| 带过来的信息 | 目前较少；网站一侧已改好、待合并，合并后带全（见 A.4） | 完整 |
 
 **建议用方式一上线。** 它不需要改网站，也是网站当初设计时就预留好的做法（网站自己的库是入站缓冲，CRM 停机不丢单）。方式二留作以后需要秒级到达时的选项。
 
@@ -61,45 +61,26 @@ CRM 的做法：记住上次取到的最后一条的时间，下次从那个时�
 | `title`（如 `Solar + Battery`） | 感兴趣的产品。只有当它正好是产品名用 `+` 连起来时才识别 |
 | `householdSize` `goals` `productPreference` | 原样带入 |
 
-**现在不带的**：物业类型、想要的系统和电池大小、月电费、购买时间、方便联系的时间、备注，以及评估问卷的答案和结论。这些在网站后台的线索里有，但接口没有输出。销售在 CRM 里看不到，需要的话要回网站后台查。
+**现在不带的**：物业类型、想要的系统和电池大小、月电费、购买时间、方便联系的时间、备注，以及评估问卷的答案和结论。这些在网站后台的线索里有，但接口没有输出。销售在 CRM 里看不到，需要的话要回网站后台查。网站一侧的改动已经做好，合并部署后就带过来，见 A.4。
 
 网站上的 AI 助手 Sunny 把新客户的咨询转给销售时，如果客户留了电话，会在网站后台建一条询价，来源记为 AI 助手，CRM 照常取到。Sunny 对客户需要什么的总结放在这条询价的备注里，所以目前也带不过来。A.4 加上 `notes` 之后就有了。
 
 不进 CRM 的：Sunny 转给运营的已有订单咨询、转给售后的问题，以及售后表单（网站的 `/support`）。它们不是新线索，网站照旧发邮件给运营和售后。以上是 2026-12-21 对照网站代码查的。
 
-## A.4 可选：让网站把信息带全
+## A.4 让网站把信息带全
 
-改动只在网站后台的 `cms/src/server.ts`，`GET /api/crm/leads` 里拼 `items` 的那两段。**只加字段，不改已有字段**，CRM 不用跟着改：它会自动读取下面这些名字的字段。
+2026-12-21 在网站仓库的 `crm-lead-details` 分支上做了，**还没合并进网站的 `main`，也还没部署**。合并后网站后台会重新部署一次，之后进来的新线索就带上这些信息。已经进了 CRM 的线索不会回头补。CRM 不用跟着改：它会读取下面这些名字的字段。
 
-询价（`quotes.docs.map` 里，在 `productPreference` 那一行后面加）：
+改动在网站后台的 `cms/src/lib/crmLeads.ts`，`GET /api/crm/leads` 拼每条线索的那两段从 `cms/src/server.ts` 挪到了这里。接口的地址、密钥和分页都没变。
 
-```ts
-        // Enquiry details for the CRM. The CRM reads whichever of these are present.
-        components: Array.isArray(q.components) ? q.components : [],
-        propertyType: q.propertyType || '',
-        systemKw: q.systemKw ?? null,
-        batteryKwh: q.batteryKwh ?? null,
-        monthlyBill: q.monthlyBill ?? null,
-        timeline: q.timeline || '',
-        bestTime: q.bestTime || '',
-        notes: q.notes || '',
-```
+| 线索 | 新带过来的 |
+|---|---|
+| 询价 | `components`、`propertyType`、`systemKw`、`batteryKwh`、`monthlyBill`、`timeline`、`bestTime`、`notes`。Sunny 建的询价，`notes` 里是它对这次对话的总结 |
+| 评估问卷 | `householdSize` 取住几个人，`goals` 取主要目标；其余答案和问卷的结论排成几行放进 `notes`：房子大小、白天晚上谁在家、大功率电器、有没有光伏和电池、电费水平、推荐、匹配程度、家庭类型、总结、电费高的原因 |
 
-评估问卷（`assessments.docs.map` 里，在 `title` 那一行后面加）：
+某个字段的值不合规则时，CRM 会拒收整条线索并通知经理。所以网站只发 CRM 收得下的值：枚举字段只发上面第二部分 3.3 节表格里的值，数字只发 0 到 1,000,000，文字截到 CRM 的上限（`notes` 5000 字，`goals` 1000 字，`householdSize` 100 字）。不合规则的那一项不发，线索照常进来。以前合作方的 `goals` 超过 1000 字时整条会被拒收，现在截到 1000 字。
 
-```ts
-        // What the quiz learned, for the salesperson's first call.
-        householdSize: a.answers?.occupants || '',
-        goals: Array.isArray(a.answers?.mainGoal) ? a.answers.mainGoal : [],
-        notes: [a.result?.recommendationType && `Recommendation: ${a.result.recommendationType}`, a.result?.summary]
-          .filter(Boolean)
-          .join('\n')
-          .slice(0, 5000),
-```
-
-字段的取值规则和下面第二部分 3.3 节的表格相同（它们本来就是照网站的线索字段定的）。有一条要注意：某个字段的值不合规则时，CRM 会拒收整条线索并通知经理，所以 `notes` 要截到 5000 字以内，枚举字段只发网站表单里已有的那些值。
-
-改完部署后，新线索就会带上这些信息。已经进了 CRM 的线索不会回头补。
+合并之前，用 CRM 自己的入库检查核对过八种样例：每个字段都填了的询价、Sunny 建的询价、`goals` 超长的合作方询价、各项都填了不合规则的值的询价、只有必填项的询价，以及评估问卷的完整答案、空答案和超长结论。八条全部收下，不合规则的项被略去。
 
 ## A.5 其他行为
 
