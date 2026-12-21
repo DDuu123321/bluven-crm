@@ -15,7 +15,7 @@ CRM 的地址是 **`https://crm.bluven.com.au`**。它和网站用同一个域�
 | 地址 | 是什么 | 跑在哪 |
 |---|---|---|
 | `bluven.com.au`、`www.bluven.com.au` | 网站 | Netlify |
-| Railway 给的默认域名，以 `.up.railway.app` 结尾，见下 | 网站后台（Payload） | Railway |
+| `cms.bluven.com.au`，等 DNS 记录和证书，见下；Railway 给的默认域名同时保留 | 网站后台（Payload） | Railway |
 | `crm.bluven.com.au` | CRM（本系统） | Railway，见第 2 节 |
 
 2026-12-16 查了 `bluven.com.au` 公开的 DNS 记录：
@@ -23,7 +23,7 @@ CRM 的地址是 **`https://crm.bluven.com.au`**。它和网站用同一个域�
 - 域名服务器是 `ns1.crazydomains.com` 和 `ns2.crazydomains.com`，所以 DNS 在 Crazy Domains 管理。账号里有 Premium DNS 这项产品，记录在那里加。
 - 根域名和 `www` 指向 Netlify，也就是网站。
 - 邮件（MX）记录指向 Zoho（`mx.zoho.com.au` 等），也就是公司邮箱。
-- `cms.bluven.com.au` 查不到，没有这个名字，虽然以前的版本把它写成了网站后台的地址。2026-12-21 查到，网站后台没有绑 `bluven.com.au` 下的名字，用的是 Railway 给的默认域名。网站首页上的图片就是从这个地址取的，Railway 里网站后台服务的 Settings → Networking 也列着它。接网站线索（第 4 节）要用这个地址。
+- `cms.bluven.com.au` 查不到，没有这个名字，虽然以前的版本把它写成了网站后台的地址。2026-12-21 查到，网站后台在 Railway 上加了 `cms.bluven.com.au`，显示 Waiting for DNS update，Crazy Domains 里还没有这个名字的记录。网站现在用的是 Railway 给的默认域名，首页上的图片就是从那里取的。`cms` 的两条记录照 2.6 加 `crm` 的做法加，值在 Railway 里网站后台服务的 Settings → Networking，点 `cms.bluven.com.au` 旁边的 Show DNS records。默认域名不要删，网站还在用它。
 
 只需要在 Crazy Domains 加一条 `crm` 记录（做法见 2.6），不用买新域名，也不影响网站和公司邮箱。
 
@@ -398,7 +398,9 @@ Usage 页的 **Set Usage Limits** 可以设两种上限，要工作区的管理�
 
 网站后台已经准备好了一个给 CRM 取线索的接口，地址是网站后台的地址加 `/api/crm/leads`。CRM 每分钟去取一次。**网站的代码一行都不用改**，两边填同一把密钥即可。
 
-**网站后台的地址。** 以前的版本写的是 `cms.bluven.com.au`，但没有这个名字。2026-12-21 查到，网站后台用的是 Railway 给的默认域名，以 `.up.railway.app` 结尾，没有绑公司的域名。两处能看到它：Railway 里网站后台服务的 **Settings → Networking**；打开网站首页，图片的地址前面那一段就是它。下面第 3 步要用这个地址。
+**网站后台的地址。** 用 `https://cms.bluven.com.au`。这个名字 2026-12-21 在 Railway 上加给了网站后台，要在 Crazy Domains 加上 `cms` 的 CNAME 和 TXT 两条记录（做法同 2.6，值在网站后台服务的 **Settings → Networking**，点它旁边的 Show DNS records），等 Railway 里它变成绿色、证书签发之后才能用。在那之前，Railway 给的默认域名一样能用，同一页上列着，以 `.up.railway.app` 结尾。先用默认域名接通、以后再改成 `cms.bluven.com.au` 也可以：CRM 记的是取到了哪个时间，不跟地址绑在一起，换地址不会漏线索，也不会重复。
+
+默认域名不要删：网站的页面和图片现在都从它取。网站后台的管理页面也先用默认域名打开，换到 `cms.bluven.com.au` 要另外改网站一侧的设置（网站后台的 `SERVER_URL`，以及网站在 Netlify 上的 `CMS_URL`、`NEXT_PUBLIC_CMS_URL`），这和接 CRM 无关。
 
 **网站后台的密钥已经设好了。** 同一天不带密钥去取了一次，网站后台回答 401，不是 503。按网站的代码，没设 `CRM_SYNC_KEY` 时回答 503，所以这把密钥已经设了。到 Railway → 网站后台服务 → Variables 里复制 `CRM_SYNC_KEY` 的值，跳过下面第 1、2 步，直接做第 3 步。想换一把新的，照第 1、2 步做。网站后台会因此重新部署，挑没人在网站上提交的时候做。
 
@@ -409,7 +411,7 @@ Usage 页的 **Set Usage Limits** 可以设两种上限，要工作区的管理�
    ```
 
 2. **网站后台这边**：Railway → 网站后台（CMS）服务 → Variables，把 `CRM_SYNC_KEY` 设成这把密钥，点 Deploy，它会重新部署。
-3. **CRM 这边**：把 `BLUVEN_LEADS_KEY` 设成同一把密钥，`BLUVEN_LEADS_URL` 设成网站后台的地址加 `/api/crm/leads`，也就是 `https://<网站后台的默认域名>/api/crm/leads`。两项填在 CRM 服务的 Variables 里，点 Deploy（见 3.1）。
+3. **CRM 这边**：把 `BLUVEN_LEADS_KEY` 设成同一把密钥，`BLUVEN_LEADS_URL` 设成网站后台的地址加 `/api/crm/leads`，也就是 `https://cms.bluven.com.au/api/crm/leads`；证书还没签发时先填默认域名加 `/api/crm/leads`。两项填在 CRM 服务的 Variables 里，点 Deploy（见 3.1）。
 4. 登录 CRM，打开 Administration → Intake channels。最上面的 "Bluven website" 应显示绿色的 **Connected** 和最近一次检查的时间。显示红色 Failing 时，旁边会写明原因，例如密钥不一致。
 5. 在网站上提交一条测试询价，一两分钟内它会出现在 CRM 的 Unassigned leads 里。
 

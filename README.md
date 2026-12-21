@@ -50,8 +50,9 @@ spending alert.
   mailbox connected on 21 December; mail on orders and the automatic e-mails to customers have not
   been tried there yet. The website's lead feed and the notification mail relay have only been run
   against local stand-ins, never against the real services. On 21 December the website's back end
-  was found on Railway's default domain, with its key for the CRM already set, so the lead feed
-  needs only that key and address on the CRM's side.
+  was found with its key for the CRM already set, and `cms.bluven.com.au` was added to it on
+  Railway; once its DNS records are in, the lead feed needs only that key and address on the
+  CRM's side.
 - **Decided, not built:** connecting the company hotline to the CRM (18 December), with three
   lines (sales, operations, after-sales), no call recording, and a summary of each call on the
   timeline. The phone provider has not been chosen. RingCentral was met on 21 December: a
