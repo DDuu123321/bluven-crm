@@ -51,8 +51,8 @@ spending alert.
   been tried there yet. The website's lead feed and the notification mail relay have only been run
   against local stand-ins, never against the real services. On 21 December the CRM was given the website back end's
   address and key, on Railway's default domain until `cms.bluven.com.au` takes effect; leads
-  from before that day stay on the website. The website change that sends the CRM every detail of
-  a lead is on the website repository's `crm-lead-details` branch, not merged yet.
+  from before that day stay on the website. Since the same day the website sends the CRM every detail of
+  a lead: what the customer asked for, their bill, timeline and notes, and the assessment's answers.
 - **Decided, not built:** connecting the company hotline to the CRM (18 December), with three
   lines (sales, operations, after-sales), no call recording, and a summary of each call on the
   timeline. The phone provider has not been chosen. RingCentral was met on 21 December: a
