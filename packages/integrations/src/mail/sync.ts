@@ -3,6 +3,7 @@
 import { Prisma, type Db, type EmailAccount, type EmailDirection } from '@bluven/db';
 import {
   addActivity,
+  baseSubject,
   can,
   cleanFileName,
   detectContentType,
@@ -53,8 +54,10 @@ const OVERLAP_MS = 5 * 60_000;
 const FOLDERS_TTL_MS = 60 * 60_000;
 const MAX_FILED_FOLDERS = 20;
 /** After a customer address or a customer of the owner's appears, recent mail is looked through again, per folder at most this often. */
-const RESCAN_EVERY_MS = 30 * 60_000;
+const RESCAN_EVERY_MS = 5 * 60_000;
 const RESCAN_DAYS = 14;
+/** How far back a reply's subject is looked for among the messages held, before its headers are asked for. */
+const ANSWER_WINDOW_DAYS = 180;
 const MAX_ATTACHMENTS = 25;
 const MAX_TEXT = 200_000;
 const MAX_HTML = 1_000_000;
@@ -263,7 +266,23 @@ interface PageFacts {
   /** By address: the customer who has had it on record longest. */
   byAddress: Map<string, { customerId: string; unconfirmed: boolean }>;
   /** By the provider's conversation id: the newest stored message of that conversation in this mailbox. */
-  threads: Map<string, { customerId: string; orderId: string | null }>;
+  threads: Map<string, HeldMessage>;
+}
+
+/**
+ * Messages whose headers were asked for and named nothing held here, so that one sitting near the
+ * point a folder was read to is not asked again every round. Kept for the life of the process.
+ */
+const headersChecked = new Set<string>();
+function rememberChecked(key: string): void {
+  if (headersChecked.size >= 20_000) headersChecked.clear();
+  headersChecked.add(key);
+}
+
+/** A message held in this mailbox that another one belongs with. */
+interface HeldMessage {
+  customerId: string;
+  orderId: string | null;
 }
 
 async function factsFor(db: Db, account: SyncAccount, items: MailListItem[]): Promise<PageFacts> {
@@ -306,14 +325,29 @@ interface Placement {
   viaThread: boolean;
 }
 
-/** Whose mail this is, going by what the list shows. Null for mail that is not with a customer. */
-export function placeMessage(item: MailListItem, folder: MailFolderRef, own: Set<string>, internal: Set<string>, facts: Pick<PageFacts, 'byAddress' | 'threads'>): Placement | null {
+/**
+ * "Sent" is what the provider put in the sent folder, or what the owner moved from there into a
+ * folder of their own. A message in the inbox that claims to be from the owner is not proof of
+ * anything: anybody can write that name into a message.
+ */
+function directionOf(item: MailListItem, folder: MailFolderRef, own: Set<string>): EmailDirection {
   const fromOwn = !!item.from && own.has(item.from.address);
-  // "Sent" is what the provider put in the sent folder, or what the owner moved from there into a
-  // folder of their own. A message in the inbox that claims to be from the owner is not proof of
-  // anything: anybody can write that name into a message.
-  const direction: EmailDirection = folder.kind === 'sent' || (folder.kind === 'filed' && fromOwn) ? 'OUT' : 'IN';
-  if (direction === 'IN' && (!item.from || fromOwn || internal.has(item.from.address))) return null; // between colleagues, or a copy of one's own message
+  return folder.kind === 'sent' || (folder.kind === 'filed' && fromOwn) ? 'OUT' : 'IN';
+}
+
+/** Received mail from a colleague, or a copy of one's own message: never a customer's. */
+function betweenColleagues(item: MailListItem, folder: MailFolderRef, own: Set<string>, internal: Set<string>): boolean {
+  return directionOf(item, folder, own) === 'IN' && (!item.from || own.has(item.from.address) || internal.has(item.from.address));
+}
+
+/**
+ * Whose mail this is, going by what the list shows. Null for mail that is not with a customer.
+ * `answered` is the message held in this mailbox that the message's own headers say it answers,
+ * for when the provider has not put the two in one conversation.
+ */
+export function placeMessage(item: MailListItem, folder: MailFolderRef, own: Set<string>, internal: Set<string>, facts: Pick<PageFacts, 'byAddress' | 'threads'> & { answered?: HeldMessage | null }): Placement | null {
+  const direction = directionOf(item, folder, own);
+  if (betweenColleagues(item, folder, own, internal)) return null;
   const outside = (list: { address: string }[]) => list.filter((m) => !own.has(m.address) && !internal.has(m.address));
   const onRecord = (list: { address: string }[]) => outside(list).map((m) => facts.byAddress.get(m.address)).find((hit) => !!hit);
 
@@ -335,7 +369,7 @@ export function placeMessage(item: MailListItem, folder: MailFolderRef, own: Set
       }
     }
   }
-  const earlier = item.threadId ? facts.threads.get(item.threadId) : undefined;
+  const earlier = (item.threadId ? facts.threads.get(item.threadId) : undefined) ?? facts.answered ?? undefined;
   let viaThread = false;
   if (earlier && !customerId) {
     // A reply in a conversation we follow, from or to an address that is not on the customer's record.
@@ -348,22 +382,28 @@ export function placeMessage(item: MailListItem, folder: MailFolderRef, own: Set
 }
 
 /** Stores one message that belongs to a customer. Returns whether it was new. */
-async function storeMessage(ctx: Ctx, api: MailApi, account: SyncAccount, item: MailListItem, placed: Placement): Promise<{ stored: boolean; attachments: number }> {
+async function storeMessage(ctx: Ctx, api: MailApi, account: SyncAccount, item: MailListItem, placed: Placement, headersRead?: Record<string, string[]>): Promise<{ stored: boolean; attachments: number }> {
   const db = ctx.db;
   const none = { stored: false, attachments: 0 };
   const { customerId, direction, unknownSender } = placed;
   const own = new Set(account.addresses);
 
-  const headers = await api.getHeaders(account.providerAccountId, item.folderId, item.messageId);
+  const headers = headersRead ?? (await api.getHeaders(account.providerAccountId, item.folderId, item.messageId));
   const messageIdHeader = parseMessageIds(headers['message-id']?.join(' '))[0] ?? null;
   const inReplyTo = parseMessageIds(headers['in-reply-to']?.join(' '))[0] ?? null;
   const references = parseMessageIds(headers['references']?.join(' '));
   const provider = { providerMessageId: item.messageId, providerThreadId: item.threadId ?? item.messageId, providerFolderId: item.folderId };
   if (messageIdHeader) {
     // The same message reached us before: through a colleague's mailbox, or it was written in the CRM.
-    const same = await db.emailMessage.findUnique({ where: { messageIdHeader }, select: { id: true, accountId: true, providerMessageId: true, opsSide: true, activityId: true, order: { select: { ownerId: true } } } });
+    const same = await db.emailMessage.findUnique({ where: { messageIdHeader }, select: { id: true, accountId: true, providerMessageId: true, providerThreadId: true, sentById: true, opsSide: true, activityId: true, order: { select: { ownerId: true } } } });
     if (same) {
       if (same.accountId === account.id && !same.providerMessageId) await db.emailMessage.update({ where: { id: same.id }, data: provider });
+      else if (same.accountId === account.id && same.sentById && direction === 'OUT' && same.providerMessageId !== item.messageId) {
+        // Written in the CRM, and the provider reported another id at sending than the copy in the
+        // sent folder has. The copy's id is the one the provider numbers the conversation by.
+        const ownThread = !same.providerThreadId || same.providerThreadId === same.providerMessageId;
+        await db.emailMessage.update({ where: { id: same.id }, data: { providerMessageId: item.messageId, providerFolderId: item.folderId, ...(item.threadId ? { providerThreadId: item.threadId } : ownThread ? { providerThreadId: item.messageId } : {}) } });
+      }
       // It was filed as operations' mail and now turns up in a mailbox on the sales side too: the
       // customer wrote to both, so the salesperson has it anyway.
       if (same.opsSide && same.accountId !== account.id && !onOpsSide(account.user, same.order)) {
@@ -374,9 +414,19 @@ async function storeMessage(ctx: Ctx, api: MailApi, account: SyncAccount, item: 
     }
   }
   if (direction === 'OUT') {
-    // A message written in the CRM whose id the provider did not report when it was sent.
+    // A message written in the CRM whose id the provider did not report when it was sent, or
+    // reported as another than the copy in the sent folder has, with no Message-ID to tell by.
     const pending = await db.emailMessage.findFirst({
-      where: { accountId: account.id, direction: 'OUT', providerMessageId: null, sentById: { not: null }, subject: item.subject, sentAt: { gte: new Date(item.time.getTime() - 10 * 60_000), lte: new Date(item.time.getTime() + 10 * 60_000) } },
+      where: {
+        accountId: account.id,
+        direction: 'OUT',
+        sentById: { not: null },
+        OR: [{ providerMessageId: null }, { messageIdHeader: null }],
+        subject: item.subject,
+        sentAt: { gte: new Date(item.time.getTime() - 10 * 60_000), lte: new Date(item.time.getTime() + 10 * 60_000) },
+        ...(item.to.length ? { toAddresses: { hasSome: item.to.map((m) => m.address) } } : {}),
+      },
+      orderBy: { sentAt: 'asc' },
       select: { id: true },
     });
     if (pending) {
@@ -624,6 +674,23 @@ export async function syncMailbox(ctx: Ctx, accountId: string, api: MailApi, opt
     if (!involved.has(customerId)) involved.set(customerId, (await db.customer.count({ where: { id: customerId, ...involvedWith(account.user) } })) > 0);
     return involved.get(customerId)!;
   };
+  /** Whether a message looks like an answer to one held in this mailbox: a reply or forward of a subject held here. */
+  const mayAnswerHeld = async (item: MailListItem, folder: MailFolderRef): Promise<boolean> => {
+    if (betweenColleagues(item, folder, own, internal)) return false;
+    const base = baseSubject(item.subject);
+    if (base.length < 4 || base === item.subject.trim()) return false;
+    const held = await db.emailMessage.findFirst({
+      where: { accountId: account.id, messageIdHeader: { not: null }, sentAt: { gte: new Date(item.time.getTime() - ANSWER_WINDOW_DAYS * DAY_MS), lte: item.time }, subject: { endsWith: base, mode: 'insensitive' } },
+      select: { id: true },
+    });
+    return !!held;
+  };
+  /** The message held in this mailbox that In-Reply-To or References names, the most recent first. */
+  const heldAnswered = async (headers: Record<string, string[]>): Promise<HeldMessage | null> => {
+    const ids = [...new Set([...parseMessageIds(headers['in-reply-to']?.join(' ')), ...parseMessageIds(headers['references']?.join(' '))])];
+    if (!ids.length) return null;
+    return db.emailMessage.findFirst({ where: { accountId: account.id, messageIdHeader: { in: ids } }, orderBy: { sentAt: 'desc' }, select: { customerId: true, orderId: true } });
+  };
   const saveProblems = () => {
     // Old entries go, so the list cannot grow for ever.
     const kept = Object.entries(problems)
@@ -690,17 +757,38 @@ export async function syncMailbox(ctx: Ctx, accountId: string, api: MailApi, opt
           result.passedOver++;
           continue;
         }
-        const placed = placeMessage(item, folder, own, internal, facts);
-        if (!placed || (!placed.viaThread && !(await isInvolved(placed.customerId)))) {
-          result.passedOver++;
-          continue;
-        }
-        if (callsLeft() < CALLS_PER_MESSAGE) {
-          unfinished = true;
-          break pages;
-        }
         try {
-          const handled = await storeMessage(ctx, meter.api, account, item, placed);
+          let placed = placeMessage(item, folder, own, internal, facts);
+          let kept = !!placed && (placed.viaThread || (await isInvolved(placed.customerId)));
+          let headers: Record<string, string[]> | undefined;
+          // A reply from an address nobody has on record, or only on the record of a customer this
+          // mailbox is not read for, which the provider did not put in a conversation we follow: its
+          // own headers may say what it answers. Asked once of mail not looked at before, whose
+          // subject is that of a message held here.
+          const lookedAtBefore = !!cursor && item.time.getTime() < cursor.getTime() - OVERLAP_MS;
+          const checkKey = `${account.id}:${item.messageId}`;
+          if (!kept && !lookedAtBefore && !headersChecked.has(checkKey) && (await mayAnswerHeld(item, folder))) {
+            if (callsLeft() < 1 + CALLS_PER_MESSAGE) {
+              unfinished = true;
+              break pages;
+            }
+            headers = await meter.api.getHeaders(account.providerAccountId, item.folderId, item.messageId);
+            const answered = await heldAnswered(headers);
+            if (answered) {
+              // It goes with the conversation it answers, as a message in a followed conversation does.
+              placed = placed && placed.customerId === answered.customerId ? { ...placed, viaThread: true, threadOrderId: placed.threadOrderId ?? answered.orderId } : placeMessage(item, folder, own, internal, { byAddress: new Map(), threads: new Map(), answered });
+              kept = !!placed;
+            } else rememberChecked(checkKey);
+          }
+          if (!placed || !kept) {
+            result.passedOver++;
+            continue;
+          }
+          if (callsLeft() < CALLS_PER_MESSAGE) {
+            unfinished = true;
+            break pages;
+          }
+          const handled = await storeMessage(ctx, meter.api, account, item, placed, headers);
           if (handled.stored) result.stored++;
           else result.passedOver++;
           result.attachments += handled.attachments;

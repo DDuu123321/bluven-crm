@@ -548,10 +548,12 @@ describe('reading a mailbox', () => {
   it('looks through recent mail again when a new customer address appears', async () => {
     await connect();
     mail.add({ from: who('new.lead@example.com', 'Nina New'), to: [who(SAM_MAIL)], subject: 'Enquiry before the lead existed', time: new Date(w.clock.current.getTime() - 86_400_000) });
+    mail.add({ from: who('newsletter@shop.example'), to: [who(SAM_MAIL)], subject: 'Sale', time: new Date(w.clock.current.getTime() - 60_000) });
     await orderAt(w, 'OPENED'); // so there is at least one customer address to mark as looked at
     expect((await run()).stored).toBe(0);
 
-    w.clock.advanceMinutes(45);
+    // Within minutes, not half an hour.
+    w.clock.advanceMinutes(6);
     const { orderId } = await orderAt(w, 'OPENED', { firstName: 'Nina', lastName: 'New', email: 'new.lead@example.com', phone: '0499 111 222', address: '4 New St' });
     w.clock.advanceMinutes(1);
     expect((await run()).stored).toBe(1);
@@ -763,6 +765,74 @@ describe('whose mail is kept', () => {
     w.clock.advanceMinutes(1);
     expect((await run()).stored).toBe(0);
     expect(await db.emailMessage.findUniqueOrThrow({ where: { id: second.id! } })).toMatchObject({ messageIdHeader: 'later@mail.example', providerThreadId: 'sent2' });
+  });
+});
+
+describe('answers from an address nobody has on record', () => {
+  it('are known by what their headers say they answer, when the provider did not put them in the conversation', async () => {
+    const { orderId } = await orderAt(w, 'OPENED');
+    await connect();
+    mail.reportSentHeader = true;
+    const sent = await sendOrderEmail(sam(), { orderId, to: ['jane@example.com'], subject: 'Your solar and battery enquiry', body: 'Could you send the bill?' }, { apiFor: () => mail });
+    // The copy in the sent folder has another id than the one reported at sending, and the
+    // provider numbers the conversation by the copy's.
+    mail.add({ id: 'copy-1', folderId: 'f_sent', threadId: null, from: who(SAM_MAIL), to: [JANE], subject: 'Your solar and battery enquiry', time: w.clock.current, messageIdHeader: 'crm-1@mail.example' });
+    w.clock.advanceMinutes(5);
+    mail.add({ threadId: 'copy-1', from: who('jane.home@gmail.example', 'Jane S'), to: [who(SAM_MAIL)], subject: 'Re: Your solar and battery enquiry', inReplyTo: 'crm-1@mail.example', attachments: [{ id: 'a1', name: 'bill.pdf', body: pdf('bill') }] });
+    mail.add({ from: who('stranger@corp.example'), to: [who(SAM_MAIL)], subject: 'Re: Something else entirely' });
+    mail.add({ from: who(w.alex.email), to: [who(SAM_MAIL)], subject: 'Re: Your solar and battery enquiry' });
+    w.clock.advanceMinutes(1);
+    mail.calls = [];
+    expect((await run()).stored).toBe(1);
+    const reply = await db.emailMessage.findFirstOrThrow({ where: { direction: 'IN' }, include: { attachments: true } });
+    expect(reply).toMatchObject({ orderId, unknownSender: 'jane.home@gmail.example', inReplyTo: 'crm-1@mail.example' });
+    expect(reply.attachments.map((a) => a.fileName)).toEqual(['bill.pdf']);
+    // Only the answer was asked for its headers, and only once: not the stranger's, not the colleague's.
+    expect(mail.made('headers:').filter((c) => c !== 'headers:copy-1')).toEqual([`headers:${mail.messages[1]!.id}`]);
+    // The message written in the CRM now carries the copy's id, so the conversation is followed from here on.
+    expect(await db.emailMessage.findUniqueOrThrow({ where: { id: sent.id! } })).toMatchObject({ providerMessageId: 'copy-1', providerThreadId: 'copy-1', messageIdHeader: 'crm-1@mail.example' });
+    mail.add({ threadId: 'copy-1', from: who('jane.home@gmail.example', 'Jane S'), to: [who(SAM_MAIL)], subject: 'And the photos' });
+    w.clock.advanceMinutes(1);
+    expect((await run()).stored).toBe(1);
+    expect(await db.emailMessage.count({ where: { direction: 'IN', orderId } })).toBe(2);
+  });
+
+  it('go with the conversation they answer, even from an address on the record of a customer the mailbox is not read for', async () => {
+    // Someone else's customer, on record first with the address the answer comes from.
+    await orderAt(w, 'NEW', { firstName: 'Olga', lastName: 'Other', email: 'shared@home.example', phone: '0499 222 333', address: '7 Other St' });
+    const { orderId } = await orderAt(w, 'OPENED');
+    await connect();
+    mail.reportSentHeader = true;
+    await sendOrderEmail(sam(), { orderId, to: ['jane@example.com'], subject: 'Your solar and battery enquiry', body: 'Hello' }, { apiFor: () => mail });
+    w.clock.advanceMinutes(5);
+    const answer = mail.add({ threadId: null, from: who('shared@home.example'), to: [who(SAM_MAIL)], subject: 'Re: Your solar and battery enquiry', inReplyTo: 'crm-1@mail.example' });
+    // Mail from that address that answers nothing held here stays out, and its headers are asked for once.
+    const other = mail.add({ from: who('shared@home.example'), to: [who(SAM_MAIL)], subject: 'Re: Your solar and battery enquiry', inReplyTo: 'elsewhere@mail.example' });
+    w.clock.advanceMinutes(1);
+    mail.calls = [];
+    expect((await run()).stored).toBe(1);
+    expect(await db.emailMessage.findFirstOrThrow({ where: { direction: 'IN' } })).toMatchObject({ providerMessageId: answer.id, orderId, unknownSender: 'shared@home.example' });
+    w.clock.advanceMinutes(1);
+    expect((await run()).stored).toBe(0);
+    expect(mail.made(`headers:${other.id}`)).toHaveLength(1);
+  });
+
+  it('recognises the copy of a message written in the CRM when the provider reported another id and no Message-ID', async () => {
+    const { orderId } = await orderAt(w, 'OPENED');
+    await connect();
+    const sent = await sendOrderEmail(sam(), { orderId, to: ['jane@example.com'], subject: 'Your solar and battery enquiry', body: 'Hello' }, { apiFor: () => mail });
+    expect(await db.emailMessage.findUniqueOrThrow({ where: { id: sent.id! } })).toMatchObject({ providerMessageId: 'sent1', messageIdHeader: null });
+    mail.add({ id: 'copy-2', folderId: 'f_sent', threadId: null, from: who(SAM_MAIL), to: [JANE], subject: 'Your solar and battery enquiry', time: w.clock.current, messageIdHeader: 'copy-2@mail.example' });
+    w.clock.advanceMinutes(1);
+    expect((await run()).stored).toBe(0);
+    expect(await db.emailMessage.count()).toBe(1);
+    expect(await db.emailMessage.findUniqueOrThrow({ where: { id: sent.id! } })).toMatchObject({ providerMessageId: 'copy-2', messageIdHeader: 'copy-2@mail.example' });
+
+    // An answer from another address is then known by its headers.
+    w.clock.advanceMinutes(5);
+    mail.add({ threadId: null, from: who('partner@home.example', 'Pat'), to: [who(SAM_MAIL)], subject: 'RE: Your solar and battery enquiry', inReplyTo: 'copy-2@mail.example' });
+    expect((await run()).stored).toBe(1);
+    expect(await db.emailMessage.findFirstOrThrow({ where: { direction: 'IN' } })).toMatchObject({ orderId, unknownSender: 'partner@home.example' });
   });
 });
 
