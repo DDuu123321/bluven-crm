@@ -47,7 +47,7 @@ import { assistantConfigured, getAssistantSettings, getOrderBills, getOrderMail,
 import { BillsCard, BriefCard, SummaryCard } from '@/components/assistant';
 import { DocTile } from '@/components/doc-tile';
 import { EmailList } from '@/components/email-list';
-import { Compose, type ComposeData } from '@/components/mail-compose';
+import { Compose, composeUpload, type ComposeData } from '@/components/mail-compose';
 import { AfterInstallation, NoticeList, OpsItemList, OpsNotes } from '@/components/operations';
 import { Timeline } from '@/components/timeline';
 import { Uploader } from '@/components/uploader';
@@ -164,6 +164,8 @@ export default async function OpsOrderPage({ params }: { params: Promise<{ id: s
           send: sendCustomerEmailAction.bind(null, order.id),
           to: addresses.find((a) => !a.unconfirmed)?.email ?? '',
           documents: documents.map((d) => ({ id: d.id, fileName: d.fileName, label: types.find((t) => t.id === d.typeId)?.label ?? '', sizeBytes: d.sizeBytes })),
+          // The mailbox is only offered while operations may add to the folder, so a file from the computer can always be filed.
+          upload: composeUpload(order.id, types),
           templates: [],
         }
       : null;

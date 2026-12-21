@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 import { E2E, modelEnv, zohoEnv } from '../env';
-import { pdf, shot, signIn, state } from './helpers';
+import { messageText, pdf, shot, signIn, state, writeMessage } from './helpers';
 
 // The assistant, against a stand-in for the language model: a summary and a suggestion taken
 // over, a bill recognised, filed and read, a reply drafted and sent by a person, the brief for
@@ -147,18 +147,18 @@ test('a reply is drafted, then read, changed and sent by the salesperson', async
   await message.getByRole('button', { name: 'Reply' }).click();
   const dialog = page.getByRole('dialog');
   const body = dialog.getByLabel('Message', { exact: true });
-  await expect(body).toHaveValue('');
+  await expect(body).toHaveText('');
   await dialog.getByLabel(/Draft with AI/).fill('The battery is $8,900 extra');
   await dialog.getByRole('button', { name: 'Write a draft' }).click();
-  await expect(body).toHaveValue(/Thanks for the bill, that is all I need for the design\. The battery is \$8,900 extra\./);
+  await expect(body).toHaveText(/Thanks for the bill, that is all I need for the design\. The battery is \$8,900 extra\./);
   await expect(dialog.getByText('Draft written by AI')).toBeVisible();
   // Nothing has gone out: a draft is only a draft.
   expect(await sentByCrm()).toHaveLength(before);
 
   // The salesperson fills in what the draft left open, and sends it.
-  const draft = await body.inputValue();
+  const draft = await messageText(body);
   expect(draft).toContain('[installation date]');
-  await body.fill(draft.replace('[installation date]', '3 December'));
+  await writeMessage(body, draft.replace('[installation date]', '3 December'));
   await dialog.getByRole('button', { name: 'Send' }).click();
   await expect(dialog).toBeHidden();
   const sent = await sentByCrm();

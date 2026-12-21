@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
 import { E2E, modelEnv, zohoEnv } from '../env';
-import { shot, signIn, state } from './helpers';
+import { messageText, shot, signIn, state } from './helpers';
 
 // What keeps the CRM in order over time: ready-made e-mail texts, notifications by kind and the
 // daily summary, the report with its export, and what happens to documents when their time is up.
@@ -68,7 +68,7 @@ test('a manager adds an e-mail template and a salesperson writes from it', async
   const compose = page.getByRole('dialog');
   await compose.getByLabel(/Start from a template/).selectOption({ label: 'Site visit' });
   await expect(compose.getByLabel('Subject', { exact: true })).toHaveValue('Your site visit at 4 Archive Ave, Hornsby NSW 2077');
-  await expect(compose.getByLabel('Message', { exact: true })).toHaveValue('Hi Rex,\n\nI will come by on [day].\n\nSam');
+  await expect.poll(() => messageText(compose.getByLabel('Message', { exact: true }))).toBe('Hi Rex,\n\nI will come by on [day].\n\nSam');
   await context.close();
 });
 

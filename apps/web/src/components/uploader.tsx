@@ -12,7 +12,8 @@ interface Item {
   error?: string;
 }
 
-function send(url: string, file: File, onProgress: (fraction: number) => void): Promise<ActionResult> {
+/** Sends one file as the body of a PUT to `url`, reporting how far it has got. */
+export function uploadFile(url: string, file: File, onProgress: (fraction: number) => void): Promise<ActionResult> {
   return new Promise((resolve) => {
     const xhr = new XMLHttpRequest();
     xhr.open('PUT', url);
@@ -52,7 +53,7 @@ export function Uploader({ endpoint, multiple = true, label = 'Add files', compa
     for (const [index, file] of chosen.entries()) {
       update(index, { status: 'uploading' });
       const separator = endpoint.includes('?') ? '&' : '?';
-      const result = await send(`${endpoint}${separator}name=${encodeURIComponent(file.name)}`, file, (progress) => update(index, { progress }));
+      const result = await uploadFile(`${endpoint}${separator}name=${encodeURIComponent(file.name)}`, file, (progress) => update(index, { progress }));
       update(index, result.ok ? { status: 'done', progress: 1 } : { status: 'error', error: result.error });
     }
     setBusy(false);

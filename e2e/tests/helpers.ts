@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { expect, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { expect, type Browser, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { E2E, type E2EState } from '../env';
 
 export const state = (): E2EState => JSON.parse(readFileSync(E2E.stateFile, 'utf8')) as E2EState;
@@ -77,3 +77,24 @@ export function folder(page: Page, title: string) {
 export async function expectStage(page: Page, label: string): Promise<void> {
   await expect(page.locator('h1')).toContainText(label);
 }
+
+/**
+ * Writes into the message editor of a compose form as a person would: a blank line in `text`
+ * starts a new paragraph (Enter), a single line break stays a line break (Shift+Enter).
+ * Whatever was in the editor is replaced.
+ */
+export async function writeMessage(editor: Locator, text: string): Promise<void> {
+  await editor.click();
+  await editor.press('ControlOrMeta+a');
+  await editor.press('Delete');
+  for (const [i, paragraph] of text.split(/\n{2,}/).entries()) {
+    if (i > 0) await editor.press('Enter');
+    for (const [j, line] of paragraph.split('\n').entries()) {
+      if (j > 0) await editor.press('Shift+Enter');
+      await editor.page().keyboard.insertText(line);
+    }
+  }
+}
+
+/** The message editor's text as it reads: paragraphs apart by a blank line. */
+export const messageText = (editor: Locator): Promise<string> => editor.innerText().then((t) => t.replace(/\n{3,}/g, '\n\n').trim());

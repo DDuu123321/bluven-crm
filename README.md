@@ -47,8 +47,11 @@ spending alert.
   21 December, but no real webhook event or gateway payment has been seen there yet. The assistant (Google's Gemini API by default since 16 December,
   Anthropic's API kept as the alternative) has its real key on Railway since 20 December, on a paid
   project; its six features have not been tried one by one yet. Zoho Mail was registered and a
-  mailbox connected on 21 December; mail on orders and the automatic e-mails to customers have not
-  been tried there yet. The website's lead feed and the notification mail relay have only been run
+  mailbox connected on 21 December, and a message was sent from an order there; a customer's
+  answer and the automatic e-mails to customers have not been tried there yet. The same day the
+  compose window got a formatting toolbar (font, size, colour, bold, italic, underline, lists,
+  links; the server rebuilds the HTML from an allowlist before sending) and attachments from the
+  computer, which are filed in the order's documents first. That is not merged into `main` yet. The website's lead feed and the notification mail relay have only been run
   against local stand-ins, never against the real services. On 21 December the CRM was given the website back end's
   address and key, on Railway's default domain until `cms.bluven.com.au` takes effect; leads
   from before that day stay on the website. Since the same day the website sends the CRM every detail of

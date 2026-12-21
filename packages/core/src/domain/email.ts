@@ -238,16 +238,20 @@ export function htmlToText(html: string): string {
 
 const escapeHtml = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
+/** The look of every e-mail the CRM sends: the frame around the message, and its paragraphs. */
+export const EMAIL_FRAME_STYLE = 'font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#1f2937';
+export const EMAIL_PARAGRAPH_STYLE = 'margin:0 0 12px';
+
 /** A plain-text message as simple HTML: paragraphs, line breaks, and links people can click. */
 export function textToHtml(text: string): string {
   const paragraphs = text.replace(/\r\n?/g, '\n').trim().split(/\n{2,}/);
   const body = paragraphs
     .map((p) => {
       const html = escapeHtml(p).replace(/\bhttps?:\/\/[^\s<]+[^\s<.,;:!?)\]]/g, (url) => `<a href="${url}">${url}</a>`);
-      return `<p style="margin:0 0 12px">${html.replace(/\n/g, '<br>')}</p>`;
+      return `<p style="${EMAIL_PARAGRAPH_STYLE}">${html.replace(/\n/g, '<br>')}</p>`;
     })
     .join('');
-  return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#1f2937">${body}</div>`;
+  return `<div style="${EMAIL_FRAME_STYLE}">${body}</div>`;
 }
 
 /** The start of a message, on one line, for lists. */

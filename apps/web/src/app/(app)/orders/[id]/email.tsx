@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { CURRENT_DOCUMENT, documentsVisibleTo, fullName, replySubject, type Ctx, type OrderHeader } from '@bluven/core';
 import { NO_FOLDER, assistantConfigured, getOrderMail, getOwnMailbox, templatesForOrder, zohoSettings, type EmailAttachmentView, type EmailView } from '@bluven/integrations';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
-import { Compose, type ComposeData } from '@/components/mail-compose';
+import { Compose, composeUpload, type ComposeData } from '@/components/mail-compose';
 import { Alert, Badge, Card, CardBody, CardHeader, EmptyState, Input, Label, Select, buttonClass } from '@/components/ui';
 import { fmtDateTime, inputDate } from '@/lib/fmt';
 import { addSenderAction, archiveAttachmentAction, draftReplyAction, fileAttachmentAction, placeEmailAction, sendEmailAction } from './actions';
@@ -192,6 +192,8 @@ export async function EmailTab({ ctx, header, staff, editable }: { ctx: Ctx; hea
         draft: assistantConfigured() ? draftReplyAction.bind(null, order.id) : undefined,
         to: order.customer.emails[0]?.email ?? '',
         documents: documents.map((d) => ({ id: d.id, fileName: d.fileName, label: d.type.label, sizeBytes: d.sizeBytes })),
+        // Files from the computer are added to the order first, while it is the salesperson's to work on.
+        upload: editable ? composeUpload(order.id, types) : null,
         templates,
         attachNote: 'Attaching the file of a quote version records that version as sent to the customer.',
       }

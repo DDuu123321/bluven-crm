@@ -2,10 +2,10 @@ import type { FilledTemplate } from '@bluven/integrations';
 import type { ActionFn } from '@/lib/action-types';
 import { AiDraft } from './ai-draft';
 import { ActionForm, CancelButton, FieldError, FormMessage, SubmitButton } from './client';
+import { ComposeAttachments, type AttachableDocument, type AttachmentUpload } from './compose-attachments';
+import { MessageEditor } from './message-editor';
 import { TemplatePicker } from './template-picker';
-import { Input, Label, Textarea } from './ui';
-
-const size = (bytes: number): string => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
+import { Input, Label } from './ui';
 
 export interface ComposeData {
   /** Sends the message from the writer's own mailbox. */
@@ -14,11 +14,24 @@ export interface ComposeData {
   draft?: ActionFn;
   to: string;
   /** Files of the order that can go with the message. */
-  documents: { id: string; fileName: string; label: string; sizeBytes: number }[];
+  documents: AttachableDocument[];
+  /** Where a file from the computer is put into the order before it goes with the message. Left out where nobody may add files. */
+  upload?: AttachmentUpload | null;
   /** Ready-made texts, with this order's details filled in. */
   templates: FilledTemplate[];
   /** Said under the list of files, where attaching one means more than sending it. */
   attachNote?: string;
+}
+
+/**
+ * Where a file from the computer goes before it is sent: into the order's documents, as any kind
+ * of document a person may add by hand, "Other documents" unless they choose another.
+ */
+export function composeUpload(orderId: string, types: { id: string; key: string; label: string; isSystem: boolean; isActive?: boolean }[]): AttachmentUpload | null {
+  const open = types.filter((t) => !t.isSystem && t.isActive !== false);
+  const first = open.find((t) => t.key === 'other') ?? open[0];
+  if (!first) return null;
+  return { url: `/api/orders/${orderId}/documents`, types: open.map((t) => ({ id: t.id, label: t.label })), defaultTypeId: first.id };
 }
 
 /** The form for writing to the customer. Used for a new message and, with a subject and a message to answer, for a reply. */
@@ -48,28 +61,13 @@ export function Compose({ data, idPrefix, subject = '', replyTo }: { data: Compo
       <TemplatePicker templates={data.templates} subjectId={`${idPrefix}-subject`} bodyId={`${idPrefix}-body`} keepSubject={!!replyTo} />
       {data.draft && <AiDraft action={data.draft} replyTo={replyTo} subjectId={`${idPrefix}-subject`} bodyId={`${idPrefix}-body`} needsWords={!replyTo} />}
       <div>
-        <Label htmlFor={`${idPrefix}-body`}>Message</Label>
-        <Textarea id={`${idPrefix}-body`} name="body" rows={10} />
+        <MessageEditor id={`${idPrefix}-body`} />
         <FieldError name="body" />
       </div>
-      {data.documents.length > 0 && (
-        <fieldset>
-          <legend className="mb-1 text-sm font-medium text-slate-700">Attach files of this order</legend>
-          <div className="max-h-40 space-y-1 overflow-y-auto rounded-md border border-slate-200 p-2">
-            {data.documents.map((d) => (
-              <label key={d.id} className="flex items-center gap-2 text-sm text-slate-700">
-                <input type="checkbox" name="documentIds" value={d.id} className="size-4 rounded border-slate-300" />
-                <span className="min-w-0 truncate">{d.fileName}</span>
-                <span className="shrink-0 text-xs text-slate-400">
-                  {d.label} · {size(d.sizeBytes)}
-                </span>
-              </label>
-            ))}
-          </div>
-          {data.attachNote && <p className="mt-1 text-xs text-slate-500">{data.attachNote}</p>}
-          <FieldError name="documentIds" />
-        </fieldset>
-      )}
+      <div>
+        <ComposeAttachments documents={data.documents} upload={data.upload ?? null} note={data.attachNote} />
+        <FieldError name="documentIds" />
+      </div>
       <FormMessage />
       <div className="flex justify-end gap-2">
         <CancelButton />

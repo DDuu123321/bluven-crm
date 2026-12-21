@@ -4,6 +4,7 @@
 // sits in. The salesperson reads it, changes it and sends it themselves.
 import { useState, useTransition } from 'react';
 import type { ActionResult } from '@/lib/action-types';
+import { messageBody } from './message-body';
 import { buttonClass } from './ui';
 
 export function AiDraft({ action, replyTo, subjectId, bodyId, needsWords }: { action: (formData: FormData) => Promise<ActionResult>; replyTo?: string; subjectId: string; bodyId: string; needsWords: boolean }) {
@@ -13,8 +14,8 @@ export function AiDraft({ action, replyTo, subjectId, bodyId, needsWords }: { ac
   const [done, setDone] = useState(false);
 
   function draft() {
-    const body = document.getElementById(bodyId) as HTMLTextAreaElement | null;
-    if (body?.value.trim() && !window.confirm('Replace what you have written with a draft?')) return;
+    const body = messageBody(bodyId);
+    if (body && !body.isEmpty() && !window.confirm('Replace what you have written with a draft?')) return;
     setError(null);
     setDone(false);
     startTransition(async () => {
@@ -33,10 +34,7 @@ export function AiDraft({ action, replyTo, subjectId, bodyId, needsWords }: { ac
       }
       const subject = document.getElementById(subjectId) as HTMLInputElement | null;
       if (subject && typeof result.data?.subject === 'string' && (!subject.value.trim() || !replyTo)) subject.value = result.data.subject;
-      if (body && typeof result.data?.body === 'string') {
-        body.value = result.data.body;
-        body.focus();
-      }
+      if (body && typeof result.data?.body === 'string') body.setText(result.data.body);
       setDone(true);
     });
   }

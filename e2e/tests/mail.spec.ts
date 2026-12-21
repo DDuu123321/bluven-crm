@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 import { E2E, zohoEnv } from '../env';
-import { expectStage, file, folder, pdf, png, shot, signIn, state } from './helpers';
+import { expectStage, file, folder, messageText, pdf, png, shot, signIn, state, writeMessage } from './helpers';
 
 // E-mail with a customer, against a stand-in for Zoho: connecting a mailbox, writing from an
 // order, the customer's answer arriving with an attachment, and filing that attachment.
@@ -83,7 +83,7 @@ test('writes to the customer from the order, with a file of the order attached',
   // A typo in the address must not send a customer's file to a stranger.
   await dialog.getByLabel('To', { exact: true }).fill('mia.mailer@exmaple.com');
   await dialog.getByLabel('Subject', { exact: true }).fill(SUBJECT);
-  await dialog.getByLabel('Message', { exact: true }).fill('Hi Mia,\n\nHere is the roof we talked about. Could you send me a recent electricity bill?\n\nSam');
+  await writeMessage(dialog.getByLabel('Message', { exact: true }), 'Hi Mia,\n\nHere is the roof we talked about. Could you send me a recent electricity bill?\n\nSam');
   await dialog.getByRole('checkbox', { name: /roof-north\.png/ }).check();
   await dialog.getByRole('button', { name: 'Send' }).click();
   await expect(dialog.getByText('At least one recipient must be an address on this customer’s record')).toBeVisible();
@@ -169,7 +169,7 @@ test('a reply goes out in the same conversation', async ({ browser }) => {
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByLabel('Subject', { exact: true })).toHaveValue(`Re: ${SUBJECT}`);
   await expect(dialog.getByLabel('To', { exact: true })).toHaveValue(lead.email);
-  await dialog.getByLabel('Message', { exact: true }).fill('Thanks Mia, that is all I need.');
+  await writeMessage(dialog.getByLabel('Message', { exact: true }), 'Thanks Mia, that is all I need.');
   await dialog.getByRole('button', { name: 'Send' }).click();
   await expect(dialog).toBeHidden();
 
@@ -231,7 +231,7 @@ test('the owner decides how much of a mailbox is kept, and an address from the w
   const compose = page.getByRole('dialog');
   await compose.getByLabel('To', { exact: true }).fill('not.mia@example.net');
   await compose.getByLabel('Subject', { exact: true }).fill('Your contract');
-  await compose.getByLabel('Message', { exact: true }).fill('Attached.');
+  await writeMessage(compose.getByLabel('Message', { exact: true }), 'Attached.');
   await compose.getByRole('button', { name: 'Send' }).click();
   await expect(compose.getByText(/nobody has confirmed that it is the customer’s/)).toBeVisible();
   expect((await sentByCrm()).some((m) => m.to.includes('not.mia@example.net'))).toBe(false);
@@ -274,7 +274,7 @@ test('a quote version gets its file, goes out by e-mail, and is recorded as sent
   await page.getByRole('button', { name: 'Write an email' }).click();
   const compose = page.getByRole('dialog');
   await compose.getByLabel('Subject', { exact: true }).fill('Your quote');
-  await compose.getByLabel('Message', { exact: true }).fill('Hi Mia,\n\nYour quote is attached.\n\nSam');
+  await writeMessage(compose.getByLabel('Message', { exact: true }), 'Hi Mia,\n\nYour quote is attached.\n\nSam');
   await compose.getByRole('checkbox', { name: /Quote - Mia Mailer\.pdf/ }).check();
   await compose.getByRole('button', { name: 'Send' }).click();
   await expect(compose).toBeHidden();
@@ -282,5 +282,70 @@ test('a quote version gets its file, goes out by e-mail, and is recorded as sent
   await openTab(page, 'Proposal & deposit');
   await expect(page.getByText('Not sent')).toHaveCount(0);
   await expectStage(page, 'Proposal sent');
+  await context.close();
+});
+
+test('a message is written with formatting, and a file from the computer goes with it and stays on the order', async ({ browser }) => {
+  const { context, page } = await signIn(browser, 'sam');
+  await page.goto(`${orderUrl}?tab=email`);
+  const before = (await sentByCrm()).length;
+  await page.getByRole('button', { name: 'Write an email' }).click();
+  const compose = page.getByRole('dialog');
+  await compose.getByLabel('Subject', { exact: true }).fill('What we still need');
+  const body = compose.getByLabel('Message', { exact: true });
+  await writeMessage(body, 'Hi Mia,\n\nPlease reply by Friday.\n\nThe roof photo\n\nThe meter box\n\nThe details are on our website');
+
+  // Formatting is applied to what is selected, as in any mail program.
+  await body.getByText('Hi Mia,').click({ clickCount: 3 });
+  await compose.getByRole('button', { name: /^Italic/ }).click();
+  await compose.getByRole('button', { name: /^Underline/ }).click();
+  await body.getByText('Please reply by Friday.').click({ clickCount: 3 });
+  await compose.getByRole('button', { name: /^Bold/ }).click();
+  await compose.getByRole('button', { name: 'Text colour' }).click();
+  await compose.getByRole('button', { name: 'Red', exact: true }).click();
+  await compose.getByLabel('Font', { exact: true }).selectOption({ label: 'Georgia' });
+  await compose.getByLabel('Size', { exact: true }).selectOption('18');
+  await body.getByText('The roof photo').click();
+  await body.press('Home');
+  await body.press('Shift+ArrowDown');
+  await body.press('Shift+End');
+  await compose.getByRole('button', { name: 'Numbered list' }).click();
+  await body.getByText('The details are on our website').click();
+  await body.press('End');
+  await body.press('Shift+ControlOrMeta+ArrowLeft');
+  await compose.getByRole('button', { name: 'Link' }).click();
+  await compose.getByLabel('Link to').fill('bluven.com.au');
+  await compose.getByRole('button', { name: 'Apply' }).click();
+  await expect(body.getByRole('link', { name: 'website' })).toHaveAttribute('href', 'https://bluven.com.au');
+
+  // A file from the computer is put into the order's documents, and ticked to go with the message.
+  await expect(compose.getByLabel(/Saved in the order’s documents as/)).toHaveValue(await compose.getByLabel(/Saved in the order’s documents as/).locator('option', { hasText: 'Other documents' }).getAttribute('value') ?? '');
+  await compose.getByLabel('Files from computer').setInputFiles(file('Site plan - Mia Mailer.pdf', pdf('site plan for Mia'), 'application/pdf'));
+  await expect(compose.getByRole('checkbox', { name: /Site plan - Mia Mailer\.pdf/ })).toBeChecked();
+  await shot(page, '26-email-formatting');
+  await compose.getByRole('button', { name: 'Send' }).click();
+  await expect(compose).toBeHidden();
+
+  const sent = await sentByCrm();
+  expect(sent).toHaveLength(before + 1);
+  const out = sent.at(-1)!;
+  expect(out).toMatchObject({ to: [lead.email], subject: 'What we still need', attachments: ['Site plan - Mia Mailer.pdf'] });
+  expect(out.content).toContain('<em><u>Hi Mia,</u></em>');
+  expect(out.content).toContain('<span style="color:#dc2626;font-family:Georgia, serif;font-size:18px"><strong>Please reply by Friday.</strong></span>');
+  expect(out.content).toContain('<ol style="margin:0 0 12px;padding-left:24px"><li style="margin:0 0 4px"><p style="margin:0">The roof photo</p></li><li style="margin:0 0 4px"><p style="margin:0">The meter box</p></li></ol>');
+  expect(out.content).toContain('The details are on our <a href="https://bluven.com.au">website</a>');
+  // Only the formatting itself reaches the customer: nothing the editor uses for itself.
+  expect(out.content).not.toMatch(/class=|data-|contenteditable|target=/);
+
+  // The CRM keeps the readable text, and the file is in the order's documents.
+  await expect(page.locator('li').filter({ hasText: 'What we still need' }).first().getByText(/1\. The roof photo/)).toBeVisible();
+  await openTab(page, 'Documents');
+  await expect(folder(page, 'Other documents').getByRole('link', { name: 'Site plan - Mia Mailer.pdf' })).toBeVisible();
+
+  // The next message starts empty, with nothing attached.
+  await openTab(page, 'Email');
+  await page.getByRole('button', { name: 'Write an email' }).click();
+  await expect(compose.getByLabel('Message', { exact: true })).toHaveText('');
+  await expect(compose.getByRole('checkbox', { name: /Site plan - Mia Mailer\.pdf/ })).not.toBeChecked();
   await context.close();
 });

@@ -43,6 +43,7 @@ import {
 } from '@bluven/core';
 import { MailApiError, type MailApi, type UploadedAttachment } from '../zoho/client';
 import { mailApiFor, type MailDeps } from './accounts';
+import { MAX_MESSAGE_HTML_CHARS, messageFromEditor } from './html';
 
 /** What one message may carry in attachments. Mail systems refuse much more than this. */
 const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
@@ -53,8 +54,10 @@ export interface SendEmailInput {
   to: string[];
   cc?: string[];
   subject: string;
-  /** Plain text, as typed. */
+  /** Plain text, as typed. Used when the message comes without formatting. */
   body: string;
+  /** The message with its formatting, as the editor produced it. Cleaned before it is sent. */
+  bodyHtml?: string | null;
   /** Documents of the order to attach. */
   documentIds?: string[];
   /** The message this one answers. */
@@ -104,12 +107,14 @@ export async function sendOrderEmail(ctx: Ctx, input: SendEmailInput, deps: Mail
   const to = recipients(input.to, 'to', errors);
   const cc = recipients(input.cc ?? [], 'cc', errors).filter((a) => !to.includes(a));
   const subject = input.subject.replace(/[\r\n]+/g, ' ').trim();
-  const body = input.body.replace(/\r\n?/g, '\n').trim();
+  // A formatted message is rebuilt from what is allowed in it; a plain one is laid out as paragraphs.
+  const formatted = input.bodyHtml?.trim() ? messageFromEditor(input.bodyHtml) : null;
+  const body = formatted ? formatted.text : input.body.replace(/\r\n?/g, '\n').trim();
   if (to.length === 0 && !errors.has('to')) errors.add('to', 'Enter who the message goes to.');
   if (!subject) errors.add('subject', 'Give the message a subject.');
   if (subject.length > 300) errors.add('subject', 'Use at most 300 characters.');
   if (!body) errors.add('body', 'Write the message.');
-  if (body.length > 50_000) errors.add('body', 'Use at most 50,000 characters.');
+  if (body.length > 50_000 || (input.bodyHtml?.length ?? 0) > MAX_MESSAGE_HTML_CHARS) errors.add('body', 'Use at most 50,000 characters.');
 
   // A message from an order goes to that order's customer. Others may be copied in, but an
   // address typed wrongly must not send one customer's quote to a stranger unnoticed.
@@ -144,7 +149,7 @@ export async function sendOrderEmail(ctx: Ctx, input: SendEmailInput, deps: Mail
   }
 
   const api = deps.apiFor ? deps.apiFor(mailbox) : mailApiFor(db, mailbox, deps);
-  const html = textToHtml(body);
+  const html = formatted ? formatted.html : textToHtml(body);
   let sent: { messageId: string | null; messageIdHeader?: string | null };
   try {
     const attachments: UploadedAttachment[] = [];

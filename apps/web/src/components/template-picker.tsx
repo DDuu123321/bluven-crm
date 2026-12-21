@@ -2,6 +2,7 @@
 
 // Puts a ready-made text into the subject and message fields of the form it sits in.
 import { useState } from 'react';
+import { messageBody } from './message-body';
 
 export interface PickableTemplate {
   id: string;
@@ -17,16 +18,13 @@ export function TemplatePicker({ templates, subjectId, bodyId, keepSubject }: { 
   function use(id: string) {
     const template = templates.find((t) => t.id === id);
     if (!template) return;
-    const body = document.getElementById(bodyId) as HTMLTextAreaElement | null;
+    const body = messageBody(bodyId);
     const subject = document.getElementById(subjectId) as HTMLInputElement | null;
-    if (body?.value.trim() && !window.confirm('Replace what you have written with this template?')) {
+    if (body && !body.isEmpty() && !window.confirm('Replace what you have written with this template?')) {
       setChosen('');
       return;
     }
-    if (body) {
-      body.value = template.body;
-      body.focus();
-    }
+    body?.setText(template.body);
     // A reply stays in its conversation; a new e-mail takes the template's subject.
     if (subject && template.subject && !keepSubject) subject.value = template.subject;
     setChosen(id);

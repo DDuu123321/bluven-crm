@@ -997,6 +997,29 @@ describe('writing to the customer', () => {
     expect(await db.emailMessage.count()).toBe(1);
   });
 
+  it('sends a message written with formatting as cleaned HTML, and keeps its readable text', async () => {
+    const { orderId } = await orderAt(w, 'OPENED');
+    await connect();
+    const input = { orderId, to: ['jane@example.com'], subject: 'What we need', body: '' };
+    // Formatting with nothing written in it is not a message.
+    await expect(sendOrderEmail(sam(), { ...input, bodyHtml: '<p><strong></strong></p><p></p>' }, { apiFor: () => mail })).rejects.toMatchObject({ fieldErrors: { body: 'Write the message.' } });
+
+    const sent = await sendOrderEmail(
+      sam(),
+      { ...input, bodyHtml: '<p>Hi <strong>Jane</strong>,</p><ol><li><p>a photo of the roof</p></li></ol><p><span style="color: #dc2626">See</span> <a href="https://bluven.com.au" target="_blank">our site</a><script>alert(1)</script></p>' },
+      { apiFor: () => mail },
+    );
+    const html =
+      '<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#1f2937"><p style="margin:0 0 12px">Hi <strong>Jane</strong>,</p>' +
+      '<ol style="margin:0 0 12px;padding-left:24px"><li style="margin:0 0 4px"><p style="margin:0">a photo of the roof</p></li></ol>' +
+      '<p style="margin:0 0 12px"><span style="color:#dc2626">See</span> <a href="https://bluven.com.au">our site</a></p></div>';
+    expect(mail.sent).toHaveLength(1);
+    expect(mail.sent[0]!.html).toBe(html);
+    const text = 'Hi Jane,\n\n1. a photo of the roof\n\nSee our site (https://bluven.com.au)';
+    expect(await db.emailMessage.findUniqueOrThrow({ where: { id: sent.id! } })).toMatchObject({ bodyText: text, bodyHtml: html });
+    expect(await db.activity.findFirstOrThrow({ where: { orderId, type: 'EMAIL_OUT' } })).toMatchObject({ body: text });
+  });
+
   it('answers a message in the mailbox it is in, and recognises its own mail when the provider gave no id', async () => {
     const { orderId } = await orderAt(w, 'OPENED');
     await connect();

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
 import { E2E, zohoEnv } from '../env';
-import { expectStage, shot, signIn } from './helpers';
+import { expectStage, shot, signIn, writeMessage } from './helpers';
 
 // What operations does with the customer while an order is theirs: the welcome a customer gets
 // can differ by state, operations connect a mailbox of their own, write from the order and read
@@ -90,7 +90,7 @@ test('operations connect a mailbox of their own and write to the customer from t
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByLabel('To', { exact: true })).toHaveValue(CUSTOMER);
   await dialog.getByLabel('Subject', { exact: true }).fill(SUBJECT);
-  await dialog.getByLabel('Message', { exact: true }).fill('Hi Ava,\n\nWould the 14th suit you for the installation?\n\nOlly');
+  await writeMessage(dialog.getByLabel('Message', { exact: true }), 'Hi Ava,\n\nWould the 14th suit you for the installation?\n\nOlly');
   await dialog.getByRole('button', { name: 'Send' }).click();
   await expect(dialog).toBeHidden();
   const written = mail.locator('li').filter({ hasText: SUBJECT }).first();
@@ -126,7 +126,7 @@ test('the customer’s answer arrives on the order, and operations answer it fro
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByLabel('Subject', { exact: true })).toHaveValue(`Re: ${SUBJECT}`);
   await expect(dialog.getByLabel('To', { exact: true })).toHaveValue(CUSTOMER);
-  await dialog.getByLabel('Message', { exact: true }).fill('Thank you, Ava. The morning of the 14th it is.');
+  await writeMessage(dialog.getByLabel('Message', { exact: true }), 'Thank you, Ava. The morning of the 14th it is.');
   await dialog.getByRole('button', { name: 'Send' }).click();
   await expect(dialog).toBeHidden();
   const sent = await sentByCrm();

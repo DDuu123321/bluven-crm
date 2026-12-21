@@ -134,6 +134,7 @@ export async function sendCustomerEmailAction(orderId: string, formData: FormDat
       cc: [str(formData, 'cc')],
       subject: str(formData, 'subject'),
       body: str(formData, 'body'),
+      bodyHtml: str(formData, 'bodyHtml') || null,
       documentIds: list(formData, 'documentIds'),
       replyToEmailId: str(formData, 'replyTo') || null,
     });
