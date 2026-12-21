@@ -3,6 +3,7 @@ import Link from 'next/link';
 import {
   AU_STATES,
   BEST_TIME_LABEL,
+  MAX_CONTACT_POINTS,
   PHASES,
   PROPERTY_FIELD_NAMES,
   PROPERTY_TYPES,
@@ -24,6 +25,15 @@ import { fmtDateTime, inputDateTime } from '@/lib/fmt';
 import { completeTaskAction, createTaskAction } from '../../tasks/actions';
 import { confirmEmailAction, logActivityAction, movePropertyAction, readBillAction, summariseAction, summaryHintAction, updateCustomerAction, updatePropertyAction, billValueAction } from './actions';
 import { ActivityFields } from './activity-fields';
+
+/**
+ * The fields of a customer's phone numbers or e-mail addresses: every one on record, then empty
+ * ones to add more, at least four fields in all and no more than a customer can have.
+ */
+function contactFields(values: string[]): string[] {
+  const empty = Math.max(4 - values.length, values.length < MAX_CONTACT_POINTS ? 1 : 0);
+  return [...values, ...Array<string>(empty).fill('')];
+}
 
 export async function OverviewTab({ ctx, header, editable, staff, opened }: { ctx: Ctx; header: OrderHeader; editable: boolean; staff: boolean; opened: boolean }) {
   const { order } = header;
@@ -160,7 +170,7 @@ export async function OverviewTab({ ctx, header, editable, staff, opened }: { ct
                     <fieldset>
                       <legend className="mb-1 text-xs font-medium text-slate-600">Phone numbers (the first is the main one)</legend>
                       <div className="space-y-2">
-                        {[...c.phones.map((ph) => ph.raw), ''].slice(0, 4).map((value, i) => (
+                        {contactFields(c.phones.map((ph) => ph.raw)).map((value, i) => (
                           <div key={i}>
                             <Input name="phone" type="tel" defaultValue={value} aria-label={`Phone ${i + 1}`} placeholder={value ? undefined : 'Add another number'} />
                             <FieldError name={`phones.${i}`} />
@@ -170,8 +180,9 @@ export async function OverviewTab({ ctx, header, editable, staff, opened }: { ct
                     </fieldset>
                     <fieldset>
                       <legend className="mb-1 text-xs font-medium text-slate-600">Email addresses (the first is the main one)</legend>
+                      <p className="mb-2 text-xs text-slate-500">Mail from any of these addresses is filed on this customer’s orders. One added now also brings in the last 14 days of mail with it.</p>
                       <div className="space-y-2">
-                        {[...c.emails.map((e) => e.email), ''].slice(0, 4).map((value, i) => (
+                        {contactFields(c.emails.map((e) => e.email)).map((value, i) => (
                           <div key={i}>
                             <Input name="email" type="email" defaultValue={value} aria-label={`Email ${i + 1}`} placeholder={value ? undefined : 'Add another address'} />
                             <FieldError name={`emails.${i}`} />

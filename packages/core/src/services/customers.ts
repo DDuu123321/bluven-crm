@@ -19,7 +19,8 @@ export interface UpdateCustomerInput {
 }
 
 /** More than this is a data-entry accident, or an attempt to collect other people's numbers. */
-const MAX_CONTACT_POINTS = 6;
+/** How many phone numbers, and how many e-mail addresses, one customer can have. */
+export const MAX_CONTACT_POINTS = 6;
 
 export async function updateCustomer(ctx: Ctx, input: UpdateCustomerInput): Promise<void> {
   const errors = new FieldErrors();
@@ -52,6 +53,25 @@ export async function updateCustomer(ctx: Ctx, input: UpdateCustomerInput): Prom
       where: { id: order.customerId },
       include: { phones: { orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }] }, emails: { orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }] } },
     });
+
+    // Mail from the company's own people is never filed on a customer: it would put colleagues'
+    // correspondence on the record. An address of a CRM user or of a connected mailbox on a customer
+    // would therefore look like a customer address whose mail never arrives. It is refused here,
+    // where it can be explained, instead of being ignored later.
+    const known = new Set(customer.emails.map((e) => e.email));
+    const fresh = emails.map((e, i) => ({ e, i })).filter(({ e }) => !known.has(e));
+    if (fresh.length) {
+      const [users, mailboxes] = await Promise.all([
+        tx.user.findMany({ where: { OR: fresh.map(({ e }) => ({ email: { equals: e, mode: 'insensitive' as const } })) }, select: { email: true, name: true } }),
+        tx.emailAccount.findMany({ where: { addresses: { hasSome: fresh.map(({ e }) => e) } }, select: { addresses: true, user: { select: { name: true } } } }),
+      ]);
+      const staff = new FieldErrors();
+      for (const { e, i } of fresh) {
+        const who = users.find((u) => u.email.toLowerCase() === e)?.name ?? mailboxes.find((m) => m.addresses.includes(e))?.user.name;
+        if (who) staff.add(`emails.${i}`, `This is ${who}’s address in the CRM. Mail from a colleague is never filed on a customer, so the customer’s mail would not arrive here. Enter an address of the customer’s own.`);
+      }
+      staff.throwIfAny();
+    }
 
     // Enquiries are matched to customers by phone and email. A salesperson therefore cannot put
     // a number or address on their customer that is already on file for someone else: it would

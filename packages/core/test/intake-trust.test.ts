@@ -199,6 +199,23 @@ describe('contact details that belong to another customer', () => {
     await expect(updateCustomer(as(sam), { ...base, phones: Array.from({ length: 7 }, (_, i) => `0400 100 10${i}`), emails: [] })).rejects.toMatchObject({ fieldErrors: { 'phones.6': expect.stringContaining('at most 6') } });
   });
 
+  it('cannot be the address of somebody in the CRM, whose mail would never be filed on the customer', async () => {
+    const { mine } = await twoCustomers();
+    const base = { orderId: mine.orderId, firstName: 'Jane', lastName: 'Smith', notes: '', phones: ['0412 345 678'] };
+    const staffAddress = (await db.user.findUniqueOrThrow({ where: { id: alex.id } })).email;
+    for (const who of [sam, manager]) {
+      await expect(updateCustomer(as(who), { ...base, emails: ['jane@example.com', staffAddress.toUpperCase()] })).rejects.toMatchObject({
+        fieldErrors: { 'emails.1': expect.stringContaining('This is Alex Sales’s address in the CRM') },
+      });
+    }
+    // A connected mailbox counts as well, with any of its addresses.
+    await db.emailAccount.create({ data: { id: 'eac_shared', userId: manager.id, providerAccountId: 'z1', address: 'sales@bluven.test', addresses: ['sales@bluven.test', 'info@bluven.test'], refreshTokenEnc: 'x', syncFrom: new Date() } });
+    await expect(updateCustomer(as(sam), { ...base, emails: ['info@bluven.test'] })).rejects.toMatchObject({ fieldErrors: { 'emails.0': expect.stringContaining('Morgan Manager’s address') } });
+    // An address the customer already had stays, whoever it turned out to belong to.
+    await db.customerEmail.updateMany({ where: { email: 'jane@example.com' }, data: { email: 'info@bluven.test' } });
+    await updateCustomer(as(sam), { ...base, emails: ['info@bluven.test', 'jane.home@example.com'] });
+  });
+
   it('can be added by a manager, and enquiries still go to whoever had the number first', async () => {
     const { mine, theirs } = await twoCustomers();
     await updateCustomer(as(manager), { orderId: mine.orderId, firstName: 'Jane', lastName: 'Smith', notes: '', phones: ['0412 345 678', '0433 111 222'], emails: ['jane@example.com'] });
