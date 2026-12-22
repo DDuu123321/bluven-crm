@@ -1,7 +1,7 @@
 // The e-mails the CRM sends to a customer by itself: the welcome when operations accepts the
 // order, the dates of the installation, and the thank-you when it is done. Here they
 // are written out and queued; the background process sends them through the operations mailbox.
-import type { DbOrTx, Prisma, Tx } from '@bluven/db';
+import type { DbOrTx, EmailAccount, Prisma, Tx } from '@bluven/db';
 import { actorId, inTx, nowOf, type Ctx } from '../context';
 import {
   AU_STATES,
@@ -301,6 +301,8 @@ export interface NoticeView {
   body: string;
   note: string;
   createdAt: Date;
+  /** While it waits: when it is to go out, or to be tried again. */
+  dueAt: Date | null;
   sentAt: Date | null;
   /** For the dates e-mail: what it announced. */
   payload: { installDate?: string | null; deliveryMode?: string | null; deliveryEta?: string | null };
@@ -319,14 +321,31 @@ export async function listNotices(db: DbOrTx, orderId: string): Promise<NoticeVi
     body: r.body,
     note: r.note,
     createdAt: r.createdAt,
+    dueAt: r.status === 'PENDING' ? r.nextAttemptAt : null,
     sentAt: r.sentAt,
     payload: (typeof r.payload === 'object' && r.payload !== null ? r.payload : {}) as NoticeView['payload'],
   }));
 }
 
+/** The mailbox these e-mails go out from: the one chosen in the settings, otherwise that of whoever took the step. */
+export async function noticeMailbox(db: DbOrTx, userId: string | null): Promise<EmailAccount | null> {
+  const settings = await getOperationsSettings(db);
+  for (const id of [settings.mailboxUserId, userId]) {
+    if (!id) continue;
+    const mailbox = await db.emailAccount.findUnique({ where: { userId: id } });
+    if (mailbox && !mailbox.needsReconnect) return mailbox;
+  }
+  return null;
+}
+
+export const NO_NOTICE_MAILBOX =
+  'There is no mailbox to send it from. Connect yours under your name at the top right, “Mailbox”, or have an administrator choose one under Administration, “Operations and customer e-mails”. Then send it again from here.';
+
 /**
  * Puts an e-mail that did not go out back in the queue, as it was written. For operations, after
  * whatever stopped it has been put right: a mailbox connected, an address added to the customer.
+ * Whoever sends it again has now taken the step: it goes out from their mailbox, unless one is
+ * chosen in the settings, and they hear about it when it fails.
  */
 export async function retryNotice(ctx: Ctx, input: { noticeId: string }): Promise<void> {
   if (ctx.actor.kind !== 'user' || !can(ctx.actor, 'ops.handoffs')) throw new ForbiddenError('Only operations can send these e-mails.');
@@ -338,7 +357,8 @@ export async function retryNotice(ctx: Ctx, input: { noticeId: string }): Promis
     const to = notice.toAddress || (await recipientOf(tx, notice.order.customerId)).to;
     if (!to) throw new ConflictError('The customer still has no confirmed e-mail address on record.');
     if (unfilledTemplateFields(`${notice.subject}\n${notice.body}`, NOTICE_FIELDS).length > 0) throw new ConflictError('This text was written while something it needs was missing. Send the e-mail afresh instead.');
-    await tx.customerNotice.update({ where: { id: notice.id }, data: { status: 'PENDING', toAddress: to, attempts: 0, nextAttemptAt: nowOf(ctx), note: '' } });
+    if (!(await noticeMailbox(tx, actorId(ctx)))) throw new ConflictError(NO_NOTICE_MAILBOX);
+    await tx.customerNotice.update({ where: { id: notice.id }, data: { status: 'PENDING', toAddress: to, attempts: 0, nextAttemptAt: nowOf(ctx), note: '', createdById: actorId(ctx) } });
     await audit(tx, ctx, { action: 'notice.retry', entityType: 'CustomerNotice', entityId: notice.id, orderId: notice.orderId, customerId: notice.order.customerId, summary: `${notice.order.orderNo}: queued the ${NOTICE_KIND_LABEL[notice.kind as NoticeKind]?.toLowerCase() ?? notice.kind} e-mail again` });
   });
 }

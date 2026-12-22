@@ -31,7 +31,7 @@ export default async function EmailSettingsPage() {
       {paused && (
         <div className="mb-4">
           <Alert tone="amber" title={`Reading mailboxes is paused until ${fmtDateTime(paused.until)}`}>
-            {paused.reason || 'The mail service asked the CRM to wait.'} Nothing is lost: when reading starts again it picks up where it stopped. Sending from the CRM is not paused.
+            {paused.reason || 'The mail service asked the CRM to wait.'} Nothing is lost: when reading starts again it picks up where it stopped. What people write in the CRM still goes out; the e-mails customers receive by themselves wait until then.
           </Alert>
         </div>
       )}

@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { JOB_COST_KIND_LABEL, LINE_KIND_LABEL, REBATE_METHOD_LABEL, SUPPLY_STATE_LABEL, formatCents, formatDateOnly, lineKey, type JobCostView, type JobLine, type JobSupplyView, type NoticeView, type OperationsView, type OpsItem, type PaymentState, type SupplyState } from '@bluven/core';
 import { ActionButton } from '@/components/client';
+import { RefreshSoon } from '@/components/refresh-soon';
 import { Alert, Badge, Card, CardBody, CardHeader, Dl, cx, type Tone } from '@/components/ui';
 import { fmtDate, fmtDateTime } from '@/lib/fmt';
 import type { ActionResult } from '@/lib/action-types';
@@ -234,44 +235,59 @@ export function PaymentBadge({ po }: { po: { payment: PaymentState; payBy: Date;
 const NOTICE_TONE: Record<NoticeView['status'], Tone> = { PENDING: 'amber', SENT: 'green', FAILED: 'red', SKIPPED: 'slate' };
 const NOTICE_STATUS: Record<NoticeView['status'], string> = { PENDING: 'On its way', SENT: 'Sent', FAILED: 'Not sent', SKIPPED: 'Not sent' };
 
+/** What an e-mail that has not gone out yet is waiting for. The background process sends what is due every minute. */
+function waitingFor(n: NoticeView, pausedUntil: Date | null): string {
+  if (n.note) return n.note;
+  const now = Date.now();
+  if (pausedUntil && pausedUntil.getTime() > now) return `On hold until ${fmtDateTime(pausedUntil)}, because the CRM is not getting through to the mail service. It goes out by itself once that works again.`;
+  if (n.dueAt && now - n.dueAt.getTime() > 10 * 60_000) return 'This should have gone out by now. Ask an administrator to look under Administration, “Email”, and at the server’s log.';
+  return 'Goes out within a minute or two. This page shows it by itself.';
+}
+
 /**
  * The e-mails that go to the customer by themselves, newest first. With `retry`, one that did
- * not go out can be sent again.
+ * not go out can be sent again. `pausedUntil`: when the CRM next turns to the mail service, while
+ * it is holding back.
  */
-export function NoticeList({ notices, retry }: { notices: NoticeView[]; retry?: (noticeId: string) => () => Promise<ActionResult> }) {
+export function NoticeList({ notices, pausedUntil, retry }: { notices: NoticeView[]; pausedUntil: Date | null; retry?: (noticeId: string) => () => Promise<ActionResult> }) {
   if (notices.length === 0) return <p className="px-4 py-3 text-sm text-slate-500">Nothing has gone to the customer from here yet.</p>;
   return (
-    <ul className="divide-y divide-slate-100">
-      {notices.map((n) => (
-        <li key={n.id} className="px-4 py-3 text-sm">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-medium text-slate-900">{n.kindLabel}</span>
-            <Badge tone={NOTICE_TONE[n.status]}>{NOTICE_STATUS[n.status]}</Badge>
-          </div>
-          <p className="mt-0.5 text-xs text-slate-500">
-            {n.status === 'SENT' ? `Sent ${fmtDateTime(n.sentAt)}` : `Written ${fmtDateTime(n.createdAt)}`}
-            {n.toAddress ? ` · to ${n.toAddress}` : ''}
-          </p>
-          {n.note && n.status !== 'SENT' && <p className={cx('mt-1.5 rounded-md px-3 py-2', n.status === 'FAILED' ? 'bg-red-50 text-red-800' : 'bg-slate-50 text-slate-600')}>{n.note}</p>}
-          {n.subject && (
-            <details className="mt-1.5">
-              <summary className="cursor-pointer text-xs font-medium text-brand-700 hover:underline">Read it</summary>
-              <div className="mt-1.5 rounded-md bg-slate-50 px-3 py-2">
-                <p className="font-medium text-slate-900">{n.subject}</p>
-                <p className="mt-1 whitespace-pre-wrap text-slate-700">{n.body}</p>
-              </div>
-            </details>
-          )}
-          {retry && (n.status === 'FAILED' || n.status === 'SKIPPED') && (
-            <div className="mt-2">
-              <ActionButton action={retry(n.id)} size="sm">
-                Send again
-              </ActionButton>
+    <>
+      {notices.some((n) => n.status === 'PENDING') && <RefreshSoon />}
+      <ul className="divide-y divide-slate-100">
+        {notices.map((n) => (
+          <li key={n.id} className="px-4 py-3 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-medium text-slate-900">{n.kindLabel}</span>
+              <Badge tone={NOTICE_TONE[n.status]}>{NOTICE_STATUS[n.status]}</Badge>
             </div>
-          )}
-        </li>
-      ))}
-    </ul>
+            <p className="mt-0.5 text-xs text-slate-500">
+              {n.status === 'SENT' ? `Sent ${fmtDateTime(n.sentAt)}` : `Written ${fmtDateTime(n.createdAt)}`}
+              {n.toAddress ? ` · to ${n.toAddress}` : ''}
+            </p>
+            {(n.status === 'PENDING' || (n.note && n.status !== 'SENT')) && (
+              <p className={cx('mt-1.5 rounded-md px-3 py-2', n.status === 'FAILED' ? 'bg-red-50 text-red-800' : 'bg-slate-50 text-slate-600')}>{n.status === 'PENDING' ? waitingFor(n, pausedUntil) : n.note}</p>
+            )}
+            {n.subject && (
+              <details className="mt-1.5">
+                <summary className="cursor-pointer text-xs font-medium text-brand-700 hover:underline">Read it</summary>
+                <div className="mt-1.5 rounded-md bg-slate-50 px-3 py-2">
+                  <p className="font-medium text-slate-900">{n.subject}</p>
+                  <p className="mt-1 whitespace-pre-wrap text-slate-700">{n.body}</p>
+                </div>
+              </details>
+            )}
+            {retry && (n.status === 'FAILED' || n.status === 'SKIPPED') && (
+              <div className="mt-2">
+                <ActionButton action={retry(n.id)} size="sm">
+                  Send again
+                </ActionButton>
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }
 

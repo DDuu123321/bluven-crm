@@ -2,14 +2,15 @@
 // installation, the thank-you that asks for the balance. They are queued by the steps
 // operations takes; this sends them through the operations mailbox and files what was sent on
 // the order, like any other e-mail.
-import type { CustomerNotice, EmailAccount } from '@bluven/db';
+import type { CustomerNotice } from '@bluven/db';
 import {
   NOTICE_KIND_LABEL,
+  NO_NOTICE_MAILBOX,
   addActivity,
   fullName,
-  getOperationsSettings,
   inTx,
   newId,
+  noticeMailbox,
   notifyRoles,
   notifyUsers,
   nowOf,
@@ -34,17 +35,6 @@ export interface NoticeRun {
 const LOCK_KEY = 760602;
 /** How long to wait before each further try, when the mail service could not be reached. After the last one the e-mail is given up on. */
 const RETRY_MINUTES = [5, 30, 180];
-
-/** The mailbox these e-mails go out from: the one chosen in the settings, otherwise that of whoever took the step. */
-async function mailboxFor(ctx: Ctx, notice: CustomerNotice): Promise<EmailAccount | null> {
-  const settings = await getOperationsSettings(ctx.db);
-  for (const userId of [settings.mailboxUserId, notice.createdById]) {
-    if (!userId) continue;
-    const mailbox = await ctx.db.emailAccount.findUnique({ where: { userId } });
-    if (mailbox && !mailbox.needsReconnect) return mailbox;
-  }
-  return null;
-}
 
 /** Stops trying to send a notice and tells the people who can put it right. */
 async function stop(ctx: Ctx, notice: CustomerNotice & { order: { orderNo: string } }, status: 'FAILED' | 'SKIPPED', note: string): Promise<void> {
@@ -81,35 +71,40 @@ export async function sendCustomerNotices(base: Ctx, deps: MailDeps = {}, limit 
         run.stopped++;
         continue;
       }
-      const mailbox = await mailboxFor(ctx, notice);
+      const mailbox = await noticeMailbox(ctx.db, notice.createdById);
       if (!mailbox) {
-        await stop(ctx, notice, 'SKIPPED', 'There is no mailbox to send it from. Connect the operations mailbox (under your account, then choose it in the settings for operations), and send the e-mail again from the order.');
+        await stop(ctx, notice, 'SKIPPED', NO_NOTICE_MAILBOX);
         run.stopped++;
         continue;
       }
-      const api: MailApi = deps.apiFor ? deps.apiFor(mailbox) : mailApiFor(ctx.db, mailbox, deps);
       const html = textToHtml(notice.body);
       let sent: { messageId: string | null; messageIdHeader?: string | null };
       try {
+        const api: MailApi = deps.apiFor ? deps.apiFor(mailbox) : mailApiFor(ctx.db, mailbox, deps);
         sent = await api.send(mailbox.providerAccountId, { from: mailbox.address, to: [notice.toAddress], cc: [], subject: notice.subject, html, attachments: [] });
       } catch (e) {
-        if (!(e instanceof MailApiError)) throw e;
-        if (e.authFailed) {
-          await ctx.db.emailAccount.update({ where: { id: mailbox.id }, data: { needsReconnect: true, lastError: e.message.slice(0, 500) } });
+        // Anything else than the mail service's own answers is unforeseen. It is tried again and given up on
+        // like them: thrown on, it would leave the e-mail waiting for ever without a word on the order.
+        const said = e instanceof MailApiError ? e : null;
+        if (!said) console.error(`[mail] sending the ${notice.kind} e-mail of ${notice.order.orderNo} failed`, e);
+        if (said?.authFailed) {
+          await ctx.db.emailAccount.update({ where: { id: mailbox.id }, data: { needsReconnect: true, lastError: said.message.slice(0, 500) } });
           await stop(ctx, notice, 'SKIPPED', `Zoho no longer accepts the CRM’s access to ${mailbox.address}. Connect that mailbox again, then send the e-mail again from the order.`);
           run.stopped++;
-        } else if (e.retryable && notice.attempts < RETRY_MINUTES.length) {
+        } else if ((!said || said.retryable) && notice.attempts < RETRY_MINUTES.length) {
           const wait = RETRY_MINUTES[notice.attempts]!;
-          await ctx.db.customerNotice.update({ where: { id: notice.id }, data: { attempts: { increment: 1 }, nextAttemptAt: new Date(nowOf(ctx).getTime() + wait * 60_000), note: `The mail service could not be reached. Trying again in ${wait} minutes.` } });
+          await ctx.db.customerNotice.update({ where: { id: notice.id }, data: { attempts: { increment: 1 }, nextAttemptAt: new Date(nowOf(ctx).getTime() + wait * 60_000), note: `${!said ? 'Something went wrong while sending.' : said.throttled ? 'The mail service asked the CRM to wait.' : 'The mail service could not be reached.'} Trying again in ${wait} minutes.` } });
           run.waiting++;
         } else {
-          await stop(ctx, notice, 'FAILED', e.retryable ? 'The mail service could not be reached, four times in a row.' : `The mail service did not take the message: ${e.message}`);
+          await stop(ctx, notice, 'FAILED', !said ? 'Something went wrong while sending, four times in a row. The server’s log says what.' : said.retryable ? 'The mail service could not be reached, four times in a row.' : `The mail service did not take the message: ${said.message}`);
           run.stopped++;
         }
         continue;
       }
 
-      // From here on the customer has the message. It is filed on the order like one a person wrote.
+      // From here on the customer has the message, so it counts as sent whatever happens next: left waiting, it
+      // would go out again every minute. It is filed on the order like one a person wrote; if that fails, the
+      // next read of the sent folder puts it there.
       const now = nowOf(ctx);
       await inTx(ctx.db, async (tx) => {
         const emailId = newId('eml');
@@ -151,6 +146,9 @@ export async function sendCustomerNotices(base: Ctx, deps: MailDeps = {}, limit 
           },
         });
         await tx.customerNotice.update({ where: { id: notice.id }, data: { status: 'SENT', sentAt: now, nextAttemptAt: null, note: '', emailMessageId: emailId, attempts: { increment: 1 } } });
+      }).catch(async (e: unknown) => {
+        console.error(`[mail] the ${notice.kind} e-mail of ${notice.order.orderNo} went out but could not be filed`, e);
+        await ctx.db.customerNotice.update({ where: { id: notice.id }, data: { status: 'SENT', sentAt: now, nextAttemptAt: null, note: '', attempts: { increment: 1 } } });
       });
       run.sent++;
     }

@@ -75,7 +75,7 @@ export default async function OperationsSettingsPage() {
             {mailboxes.length === 0 && (
               <p className="text-xs text-slate-500">Nobody has connected a mailbox yet. Until someone in operations does, these e-mails are written and kept on the order with the reason they were not sent, and can be sent from there later.</p>
             )}
-            <p className="text-xs text-slate-500">A shared operations address works best: connect it under “My account → Email” while signed in as the person who looks after it, then choose it here.</p>
+            <p className="text-xs text-slate-500">A shared operations address works best: sign in as the person who looks after it, connect it under their name at the top right, “Mailbox”, then choose it here.</p>
           </CardBody>
         </Card>
 

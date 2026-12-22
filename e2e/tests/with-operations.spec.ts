@@ -19,15 +19,17 @@ const SUBJECT = 'Your installation date';
 const NSW_SUBJECT = 'Welcome to Bluven in New South Wales';
 let orderUrl = '';
 
-/** Reads the mailboxes once, as the worker does every minute. */
-function readMailboxes(): { mailboxes: number; stored: number; failed: number } {
-  const out = execFileSync('pnpm', ['exec', 'tsx', 'scripts/sync-mail.ts'], {
+function runScript<T>(script: string): T {
+  const out = execFileSync('pnpm', ['exec', 'tsx', `scripts/${script}`], {
     cwd: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'),
     env: { ...process.env, DATABASE_URL: E2E.databaseUrl, STORAGE_DIR: E2E.storageDir, APP_URL: E2E.baseURL, ...zohoEnv },
     encoding: 'utf8',
   });
-  return JSON.parse(out.trim().split('\n').pop()!) as { mailboxes: number; stored: number; failed: number };
+  return JSON.parse(out.trim().split('\n').pop()!) as T;
 }
+
+/** Reads the mailboxes once, as the worker does every minute. */
+const readMailboxes = () => runScript<{ mailboxes: number; stored: number; failed: number }>('sync-mail.ts');
 
 const sentByCrm = async () => (await (await fetch(`${E2E.zohoUrl}/__test/sent`)).json()) as { to: string[]; subject: string; content: string; replyTo: string | null }[];
 
@@ -222,6 +224,24 @@ test('a number on the list that differs from the quote is set back to the quoteâ
   await row.getByRole('button', { name: 'Set to 15' }).click();
   await expect(list.getByText(panels(15), { exact: true })).toBeVisible();
   await expect(list.getByText('Where the quote and the list differ', { exact: true })).toHaveCount(0);
+  await context.close();
+});
+
+test('the welcome goes out by itself, and the order shows it without being reloaded', async ({ browser }) => {
+  const { context, page } = await signIn(browser, 'ops');
+  await page.goto(orderUrl);
+  const notices = page.locator('section').filter({ has: page.getByRole('heading', { name: 'E-mails to the customer' }) });
+  await expect(notices.getByText('On its way')).toBeVisible();
+  await expect(notices.getByText('Goes out within a minute or two.', { exact: false })).toBeVisible();
+  await shot(page, '19-welcome-waiting');
+
+  const run = runScript<{ sent: number; waiting: number; stopped: number }>('send-notices.ts');
+  expect(run.sent).toBeGreaterThan(0);
+  expect(run).toMatchObject({ waiting: 0, stopped: 0 });
+  expect(await sentByCrm()).toContainEqual(expect.objectContaining({ to: [CUSTOMER], subject: NSW_SUBJECT }));
+  // Nobody touches the page: it brings itself up to date.
+  await expect(notices.getByText('Sent', { exact: true })).toBeVisible({ timeout: 25_000 });
+  await expect(notices.getByText('On its way')).toHaveCount(0);
   await context.close();
 });
 

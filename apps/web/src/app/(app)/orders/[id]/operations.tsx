@@ -1,4 +1,5 @@
 import { STAGE_HINT, getJobCost, getOperationsView, supplyLabel, type Ctx } from '@bluven/core';
+import { getMailPause } from '@bluven/integrations';
 import { AfterInstallation, JobCostCard, NoticeList, OpsItemList, OpsNotes, SupplyBadge, SupplyLines } from '@/components/operations';
 import { Alert, Badge, Card, CardBody, CardHeader, EmptyState } from '@/components/ui';
 import { fmtDateTime } from '@/lib/fmt';
@@ -8,7 +9,7 @@ import { fmtDateTime } from '@/lib/fmt';
  * on their own page of the order. The salesperson does not get this tab.
  */
 export async function OperationsTab({ ctx, orderId }: { ctx: Ctx; orderId: string }) {
-  const view = await getOperationsView(ctx, orderId);
+  const [view, mailPause] = await Promise.all([getOperationsView(ctx, orderId), getMailPause(ctx.db)]);
   const cost = view ? await getJobCost(ctx, orderId) : null;
   if (!view) {
     return (
@@ -70,7 +71,7 @@ export async function OperationsTab({ ctx, orderId }: { ctx: Ctx; orderId: strin
           </Card>
           <Card>
             <CardHeader title="E-mails to the customer" description="Sent by themselves at each step: the welcome, the dates, and the thank-you when the job is done." />
-            <NoticeList notices={view.notices} />
+            <NoticeList notices={view.notices} pausedUntil={mailPause?.until ?? null} />
           </Card>
         </div>
       </div>

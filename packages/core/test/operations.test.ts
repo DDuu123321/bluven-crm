@@ -380,6 +380,7 @@ describe('the e-mails to the customer', () => {
     await expect(retryNotice(as(w.ops, w.clock), { noticeId: welcome!.id })).rejects.toMatchObject({ code: 'conflict' });
     // Once there is one, the same e-mail can go out after all.
     await db.customerEmail.create({ data: { id: 'cem_test', customerId: order.customerId, email: 'jane.new@example.com', isPrimary: true } });
+    await db.emailAccount.create({ data: { id: 'mbx_ops', userId: w.ops.id, address: 'olly@bluven.example', addresses: ['olly@bluven.example'], displayName: '', providerAccountId: 'acc', refreshTokenEnc: 'x', syncFrom: w.clock.current } });
     await retryNotice(as(w.ops, w.clock), { noticeId: welcome!.id });
     expect((await listNotices(db, orderId))[0]).toMatchObject({ status: 'PENDING', toAddress: 'jane.new@example.com' });
     await expect(retryNotice(as(w.ops, w.clock), { noticeId: welcome!.id })).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('already waiting') });

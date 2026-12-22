@@ -91,6 +91,14 @@ describe('address normalisation', () => {
       '12 Sample St, Parramatta NSW 2150',
     );
     expect(formatAddress({ addressLine1: '', suburb: '', state: '', postcode: '' })).toBe('');
+    // The whole address in the street field, and suburb, state and postcode filled in as well.
+    const vale = { suburb: 'Canning Vale', state: 'WA', postcode: '6155' };
+    for (const line of ['8 Sample Way, Canning Vale Western Australia 6155', '8 Sample Way Canning Vale WA 6155', '8 Sample Way, canning vale, WA', '8 Sample Way, Canning Vale 6155, Australia', '8 Sample Way']) {
+      expect(formatAddress({ addressLine1: line, ...vale })).toBe('8 Sample Way, Canning Vale WA 6155');
+    }
+    // A street that is named like its suburb, and another suburb, are left alone.
+    expect(formatAddress({ addressLine1: '5 Canning Vale', ...vale })).toBe('5 Canning Vale, Canning Vale WA 6155');
+    expect(formatAddress({ addressLine1: '8 Sample Way, Thornlie WA 6108', ...vale })).toBe('8 Sample Way, Thornlie WA 6108, Canning Vale WA 6155');
   });
 });
 

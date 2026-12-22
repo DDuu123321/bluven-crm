@@ -257,6 +257,7 @@ describe('the journey from a lead to a closed job', () => {
     await expect(confirmCustomerEmail(as(fin, clock), { orderId, emailId: address.id })).rejects.toMatchObject({ code: 'forbidden' });
     await confirmCustomerEmail(as(ops, clock), { orderId, emailId: address.id });
     await expect(retryNotice(as(sam, clock), { noticeId: notices[0]!.id })).rejects.toMatchObject({ code: 'forbidden' });
+    await db.emailAccount.create({ data: { id: 'mbx_ops', userId: ops.id, address: 'olly@bluven.example', addresses: ['olly@bluven.example'], displayName: '', providerAccountId: 'acc', refreshTokenEnc: 'x', syncFrom: clock.current } });
     await retryNotice(as(ops, clock), { noticeId: notices[0]!.id });
     expect((await listNotices(db, orderId))[0]).toMatchObject({ status: 'PENDING', toAddress: 'jane@example.com', note: '' });
 

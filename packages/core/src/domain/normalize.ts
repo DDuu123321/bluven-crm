@@ -199,6 +199,23 @@ export function sameCustomerProperty(a: AddressParts, b: AddressParts): boolean 
   return lineA === lineB;
 }
 
+const STATE_NAMES = '(?:nsw|vic|qld|sa|wa|tas|act|nt|new south wales|victoria|queensland|south australia|western australia|tasmania|australian capital territory|northern territory)';
+
+/**
+ * The street as it is shown, when the whole address was typed into that field and suburb, state
+ * and postcode were filled in as well: without the tail, which would otherwise be there twice.
+ * Only a tail that names the suburb together with a state or the postcode is taken for one.
+ */
+function streetWithoutLocality(line: string, suburb: string, postcode: string): string {
+  if (!suburb) return line;
+  const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+  const gap = '[\\s,]+';
+  const code = postcode ? escape(postcode) : '\\d{4}';
+  const tail = new RegExp(`${gap}${escape(suburb)}(?:${gap}${STATE_NAMES}(?:${gap}${code})?|${gap}${code})(?:${gap}australia)?[\\s,.]*$`, 'i');
+  const street = line.replace(tail, '').trim();
+  return /\d/.test(street) && street.includes(' ') ? street : line;
+}
+
 /** One-line display form of an address. */
 export function formatAddress(a: {
   addressLine1?: string | null;
@@ -207,7 +224,8 @@ export function formatAddress(a: {
   state?: string | null;
   postcode?: string | null;
 }): string {
-  const street = [a.addressLine1, a.addressLine2].map((s) => (s ?? '').trim()).filter(Boolean).join(', ');
+  const line1 = streetWithoutLocality((a.addressLine1 ?? '').trim(), (a.suburb ?? '').trim(), (a.postcode ?? '').trim());
+  const street = [line1, (a.addressLine2 ?? '').trim()].filter(Boolean).join(', ');
   const locality = [a.suburb, a.state, a.postcode].map((s) => (s ?? '').trim()).filter(Boolean).join(' ');
   return [street, locality].filter(Boolean).join(', ');
 }

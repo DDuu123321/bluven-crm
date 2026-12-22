@@ -575,8 +575,8 @@ Pylon 里每个设计对应 CRM 里的一个报价版本：容量、电池、总
 
 - 文字由管理员在 Administration → Operations and customer e-mails 里维护，每封都可以单独关掉。可以用 `{{first_name}}`、`{{address}}`、`{{order_no}}`、`{{install_date}}`、`{{delivery}}`、`{{installer}}`、`{{balance_days}}` 等字段，页面底部有完整列表。
 - 欢迎信可以按州另写：同一页 Welcome 下面的 **A different welcome for one state**，给某个州填上自己的标题和正文，安装地址在这个州的客户就收到这一份；没填的州用通用的那份。要不要发欢迎信，由通用那份的开关决定。
-- 从哪个邮箱发：管理员在同一页选一个已经连到 CRM 的邮箱，建议用运营的公共邮箱。没选的话，用执行那一步的人自己连接的邮箱。客户的回信会回到这个邮箱，也出现在订单的 Email 页。
-- 只发到已确认的客户邮箱。发不出去的会留在订单的 **E-mails to the customer** 一栏，写明原因，运营处理后点 **Send again**。
+- 从哪个邮箱发：管理员在同一页选一个已经连到 CRM 的邮箱，建议用运营的公共邮箱。没选的话，用执行那一步的人自己连接的邮箱，点 Send again 的人也算。客户的回信会回到这个邮箱，也出现在订单的 Email 页。
+- 只发到已确认的客户邮箱。发不出去的会留在订单的 **E-mails to the customer** 一栏，写明原因，运营处理后点 **Send again**。显示 **On its way** 的一两分钟内发出，页面自己更新；要等更久的，下面写着在等什么。
 - 发出的每一封都能在订单上点 Read it 看到原文。这三封信属于运营和客户的往来，销售看不到。
 - 感谢信默认不提尾款。要在信里写期限的话可以用 `{{balance_days}}`，但期限是从运营点 Ask for the balance 那天算的，不是从完工那天。
 

@@ -21,7 +21,7 @@ import {
 } from '@bluven/core';
 import { as, docType, goodsFromStock, makeUser, pdf, resetDb, stream, testDb } from '../../core/test/helpers';
 import { makeWorld, orderAt, type World } from '../../core/test/setup-order';
-import { MailApiError, buildOrderContext, getOrderMail, latestRecordedAt, sendCustomerNotices, sendOrderEmail, setAsideCustomerNotices, type MailApi, type OutgoingMail } from '../src';
+import { MailApiError, buildOrderContext, getMailPause, getOrderMail, latestRecordedAt, sendCustomerNotices, sendOrderEmail, setAsideCustomerNotices, type MailApi, type OutgoingMail } from '../src';
 
 const db = testDb();
 let w: World;
@@ -110,6 +110,60 @@ describe('sending the e-mails to customers', () => {
     await retryNotice(as(w.ops, w.clock), { noticeId: notice!.id });
     expect(await send()).toEqual({ sent: 1, waiting: 0, stopped: 0 });
     expect((await listNotices(db, orderId))[0]).toMatchObject({ status: 'SENT' });
+  });
+
+  it('goes out from the mailbox of whoever sends it again, not of the colleague who accepted without one', async () => {
+    const { orderId } = await orderAt(w, 'ACCEPTED');
+    await send();
+    const [notice] = await listNotices(db, orderId);
+    const colleague = await makeUser(['OPS'], 'Oscar Ops');
+    // Without a mailbox either it is refused there and then, not a minute later.
+    await expect(retryNotice(as(colleague, w.clock), { noticeId: notice!.id })).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('no mailbox to send it from') });
+    expect((await listNotices(db, orderId))[0]).toMatchObject({ status: 'SKIPPED' });
+
+    await mailbox(colleague.id, 'oscar@bluven.example');
+    await retryNotice(as(colleague, w.clock), { noticeId: notice!.id });
+    expect(await send()).toEqual({ sent: 1, waiting: 0, stopped: 0 });
+    expect(outbox.sent[0]).toMatchObject({ from: 'oscar@bluven.example', to: ['jane@example.com'] });
+  });
+
+  it('waits while the CRM holds back from the mail service, and goes out afterwards', async () => {
+    await mailbox(w.ops.id, 'olly@bluven.example');
+    const { orderId } = await orderAt(w, 'ACCEPTED');
+    const until = new Date(w.clock.current.getTime() + 20 * 60_000);
+    await db.setting.create({ data: { key: 'mailPause', value: { until: until.toISOString(), strikes: 1, reason: 'Zoho asked the CRM to slow down' } } });
+    expect(await send()).toEqual({ sent: 0, waiting: 0, stopped: 0 });
+    expect((await listNotices(db, orderId))[0]).toMatchObject({ status: 'PENDING', dueAt: expect.any(Date) });
+    expect((await getMailPause(db))?.until).toEqual(until);
+    w.clock.advanceMinutes(21);
+    expect(await send()).toEqual({ sent: 1, waiting: 0, stopped: 0 });
+    expect((await listNotices(db, orderId))[0]).toMatchObject({ status: 'SENT', dueAt: null });
+  });
+
+  it('says so on the order when something unforeseen goes wrong, and does not hold up the others', async () => {
+    await mailbox(w.ops.id, 'olly@bluven.example');
+    const first = await orderAt(w, 'ACCEPTED', { externalId: 'n-1', email: 'one@example.com', phone: '0400 000 201' });
+    const second = await orderAt(w, 'ACCEPTED', { externalId: 'n-2', email: 'two@example.com', phone: '0400 000 202' });
+    const works = outbox.api({ providerAccountId: 'acc' });
+    const api = { send: async (account: string, mail: OutgoingMail) => (mail.to[0] === 'one@example.com' ? Promise.reject(new TypeError('not foreseen')) : works.send(account, mail)) } as unknown as MailApi;
+    expect(await sendCustomerNotices(ctx, { apiFor: () => api })).toEqual({ sent: 1, waiting: 1, stopped: 0 });
+    expect((await listNotices(db, first.orderId))[0]).toMatchObject({ status: 'PENDING', note: 'Something went wrong while sending. Trying again in 5 minutes.' });
+    expect((await listNotices(db, second.orderId))[0]).toMatchObject({ status: 'SENT' });
+  });
+
+  it('counts as sent once the customer has it, also when the copy cannot be filed', async () => {
+    await mailbox(w.ops.id, 'olly@bluven.example');
+    const { orderId } = await orderAt(w, 'ACCEPTED');
+    // Reading the sent folder was faster: the copy is on the order already.
+    const order = await db.order.findUniqueOrThrow({ where: { id: orderId } });
+    await db.emailMessage.create({
+      data: { id: 'eml_copy', accountId: `mbx_${w.ops.id}`, customerId: order.customerId, orderId, direction: 'OUT', providerMessageId: 'sent1', fromAddress: 'olly@bluven.example', subject: 'Welcome', bodyText: '', bodyHtml: '', sentAt: w.clock.current, createdAt: w.clock.current },
+    });
+    expect(await send()).toEqual({ sent: 1, waiting: 0, stopped: 0 });
+    expect((await listNotices(db, orderId))[0]).toMatchObject({ status: 'SENT', sentAt: w.clock.current });
+    // Above all it does not go out a second time.
+    await send();
+    expect(outbox.sent).toHaveLength(1);
   });
 
   it('tries again later when the mail service cannot be reached, and gives up after the fourth time', async () => {

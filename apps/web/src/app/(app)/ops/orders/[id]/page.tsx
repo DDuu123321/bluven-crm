@@ -43,7 +43,7 @@ import {
   type OrderHeader,
 } from '@bluven/core';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
-import { assistantConfigured, getAssistantSettings, getOrderBills, getOrderMail, getOrderSummary, getOwnMailbox, getQuoteReading, storedBrief, zohoSettings } from '@bluven/integrations';
+import { assistantConfigured, getAssistantSettings, getMailPause, getOrderBills, getOrderMail, getOrderSummary, getOwnMailbox, getQuoteReading, storedBrief, zohoSettings } from '@bluven/integrations';
 import { BillsCard, BriefCard, SummaryCard } from '@/components/assistant';
 import { DocTile } from '@/components/doc-tile';
 import { EmailList } from '@/components/email-list';
@@ -91,7 +91,7 @@ export default async function OpsOrderPage({ params }: { params: Promise<{ id: s
     throw e;
   }
   const { order } = header;
-  const [{ packages }, { documents, types }, timeline, mail, summary, bills, view, settings] = await Promise.all([
+  const [{ packages }, { documents, types }, timeline, mail, summary, bills, view, settings, mailPause] = await Promise.all([
     getOrderHandoff(ctx, id),
     getOrderDocuments(ctx, id),
     getOrderTimeline(ctx, id),
@@ -100,6 +100,7 @@ export default async function OpsOrderPage({ params }: { params: Promise<{ id: s
     getOrderBills(ctx, id),
     getOperationsView(ctx, id),
     getOperationsSettings(ctx.db),
+    getMailPause(ctx.db),
   ]);
   const latest = packages.find((p) => p.decision !== 'WITHDRAWN') ?? packages[0];
   if (!latest) notFound();
@@ -695,7 +696,7 @@ export default async function OpsOrderPage({ params }: { params: Promise<{ id: s
                   </ul>
                 </div>
               )}
-              <NoticeList notices={view.notices} retry={active ? (noticeId) => retryNoticeAction.bind(null, noticeId) : undefined} />
+              <NoticeList notices={view.notices} pausedUntil={mailPause?.until ?? null} retry={active ? (noticeId) => retryNoticeAction.bind(null, noticeId) : undefined} />
             </Card>
           )}
           <BriefCard brief={storedBrief(latest.brief)} writtenAt={latest.briefAt} available={assistant} automatic={briefOnItsWay} write={writeBriefAction.bind(null, order.id)} />
