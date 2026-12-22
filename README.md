@@ -49,7 +49,7 @@ spending alert.
   project; its six features have not been tried one by one yet. Zoho Mail was registered and a
   mailbox connected on 21 December, and a message was sent from an order there; the customer's
   answer, sent from the address on record, did not reach the order. Two ways in
-  which that could happen are fixed on 22 December, not yet merged into `main`, and the mailbox page
+  which that could happen were fixed and merged into `main` on 22 December, and the mailbox page
   can now say what became of a customer's mail; which of them it was is not confirmed. The automatic
   e-mails to customers have not been tried there yet. The same day the compose window
   got a formatting toolbar (font, size, colour, bold, italic, underline, lists, links; the server
