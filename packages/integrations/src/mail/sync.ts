@@ -55,7 +55,7 @@ const FOLDERS_TTL_MS = 60 * 60_000;
 const MAX_FILED_FOLDERS = 20;
 /** After a customer address or a customer of the owner's appears, recent mail is looked through again, per folder at most this often. */
 const RESCAN_EVERY_MS = 5 * 60_000;
-const RESCAN_DAYS = 14;
+export const RESCAN_DAYS = 14;
 /** How far back a reply's subject is looked for among the messages held, before its headers are asked for. */
 const ANSWER_WINDOW_DAYS = 180;
 const MAX_ATTACHMENTS = 25;
@@ -91,7 +91,7 @@ export function classifyFolders(listed: MailFolder[]): MailFolderRef[] {
   return out;
 }
 
-const foldersOf = (account: EmailAccount): MailFolderRef[] =>
+export const foldersOf = (account: EmailAccount): MailFolderRef[] =>
   (Array.isArray(account.folders) ? (account.folders as unknown[]) : []).filter((f): f is MailFolderRef => typeof f === 'object' && f !== null && typeof (f as MailFolderRef).id === 'string') as MailFolderRef[];
 
 /** How far one folder has been read. */
@@ -140,10 +140,10 @@ export interface MailSyncResult {
   attachments: number;
 }
 
-type SyncAccount = EmailAccount & { user: { id: string; name: string; email: string; roles: string[] } };
+export type SyncAccount = EmailAccount & { user: { id: string; name: string; email: string; roles: string[] } };
 
 /** Addresses that belong to the company's own people: staff accounts and connected mailboxes. */
-async function internalAddresses(db: Db): Promise<Set<string>> {
+export async function internalAddresses(db: Db): Promise<Set<string>> {
   const [users, mailboxes] = await Promise.all([db.user.findMany({ select: { email: true } }), db.emailAccount.findMany({ select: { addresses: true } })]);
   return new Set([...users.map((u) => u.email.toLowerCase()), ...mailboxes.flatMap((m) => m.addresses)]);
 }
@@ -171,7 +171,7 @@ function onOpsSide(user: { id: string; roles: string[] }, order: { ownerId: stri
  * a customer's record could have a colleague's mail with that address filed where they can read
  * it. Once operations has an order, sales no longer changes the customer's addresses.
  */
-const involvedWith = (user: { id: string; roles: string[] }): Prisma.CustomerWhereInput => ({
+export const involvedWith = (user: { id: string; roles: string[] }): Prisma.CustomerWhereInput => ({
   OR: [
     { orders: { some: { ownerId: user.id } } },
     { activities: { some: { type: 'ASSIGNMENT', payload: { path: ['to'], equals: user.id } } } },
@@ -183,8 +183,9 @@ const involvedWith = (user: { id: string; roles: string[] }): Prisma.CustomerWhe
 /**
  * Changes whenever recent mail in this mailbox may newly belong to someone: an address was added
  * to a customer the mailbox is read for, the owner was given an order, operations accepted one
- * (for a mailbox in operations), or the owner changed how much of the mailbox is kept. Folders
- * remember the value they were last looked through for.
+ * (for a mailbox in operations), the owner changed how much of the mailbox is kept, or another
+ * look was asked for (see refreshMailbox and checkSender). Folders remember the value they were
+ * last looked through for.
  */
 async function relationWatermark(db: Db, account: SyncAccount): Promise<string> {
   let newest = account.scopeChangedAt?.getTime() ?? 0;
@@ -259,12 +260,17 @@ async function discard(staged: StagedAttachment[], committed: string[] = []): Pr
   for (const key of committed) await getStorage().remove(key).catch(() => undefined);
 }
 
+interface OnRecord {
+  customerId: string;
+  unconfirmed: boolean;
+}
+
 /** What the customer records say about the addresses on one page of messages. */
-interface PageFacts {
+export interface PageFacts {
   /** By provider message id: the message is stored already. */
   known: Map<string, { id: string; providerThreadId: string | null; messageIdHeader: string | null; sentById: string | null }>;
-  /** By address: the customer who has had it on record longest. */
-  byAddress: Map<string, { customerId: string; unconfirmed: boolean }>;
+  /** By address: the customers who have it on record, the one who has had it longest first. */
+  byAddress: Map<string, OnRecord[]>;
   /** By the provider's conversation id: the newest stored message of that conversation in this mailbox. */
   threads: Map<string, HeldMessage>;
 }
@@ -285,7 +291,7 @@ interface HeldMessage {
   orderId: string | null;
 }
 
-async function factsFor(db: Db, account: SyncAccount, items: MailListItem[]): Promise<PageFacts> {
+export async function factsFor(db: Db, account: SyncAccount, items: MailListItem[]): Promise<PageFacts> {
   const facts: PageFacts = { known: new Map(), byAddress: new Map(), threads: new Map() };
   if (items.length === 0) return facts;
   for (const row of await db.emailMessage.findMany({ where: { accountId: account.id, providerMessageId: { in: items.map((i) => i.messageId) } }, select: { id: true, providerMessageId: true, providerThreadId: true, messageIdHeader: true, sentById: true } })) {
@@ -294,9 +300,10 @@ async function factsFor(db: Db, account: SyncAccount, items: MailListItem[]): Pr
   const fresh = items.filter((i) => !facts.known.has(i.messageId));
   const addresses = [...new Set(fresh.flatMap((i) => [...(i.from ? [i.from.address] : []), ...i.to.map((m) => m.address), ...i.cc.map((m) => m.address)]))];
   if (addresses.length) {
-    // The same address on two records goes to the one that had it first, as it does for leads.
+    // The same address on two records goes to the one that had it first, as it does for leads,
+    // unless the message belongs to a conversation with one of the others.
     for (const row of await db.customerEmail.findMany({ where: { email: { in: addresses } }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { email: true, customerId: true, unconfirmed: true } })) {
-      if (!facts.byAddress.has(row.email)) facts.byAddress.set(row.email, { customerId: row.customerId, unconfirmed: row.unconfirmed });
+      facts.byAddress.set(row.email, [...(facts.byAddress.get(row.email) ?? []), { customerId: row.customerId, unconfirmed: row.unconfirmed }]);
     }
   }
   const threadIds = [...new Set(fresh.map((i) => i.threadId).filter((t): t is string => !!t))];
@@ -348,15 +355,21 @@ function betweenColleagues(item: MailListItem, folder: MailFolderRef, own: Set<s
 export function placeMessage(item: MailListItem, folder: MailFolderRef, own: Set<string>, internal: Set<string>, facts: Pick<PageFacts, 'byAddress' | 'threads'> & { answered?: HeldMessage | null }): Placement | null {
   const direction = directionOf(item, folder, own);
   if (betweenColleagues(item, folder, own, internal)) return null;
+  const earlier = (item.threadId ? facts.threads.get(item.threadId) : undefined) ?? facts.answered ?? undefined;
+  // An address several customers have is, in a conversation we follow, the one's it is with.
+  const recordOf = (address: string): OnRecord | undefined => {
+    const having = facts.byAddress.get(address);
+    return having?.find((c) => c.customerId === earlier?.customerId) ?? having?.[0];
+  };
   const outside = (list: { address: string }[]) => list.filter((m) => !own.has(m.address) && !internal.has(m.address));
-  const onRecord = (list: { address: string }[]) => outside(list).map((m) => facts.byAddress.get(m.address)).find((hit) => !!hit);
+  const onRecord = (list: { address: string }[]) => outside(list).map((m) => recordOf(m.address)).find((hit) => !!hit);
 
   let customerId: string | null = null;
   let unknownSender: string | null = null;
   if (direction === 'OUT') {
     customerId = onRecord([...item.to, ...item.cc])?.customerId ?? null;
   } else {
-    const sender = facts.byAddress.get(item.from!.address);
+    const sender = recordOf(item.from!.address);
     if (sender) {
       customerId = sender.customerId;
       if (sender.unconfirmed) unknownSender = item.from!.address;
@@ -369,7 +382,6 @@ export function placeMessage(item: MailListItem, folder: MailFolderRef, own: Set
       }
     }
   }
-  const earlier = (item.threadId ? facts.threads.get(item.threadId) : undefined) ?? facts.answered ?? undefined;
   let viaThread = false;
   if (earlier && !customerId) {
     // A reply in a conversation we follow, from or to an address that is not on the customer's record.
@@ -641,6 +653,23 @@ async function retryAttachments(ctx: Ctx, api: MailApi, account: SyncAccount, ca
   return fetched;
 }
 
+const withUser = { user: { select: { id: true, name: true, email: true, roles: true } } } as const;
+
+/**
+ * Asks the provider which folders and which addresses the mailbox has. When its addresses are
+ * others than we had, mail was judged by the wrong ones: recent mail is looked through again.
+ */
+export async function refreshMailbox(db: Db, account: SyncAccount, api: MailApi, now: Date): Promise<SyncAccount> {
+  const folders = classifyFolders(await api.listFolders(account.providerAccountId));
+  const addresses = (await api.listAccounts()).find((a) => a.accountId === account.providerAccountId)?.addresses ?? account.addresses;
+  const changed = addresses.length !== account.addresses.length || addresses.some((a) => !account.addresses.includes(a));
+  return db.emailAccount.update({
+    where: { id: account.id },
+    data: { folders: folders as unknown as Prisma.InputJsonValue, foldersCheckedAt: now, ...(changed ? { addresses, scopeChangedAt: now } : {}) },
+    include: withUser,
+  });
+}
+
 /**
  * Reads what is new in one mailbox, within `maxCalls` requests. Folder by folder, newest message
  * first, back to the point reached last time. A folder's progress moves on only when a look at it
@@ -650,18 +679,14 @@ async function retryAttachments(ctx: Ctx, api: MailApi, account: SyncAccount, ca
 export async function syncMailbox(ctx: Ctx, accountId: string, api: MailApi, opts: { maxCalls?: number } = {}): Promise<MailSyncResult> {
   const db = ctx.db;
   const now = nowOf(ctx);
-  const include = { user: { select: { id: true, name: true, email: true, roles: true } } } as const;
-  let account: SyncAccount = await db.emailAccount.findUniqueOrThrow({ where: { id: accountId }, include });
+  let account: SyncAccount = await db.emailAccount.findUniqueOrThrow({ where: { id: accountId }, include: withUser });
   const result: MailSyncResult = { stored: 0, passedOver: 0, attachments: 0 };
   const budget = opts.maxCalls ?? MAX_CALLS_PER_MAILBOX;
   const meter = counted(api);
   const callsLeft = () => budget - meter.calls();
 
-  let folders = foldersOf(account);
-  if (!folders.length || !account.foldersCheckedAt || now.getTime() - account.foldersCheckedAt.getTime() > FOLDERS_TTL_MS) {
-    folders = classifyFolders(await meter.api.listFolders(account.providerAccountId));
-    account = await db.emailAccount.update({ where: { id: accountId }, data: { folders: folders as unknown as Prisma.InputJsonValue, foldersCheckedAt: now }, include });
-  }
+  if (!foldersOf(account).length || !account.foldersCheckedAt || now.getTime() - account.foldersCheckedAt.getTime() > FOLDERS_TTL_MS) account = await refreshMailbox(db, account, meter.api, now);
+  const folders = foldersOf(account);
   const progress = progressOf(account);
   const problems = problemsOf(account);
   const watermark = await relationWatermark(db, account);
@@ -767,7 +792,9 @@ export async function syncMailbox(ctx: Ctx, accountId: string, api: MailApi, opt
           // subject is that of a message held here.
           const lookedAtBefore = !!cursor && item.time.getTime() < cursor.getTime() - OVERLAP_MS;
           const checkKey = `${account.id}:${item.messageId}`;
-          if (!kept && !lookedAtBefore && !headersChecked.has(checkKey) && (await mayAnswerHeld(item, folder))) {
+          // An address several customers have does not say which of them this is with either.
+          const shared = !!placed && placed.direction === 'IN' && !placed.threadOrderId && (facts.byAddress.get(item.from!.address)?.length ?? 0) > 1;
+          if ((!kept || shared) && (shared || !lookedAtBefore) && !headersChecked.has(checkKey) && (await mayAnswerHeld(item, folder))) {
             if (callsLeft() < 1 + CALLS_PER_MESSAGE) {
               unfinished = true;
               break pages;
@@ -776,7 +803,8 @@ export async function syncMailbox(ctx: Ctx, accountId: string, api: MailApi, opt
             const answered = await heldAnswered(headers);
             if (answered) {
               // It goes with the conversation it answers, as a message in a followed conversation does.
-              placed = placed && placed.customerId === answered.customerId ? { ...placed, viaThread: true, threadOrderId: placed.threadOrderId ?? answered.orderId } : placeMessage(item, folder, own, internal, { byAddress: new Map(), threads: new Map(), answered });
+              const theirs = new Map([...facts.byAddress].map(([address, having]) => [address, having.filter((c) => c.customerId === answered.customerId)]));
+              placed = placeMessage(item, folder, own, internal, { byAddress: theirs, threads: new Map(), answered });
               kept = !!placed;
             } else rememberChecked(checkKey);
           }

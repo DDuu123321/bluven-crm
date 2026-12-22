@@ -223,6 +223,12 @@ export async function EmailTab({ ctx, header, staff, editable }: { ctx: Ctx; hea
         </Alert>
       )}
 
+      {mail.colleagues.map((c) => (
+        <Alert key={c.address} tone="amber" title={`Mail from ${c.address} does not arrive here`}>
+          It is {c.name}’s address in the CRM, and mail from a colleague is never filed on a customer. Use an address of the customer’s own on this record.
+        </Alert>
+      ))}
+
       {mail.unplaced.length > 0 && (
         <Card>
           <CardHeader title="Not on an order yet" description={`${fullName(order.customer)} has more than one open order, so these could not be placed automatically. Put them where they belong.`} />

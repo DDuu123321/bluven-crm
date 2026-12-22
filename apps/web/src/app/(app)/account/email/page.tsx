@@ -1,12 +1,13 @@
 import type { Metadata } from 'next';
 import { can } from '@bluven/core';
 import { MAILBOX_SCOPE_LABEL, getOwnMailbox, zohoSettings } from '@bluven/integrations';
-import { ActionButton } from '@/components/client';
-import { Alert, Badge, Card, CardBody, CardHeader, Dl, PageHeader, buttonClass } from '@/components/ui';
+import { ActionButton, ActionForm, FieldError, FormMessage, SubmitButton } from '@/components/client';
+import { Alert, Badge, Card, CardBody, CardHeader, Dl, Input, Label, PageHeader, buttonClass } from '@/components/ui';
 import { fmtDateTime } from '@/lib/fmt';
 import { one } from '@/lib/params';
 import { requireSession } from '@/lib/session';
-import { disconnectMailboxAction, setMailboxScopeAction } from './actions';
+import { checkSenderAction, disconnectMailboxAction, setMailboxScopeAction } from './actions';
+import { MailCheckResult } from './check';
 
 export const metadata: Metadata = { title: 'Your mailbox' };
 
@@ -114,6 +115,28 @@ export default async function EmailAccountPage({ searchParams }: { searchParams:
                 Keep only e-mail with the customers I work with
               </ActionButton>
             )}
+          </CardBody>
+        </Card>
+      )}
+
+      {mailbox && !mailbox.needsReconnect && (
+        <Card className="mt-4 max-w-2xl">
+          <CardHeader title="Is a customer’s e-mail missing?" description="Enter the address it came from. The CRM looks in your mailbox, says where each message is or why it was left out, and goes through the last two weeks again." />
+          <CardBody>
+            <ActionForm action={checkSenderAction} keepValues className="space-y-3">
+              <div>
+                <Label htmlFor="check-address">The customer’s e-mail address</Label>
+                <div className="flex gap-2">
+                  <Input id="check-address" name="address" type="email" autoComplete="off" required className="max-w-80" />
+                  <SubmitButton variant="secondary" pendingLabel="Looking…">
+                    Look for it
+                  </SubmitButton>
+                </div>
+                <FieldError name="address" />
+              </div>
+              <FormMessage />
+              <MailCheckResult />
+            </ActionForm>
           </CardBody>
         </Card>
       )}

@@ -9,6 +9,7 @@ import {
   addSenderToCustomer,
   archiveContractFromAttachment,
   assignEmailToOrder,
+  checkSender,
   classifyFolders,
   connectMailbox,
   createPacer,
@@ -22,6 +23,7 @@ import {
   mailApiFor,
   openEmailAttachment,
   openEmailHtml,
+  parseAccount,
   parseListItem,
   refreshZohoToken,
   revokeZohoToken,
@@ -833,6 +835,110 @@ describe('answers from an address nobody has on record', () => {
     mail.add({ threadId: null, from: who('partner@home.example', 'Pat'), to: [who(SAM_MAIL)], subject: 'RE: Your solar and battery enquiry', inReplyTo: 'copy-2@mail.example' });
     expect((await run()).stored).toBe(1);
     expect(await db.emailMessage.findFirstOrThrow({ where: { direction: 'IN' } })).toMatchObject({ orderId, unknownSender: 'partner@home.example' });
+  });
+});
+
+describe('an answer from an address that is on the customer’s record', () => {
+  const OUTSIDE = 'jane.home@gmail.example';
+
+  it('arrives although Zoho lists that address in the mailbox’s own account', async () => {
+    const { orderId } = await orderAt(w, 'OPENED', { email: OUTSIDE });
+    // Connected while the outside address still counted as the mailbox's own.
+    mail.account = { ...mail.account, addresses: [SAM_MAIL, OUTSIDE] };
+    await connect();
+    await run();
+    const reply = mail.add({ from: who(OUTSIDE, 'Jane S'), to: [who(SAM_MAIL)], subject: 'Re: Your solar quote', attachments: [{ id: 'a1', name: 'bill.pdf', body: pdf('bill') }] });
+    w.clock.advanceMinutes(1);
+    expect((await run()).stored).toBe(0);
+    // Newer mail moves the point the inbox was read to well past the answer.
+    w.clock.advanceMinutes(30);
+    mail.add({ from: who('stranger@corp.example'), to: [who(SAM_MAIL)] });
+    await run();
+
+    // The mailbox's own addresses are asked for again with its folders, and recent mail is looked through once more.
+    mail.account = { ...mail.account, addresses: [SAM_MAIL] };
+    w.clock.advanceMinutes(61);
+    expect((await run()).stored).toBe(1);
+    expect(await db.emailMessage.findFirstOrThrow({ where: { direction: 'IN' }, include: { attachments: true } })).toMatchObject({ providerMessageId: reply.id, orderId, unknownSender: null, attachments: [{ fileName: 'bill.pdf' }] });
+  });
+
+  it('counts only the primary address, aliases and the company’s own domain as the mailbox’s', () => {
+    const account = (emailAddress: unknown[]) => parseAccount({ accountId: '1', type: 'ZOHO_ACCOUNT', primaryEmailAddress: 'Sales@bluven.example', emailAddress })!.addresses;
+    expect(
+      account([
+        { mailId: 'sales@bluven.example', isPrimary: true, isAlias: false, isConfirmed: true },
+        { mailId: 'someone@gmail.example', isPrimary: false, isAlias: false, isConfirmed: true },
+        { mailId: 'Info@bluven.example', isPrimary: false, isAlias: false },
+        { mailId: 'sales@bluven-energy.example', isPrimary: false, isAlias: true },
+      ]),
+    ).toEqual(['sales@bluven.example', 'info@bluven.example', 'sales@bluven-energy.example']);
+  });
+
+  it('goes to the customer it was written to when an older customer has the same address', async () => {
+    const older = await orderAt(w, 'OPENED', { firstName: 'Olga', lastName: 'Other', email: OUTSIDE, phone: '0499 222 333', address: '7 Other St' });
+    const { orderId } = await orderAt(w, 'OPENED');
+    const { customerId } = await db.order.findUniqueOrThrow({ where: { id: orderId } });
+    await db.customerEmail.create({ data: { id: 'cem_shared', customerId, email: OUTSIDE, createdAt: w.clock.current } });
+    await connect();
+    mail.reportSentHeader = true;
+    await sendOrderEmail(sam(), { orderId, to: [OUTSIDE], subject: 'Your solar and battery enquiry', body: 'Hello' }, { apiFor: () => mail });
+    w.clock.advanceMinutes(5);
+    // Once by Zoho's conversation, once by the message's own headers only.
+    const byThread = mail.add({ threadId: 'sent1', from: who(OUTSIDE), to: [who(SAM_MAIL)], subject: 'Re: Your solar and battery enquiry' });
+    const byHeaders = mail.add({ threadId: null, from: who(OUTSIDE), to: [who(SAM_MAIL)], subject: 'Re: Your solar and battery enquiry', inReplyTo: 'crm-1@mail.example' });
+    // One that answers nothing held here goes to whoever had the address first, as before.
+    const fresh = mail.add({ from: who(OUTSIDE), to: [who(SAM_MAIL)], subject: 'A question' });
+    w.clock.advanceMinutes(1);
+    expect((await run()).stored).toBe(3);
+    const placed = Object.fromEntries((await db.emailMessage.findMany({ where: { direction: 'IN' } })).map((m) => [m.providerMessageId, [m.orderId, m.unknownSender]]));
+    expect(placed).toEqual({ [byThread.id]: [orderId, null], [byHeaders.id]: [orderId, null], [fresh.id]: [older.orderId, null] });
+  });
+});
+
+describe('looking for a customer’s missing mail', () => {
+  const check = (address: string, user = w.sam) => checkSender(as(user, w.clock), { address }, { apiFor: () => mail });
+
+  it('says for each message where it is, or why it was left out', async () => {
+    const { orderId } = await orderAt(w, 'OPENED');
+    const other = await orderAt(w, 'NEW', { firstName: 'Olga', lastName: 'Other', email: 'olga@home.example', phone: '0499 222 333', address: '7 Other St' });
+    await db.order.update({ where: { id: other.orderId }, data: { ownerId: w.alex.id } });
+    await db.activity.deleteMany({ where: { orderId: other.orderId, type: 'ASSIGNMENT' } });
+    await connect();
+    mail.add({ from: JANE, to: [who(SAM_MAIL)], subject: 'Filed' });
+    await run();
+    const outcome = async (address: string, user = w.sam) => (await check(address, user)).messages.map((m) => [m.subject, m.outcome, m.orderId]);
+
+    mail.add({ from: JANE, to: [who(SAM_MAIL)], subject: 'Just in', time: w.clock.current });
+    expect(await outcome('Jane@Example.com')).toEqual([['Just in', 'next-look', null], ['Filed', 'on-order', orderId]]);
+    mail.add({ from: who(w.alex.email), to: [who(SAM_MAIL)], subject: 'Lunch' });
+    expect(await outcome(w.alex.email)).toEqual([['Lunch', 'colleague', null]]);
+    expect((await check(w.alex.email)).colleague).toBe(w.alex.name);
+    mail.add({ from: who('stranger@corp.example'), to: [who(SAM_MAIL)], subject: 'Hi' });
+    expect(await outcome('stranger@corp.example')).toEqual([['Hi', 'not-on-record', null]]);
+    mail.add({ from: who('olga@home.example'), to: [who(SAM_MAIL)], subject: 'From Olga' });
+    // Somebody else's customer: that there is one is said, not who it is.
+    expect(await check('olga@home.example')).toMatchObject({ customers: [], otherCustomers: 1, messages: [{ outcome: 'not-yours', orderId: null }] });
+    expect(await check('jane@example.com')).toMatchObject({ colleague: null, customers: [{ orderId }], otherCustomers: 0, folders: [{ name: 'Inbox' }, { name: 'Customers', newest: null }] });
+    await expect(check('nonsense')).rejects.toThrow('Enter one e-mail address');
+    await expect(check('jane@example.com', w.alex)).rejects.toThrow('No mailbox');
+  });
+
+  it('puts right which addresses are the mailbox’s own, and has recent mail looked through again', async () => {
+    const { orderId } = await orderAt(w, 'OPENED');
+    mail.account = { ...mail.account, addresses: [SAM_MAIL, JANE.address] };
+    await connect();
+    mail.add({ from: JANE, to: [who(SAM_MAIL)], subject: 'Re: Your solar quote' });
+    mail.add({ from: who('stranger@corp.example'), to: [who(SAM_MAIL)], time: new Date(w.clock.current.getTime() + 20 * 60_000) });
+    w.clock.advanceMinutes(21);
+    expect((await run()).stored).toBe(0);
+    // Until then the order says why nothing arrives from that address.
+    expect((await getOrderMail(sam(), orderId)).colleagues).toEqual([{ address: JANE.address, name: w.sam.name }]);
+
+    mail.account = { ...mail.account, addresses: [SAM_MAIL] };
+    expect(await check(JANE.address)).toMatchObject({ colleague: null, messages: [{ outcome: 'next-look' }] });
+    expect((await getOrderMail(sam(), orderId)).colleagues).toEqual([]);
+    w.clock.advanceMinutes(6);
+    expect((await run()).stored).toBe(1);
   });
 });
 

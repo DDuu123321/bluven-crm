@@ -161,6 +161,35 @@ test('the customer’s answer arrives with its attachment, which is filed into t
   await context.close();
 });
 
+test('the owner of a mailbox can ask where a customer’s mail went, and a browser fills one address field at a time', async ({ browser }) => {
+  const { context, page } = await signIn(browser, 'sam');
+  await page.goto('/account/email');
+  const card = page.locator('form').filter({ hasText: 'The customer’s e-mail address' });
+  await card.getByLabel('The customer’s e-mail address').fill(lead.email);
+  await card.getByRole('button', { name: 'Look for it' }).click();
+  const answer = card.getByRole('listitem').filter({ hasText: `Re: ${SUBJECT}` });
+  await expect(answer.getByText('It is on the order.')).toBeVisible();
+  await expect(card.getByRole('link', { name: 'Mia Mailer' })).toBeVisible();
+  await shot(page, '16b-missing-mail');
+  // Someone the CRM does not know, and then what the answer leads to.
+  await card.getByLabel('The customer’s e-mail address').fill('newsletter@shop.example');
+  await card.getByRole('button', { name: 'Look for it' }).click();
+  await expect(card.getByText('It is on no customer’s record.')).toBeVisible();
+  await expect(card.getByText('Left out: the address is on no customer’s record')).toBeVisible();
+
+  // Fields in one autofill section are filled together, so every one has its own.
+  await page.goto(orderUrl);
+  await page.getByRole('heading', { name: 'Customer', exact: true }).locator('xpath=ancestor::div[.//button][1]').getByRole('button', { name: 'Edit' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Edit customer' });
+  await expect(dialog).toBeVisible();
+  for (const name of ['email', 'phone']) {
+    const sections = await dialog.locator(`input[name="${name}"]`).evaluateAll((fields) => fields.map((f) => f.getAttribute('autocomplete')));
+    expect(sections.length).toBeGreaterThanOrEqual(4);
+    expect(new Set(sections).size).toBe(sections.length);
+  }
+  await context.close();
+});
+
 test('a reply goes out in the same conversation', async ({ browser }) => {
   const { context, page } = await signIn(browser, 'sam');
   await page.goto(`${orderUrl}?tab=email`);

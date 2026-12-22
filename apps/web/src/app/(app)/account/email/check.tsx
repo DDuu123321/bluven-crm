@@ -1,0 +1,70 @@
+'use client';
+
+import Link from 'next/link';
+import { useFormResult } from '@/components/client';
+
+/** What came of looking for one address, ready to show. */
+export interface MailCheckView {
+  address: string;
+  colleague: string | null;
+  customers: { name: string; orderId: string | null }[];
+  otherCustomers: number;
+  folders: string[];
+  messages: { subject: string; at: string; folder: string; says: string; orderId: string | null }[];
+}
+
+const orderLink = (orderId: string | null, label: string) =>
+  orderId ? (
+    <Link href={`/orders/${orderId}?tab=email`} className="text-brand-700 underline">
+      {label}
+    </Link>
+  ) : (
+    label
+  );
+
+/** The answer to "why is this customer's mail not in the CRM", under the form that asks it. */
+export function MailCheckResult() {
+  const result = useFormResult();
+  const check = result?.ok ? (result.data?.check as MailCheckView | undefined) : undefined;
+  if (!check) return null;
+  const onRecord = check.customers.length + check.otherCustomers;
+  return (
+    <div role="status" className="space-y-3 border-t border-slate-100 pt-3 text-sm text-slate-700">
+      <ul className="list-disc space-y-1 pl-5">
+        {check.colleague && (
+          <li className="text-amber-700">
+            {check.address} is {check.colleague}’s address in the CRM. Mail from a colleague is never filed on a customer.
+          </li>
+        )}
+        <li>
+          {onRecord === 0 ? 'It is on no customer’s record.' : 'On the record of: '}
+          {check.customers.map((c, i) => (
+            <span key={i}>
+              {i > 0 && ', '}
+              {orderLink(c.orderId, c.name)}
+            </span>
+          ))}
+          {check.otherCustomers > 0 && `${check.customers.length ? ', and ' : ''}${check.otherCustomers} more you do not work with`}
+        </li>
+        <li>Looked in {check.folders.join('; ') || 'no folder: Zoho named none the CRM reads'}.</li>
+      </ul>
+      {check.messages.length === 0 ? (
+        <p>No mail from {check.address} is among the newest messages there. The CRM does not read spam.</p>
+      ) : (
+        <ul className="divide-y divide-slate-100 rounded-md ring-1 ring-slate-200 ring-inset">
+          {check.messages.map((m, i) => (
+            <li key={i} className="px-3 py-2">
+              <span className="font-medium text-slate-900">{m.subject}</span>
+              <span className="ml-2 text-xs text-slate-500">
+                {m.at}, {m.folder}
+              </span>
+              <div>
+                {m.says} {m.orderId && orderLink(m.orderId, 'Open the order')}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

@@ -251,18 +251,26 @@ export interface MailApi {
   send(accountId: string, mail: OutgoingMail): Promise<{ messageId: string | null; messageIdHeader?: string | null }>;
 }
 
+/**
+ * One mailbox of the signed-in person. Mail from its own addresses is never taken for a
+ * customer's, so only those that really deliver into it count: the primary address, aliases, and
+ * others on the same domain. An outside address in Zoho's list, such as one the person signed up
+ * with, does not.
+ */
 export function parseAccount(data: unknown): MailAccountInfo | null {
   const a = obj(data);
   const accountId = text(a.accountId);
   const listed = arr(a.emailAddress)
-    .map((e) => text(obj(e).mailId)?.toLowerCase())
-    .filter((v): v is string => !!v);
-  const primary = (text(a.primaryEmailAddress) ?? text(a.incomingUserName) ?? listed[0] ?? '').toLowerCase();
+    .map((e) => ({ address: text(obj(e).mailId)?.toLowerCase() ?? '', alias: obj(e).isAlias === true || obj(e).isAlias === 'true' }))
+    .filter((e) => e.address.includes('@'));
+  const primary = (text(a.primaryEmailAddress) ?? text(a.incomingUserName) ?? listed[0]?.address ?? '').toLowerCase();
   if (!accountId || !primary.includes('@')) return null;
+  const domain = primary.slice(primary.lastIndexOf('@'));
+  const own = listed.filter((e) => e.alias || e.address.endsWith(domain)).map((e) => e.address);
   // Only a mailbox that Zoho itself hosts: an external IMAP account added inside Zoho is not ours to read.
   const type = text(a.type);
   if (type && type !== 'ZOHO_ACCOUNT') return null;
-  return { accountId, primaryAddress: primary, addresses: [...new Set([primary, ...listed])], displayName: text(a.displayName) ?? '' };
+  return { accountId, primaryAddress: primary, addresses: [...new Set([primary, ...own])], displayName: text(a.displayName) ?? '' };
 }
 
 /**

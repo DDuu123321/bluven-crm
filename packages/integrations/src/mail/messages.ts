@@ -32,6 +32,7 @@ import {
   replySubject,
   requireOrderView,
   requireUser,
+  staffAddresses,
   stageUpload,
   syncOrderStage,
   textToHtml,
@@ -362,17 +363,20 @@ export interface OrderMail {
   emails: EmailView[];
   /** Mail with this customer that is not on any order yet, for staff to place. */
   unplaced: EmailView[];
+  /** Addresses on the customer's record that are a colleague's in the CRM: mail from them is never filed here. */
+  colleagues: { address: string; name: string }[];
 }
 
 export async function getOrderMail(ctx: Ctx, orderId: string): Promise<OrderMail> {
   const { staff, customerId } = await requireMailView(ctx, orderId);
-  const [emails, unplaced, waiting] = await Promise.all([
+  const [emails, unplaced, addresses] = await Promise.all([
     ctx.db.emailMessage.findMany({ where: { orderId, ...mailVisibleTo(ctx) }, orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], include: emailInclude, take: 200 }),
     staff ? ctx.db.emailMessage.findMany({ where: { customerId, orderId: null, ...mailVisibleTo(ctx) }, orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], include: emailInclude, take: 50 }) : Promise.resolve([]),
-    ctx.db.customerEmail.findMany({ where: { customerId, unconfirmed: true }, select: { email: true } }),
+    ctx.db.customerEmail.findMany({ where: { customerId }, select: { email: true, unconfirmed: true } }),
   ]);
-  const unconfirmed = new Set(waiting.map((e) => e.email));
-  return { emails: emails.map((m) => toView(m, unconfirmed)), unplaced: unplaced.map((m) => toView(m, unconfirmed)) };
+  const unconfirmed = new Set(addresses.filter((e) => e.unconfirmed).map((e) => e.email));
+  const colleagues = staff ? await staffAddresses(ctx.db, addresses.map((a) => a.email)) : new Map<string, string>();
+  return { emails: emails.map((m) => toView(m, unconfirmed)), unplaced: unplaced.map((m) => toView(m, unconfirmed)), colleagues: [...colleagues].map(([address, name]) => ({ address, name })) };
 }
 
 async function loadVisibleEmail(ctx: Ctx, emailId: string): Promise<EmailRow & { bodyHtml: string | null }> {

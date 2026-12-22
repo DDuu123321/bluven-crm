@@ -1228,6 +1228,8 @@ model EmailAccount {
   needsReconnect       Boolean    @default(false)
   /// The owner's own choice of how much of the mailbox the CRM keeps.
   scope                EmailScope @default(OWN)
+  /// When what is kept last changed: the scope, or which addresses count as the mailbox's own. Also
+  /// set when the owner asks for a missing message. Recent mail is looked through again after it.
   scopeChangedAt       DateTime?
   /// Messages that could not be read: { [provider message id]: { attempts, error, subject, at } }.
   problemMessages      Json       @default("{}")

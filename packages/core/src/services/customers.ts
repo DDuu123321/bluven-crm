@@ -22,6 +22,24 @@ export interface UpdateCustomerInput {
 /** How many phone numbers, and how many e-mail addresses, one customer can have. */
 export const MAX_CONTACT_POINTS = 6;
 
+/**
+ * Which of these addresses are the company's own people's: a CRM user's, or one of a connected
+ * mailbox's. By address, whose it is. Mail from them is never filed on a customer.
+ */
+export async function staffAddresses(db: Pick<Tx, 'user' | 'emailAccount'>, addresses: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (!addresses.length) return out;
+  const [users, mailboxes] = await Promise.all([
+    db.user.findMany({ where: { OR: addresses.map((e) => ({ email: { equals: e, mode: 'insensitive' as const } })) }, select: { email: true, name: true } }),
+    db.emailAccount.findMany({ where: { addresses: { hasSome: addresses } }, select: { addresses: true, user: { select: { name: true } } } }),
+  ]);
+  for (const e of addresses) {
+    const whose = users.find((u) => u.email.toLowerCase() === e)?.name ?? mailboxes.find((m) => m.addresses.includes(e))?.user.name;
+    if (whose) out.set(e, whose);
+  }
+  return out;
+}
+
 export async function updateCustomer(ctx: Ctx, input: UpdateCustomerInput): Promise<void> {
   const errors = new FieldErrors();
   const firstName = input.firstName.trim();
@@ -61,13 +79,10 @@ export async function updateCustomer(ctx: Ctx, input: UpdateCustomerInput): Prom
     const known = new Set(customer.emails.map((e) => e.email));
     const fresh = emails.map((e, i) => ({ e, i })).filter(({ e }) => !known.has(e));
     if (fresh.length) {
-      const [users, mailboxes] = await Promise.all([
-        tx.user.findMany({ where: { OR: fresh.map(({ e }) => ({ email: { equals: e, mode: 'insensitive' as const } })) }, select: { email: true, name: true } }),
-        tx.emailAccount.findMany({ where: { addresses: { hasSome: fresh.map(({ e }) => e) } }, select: { addresses: true, user: { select: { name: true } } } }),
-      ]);
+      const whose = await staffAddresses(tx, fresh.map(({ e }) => e));
       const staff = new FieldErrors();
       for (const { e, i } of fresh) {
-        const who = users.find((u) => u.email.toLowerCase() === e)?.name ?? mailboxes.find((m) => m.addresses.includes(e))?.user.name;
+        const who = whose.get(e);
         if (who) staff.add(`emails.${i}`, `This is ${who}’s address in the CRM. Mail from a colleague is never filed on a customer, so the customer’s mail would not arrive here. Enter an address of the customer’s own.`);
       }
       staff.throwIfAny();

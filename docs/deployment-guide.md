@@ -549,6 +549,7 @@ Pylon 那边，进入 Settings → Integrations & API → API settings：
 - 某个人不再有销售、经理或运营角色，或者账号被停用，这个人的邮箱会在一分钟内自动断开，授权同时撤销。已经在订单里的邮件保留。
 - 断开邮箱时 CRM 会通知 Zoho 撤销授权。Zoho 没有确认时页面会提示：这时 CRM 手里已经没有授权了，想彻底放心可以到 Zoho 账号的 Connected Apps 里手动移除。
 - 个别邮件读不了时不影响其他邮件。系统试三次后放弃，把它列在本人的 Mailbox 页和 Administration → Email 里，邮件本身还在邮箱里。
+- 有人说客户的信没进来时，让邮箱主人在自己的 Mailbox 页用 **Is a customer’s e-mail missing?** 查客户的邮箱，系统会说明每封信在哪里或者为什么没有收。
 - 某个人改了 Zoho 密码、在 Zoho 里撤销了授权、或者账号被停用，这个人的邮箱会显示 Needs connecting again，本人重新连接一次即可。其他人不受影响。
 - 一个邮箱只能被一个 CRM 用户连接。
 - 如果公司的 Zoho 账号不在澳大利亚数据中心，另外设置 `ZOHO_ACCOUNTS_URL` 和 `ZOHO_MAIL_URL`，例如 `https://accounts.zoho.com` 和 `https://mail.zoho.com`，并到对应数据中心的 API console 登记。

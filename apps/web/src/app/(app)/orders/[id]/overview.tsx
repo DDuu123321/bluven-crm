@@ -29,6 +29,8 @@ import { ActivityFields } from './activity-fields';
 /**
  * The fields of a customer's phone numbers or e-mail addresses: every one on record, then empty
  * ones to add more, at least four fields in all and no more than a customer can have.
+ * Each field is an autofill section of its own: a browser fills fields of one section together,
+ * so one click would put the same address into all of them, and "off" does not stop it.
  */
 function contactFields(values: string[]): string[] {
   const empty = Math.max(4 - values.length, values.length < MAX_CONTACT_POINTS ? 1 : 0);
@@ -172,7 +174,7 @@ export async function OverviewTab({ ctx, header, editable, staff, opened }: { ct
                       <div className="space-y-2">
                         {contactFields(c.phones.map((ph) => ph.raw)).map((value, i) => (
                           <div key={i}>
-                            <Input name="phone" type="tel" defaultValue={value} aria-label={`Phone ${i + 1}`} placeholder={value ? undefined : 'Add another number'} />
+                            <Input name="phone" type="tel" autoComplete={`section-phone${i + 1} tel`} defaultValue={value} aria-label={`Phone ${i + 1}`} placeholder={value ? undefined : 'Add another number'} />
                             <FieldError name={`phones.${i}`} />
                           </div>
                         ))}
@@ -184,7 +186,7 @@ export async function OverviewTab({ ctx, header, editable, staff, opened }: { ct
                       <div className="space-y-2">
                         {contactFields(c.emails.map((e) => e.email)).map((value, i) => (
                           <div key={i}>
-                            <Input name="email" type="email" defaultValue={value} aria-label={`Email ${i + 1}`} placeholder={value ? undefined : 'Add another address'} />
+                            <Input name="email" type="email" autoComplete={`section-email${i + 1} email`} defaultValue={value} aria-label={`Email ${i + 1}`} placeholder={value ? undefined : 'Add another address'} />
                             <FieldError name={`emails.${i}`} />
                           </div>
                         ))}
