@@ -549,7 +549,7 @@ Pylon 那边，进入 Settings → Integrations & API → API settings：
 - 某个人不再有销售、经理或运营角色，或者账号被停用，这个人的邮箱会在一分钟内自动断开，授权同时撤销。已经在订单里的邮件保留。
 - 断开邮箱时 CRM 会通知 Zoho 撤销授权。Zoho 没有确认时页面会提示：这时 CRM 手里已经没有授权了，想彻底放心可以到 Zoho 账号的 Connected Apps 里手动移除。
 - 个别邮件读不了时不影响其他邮件。系统试三次后放弃，把它列在本人的 Mailbox 页和 Administration → Email 里，邮件本身还在邮箱里。
-- 有人说客户的信没进来时，让邮箱主人在自己的 Mailbox 页用 **Is a customer’s e-mail missing?** 查客户的邮箱，系统会说明每封信在哪里或者为什么没有收。
+- 有人说客户的信没进来时，让邮箱主人在自己的 Mailbox 页用 **Is a customer’s e-mail missing?** 查客户的邮箱，系统会说明每封信在哪里或者为什么没有收。每个文件夹后面写着 Zoho 列出的情况：收件箱里明明有信，却写 Zoho lists no messages，就是 CRM 读不了这个邮箱，不是某一封信的问题。
 - 某个人改了 Zoho 密码、在 Zoho 里撤销了授权、或者账号被停用，这个人的邮箱会显示 Needs connecting again，本人重新连接一次即可。其他人不受影响。
 - 一个邮箱只能被一个 CRM 用户连接。
 - 如果公司的 Zoho 账号不在澳大利亚数据中心，另外设置 `ZOHO_ACCOUNTS_URL` 和 `ZOHO_MAIL_URL`，例如 `https://accounts.zoho.com` 和 `https://mail.zoho.com`，并到对应数据中心的 API console 登记。
@@ -829,7 +829,7 @@ Zoho 自己的页面提示 Invalid Redirect Uri：登记的回调地址和 CRM �
 - 这位客户是不是邮箱主人自己的客户。默认只保存自己客户的邮件，别的销售的客户写来的信不保存（见 7.2）。
 - 这位客户是不是同时有几张进行中的订单。那样的信在订单 Email 页的 Not on an order yet 里等人认领。
 - Administration → Email 里这个销售的邮箱是不是 Working，页面顶部有没有暂停读取的提示，有没有列出读不了的邮件。
-- 超过两周以前的旧邮件不会被读取。在 Zoho 里归档过的邮件会读。
+- 连接邮箱那天往前两周以上的旧邮件不会被读取。在 Zoho 里归档过的邮件也不读，要先在 Zoho 里取消归档。
 
 **点了 Write a summary 或 Write a draft，提示助手没有设置好或暂时连不上。**
 页面上根本没有 Write a summary 或 Draft with AI 按钮：`GEMINI_API_KEY` 没填（用 Anthropic 时是 `ANTHROPIC_API_KEY`），或者填了之后没有点 Deploy，这时 Administration → AI assistant 的 Key 显示 Missing。`AI_PROVIDER` 写了 `gemini` 和 `anthropic` 以外的值时，助手也是关着的，同一页上写着原因。密钥中间有空格或换行、有中文等 ASCII 以外的字符，或者整个值写在尖括号里时也一样，Key 显示 Not usable。提示 "its key or its settings are wrong"：密钥不对、被删了或者被 Google 判为泄露，预付余额用完了（用 Anthropic 时是账户没有余额），Google 不让这个没有关联结算账号的项目用免费服务（见 8.5），或者 `AI_MODEL` 写了这把密钥用不了的型号（比如用 Gemini 时写了 `claude-` 开头的型号），到 Administration → AI assistant 的 "Requests that did not succeed" 里看原因。项目没有关联结算账号，多数时候不会有这个提示，要在 AI Studio 里看，见 8.1 第 4 步。提示 "could not be reached" 是对方服务暂时繁忙或请求太多，过一会儿再点。

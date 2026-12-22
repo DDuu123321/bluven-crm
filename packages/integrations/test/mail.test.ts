@@ -219,7 +219,7 @@ describe('Zoho client', () => {
       const auth = new Headers(init?.headers).get('authorization');
       seen.push({ url, auth, method: init?.method ?? 'GET', body: typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body });
       if (refuseFirst && auth === 'Zoho-oauthtoken token-1') return Response.json({ status: { code: 401 }, data: { errorCode: 'INVALID_OAUTHTOKEN' } }, { status: 401 });
-      if (url.endsWith('/messages/view?folderId=f1&start=1&limit=50&sortBy=date&sortorder=false&includeto=true&includearchive=true')) {
+      if (url.endsWith('/messages/view?folderId=f1&start=1&limit=50&sortBy=date&sortorder=false&includeto=true')) {
         return Response.json({
           status: { code: 200 },
           data: [
@@ -259,6 +259,32 @@ describe('Zoho client', () => {
     expect(seen.at(-1)).toMatchObject({ url: 'https://mail.zoho.com.au/api/accounts/acc/messages/171', body: { action: 'reply' } });
     expect((seen.at(-1)!.body as Record<string, unknown>).ccAddress).toBeUndefined();
     expect(parseListItem({ messageId: 'x', folderId: 'f', receivedTime: 'soon' })).toBeNull();
+  });
+
+  it('never asks for archived mail, which Zoho answers with an empty list, and asks for sent mail in its own folder', async () => {
+    const listed: URLSearchParams[] = [];
+    const row = (folderId: string) => ({ messageId: '1794300000123100007', folderId, fromAddress: 'jane@example.com', receivedTime: '1794300000000' });
+    // As Zoho behaves: a list that is to include archived mail has none of the ordinary mail in it.
+    const fetchImpl = (async (input: string | URL | Request) => {
+      const q = new URL(String(input)).searchParams;
+      listed.push(q);
+      return Response.json({ data: q.get('includearchive') === 'true' ? [] : [row(q.get('folderId')!)] });
+    }) as typeof fetch;
+    const client = new ZohoMailClient({ mailUrl: 'https://mail.zoho.com.au', fetchImpl, accessToken: async () => 't' });
+    expect((await client.listMessages('acc', 'inbox', { start: 1, limit: 50 })).received).toBe(1);
+    expect((await client.listMessages('acc', 'sent', { start: 1, limit: 50, sent: true })).received).toBe(1);
+    expect(listed.map((q) => [q.get('includearchive'), q.get('includesent')])).toEqual([
+      [null, null],
+      [null, 'true'],
+    ]);
+  });
+
+  it('keeps every digit of an id that comes as a number, and takes the folder it asked for when a message names none', async () => {
+    const answers = (body: string) => new ZohoMailClient({ mailUrl: 'https://mail.zoho.com.au', fetchImpl: (async () => new Response(body)) as unknown as typeof fetch, accessToken: async () => 't' });
+    // Written out: as a JavaScript number the id would already have lost its last digits.
+    expect(await answers('{"data":[{"folderId":2560636000000008014,"folderName":"Inbox","folderType":"Inbox","path":"/Inbox"}]}').listFolders('acc')).toMatchObject([{ id: '2560636000000008014' }]);
+    const page = await answers('{"data":[{"messageId":1794300000123100007,"receivedTime":1794300000000,"fromAddress":"jane@example.com","hasAttachment":1}]}').listMessages('acc', '2560636000000008014', { start: 1, limit: 50 });
+    expect(page.items).toMatchObject([{ messageId: '1794300000123100007', folderId: '2560636000000008014', time: new Date(1794300000000), hasAttachment: true }]);
   });
 
   it('reads the inbox, the sent folder and folders of the user’s own, and nothing else', () => {
@@ -918,7 +944,7 @@ describe('looking for a customer’s missing mail', () => {
     mail.add({ from: who('olga@home.example'), to: [who(SAM_MAIL)], subject: 'From Olga' });
     // Somebody else's customer: that there is one is said, not who it is.
     expect(await check('olga@home.example')).toMatchObject({ customers: [], otherCustomers: 1, messages: [{ outcome: 'not-yours', orderId: null }] });
-    expect(await check('jane@example.com')).toMatchObject({ colleague: null, customers: [{ orderId }], otherCustomers: 0, folders: [{ name: 'Inbox' }, { name: 'Customers', newest: null }] });
+    expect(await check('jane@example.com')).toMatchObject({ colleague: null, customers: [{ orderId }], otherCustomers: 0, folders: [{ name: 'Inbox' }, { name: 'Sent' }, { name: 'Customers', listed: 0, readable: 0, newest: null }] });
     await expect(check('nonsense')).rejects.toThrow('Enter one e-mail address');
     await expect(check('jane@example.com', w.alex)).rejects.toThrow('No mailbox');
   });

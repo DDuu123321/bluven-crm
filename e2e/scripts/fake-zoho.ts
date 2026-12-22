@@ -140,8 +140,10 @@ const server = http.createServer(async (req, res) => {
     if (path === `${base}/messages/view`) {
       const start = Number(url.searchParams.get('start') ?? '1');
       const limit = Number(url.searchParams.get('limit') ?? '10');
-      const list = messages
-        .filter((m) => m.folderId === url.searchParams.get('folderId'))
+      // As Zoho does: asked to include archived mail, it answers with none of the ordinary mail.
+      const asked = url.searchParams.get('includearchive') === 'true' ? [] : messages;
+      const list = asked
+        .filter((m) => m.folderId === url.searchParams.get('folderId') && (m.folderId !== SENT || url.searchParams.get('includesent') === 'true'))
         .sort((a, b) => b.time - a.time)
         .slice(start - 1, start - 1 + limit);
       return ok(

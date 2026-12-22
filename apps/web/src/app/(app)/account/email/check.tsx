@@ -10,6 +10,8 @@ export interface MailCheckView {
   customers: { name: string; orderId: string | null }[];
   otherCustomers: number;
   folders: string[];
+  /** Zoho listed no message in any folder, which for a mailbox in use means the reading itself fails. */
+  nothingListed: boolean;
   messages: { subject: string; at: string; folder: string; says: string; orderId: string | null }[];
 }
 
@@ -49,7 +51,11 @@ export function MailCheckResult() {
         <li>Looked in {check.folders.join('; ') || 'no folder: Zoho named none the CRM reads'}.</li>
       </ul>
       {check.messages.length === 0 ? (
-        <p>No mail from {check.address} is among the newest messages there. The CRM does not read spam.</p>
+        <p>
+          {check.nothingListed
+            ? 'Zoho gave the CRM no messages at all. If there is mail in these folders, the CRM cannot read this mailbox: tell a manager.'
+            : `No mail from ${check.address} is among the newest messages there. The CRM does not read spam or archived mail.`}
+        </p>
       ) : (
         <ul className="divide-y divide-slate-100 rounded-md ring-1 ring-slate-200 ring-inset">
           {check.messages.map((m, i) => (

@@ -62,6 +62,18 @@ export function createPacer(perMinute: number, sleep: (ms: number) => Promise<vo
 }
 
 type Json = Record<string, unknown>;
+
+/**
+ * JSON with every digit kept. Zoho's ids have nineteen digits, more than a JavaScript number holds;
+ * one that comes without quotes would lose its last digits, and Zoho answers a wrong folder id with
+ * an empty list, not with an error. Such numbers are read as text.
+ */
+export function parseJson(body: string): unknown {
+  const reviver = (_key: string, value: unknown, context?: { source?: string }): unknown =>
+    typeof value === 'number' && Number.isInteger(value) && !Number.isSafeInteger(value) && context?.source ? context.source : value;
+  return JSON.parse(body, reviver as (key: string, value: unknown) => unknown);
+}
+
 const obj = (v: unknown): Json => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Json) : {});
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const text = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v : typeof v === 'number' && Number.isFinite(v) ? String(v) : null);
@@ -239,8 +251,8 @@ export interface OutgoingMail {
 export interface MailApi {
   listAccounts(): Promise<MailAccountInfo[]>;
   listFolders(accountId: string): Promise<MailFolder[]>;
-  /** Newest first. `start` counts from 1. */
-  listMessages(accountId: string, folderId: string, opts: { start: number; limit: number }): Promise<MailPage>;
+  /** Newest first. `start` counts from 1. `sent` says that it is the folder of sent mail. */
+  listMessages(accountId: string, folderId: string, opts: { start: number; limit: number; sent?: boolean }): Promise<MailPage>;
   getContent(accountId: string, folderId: string, messageId: string): Promise<string>;
   /** Header names in lower case. */
   getHeaders(accountId: string, folderId: string, messageId: string): Promise<Record<string, string[]>>;
@@ -286,10 +298,10 @@ function arrivalTime(m: Json, messageId: string | null): number {
   return Number(text(m.sentDateInGMT));
 }
 
-export function parseListItem(data: unknown): MailListItem | null {
+export function parseListItem(data: unknown, listedIn: string | null = null): MailListItem | null {
   const m = obj(data);
   const messageId = text(m.messageId);
-  const folderId = text(m.folderId);
+  const folderId = text(m.folderId) ?? listedIn;
   const ms = arrivalTime(m, messageId);
   if (!messageId || !folderId || !Number.isFinite(ms) || ms <= 0) return null;
   const from = parseAddressList(text(m.fromAddress))[0] ?? null;
@@ -377,7 +389,7 @@ export class ZohoMailClient implements MailApi {
   private async data(path: string, init?: Parameters<ZohoMailClient['request']>[1]): Promise<unknown> {
     const res = await this.request(path, init);
     try {
-      return obj(await res.json()).data;
+      return obj(parseJson(await res.text())).data;
     } catch {
       throw new MailApiError('Zoho Mail returned a response that is not JSON.', res.status, true);
     }
@@ -399,11 +411,14 @@ export class ZohoMailClient implements MailApi {
     return out;
   }
 
-  async listMessages(accountId: string, folderId: string, opts: { start: number; limit: number }): Promise<MailPage> {
-    // Archived mail stays in its folder but is left out of the list unless asked for.
-    const params = new URLSearchParams({ folderId, start: String(opts.start), limit: String(Math.min(200, Math.max(1, opts.limit))), sortBy: 'date', sortorder: 'false', includeto: 'true', includearchive: 'true' });
+  async listMessages(accountId: string, folderId: string, opts: { start: number; limit: number; sent?: boolean }): Promise<MailPage> {
+    // Never ask for archived mail here (includearchive=true): Zoho then answers 200 with an empty
+    // list for a folder full of ordinary mail, whatever its documentation says of the parameter.
+    const params = new URLSearchParams({ folderId, start: String(opts.start), limit: String(Math.min(200, Math.max(1, opts.limit))), sortBy: 'date', sortorder: 'false', includeto: 'true' });
+    // Sent mail is left out unless asked for, which may go for its own folder too.
+    if (opts.sent) params.set('includesent', 'true');
     const entries = arr(await this.data(`/accounts/${encodeURIComponent(accountId)}/messages/view?${params.toString()}`));
-    return { items: entries.map(parseListItem).filter((m): m is MailListItem => m !== null), received: entries.length };
+    return { items: entries.map((entry) => parseListItem(entry, folderId)).filter((m): m is MailListItem => m !== null), received: entries.length };
   }
 
   private messagePath(accountId: string, folderId: string, messageId: string): string {

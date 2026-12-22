@@ -1,6 +1,6 @@
 'use server';
 
-import { checkSender, disconnectMailbox, setMailboxScope, type MailOutcome } from '@bluven/integrations';
+import { checkSender, disconnectMailbox, setMailboxScope, type MailOutcome, type SenderCheck } from '@bluven/integrations';
 import { INVALID_REQUEST, runAction, validArgs } from '@/lib/action';
 import type { ActionResult } from '@/lib/action-types';
 import { fmtDateTime } from '@/lib/fmt';
@@ -17,6 +17,13 @@ const OUTCOME: Record<MailOutcome, string> = {
   'too-old': 'Left out: it is older than the CRM looks back.',
   'next-look': 'Not in the CRM yet. It should be within about five minutes.',
 };
+
+/** What became of reading one folder. "Nothing listed" and "listed but not understood" are different faults, and an empty folder is none. */
+function folderSays(f: SenderCheck['folders'][number]): string {
+  if (f.listed === 0) return 'Zoho lists no messages';
+  if (f.readable === 0) return `Zoho lists ${f.listed}, and the CRM can make out none of them`;
+  return `newest message ${f.newest ? fmtDateTime(f.newest) : 'unknown'}${f.readable < f.listed ? `, ${f.listed - f.readable} not understood` : ''}`;
+}
 
 /** Disconnects the signed-in person's own mailbox, or, for a manager, somebody else's. */
 export async function disconnectMailboxAction(userId?: string): Promise<ActionResult> {
@@ -51,7 +58,8 @@ export async function checkSenderAction(form: FormData): Promise<ActionResult> {
         colleague: found.colleague,
         customers: found.customers,
         otherCustomers: found.otherCustomers,
-        folders: found.folders.map((f) => `${f.name}: ${f.newest ? `newest message ${fmtDateTime(f.newest)}` : 'empty'}`),
+        folders: found.folders.map((f) => `${f.name}: ${folderSays(f)}`),
+        nothingListed: found.folders.length > 0 && found.folders.every((f) => f.listed === 0),
         messages: found.messages.map((m) => ({ subject: m.subject || '(no subject)', at: fmtDateTime(m.at), folder: m.folder, says: `${OUTCOME[m.outcome]}${m.error ? ` Last error: ${m.error}` : ''}`, orderId: m.orderId })),
       };
       return { data: { check: view } };

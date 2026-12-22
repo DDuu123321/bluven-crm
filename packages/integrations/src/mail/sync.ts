@@ -757,7 +757,9 @@ export async function syncMailbox(ctx: Ctx, accountId: string, api: MailApi, opt
     };
 
     pages: for (let start = 1; seen < MAX_MESSAGES_PER_PASS; start += pageSize) {
-      const page = await meter.api.listMessages(account.providerAccountId, folder.id, { start, limit: pageSize });
+      const page = await meter.api.listMessages(account.providerAccountId, folder.id, { start, limit: pageSize, sent: folder.kind === 'sent' });
+      // An entry that cannot be made out is left out of the list. When that is all of them, it is the CRM that reads them wrongly.
+      if (page.received > 0 && page.items.length === 0) console.error(`[mail] ${account.address}: none of the ${page.received} messages listed in ${folder.name} could be made out`);
       const items = page.items.filter((i) => i.time >= since);
       const facts = await factsFor(db, account, items);
       for (const item of items) {

@@ -19,8 +19,8 @@ export interface SenderCheck {
   customers: { name: string; orderId: string | null }[];
   /** How many more customers have it on record. */
   otherCustomers: number;
-  /** The folders looked in, with the arrival of the newest message in each. */
-  folders: { name: string; newest: Date | null }[];
+  /** The folders looked in: how many messages the provider listed, how many of them the CRM could make out, and when the newest arrived. */
+  folders: { name: string; listed: number; readable: number; newest: Date | null }[];
   /** Mail from the address in these folders, newest first. */
   messages: { subject: string; at: Date; folder: string; outcome: MailOutcome; orderId: string | null; error: string | null }[];
 }
@@ -46,9 +46,9 @@ export async function checkSender(ctx: Ctx, input: { address: string }, deps: Ma
   const folders: SenderCheck['folders'] = [];
   try {
     account = await refreshMailbox(db, account, api, now);
-    for (const folder of foldersOf(account).filter((f) => f.kind !== 'sent').slice(0, MAX_FOLDERS)) {
-      const { items } = await api.listMessages(account.providerAccountId, folder.id, { start: 1, limit: LOOK_AT });
-      folders.push({ name: folder.name, newest: items[0]?.time ?? null });
+    for (const folder of foldersOf(account).slice(0, MAX_FOLDERS)) {
+      const { items, received } = await api.listMessages(account.providerAccountId, folder.id, { start: 1, limit: LOOK_AT, sent: folder.kind === 'sent' });
+      folders.push({ name: folder.name, listed: received, readable: items.length, newest: items[0]?.time ?? null });
       for (const item of items) if (item.from?.address === address) found.push({ item, folder });
     }
   } catch (e) {
