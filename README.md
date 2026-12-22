@@ -48,8 +48,8 @@ spending alert.
   Anthropic's API kept as the alternative) has its real key on Railway since 20 December, on a paid
   project; its six features have not been tried one by one yet. Zoho Mail was registered and a
   mailbox connected on 21 December, and a message was sent from an order there; the customer's
-  answer, sent from another address than the one on record, did not reach the order, and the
-  automatic e-mails to customers have not been tried there yet. The same day the compose window
+  answer, sent from the address on record, did not reach the order, for a reason
+  not found yet, and the automatic e-mails to customers have not been tried there yet. The same day the compose window
   got a formatting toolbar (font, size, colour, bold, italic, underline, lists, links; the server
   rebuilds the HTML from an allowlist before sending) and attachments from the computer, which are
   filed in the order's documents first; a customer can have up to six addresses with at least four
