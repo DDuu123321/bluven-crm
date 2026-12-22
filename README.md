@@ -50,8 +50,8 @@ spending alert.
   mailbox connected on 21 December, and a message was sent from an order there; the customer's
   answer, sent from the address on record, did not reach the order. On 22 December the cause was
   found: a parameter of the list request, meant to include archived mail, makes Zoho answer with an
-  empty list, so no incoming mail had ever been read. It is fixed, not yet merged into `main` and not
-  yet confirmed there. The automatic
+  empty list, so no incoming mail had ever been read. The fix was merged into `main` the same day and is
+  not yet confirmed there. The automatic
   e-mails to customers have not been tried there yet. The same day the compose window
   got a formatting toolbar (font, size, colour, bold, italic, underline, lists, links; the server
   rebuilds the HTML from an allowlist before sending) and attachments from the computer, which are
