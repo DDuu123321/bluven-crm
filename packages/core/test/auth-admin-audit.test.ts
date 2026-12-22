@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  addOpsNote,
   authenticateIntakeToken,
   changeOwnPassword,
   createDocumentType,
@@ -11,6 +12,7 @@ import {
   getHandoffChecklist,
   getSessionUser,
   listFormerOwners,
+  listOpsJobs,
   listSalespeople,
   login,
   logout,
@@ -313,6 +315,19 @@ describe('deleting a user', () => {
     expect(await listFormerOwners(db)).toEqual([]);
     await restoreLost(as(w.manager, w.clock), { orderId: lost.orderId });
     expect(await listFormerOwners(db)).toMatchObject([{ name: 'Sam Sales', isDeleted: true, orders: 1 }]);
+  });
+});
+
+describe('deleting somebody in operations', () => {
+  it('needs no handover: the jobs belong to operations as a whole, and a colleague carries on', async () => {
+    const w = await makeWorld();
+    const job = await orderAt(w, 'ACCEPTED');
+    const colleague = await makeUser(['OPS'], 'Oscar Ops');
+    expect(await deleteUser(as(admin, w.clock), { userId: w.ops.id })).toEqual({ transferred: 0 });
+    expect((await listOpsJobs(as(colleague, w.clock), 'IN_PROGRESS')).map((j) => j.orderId)).toEqual([job.orderId]);
+    await addOpsNote(as(colleague, w.clock), { orderId: job.orderId, body: 'I am taking this on.' });
+    // The salesperson keeps the order.
+    expect((await db.order.findUniqueOrThrow({ where: { id: job.orderId } })).ownerId).toBe(w.sam.id);
   });
 });
 
