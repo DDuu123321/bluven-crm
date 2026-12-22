@@ -1,11 +1,11 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import { PASSWORD_MIN_LENGTH, ROLES, ROLE_LABEL, can, type Role } from '@bluven/core';
+import { PASSWORD_MIN_LENGTH, ROLES, ROLE_LABEL, can, listSalespeople, unfinishedOrdersByOwner, type Role } from '@bluven/core';
 import { ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
-import { Badge, Card, Checkbox, Input, Label, PageHeader, Table, Td } from '@/components/ui';
+import { Badge, Card, Checkbox, Input, Label, PageHeader, Select, Table, Td } from '@/components/ui';
 import { fmtDateTime } from '@/lib/fmt';
 import { requireSession } from '@/lib/session';
-import { createUserAction, resetPasswordAction, updateUserAction } from '../actions';
+import { createUserAction, deleteUserAction, resetPasswordAction, updateUserAction } from '../actions';
 
 export const metadata: Metadata = { title: 'Users' };
 
@@ -44,7 +44,11 @@ function RoleBoxes({ selected }: { selected: readonly string[] }) {
 export default async function UsersPage() {
   const { user, ctx } = await requireSession();
   if (!can(user, 'admin.users')) notFound();
-  const users = await ctx.db.user.findMany({ orderBy: [{ isActive: 'desc' }, { name: 'asc' }] });
+  const [users, salespeople, unfinished] = await Promise.all([
+    ctx.db.user.findMany({ where: { deletedAt: null }, orderBy: [{ isActive: 'desc' }, { name: 'asc' }] }),
+    listSalespeople(ctx.db),
+    unfinishedOrdersByOwner(ctx.db),
+  ]);
 
   return (
     <>
@@ -133,6 +137,46 @@ export default async function UsersPage() {
                       </div>
                     </ActionForm>
                   </Modal>
+                  {u.id !== user.id && (
+                    <Modal
+                      trigger="Delete"
+                      title={`Delete ${u.name}?`}
+                      variant="danger"
+                      size="sm"
+                      description="They are signed out at once, cannot sign in again and disappear from every list. A mailbox they connected is disconnected. What they did stays on the orders under their name. This cannot be undone."
+                    >
+                      <ActionForm action={deleteUserAction.bind(null, u.id)} className="space-y-4">
+                        <p className="text-sm text-slate-600">
+                          {u.email} can be used for a new user afterwards. For somebody who is only away for a while, choose Edit and untick “Can sign in” instead.
+                        </p>
+                        {unfinished.has(u.id) && (
+                          <div>
+                            <Label htmlFor={`to-${u.id}`}>
+                              Who takes over their {unfinished.get(u.id)} unfinished order{unfinished.get(u.id) === 1 ? '' : 's'}?
+                            </Label>
+                            <Select id={`to-${u.id}`} name="ordersTo" required defaultValue="">
+                              <option value="" disabled>
+                                Choose a salesperson
+                              </option>
+                              {salespeople
+                                .filter((s) => s.id !== u.id)
+                                .map((s) => (
+                                  <option key={s.id} value={s.id}>
+                                    {s.name}
+                                  </option>
+                                ))}
+                            </Select>
+                            <FieldError name="ordersTo" />
+                          </div>
+                        )}
+                        <FormMessage />
+                        <div className="flex justify-end gap-2">
+                          <CancelButton />
+                          <SubmitButton variant="danger">Delete user</SubmitButton>
+                        </div>
+                      </ActionForm>
+                    </Modal>
+                  )}
                 </span>
               </Td>
             </tr>

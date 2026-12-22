@@ -735,5 +735,19 @@ test('an admin can add a user who must change their password at first sign-in', 
   await page.getByLabel('New password again').fill('My-own-password-22');
   await page.getByRole('button', { name: 'Change password' }).click();
   await expect(page).toHaveURL(/\/orders$/);
+
+  // Deleting her ends what she has open and takes her off the list. Nobody can delete themselves.
+  const again = await signIn(browser, 'admin');
+  await again.page.goto('/settings/users');
+  await expect(again.page.getByRole('row').filter({ hasText: 'admin@bluven.test' }).getByRole('button', { name: 'Delete' })).toHaveCount(0);
+  await again.page.getByRole('row').filter({ hasText: 'nina@bluven.test' }).getByRole('button', { name: 'Delete' }).click();
+  const confirm = again.page.getByRole('dialog', { name: 'Delete Nina New?' });
+  await expect(confirm.getByText('This cannot be undone.', { exact: false })).toBeVisible();
+  await shot(again.page, '17-delete-user');
+  await confirm.getByRole('button', { name: 'Delete user' }).click();
+  await expect(again.page.getByRole('cell', { name: 'nina@bluven.test' })).toHaveCount(0);
+  await again.context.close();
+  await page.goto('/orders');
+  await expect(page).toHaveURL(/\/login/);
   await context.close();
 });

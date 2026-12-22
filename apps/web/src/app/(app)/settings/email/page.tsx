@@ -63,7 +63,7 @@ export default async function EmailSettingsPage() {
                 <code className="mt-1 block rounded bg-slate-100 px-2 py-1 font-mono text-xs break-all text-slate-900">{config.appUrl}/api/zoho/callback</code>
               </li>
               <li>Put the client id and the client secret Zoho shows in ZOHO_CLIENT_ID and ZOHO_CLIENT_SECRET.</li>
-              <li>Each salesperson then opens their name at the top right, chooses “Mailbox” and connects their own.</li>
+              <li>Everyone in sales and operations, and every manager, then opens their name at the top right, chooses “Mailbox” and connects their own.</li>
             </ol>
             <p>
               The CRM asks each person for these permissions and no others: <span className="font-mono text-xs text-slate-900">{ZOHO_SCOPES.join(', ')}</span>.

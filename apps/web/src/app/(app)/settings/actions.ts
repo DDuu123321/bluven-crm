@@ -8,6 +8,7 @@ import {
   createLeadSource,
   createLostReason,
   createUser,
+  deleteUser,
   resetUserPassword,
   revokePreviousIntakeToken,
   rotateIntakeToken,
@@ -82,6 +83,13 @@ export async function resetPasswordAction(userId: string, formData: FormData): P
   if (!validArgs(userId, formData)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
     await resetUserPassword(ctx, { userId, password: String(formData.get('password') ?? '') });
+  });
+}
+
+export async function deleteUserAction(userId: string, formData: FormData): Promise<ActionResult> {
+  if (!validArgs(userId, formData)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await deleteUser(ctx, { userId, ordersTo: str(formData, 'ordersTo') || null });
   });
 }
 

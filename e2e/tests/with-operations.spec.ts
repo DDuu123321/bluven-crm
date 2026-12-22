@@ -8,9 +8,10 @@ import { expectStage, shot, signIn, writeMessage } from './helpers';
 // What operations does with the customer while an order is theirs: the welcome a customer gets
 // can differ by state, operations connect a mailbox of their own, write from the order and read
 // the answer there, and the job's list is written from the quote the assistant read at the push,
-// checked, and set back to what the quote says where it differs. Runs after the other files: it
-// uses the order the-assistant.spec.ts pushed and had read, and takes over the one mailbox the
-// stand-in for Zoho has.
+// checked, and set back to what the quote says where it differs. At the very end the order's
+// salesperson is deleted and a colleague takes it over. Runs after the other files: it uses the
+// order the-assistant.spec.ts pushed and had read, and takes over the one mailbox the stand-in
+// for Zoho has.
 test.describe.configure({ mode: 'serial' });
 
 const CUSTOMER = 'ava.assist@example.com';
@@ -59,6 +60,11 @@ test('operations connect a mailbox of their own and write to the customer from t
   await sam.context.close();
 
   const { context, page } = await signIn(browser, 'ops');
+  // Operations find their mailbox under their name, whether or not an order is with them.
+  await page.locator('header summary').click();
+  await page.getByRole('link', { name: 'Mailbox', exact: true }).click();
+  await expect(page.getByRole('link', { name: 'Connect Zoho Mail' })).toBeVisible();
+  await page.goto('/ops');
   await page.getByRole('row').filter({ hasText: 'Ava Assist' }).getByRole('link', { name: 'Review' }).click();
   await page.getByRole('button', { name: 'Accept order' }).click();
   const accept = page.getByRole('dialog');
@@ -217,4 +223,31 @@ test('a number on the list that differs from the quote is set back to the quoteâ
   await expect(list.getByText(panels(15), { exact: true })).toBeVisible();
   await expect(list.getByText('Where the quote and the list differ', { exact: true })).toHaveCount(0);
   await context.close();
+});
+
+test('a salesperson with orders under way is deleted once a colleague takes them over', async ({ browser }) => {
+  const admin = await signIn(browser, 'admin');
+  await admin.page.goto('/settings/users');
+  const sam = admin.page.getByRole('row').filter({ hasText: 'sam@bluven.test' });
+  await sam.getByRole('button', { name: 'Delete' }).click();
+  const dialog = admin.page.getByRole('dialog', { name: 'Delete Sam Sales?' });
+  const successor = dialog.getByLabel(/^Who takes over their \d+ unfinished orders?\?$/);
+  await expect(successor).toBeVisible();
+  // Without a choice nobody is deleted.
+  await dialog.getByRole('button', { name: 'Delete user' }).click();
+  await expect(dialog.getByText('Choose who takes them over.')).toBeVisible();
+  await successor.selectOption({ label: 'Alex Sales' });
+  await shot(admin.page, '18-delete-user-with-orders');
+  await dialog.getByRole('button', { name: 'Delete user' }).click();
+  await expect(admin.page.getByRole('cell', { name: 'sam@bluven.test' })).toHaveCount(0);
+  // The orders Sam finished keep the name, but there is nothing left to pass on.
+  await admin.page.goto('/team');
+  await expect(admin.page.getByRole('cell', { name: 'Alex Sales' })).toBeVisible();
+  await expect(admin.page.getByRole('cell', { name: /Sam Sales/ })).toHaveCount(0);
+  await admin.context.close();
+
+  const alex = await signIn(browser, 'alex');
+  await alex.page.goto(orderUrl.replace('/ops/orders/', '/orders/'));
+  await expect(alex.page.getByRole('heading', { name: 'Ava Assist' }).first()).toBeVisible();
+  await alex.context.close();
 });

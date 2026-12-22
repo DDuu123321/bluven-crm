@@ -195,6 +195,7 @@ export function Modal({
       <dialog
         ref={ref}
         aria-labelledby={titleId}
+        className="text-left" // whatever the alignment of the table cell it is opened from
         onClick={(e) => {
           if (e.target === ref.current) ref.current?.close(); // click on the backdrop
         }}
@@ -213,7 +214,7 @@ export function Modal({
               </svg>
             </button>
           </div>
-          <div className="max-h-[75vh] overflow-y-auto px-5 py-4 text-left">{children}</div>
+          <div className="max-h-[75vh] overflow-y-auto px-5 py-4">{children}</div>
         </DialogContext.Provider>
       </dialog>
     </>

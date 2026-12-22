@@ -100,7 +100,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           ) : (
             <span />
           )}
-          <UserMenu name={user.name} roles={user.roles.map((r) => ROLE_LABEL[r]).join(', ')} mailbox={can(user, 'orders.work')} theme={theme} />
+          <UserMenu name={user.name} roles={user.roles.map((r) => ROLE_LABEL[r]).join(', ')} mailbox={can(user, 'mail.connect')} theme={theme} />
         </header>
         {/* Small screens get the navigation as a strip under the header. */}
         <div className="border-b border-slate-200/70 bg-sidebar px-2 py-2 md:hidden">

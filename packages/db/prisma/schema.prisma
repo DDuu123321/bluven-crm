@@ -170,6 +170,9 @@ model User {
   passwordHash       String
   roles              Role[]
   isActive           Boolean   @default(true)
+  /// Set when an admin deleted the person. The row stays for its name on past work: it is never
+  /// active, holds a made-up e-mail address, and is left out of every list of people.
+  deletedAt          DateTime?
   mustChangePassword Boolean   @default(true)
   failedLoginCount   Int       @default(0)
   lockedUntil        DateTime?

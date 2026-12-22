@@ -338,7 +338,7 @@ export async function updateUser(ctx: Ctx, input: UpdateUserInput): Promise<void
 
   await inTx(ctx.db, async (tx) => {
     const user = await tx.user.findUnique({ where: { id: input.userId } });
-    if (!user) throw new ValidationError('User not found.');
+    if (!user || user.deletedAt) throw new ValidationError('User not found.');
     const losesAdmin = user.roles.includes('ADMIN') && (!roles.includes('ADMIN') || !input.isActive);
     if (losesAdmin) {
       const otherAdmins = await tx.user.count({ where: { isActive: true, roles: { has: 'ADMIN' }, id: { not: user.id } } });
@@ -363,7 +363,7 @@ export async function updateUser(ctx: Ctx, input: UpdateUserInput): Promise<void
 export async function resetUserPassword(ctx: Ctx, input: { userId: string; password: string }): Promise<void> {
   requireAdmin(ctx);
   const user = await ctx.db.user.findUnique({ where: { id: input.userId } });
-  if (!user) throw new ValidationError('User not found.');
+  if (!user || user.deletedAt) throw new ValidationError('User not found.');
   const problem = passwordProblem(input.password, user.email);
   if (problem) throw new ValidationError(problem, { password: problem });
   const passwordHash = await hashPassword(input.password);

@@ -58,7 +58,8 @@ spending alert.
   filed in the order's documents first; a customer can have up to six addresses with at least four
   fields shown; and an answer from an address not on record is now also known by its own
   In-Reply-To and References headers, with recent mail looked through again within minutes of an
-  address being added. All of that was merged into `main` on 22 December. The website's lead feed and the notification mail relay have only been run
+  address being added. All of that was merged into `main` on 22 December. The same day administrators got a way to
+  delete a user and operations a link to their mailbox in the menu, which are not merged yet. The website's lead feed and the notification mail relay have only been run
   against local stand-ins, never against the real services. On 21 December the CRM was given the website back end's
   address and key, on Railway's default domain until `cms.bluven.com.au` takes effect; leads
   from before that day stay on the website. Since the same day the website sends the CRM every detail of

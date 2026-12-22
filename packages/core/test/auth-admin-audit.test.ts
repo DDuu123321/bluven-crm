@@ -6,13 +6,17 @@ import {
   createLeadSource,
   createLostReason,
   createUser,
+  deleteUser,
   ensureFirstAdmin,
   getHandoffChecklist,
   getSessionUser,
+  listFormerOwners,
+  listSalespeople,
   login,
   logout,
   resetAttemptLimits,
   resetUserPassword,
+  restoreLost,
   revokePreviousIntakeToken,
   rotateIntakeToken,
   updateCustomer,
@@ -254,6 +258,61 @@ describe('sign-in and sessions', () => {
     const second = await makeUser(['ADMIN']);
     await updateUser(as(second), { userId: admin.id, name: admin.name, roles: ['MANAGER'], isActive: true });
     expect((await db.user.findUniqueOrThrow({ where: { id: admin.id } })).roles).toEqual(['MANAGER']);
+  });
+});
+
+describe('deleting a user', () => {
+  const password = 'Correct-horse-battery';
+
+  it('ends their access, takes them out of the lists and frees their address', async () => {
+    const { id } = await createUser(as(admin), { email: 'gone@bluven.test', name: 'Gus Gone', roles: ['SALES', 'ADMIN'], password });
+    const { token } = await login(db, { email: 'gone@bluven.test', password });
+    const manager = await makeUser(['MANAGER'], 'Morgan Manager');
+    await expect(deleteUser(as(manager), { userId: id })).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(deleteUser(as(admin), { userId: admin.id })).rejects.toThrow('You cannot delete your own account.');
+
+    expect(await deleteUser(as(admin), { userId: id })).toEqual({ transferred: 0 });
+    expect(await getSessionUser(db, token)).toBeNull();
+    await expect(login(db, { email: 'gone@bluven.test', password })).rejects.toThrow('Incorrect email or password.');
+    expect((await listSalespeople(db)).map((s) => s.name)).not.toContain('Gus Gone');
+    // The name stays for the history; the address and the password do not.
+    const row = await db.user.findUniqueOrThrow({ where: { id } });
+    expect(row).toMatchObject({ name: 'Gus Gone', isActive: false, deletedAt: expect.any(Date), passwordHash: 'deleted' });
+    expect(row.email).toMatch(/@deleted\.invalid$/);
+    expect(await db.auditLog.findFirst({ where: { action: 'user.delete' } })).toMatchObject({ entityId: id, before: { email: 'gone@bluven.test', name: 'Gus Gone' } });
+
+    // There is no way back in, and the address serves the next person.
+    await expect(updateUser(as(admin), { userId: id, name: 'Gus', roles: ['SALES'], isActive: true })).rejects.toThrow('User not found.');
+    await expect(resetUserPassword(as(admin), { userId: id, password: 'Another-pass-word-1' })).rejects.toThrow('User not found.');
+    await expect(deleteUser(as(admin), { userId: id })).rejects.toThrow('User not found.');
+    const next = await createUser(as(admin), { email: 'gone@bluven.test', name: 'Nina New', roles: ['OPS'], password });
+    expect(next.id).not.toBe(id);
+  });
+
+  it('hands unfinished orders to a colleague first, also those already with operations, and leaves finished ones', async () => {
+    const w = await makeWorld();
+    const open = await orderAt(w, 'OPENED', { externalId: 'del-1', email: 'del1@example.com', phone: '0400 000 101' });
+    const installing = await orderAt(w, 'ACCEPTED', { externalId: 'del-2', email: 'del2@example.com', phone: '0400 000 102' });
+    const lost = await orderAt(w, 'OPENED', { externalId: 'del-3', email: 'del3@example.com', phone: '0400 000 103' });
+    await db.order.update({ where: { id: lost.orderId }, data: { sideState: 'LOST' } });
+    const ownerOf = async (id: string) => (await db.order.findUniqueOrThrow({ where: { id }, select: { owner: { select: { name: true } } } })).owner?.name;
+
+    await expect(deleteUser(as(admin, w.clock), { userId: w.sam.id })).rejects.toMatchObject({ message: 'Sam Sales still has 2 unfinished orders.', fieldErrors: { ordersTo: expect.any(String) } });
+    await expect(deleteUser(as(admin, w.clock), { userId: w.sam.id, ordersTo: w.sam.id })).rejects.toMatchObject({ fieldErrors: { ordersTo: expect.any(String) } });
+    await expect(deleteUser(as(admin, w.clock), { userId: w.sam.id, ordersTo: w.ops.id })).rejects.toThrow('active salesperson');
+    expect(await ownerOf(open.orderId)).toBe('Sam Sales');
+    expect((await db.user.findUniqueOrThrow({ where: { id: w.sam.id } })).isActive).toBe(true);
+
+    expect(await deleteUser(as(admin, w.clock), { userId: w.sam.id, ordersTo: w.alex.id })).toEqual({ transferred: 2 });
+    expect(await ownerOf(open.orderId)).toBe('Alex Sales');
+    expect(await ownerOf(installing.orderId)).toBe('Alex Sales');
+    expect(await ownerOf(lost.orderId)).toBe('Sam Sales');
+    expect(await db.notification.count({ where: { userId: w.alex.id, type: 'order.assigned' } })).toBe(2);
+
+    // On the Team page only once an order of theirs is under way again, to be passed on.
+    expect(await listFormerOwners(db)).toEqual([]);
+    await restoreLost(as(w.manager, w.clock), { orderId: lost.orderId });
+    expect(await listFormerOwners(db)).toMatchObject([{ name: 'Sam Sales', isDeleted: true, orders: 1 }]);
   });
 });
 

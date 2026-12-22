@@ -1,6 +1,6 @@
 # Bluven CRM 设计文档（销售与运营）
 
-版本：v0.9.19
+版本：v0.9.20
 日期：2026-12-21
 范围：从线索进入到尾款到账、工单关闭的全流程。销售侧到推送运营为止，运营侧从接收订单到关闭工单。
 
@@ -57,7 +57,7 @@ Customer（客户，人）
 
 | 实体 | 关键字段 | 说明 |
 |---|---|---|
-| User | name, email, roles[], isActive, zohoMailbox | 系统用户 |
+| User | name, email, roles[], isActive, deletedAt, zohoMailbox | 系统用户。deletedAt 有值就是已删除，见 15.1 |
 | Customer | firstName, lastName, emails[], phones[], notes, createdFromSource | 邮箱和电话都是多值，带 isPrimary |
 | Property | customerId, addressLine1, suburb, state, postcode, country, propertyType, lat/lng, nmi, retailer, phase, roofType, notes | nmi（电表号）、retailer 可由 AI 从账单抽取 |
 | Order | customerId, propertyId, orderNo, stage, sideState, ownerId, source, leadOriginId, leadOriginNote, externalLeadId, leadDetails(json), lostReason, onHoldUntil, pylonProjectId, openedAt, openedById, designAt, quotedAt, depositAt, pushedAt, handedOverAt, jobDoneAt, completedAt, returnCount, hasRebate | orderNo 形如 `BLV-2026-00123`，同时作为 Pylon 的 reference_number。各个时间点就是推导阶段用的事实。hasRebate 是销售在推送时答的"这一单有没有补贴"，没答过的旧订单为空 |
@@ -784,6 +784,7 @@ Pylon 未提供 e-sign 单独事件或"报价被拒"事件，报价版本以设�
 - 会话 14 天不用即失效，登录后最长 90 天；页面自己发的后台请求不算"在用"。
 - 所有服务端动作在运行时校验入参类型；带文件的请求先验权限再读文件；对外的接口读取请求体时限长。
 - 同一个网络 10 分钟内最多 20 次登录尝试，不论对错、不论哪个账号。IPv4 按地址算，IPv6 按 /64 算。这个计数和上面按邮箱的暂停都记在网页服务的内存里，重启即清零。
+- 删除用户：管理员在 Users 页面删除，不能删自己，所以总有一个管理员在。对方的会话立刻结束，账号从所有名单里消失，连着的邮箱由后台任务断开。这一行数据留着，只为了订单、资料和操作日志上的名字；登录邮箱换成一个不存在的地址，原来的地址可以建新用户，也不再算同事的地址。名下有没做完的订单时（没丢单、没取消、没关闭，包括已经在运营手里的），要先选一位在职的销售接手，订单和未完成的待办一起转过去，再删除；做完的、丢单的和取消的订单仍记在原来的人名下；其中丢单的以后恢复时，这个人会重新出现在 Team 页，好把订单转走。删除不能撤销，暂时离开的人用停用。
 - 管理员在 Users 页面重置密码时，账号的锁定和按邮箱的暂停一并解除。命令行重置是另一个进程，只解除锁定，暂停要等它自己过去，最多 5 分钟。
 - 访客地址（用于登录限流和操作日志）取自前面那层代理写入的 `X-Real-IP`。自带的 Caddy 会用真实地址覆盖访客自带的值。Railway 的文档说它的入口会写这个请求头，但没有写访客自带的值会不会被覆盖，所以第一次部署后要看一眼操作日志里的地址，见 `docs/deployment-guide.md` 2.5。
 - 已知的取舍：知道某人邮箱的人可以通过故意输错密码让该账号短时间内无法新登录（已登录的不受影响）。这是账号锁定机制固有的代价，Phase 4 可加设备识别或两步验证来消除。
@@ -886,6 +887,7 @@ Pylon 未提供 e-sign 单独事件或"报价被拒"事件，报价版本以设�
 
 ## 变更记录
 
+- v0.9.20（2026-12-22）：15.1 加"删除用户"一条，User 加 deletedAt。右上角菜单里的 Mailbox 对运营账号也显示；原来只对销售和主管显示，运营只能从手上的订单里进去连接。
 - v0.9.19（2026-12-22）：第 7 节收件一条改了：归档过的邮件不读。原来为了读到它们，每次列表请求都带 `includearchive=true`，Zoho 对这样的请求返回空列表，CRM 因此从来没有读到过任何一封来信。读已发送时加上 `includesent=true`。Zoho 的长编号没有引号时也按原样保存每一位。查一个地址的来信时，把"Zoho 没有列出邮件"和"列出了但 CRM 看不懂"分开说。迁移 `20261222040000_read_mail_again` 把各邮箱的读取进度清掉，从首次连接往回 14 天的位置重读，已有的信不会重复。
 - v0.9.18（2026-12-22）：第 7 节改了"同事的地址"一条，加"一个地址在几位客户名下"和"查一个地址的来信"两条。Zoho 列在销售邮箱账号里的外部地址原来也算作这个邮箱自己的，从那里来的客户回信会被悄悄跳过；几位客户共用一个地址时，回信原来总是归到最早的那位。客户卡片上邮箱和电话的每个格子单独自动填写，原来浏览器一次会把几个格子填成同一个。
 - v0.9.17（2026-12-21）：第 7 节加"换了地址的回信"和"自己发出的信"两条，补读改为同一个文件夹最多五分钟一次。换了地址的回信原来只靠 Zoho 的会话编号认，而 CRM 发信时记下的编号可能和已发送里那一份对不上。

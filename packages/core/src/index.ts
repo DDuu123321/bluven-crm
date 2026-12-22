@@ -20,6 +20,7 @@ export * from './services/orders';
 export * from './services/pipeline';
 export * from './services/intake';
 export * from './services/assignment';
+export * from './services/users';
 export * from './services/timeline';
 export * from './services/sidestate';
 export * from './services/documents';
