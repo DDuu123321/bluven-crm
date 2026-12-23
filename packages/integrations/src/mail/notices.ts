@@ -40,7 +40,7 @@ const RETRY_MINUTES = [5, 30, 180];
 async function stop(ctx: Ctx, notice: CustomerNotice & { order: { orderNo: string } }, status: 'FAILED' | 'SKIPPED', note: string): Promise<void> {
   await ctx.db.customerNotice.update({ where: { id: notice.id }, data: { status, nextAttemptAt: null, note: note.slice(0, 500) } });
   const what = NOTICE_KIND_LABEL[notice.kind as NoticeKind] ?? notice.kind;
-  const news = { type: 'mail.notice_failed', title: `${notice.order.orderNo}: the “${what}” e-mail to the customer was not sent`, body: note, href: `/ops/orders/${notice.orderId}`, orderId: notice.orderId };
+  const news = { type: 'mail.notice_failed', title: `${notice.order.orderNo}: the “${what}” e-mail to the customer was not sent`, body: note, href: `/ops/orders/${notice.orderId}?tab=email#notices`, orderId: notice.orderId };
   // Whoever took the step, and failing that everyone in operations.
   if (notice.createdById) await notifyUsers(ctx.db, ctx, [notice.createdById], news);
   else await notifyRoles(ctx.db, ctx, ['OPS'], news);

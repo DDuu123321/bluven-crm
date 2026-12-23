@@ -117,7 +117,7 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
                       />
                     </Td>
                     <Td>
-                      <Link href={`/ops/orders/${n.orderId}#equipment`} className="font-medium text-brand-700 hover:underline">
+                      <Link href={`/ops/orders/${n.orderId}?tab=goods#equipment`} className="font-medium text-brand-700 hover:underline">
                         {n.orderNo}
                       </Link>
                     </Td>
@@ -128,7 +128,7 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
                         <div className="text-xs text-amber-700">
                           {rich(t('To tick it, first <a>check the job’s list against the quote</a>.'), {
                             a: (text) => (
-                              <Link href={`/ops/orders/${n.orderId}#equipment`} className="font-medium underline">
+                              <Link href={`/ops/orders/${n.orderId}?tab=goods#equipment`} className="font-medium underline">
                                 {text}
                               </Link>
                             ),

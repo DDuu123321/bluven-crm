@@ -82,15 +82,27 @@ test('an order tells its story in Chinese, and leaves the customer’s words and
   await page.getByRole('row').filter({ hasText: 'Ava Assist' }).getByRole('link', { name: '打开' }).click();
   await expect(page.getByRole('heading', { name: 'Ava Assist' })).toBeVisible();
   expect(await english(page)).toEqual([]);
+  // What there is to do comes from the services, in English.
+  await expect(page.locator('#todo').getByRole('link', { name: '申请并网' })).toBeVisible();
+  await shot(page, '28-chinese-order');
 
+  const section = async (name: string) => {
+    await page.getByRole('navigation', { name: '分栏' }).getByRole('link', { name }).click();
+    await expect(page.getByRole('navigation', { name: '分栏' }).getByRole('link', { name })).toHaveAttribute('aria-current', 'page');
+    expect(await english(page), name).toEqual([]);
+  };
+  await section('货和成本');
+  await section('资料');
   // The timeline was written in English by the services.
+  await section('时间线');
   await expect(page.getByText('阶段从“已推送运营”改为“运营处理中”')).toBeVisible();
   await expect(page.getByText('Stage changed', { exact: false })).toHaveCount(0);
   // The assistant wrote its brief in both languages.
+  await section('客户和成交');
   await expect(page.getByText('Ava Assist 为 Epping 的家买了一套 6.6 kW 的光伏系统。')).toBeVisible();
   // Letters are for the customer, who reads English.
+  await section('邮件');
   await expect(page.getByText('In New South Wales the next step is the application to your network.', { exact: false }).filter({ visible: true }).first()).toBeVisible();
-  await shot(page, '28-chinese-order');
   await context.close();
 });
 

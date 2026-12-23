@@ -578,7 +578,7 @@ async function storeMessage(ctx: Ctx, api: MailApi, account: SyncAccount, item: 
             type: 'mail.received',
             title: `${order.orderNo}: email from ${who}`,
             body: `${subject}\n${emailSnippet(shown, 200)}`,
-            href: `/ops/orders/${orderId}#mail`,
+            href: `/ops/orders/${orderId}?tab=email#mail`,
             orderId,
             inAppOnly: true,
           });

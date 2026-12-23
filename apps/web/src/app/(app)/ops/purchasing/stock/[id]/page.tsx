@@ -137,7 +137,7 @@ export default async function WarehousePage({ params }: { params: Promise<{ id: 
                     <Td className="tabular-nums text-slate-700">{signed(m.quantity)}</Td>
                     <Td>
                       {m.orderId ? (
-                        <Link href={`/ops/orders/${m.orderId}#equipment`} className="font-medium text-brand-700 hover:underline">
+                        <Link href={`/ops/orders/${m.orderId}?tab=goods#equipment`} className="font-medium text-brand-700 hover:underline">
                           {m.orderNo}
                         </Link>
                       ) : (
@@ -164,7 +164,7 @@ export default async function WarehousePage({ params }: { params: Promise<{ id: 
                         {h.quantity} × {i.equipment}
                       </span>{' '}
                       <span className="text-slate-500">{t('for')}</span>{' '}
-                      <Link href={`/ops/orders/${h.orderId}#equipment`} className="font-medium text-brand-700 hover:underline">
+                      <Link href={`/ops/orders/${h.orderId}?tab=goods#equipment`} className="font-medium text-brand-700 hover:underline">
                         {h.orderNo}
                       </Link>
                       <span className="text-slate-500">, {h.customerName}</span>

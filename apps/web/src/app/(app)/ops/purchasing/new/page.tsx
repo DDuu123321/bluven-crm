@@ -118,7 +118,7 @@ export default async function NewPurchaseOrderPage({ searchParams }: { searchPar
                         <div className="text-xs text-amber-700">
                           {rich(n.blocked === 'CHECK' ? t('To tick it, first <a>check the job’s list against the quote</a>.') : t('To tick it, first <a>match it to the catalogue</a>.'), {
                             a: (text) => (
-                              <Link href={n.blocked === 'CHECK' ? `/ops/orders/${n.orderId}#equipment` : '/ops/purchasing'} className="font-medium underline">
+                              <Link href={n.blocked === 'CHECK' ? `/ops/orders/${n.orderId}?tab=goods#equipment` : '/ops/purchasing'} className="font-medium underline">
                                 {text}
                               </Link>
                             ),

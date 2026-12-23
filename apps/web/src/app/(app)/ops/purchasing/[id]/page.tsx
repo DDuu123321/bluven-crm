@@ -149,7 +149,7 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
                           <>
                             {rich(t('For <a>{orderNo}</a>, {customer}', { orderNo: l.job.orderNo, customer: l.job.customerName }), {
                               a: (text) => (
-                <Link href={`/ops/orders/${l.job!.orderId}#equipment`} className="font-medium text-brand-700 hover:underline">
+                <Link href={`/ops/orders/${l.job!.orderId}?tab=goods#equipment`} className="font-medium text-brand-700 hover:underline">
                   {text}
                 </Link>
               ),

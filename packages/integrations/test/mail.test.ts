@@ -1369,7 +1369,7 @@ describe('operations and the customer', () => {
     expect(await db.emailMessage.findFirstOrThrow()).toMatchObject({ opsSide: true });
     // The customer wrote to operations: the salesperson is not told. Operations are, with the way to their own page.
     expect(await db.notification.count({ where: { type: 'mail.received', userId: w.sam.id } })).toBe(0);
-    expect(await db.notification.findFirstOrThrow({ where: { type: 'mail.received', userId: w.ops.id } })).toMatchObject({ href: `/ops/orders/${orderId}#mail` });
+    expect(await db.notification.findFirstOrThrow({ where: { type: 'mail.received', userId: w.ops.id } })).toMatchObject({ href: `/ops/orders/${orderId}?tab=email#mail` });
 
     // A salesperson's mailbox is read as before: only for their own customers.
     const alexMail = await alexMailbox();

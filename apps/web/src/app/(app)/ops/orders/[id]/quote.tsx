@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
-import { LINE_KIND_LABEL, lineKey, partsWords, type AcceptedReading } from '@bluven/core';
-import { t } from '#i18n';
+import { LINE_KIND_LABEL, lineKey, partsWords, type AcceptedReading, type Ctx } from '@bluven/core';
+import { assistantConfigured, getQuoteReading } from '@bluven/integrations';
+import { pageLanguage, t } from '#i18n';
 import { ActionButton } from '@/components/client';
 import { Badge, Card, CardBody, CardHeader } from '@/components/ui';
 import { readQuoteAction } from '../../actions';
@@ -16,6 +17,13 @@ export function QuoteReader({ orderId, read, waiting }: { orderId: string; read:
       </ActionButton>
     </>
   );
+}
+
+/** The same for an order, or nothing where the assistant is not set up. It reads the quote soon after the push. */
+export async function quoteReaderFor(ctx: Ctx, orderId: string): Promise<ReactNode> {
+  if (!assistantConfigured()) return undefined;
+  const quote = await getQuoteReading(ctx, orderId, pageLanguage());
+  return quote ? <QuoteReader orderId={orderId} read={!!quote.reading} waiting={quote.waiting} /> : undefined;
 }
 
 /**

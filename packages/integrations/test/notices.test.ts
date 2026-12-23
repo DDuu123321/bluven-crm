@@ -102,7 +102,7 @@ describe('sending the e-mails to customers', () => {
     const [notice] = await listNotices(db, orderId);
     expect(notice).toMatchObject({ status: 'SKIPPED', note: expect.stringContaining('no mailbox to send it from') });
     // Whoever took the step is told, with a link to the order.
-    expect(await db.notification.findFirstOrThrow({ where: { userId: w.ops.id, type: 'mail.notice_failed' } })).toMatchObject({ title: expect.stringContaining('“Welcome” e-mail to the customer was not sent'), href: `/ops/orders/${orderId}` });
+    expect(await db.notification.findFirstOrThrow({ where: { userId: w.ops.id, type: 'mail.notice_failed' } })).toMatchObject({ title: expect.stringContaining('“Welcome” e-mail to the customer was not sent'), href: `/ops/orders/${orderId}?tab=email#notices` });
     expect(await send()).toEqual({ sent: 0, waiting: 0, stopped: 0 });
 
     // Once a mailbox is connected, operations sends it again from the order.

@@ -76,6 +76,7 @@ test('operations connect a mailbox of their own and write to the customer from t
   orderUrl = page.url().split('#')[0]!;
 
   // The installation is in New South Wales: the welcome that was written is that state's.
+  await page.goto(`${orderUrl}?tab=email`);
   const notices = page.locator('section').filter({ has: page.getByRole('heading', { name: 'E-mails to the customer' }) });
   await notices.getByText('Read it').click();
   await expect(notices.getByText(NSW_SUBJECT)).toBeVisible();
@@ -92,7 +93,9 @@ test('operations connect a mailbox of their own and write to the customer from t
   // What the mailbox already holds is looked through once, before anything new is written.
   expect(readMailboxes()).toMatchObject({ mailboxes: 1, failed: 0 });
 
-  await page.goto(orderUrl);
+  // A link from before the page had sections still finds the correspondence.
+  await page.goto(`${orderUrl}#mail`);
+  await page.waitForURL(/\?tab=email#mail$/);
   const before = (await sentByCrm()).length;
   await mail.getByRole('button', { name: 'Write an email' }).click();
   const dialog = page.getByRole('dialog');
@@ -122,7 +125,7 @@ test('the customer’s answer arrives on the order, and operations answer it fro
   // Operations is told in the CRM, with the way to the order as they see it.
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /Notifications/ }).click();
   await page.getByRole('link', { name: /email from Ava Assist/ }).first().click();
-  await page.waitForURL(/\/ops\/orders\/ord_.*#mail/);
+  await page.waitForURL(/\/ops\/orders\/ord_\w+\?tab=email#mail$/);
 
   const mail = page.locator('#mail');
   const answer = mail.locator('li').filter({ hasText: `Re: ${SUBJECT}` }).first();
@@ -170,6 +173,8 @@ test('the customer’s answer arrives on the order, and operations answer it fro
 test('accepting the order wrote the job’s list from the quote, and operations check it', async ({ browser }) => {
   const { context, page } = await signIn(browser, 'ops');
   await page.goto(orderUrl);
+  await expect(page.getByLabel('Installer')).toBeDisabled();
+  await page.locator('#todo').getByRole('link', { name: 'Check the list against the quote' }).click();
 
   // The list is what the quote lists, to be checked before anything is ordered or booked.
   const list = page.locator('section').filter({ has: page.getByRole('heading', { name: 'What the customer bought', exact: true }) });
@@ -180,7 +185,6 @@ test('accepting the order wrote the job’s list from the quote, and operations 
   await expect(list.getByText('1 × Backup circuit for the fridge', { exact: true })).toBeVisible();
   await expect(list.getByText('1 × Freight', { exact: true })).toBeVisible();
   await expect(list.getByRole('link', { name: 'Enter a purchase order for this job' })).toHaveCount(0);
-  await expect(page.getByLabel('Installer')).toBeDisabled();
   await expect(list).toContainText('The assistant read the quote');
 
   await list.getByRole('button', { name: 'Mark the list as checked' }).click();
@@ -202,7 +206,7 @@ test('accepting the order wrote the job’s list from the quote, and operations 
 
 test('a number on the list that differs from the quote is set back to the quote’s from the list', async ({ browser }) => {
   const { context, page } = await signIn(browser, 'ops');
-  await page.goto(orderUrl);
+  await page.goto(`${orderUrl}?tab=goods`);
   const list = page.locator('section').filter({ has: page.getByRole('heading', { name: 'What the customer bought', exact: true }) });
   const panels = (n: number) => `${n} × Mono 440W solar panels`;
 
@@ -255,7 +259,7 @@ test('goods that are not in the catalogue yet are matched where they are ordered
 
 test('the welcome goes out by itself, and the order shows it without being reloaded', async ({ browser }) => {
   const { context, page } = await signIn(browser, 'ops');
-  await page.goto(orderUrl);
+  await page.goto(`${orderUrl}?tab=email`);
   const notices = page.locator('section').filter({ has: page.getByRole('heading', { name: 'E-mails to the customer' }) });
   await expect(notices.getByText('On its way')).toBeVisible();
   await expect(notices.getByText('Goes out within a minute or two.', { exact: false })).toBeVisible();

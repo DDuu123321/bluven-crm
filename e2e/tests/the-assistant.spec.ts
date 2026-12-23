@@ -210,12 +210,14 @@ test('operations get a brief with the order', async ({ browser }) => {
   await expect(brief).toContainText('About 18 kWh a day according to the AGL bill');
   await expect(brief).toContainText('To check before booking');
   await expect(brief).toContainText('Supply phase is not recorded');
+  await shot(ops.page, '19-brief');
   // Operations also read the summary and what the bill says, and change neither.
+  await ops.page.goto(`/ops/orders/${orderId}?tab=customer`);
   await expect(ops.page.locator('#summary')).toContainText('automatically, after the customer wrote');
   await expect(ops.page.locator('#summary').getByRole('button')).toHaveCount(0);
   await expect(ops.page.locator('#bills')).toContainText('41031234567');
   await expect(ops.page.locator('#bills').getByRole('button')).toHaveCount(0);
-  await shot(ops.page, '19-brief');
+  await ops.page.goto(`/ops/orders/${orderId}`);
   // They can have the brief written again.
   await brief.getByRole('button', { name: 'Write again' }).click();
   await expect(brief.getByRole('button', { name: 'Write again' })).toBeEnabled();

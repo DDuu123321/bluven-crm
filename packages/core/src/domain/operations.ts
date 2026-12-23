@@ -159,6 +159,99 @@ export function rebateApplies(hasRebate: boolean | null | undefined): boolean {
   return hasRebate !== false;
 }
 
+/** What the list of things to do is worked out from: the job's record, and what follows the installation. */
+export interface OpsTodoFacts {
+  stage: 'IN_PROGRESS' | 'INSTALLED' | 'COMPLETED';
+  job: OpsJobFacts;
+  /** Today where the business is, as a date without a time. */
+  today: Date;
+  /** The e-mail with the dates is switched on, and the customer has not been sent them as they stand now. */
+  datesToSend: boolean;
+  /** The automatic e-mails to the customer whose last attempt did not go out. */
+  notSent: readonly NoticeKind[];
+  rebate: { applies: boolean; applied: boolean; received: boolean; dueOn: Date | null };
+  balance: { certificateOnFile: boolean; asked: boolean; dueOn: Date | null };
+  /** What the installation cost has been entered. */
+  installationCost: boolean;
+}
+
+export const OPS_TODO_KEYS = ['notice', 'list', 'purchase', 'ca', 'stc', 'delivery', 'installer', 'installDate', 'confirmDate', 'tellDates', 'jobDone', 'rebate', 'certificate', 'balance', 'cost'] as const;
+export type OpsTodoKey = (typeof OPS_TODO_KEYS)[number];
+
+export interface OpsTodo {
+  key: OpsTodoKey;
+  /** URGENT and NOW are for operations to do. WAITING is for somebody else to do, or for the goods to come. */
+  state: 'URGENT' | 'NOW' | 'WAITING';
+  title: string;
+  /** A few words more: by when, or what it is about. */
+  detail: string;
+}
+
+/**
+ * What operations has to do for a job now, in the order it is best done, what is urgent first; then
+ * what is being waited for. Things that cannot be done yet are left out or shown as waiting: the
+ * electrician and the date until the goods are here, the balance until the certificate of
+ * compliance is on file.
+ */
+export function opsTodo(facts: OpsTodoFacts): OpsTodo[] {
+  const { job, stage, today, rebate, balance } = facts;
+  const items = new Map(opsItems(job).map((i) => [i.key, i]));
+  const open = (key: OpsItemKey): boolean => !items.get(key)!.done;
+  const record = (key: OpsItemKey): string => items.get(key)!.detail;
+  const due = (day: Date | null): boolean => !!day && today >= day;
+  const out: OpsTodo[] = [];
+  type Words = { title: string; detail?: string };
+  const add = (state: OpsTodo['state'], key: OpsTodoKey, { title, detail = '' }: Words) => out.push({ key, state, title, detail });
+  const now = (key: OpsTodoKey, words: Words, urgent = false) => add(urgent ? 'URGENT' : 'NOW', key, words);
+  const waiting = (key: OpsTodoKey, words: Words) => add('WAITING', key, words);
+
+  // The welcome matters while the job is being arranged, the thank-you after it.
+  const unsent = facts.notSent.filter((k) => (stage === 'IN_PROGRESS' ? k !== 'JOB_DONE' : stage === 'INSTALLED' && k === 'JOB_DONE'));
+  if (unsent.length > 0) now('notice', { title: 'An e-mail to the customer was not sent', detail: 'See why, then send it again.' }, true);
+
+  if (stage === 'IN_PROGRESS') {
+    const supply = job.supply ? supplyState(job.supply) : null;
+    if (supply === 'UNLISTED') now('list', { title: 'List what the job needs', detail: 'Everything on the quote: goods, work and fees.' });
+    if (supply === 'TO_CHECK') now('list', { title: 'Check the list against the quote', detail: 'Until then nothing can be ordered and nobody booked.' });
+    if (supply === 'TO_ORDER' || (!job.supply && open('purchase'))) now('purchase', { title: 'Order the goods', detail: record('purchase') });
+    if (supply === 'ORDERED') waiting('purchase', { title: 'The goods', detail: record('purchase') });
+    approvalAndPlatform();
+    if (open('delivery')) now('delivery', { title: 'Arrange how the equipment gets there', detail: record('delivery') });
+    if (supply === null || supply === 'ARRIVED') {
+      if (open('installer')) now('installer', { title: 'Choose the electrician' });
+      if (!job.installDate) now('installDate', { title: 'Book the installation date' });
+    } else if (open('installer') || !job.installDate) waiting('installer', { title: 'The electrician and the date', detail: 'Booked once the goods are here' });
+    if (job.installDate && today <= job.installDate) {
+      if (!job.installDateConfirmed) now('confirmDate', { title: 'Confirm the date with the customer', detail: dateOnly(job.installDate) }, due(job.installDate));
+      else if (!open('delivery') && facts.datesToSend) now('tellDates', { title: 'Tell the customer the dates' });
+    }
+    if (job.installDate && due(job.installDate)) now('jobDone', { title: 'Mark the job as done', detail: `Booked for ${dateOnly(job.installDate)}. Press “Job done” at the top once it is finished.` });
+  } else {
+    if (stage === 'INSTALLED') {
+      approvalAndPlatform();
+      if (open('installer')) now('installer', { title: 'Choose the electrician', detail: 'Who did the installation?' });
+    }
+    if (rebate.applies && !rebate.applied) now('rebate', { title: 'Apply for the rebate', detail: rebate.dueOn ? `By ${dateOnly(rebate.dueOn)}` : '' }, due(rebate.dueOn));
+    if (rebate.applies && rebate.applied && !rebate.received) waiting('rebate', { title: 'The rebate', detail: 'Applied for' });
+    if (stage === 'INSTALLED') {
+      if (!balance.certificateOnFile) now('certificate', { title: 'File the certificate of compliance', detail: 'The balance is asked for once it is here.' });
+      else if (!balance.asked) now('balance', { title: 'Ask for the balance' });
+      else if (balance.dueOn && due(balance.dueOn)) now('balance', { title: 'See whether the balance has arrived', detail: `It was due by ${dateOnly(balance.dueOn)}. If it is not there, ask sales again.` }, true);
+      else waiting('balance', { title: 'The balance', detail: balance.dueOn ? `By ${dateOnly(balance.dueOn)}` : '' });
+    }
+    if (!facts.installationCost) now('cost', { title: 'Enter what the installation cost', detail: 'From the electrician’s invoice.' });
+  }
+  const rank = { URGENT: 0, NOW: 1, WAITING: 2 };
+  return out.sort((a, b) => rank[a.state] - rank[b.state]);
+
+  /** The approval and the certificates' platform stand on their own, before the installation and after it. */
+  function approvalAndPlatform(): void {
+    if (job.caStatus === 'APPLIED') waiting('ca', { title: 'The connection approval', detail: record('ca') });
+    else if (open('ca')) now('ca', { title: 'Apply for the connection approval', detail: record('ca') });
+    if (open('stc')) now('stc', { title: 'Assign the job for the certificates', detail: 'On Formbay, GreenDeal or Bridge Select.' });
+  }
+}
+
 /** The automatic e-mails to the customer, in the order they go out. */
 export const NOTICE_KINDS = ['WELCOME', 'SCHEDULE', 'JOB_DONE'] as const;
 export type NoticeKind = (typeof NOTICE_KINDS)[number];

@@ -274,8 +274,9 @@ test('operations returns the order with a reason', async ({ browser }) => {
   await expect(page.getByText('6.6 kW + 13.5 kWh battery').first()).toBeVisible();
   await expect(page.getByText('$16,650.00')).toBeVisible(); // balance to collect after the deposit
   await expect(page.getByText('To be confirmed when you accept')).toBeVisible();
-  await expect(page.getByText('meter-box.png').first()).toBeVisible();
   await shot(page, '07-ops-review');
+  await openTab(page, 'Documents');
+  await expect(page.getByText('meter-box.png').first()).toBeVisible();
 
   // Operations can open the files of a pushed order.
   const href = await page.getByRole('link', { name: 'AGL bill Oct 2026.pdf' }).first().getAttribute('href');
@@ -319,7 +320,12 @@ test('operations accepts the order, arranges the job and marks it as done', asyn
   await page.getByRole('link', { name: 'Review' }).click();
   await expect(page.getByText('Back with sales 1 time before')).toBeVisible();
   await expect(page.getByText('Submission 1, refused:')).toBeVisible();
+  // The first section has what the decision is made by. The files have a section of their own.
+  await expect(page.getByRole('heading', { name: 'What was sold' })).toBeVisible();
+  await expect(page.getByText('meter-box-door-open.png')).toHaveCount(0);
+  await openTab(page, 'Documents');
   await expect(page.getByText('meter-box-door-open.png').first()).toBeVisible();
+  await openTab(page, 'Overview');
 
   // ---- accepting is confirming that the deposit has arrived
   await page.getByRole('button', { name: 'Accept order' }).click();
@@ -329,11 +335,21 @@ test('operations accepts the order, arranges the job and marks it as done', asyn
   await accept.getByRole('button', { name: 'Accept order' }).click();
   await expect(page.getByText(/^Accepted /).first()).toBeVisible();
   await expectStage(page, 'With operations');
+  // The first thing on the page is what there is to do now. What has to wait is said apart from it.
+  const todo = page.locator('#todo');
+  await expect(todo.getByRole('link', { name: 'Apply for the connection approval' })).toBeVisible();
+  await expect(todo.getByRole('link', { name: 'Assign the job for the certificates' })).toBeVisible();
+  await expect(todo.getByRole('link', { name: 'Choose the electrician' })).toHaveCount(0);
+  await expect(todo.getByText('Booked once the goods are here')).toBeVisible();
+  await shot(page, '08a-ops-to-do');
+  await openTab(page, 'Customer & sale');
   await expect(page.getByText('Confirmed as received', { exact: true })).toBeVisible();
   // The customer is welcomed by an e-mail that is written at this moment.
+  await openTab(page, 'Email');
   const notices = page.locator('section').filter({ has: page.getByRole('heading', { name: 'E-mails to the customer' }) });
   await expect(notices.getByText('Welcome', { exact: true })).toBeVisible();
   await expect(notices.getByText('to jane.smith@example.com', { exact: false })).toBeVisible();
+  await openTab(page, 'Overview');
 
   // ---- the items stand side by side: fill in what is settled
   const job = page.locator('section').filter({ has: page.getByRole('heading', { name: 'The job', exact: true }) });
@@ -348,6 +364,7 @@ test('operations accepts the order, arranges the job and marks it as done', asyn
   await job.getByLabel('Delivery').selectOption({ label: 'The installer picks it up' });
   await job.getByRole('button', { name: 'Save' }).click();
   await expect(job.getByText('3 open')).toBeVisible();
+  await expect(todo.getByRole('link', { name: 'Apply for the connection approval' })).toHaveCount(0);
 
   // ---- the lists for ordering are set up once: what is ordered, and from whom
   const jobUrl = page.url();
@@ -389,6 +406,9 @@ test('operations accepts the order, arranges the job and marks it as done', asyn
 
   // ---- what the customer bought: the panels are to be ordered, the inverter is on the shelf, and the backup circuit is work on site
   await page.goto(jobUrl);
+  // What there is to do leads to the section where it is done.
+  await todo.getByRole('link', { name: 'List what the job needs' }).click();
+  await expect(page).toHaveURL(/\?tab=goods#equipment$/);
   const equipment = page.locator('section').filter({ has: page.getByRole('heading', { name: 'What the customer bought', exact: true }) });
   await expect(equipment.getByText('Nothing listed yet', { exact: true })).toBeVisible();
   for (const [name, needed, fromStock] of [['Helio 440 W panel', '15', '0'], ['Corona 6 kW inverter', '1', '1']] as const) {
@@ -449,11 +469,16 @@ test('operations accepts the order, arranges the job and marks it as done', asyn
   await shot(page, '09b-purchase-order');
 
   // ---- everything is here: now the electrician and the customer can be booked
-  await page.goto(jobUrl);
+  await page.goto(`${jobUrl}?tab=goods`);
   await expect(equipment.getByText('Goods arrived', { exact: true })).toBeVisible();
   await expect(equipment.getByText('PO-1001')).toBeVisible();
   await expect(equipment.getByText('15 × Helio 440 W panel at Main warehouse')).toBeVisible();
+  await openTab(page, 'Overview');
   await expect(job.getByText('2 open')).toBeVisible();
+  // They were waiting for the goods. Now they are to be done, and the way there marks the field.
+  await expect(todo.getByRole('link', { name: 'Choose the electrician' })).toBeVisible();
+  await todo.getByRole('link', { name: 'Book the installation date' }).click();
+  await expect(page.locator('#job-item-date:target')).toBeInViewport();
   await job.getByLabel('Installation date').fill('2027-01-12');
   await job.getByRole('button', { name: 'Save' }).click();
   await expect(job.getByText('Has the customer agreed to 12 Jan 2027?')).toBeVisible();
@@ -474,9 +499,12 @@ test('operations accepts the order, arranges the job and marks it as done', asyn
   page.on('dialog', (d) => d.accept());
   await page.getByRole('button', { name: 'Send the dates to the customer' }).click();
   await expect(page.getByText('The customer has been told the dates as they stand now.')).toBeVisible();
+  await expect(todo.getByText('Nothing for you to do on this job at the moment.').or(todo.getByText('Everything on this job is done.'))).toBeVisible();
+  await openTab(page, 'Email');
   await expect(notices.getByText('Installation and delivery dates')).toBeVisible();
 
   // ---- what operations gets from the customer or the installer goes into the folder too
+  await openTab(page, 'Documents');
   await page.locator('#folder-approvals input[type=file]').setInputFiles(file('connection-approval.pdf', pdf('connection approval'), 'application/pdf'));
   await expect(page.locator('#folder-approvals').getByText('connection-approval.pdf')).toBeVisible();
   // A file from sales stays as it is; their own they can take back.
@@ -484,6 +512,7 @@ test('operations accepts the order, arranges the job and marks it as done', asyn
   await expect(page.locator('#folder-approvals').getByRole('button', { name: 'Remove' })).toHaveCount(1);
 
   // ---- a note about the job, for operations and the managers
+  await openTab(page, 'Overview');
   await page.getByLabel('Add a note').fill('Steep roof: two installers booked.');
   await page.getByRole('button', { name: 'Add note' }).click();
   await expect(page.getByText('Steep roof: two installers booked.').first()).toBeVisible();
@@ -492,7 +521,11 @@ test('operations accepts the order, arranges the job and marks it as done', asyn
   // ---- job done: the customer is thanked, and the balance waits for the certificate
   await page.getByRole('button', { name: 'Job done' }).click();
   await expectStage(page, 'Installed, balance due');
+  // The list of things to do goes on with what follows the installation.
+  for (const next of ['Apply for the rebate', 'File the certificate of compliance', 'Enter what the installation cost']) await expect(todo.getByRole('link', { name: next })).toBeVisible();
+  await openTab(page, 'Email');
   await expect(notices.getByText('Thank you', { exact: true })).toBeVisible();
+  await openTab(page, 'Overview');
   await expect(page.locator('#after').getByText('Not asked for yet: it waits for the certificate of compliance')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Ask for the balance' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Rebate applied for' }).click();
@@ -506,8 +539,12 @@ test('operations accepts the order, arranges the job and marks it as done', asyn
   await expect(page.locator('#after').getByText(/^Received \d/)).toBeVisible();
 
   // ---- the certificate of compliance is filed: now the balance is asked for, through sales
+  await expect(todo.getByRole('link', { name: 'Apply for the rebate' })).toHaveCount(0);
+  await todo.getByRole('link', { name: 'File the certificate of compliance' }).click();
+  await expect(page.locator('#folder-compliance_certificate')).toBeInViewport();
   await page.locator('#folder-compliance_certificate input[type=file]').setInputFiles(file('certificate-of-compliance.pdf', pdf('certificate of compliance'), 'application/pdf'));
   await expect(page.locator('#folder-compliance_certificate').getByText('certificate-of-compliance.pdf')).toBeVisible();
+  await openTab(page, 'Overview');
   await page.getByRole('button', { name: 'Ask for the balance' }).click();
   await page.getByRole('dialog').locator('#chase-note').fill('$16,650.00 is still open.');
   await page.getByRole('dialog').getByRole('button', { name: 'Ask for the balance' }).click();

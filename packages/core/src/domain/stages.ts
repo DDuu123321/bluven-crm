@@ -120,7 +120,7 @@ export function isSalesEditableStage(stage: OrderStage): boolean {
 export const OPERATIONS_STAGES: OrderStage[] = ['IN_PROGRESS', 'INSTALLED', 'COMPLETED'];
 
 /** Operations has accepted the order: the sale is made, and what happens next is theirs. */
-export function isWithOperations(stage: OrderStage): boolean {
+export function isWithOperations(stage: OrderStage): stage is 'IN_PROGRESS' | 'INSTALLED' | 'COMPLETED' {
   return OPERATIONS_STAGES.includes(stage);
 }
 

@@ -15,6 +15,7 @@ import {
   isOpenOrder,
   isSalesEditableStage,
   opsItems,
+  opsTodo,
   stageStepIndex,
   lineKey,
   needAwaited,
@@ -27,6 +28,7 @@ import {
   type IdleInput,
   type JobSupply,
   type OpsJobFacts,
+  type OpsTodoFacts,
   type StageFacts,
   type SupplyNeed,
 } from '../src/domain';
@@ -263,6 +265,76 @@ describe('what operations arranges', () => {
     expect(opsItems({ ...nothing, installDate: new Date('2026-12-12T00:00:00Z'), installDateConfirmed: true })[3]!.detail).toBe('12 Dec 2026, confirmed with the customer');
     // A value nobody recognises is shown as not done rather than believed.
     expect(opsItems({ ...nothing, caStatus: 'DONE', stcPlatform: 'somewhere', purchaseStatus: 'YES' }).every((i) => !i.done)).toBe(true);
+  });
+});
+
+describe('what operations has to do now', () => {
+  const day = (d: string) => new Date(`${d}T00:00:00Z`);
+  const goods = (n: Partial<SupplyNeed>) => ({ lines: 1, checkDue: false, needs: [{ quantity: 10, fromStock: 0, otherSupply: 0, ordered: 0, arrived: 0, lost: 0, ...n }] });
+  const job: OpsJobFacts = { caStatus: 'TODO', caReference: '', stcPlatform: null, stcReference: '', installerName: '', installDate: null, installDateConfirmed: false, deliveryMode: null, deliveryEta: null, supply: goods({}), purchaseStatus: 'UNDECIDED' };
+  const settled: OpsJobFacts = { ...job, caStatus: 'APPROVED', stcPlatform: 'formbay', installerName: 'Joe Volt', installDate: day('2027-01-12'), installDateConfirmed: true, deliveryMode: 'PICKUP', supply: goods({ ordered: 10, arrived: 10 }) };
+  const facts: OpsTodoFacts = {
+    stage: 'IN_PROGRESS',
+    job,
+    today: day('2027-01-04'),
+    datesToSend: true,
+    notSent: [],
+    rebate: { applies: true, applied: false, received: false, dueOn: null },
+    balance: { certificateOnFile: false, asked: false, dueOn: null },
+    installationCost: false,
+  };
+  const says = (f: Partial<OpsTodoFacts>) => opsTodo({ ...facts, ...f }).map((i) => `${i.state} ${i.key}`);
+
+  it('starts with the goods, the approval, the platform and the delivery; the electrician and the date wait', () => {
+    expect(says({})).toEqual(['NOW purchase', 'NOW ca', 'NOW stc', 'NOW delivery', 'WAITING installer']);
+    expect(says({ job: { ...job, supply: { lines: 0, checkDue: false, needs: [] } } })[0]).toBe('NOW list');
+    expect(opsTodo({ ...facts, job: { ...job, supply: { ...goods({}), checkDue: true } } })[0]).toMatchObject({ key: 'list', title: 'Check the list against the quote' });
+    // What was asked of somebody else, or is on its way, is not for operations to do.
+    expect(says({ job: { ...job, caStatus: 'APPLIED', stcPlatform: 'formbay', supply: goods({ ordered: 10 }) } })).toEqual(['NOW delivery', 'WAITING purchase', 'WAITING ca', 'WAITING installer']);
+  });
+
+  it('goes on to the electrician and the date once the goods are here', () => {
+    const here = { ...settled, installerName: '', installDate: null, installDateConfirmed: false };
+    expect(says({ job: here })).toEqual(['NOW installer', 'NOW installDate']);
+    expect(says({ job: { ...settled, installDateConfirmed: false } })).toEqual(['NOW confirmDate']);
+    expect(says({ job: settled })).toEqual(['NOW tellDates']);
+    expect(says({ job: settled, datesToSend: false })).toEqual([]);
+    // A job from before its goods were listed goes by what was noted about its stock, and holds nobody up.
+    expect(says({ job: { ...here, supply: null } })).toEqual(['NOW purchase', 'NOW installer', 'NOW installDate']);
+  });
+
+  it('asks for the job to be marked as done from the day of the installation', () => {
+    expect(says({ job: settled, datesToSend: false, today: day('2027-01-11') })).toEqual([]);
+    expect(says({ job: settled, datesToSend: false, today: day('2027-01-12') })).toEqual(['NOW jobDone']);
+    // On the day itself a date nobody confirmed comes first; afterwards there is nothing to confirm or to announce.
+    expect(says({ job: { ...settled, installDateConfirmed: false }, today: day('2027-01-12') })).toEqual(['URGENT confirmDate', 'NOW jobDone']);
+    expect(says({ job: { ...settled, installDateConfirmed: false }, today: day('2027-01-13') })).toEqual(['NOW jobDone']);
+  });
+
+  it('asks for the rebate, the certificate, the balance and the cost after the installation', () => {
+    const after = { stage: 'INSTALLED', job: settled, today: day('2027-01-13') } as const;
+    const rebate = { ...facts.rebate, dueOn: day('2027-01-14') };
+    expect(says({ ...after, rebate })).toEqual(['NOW rebate', 'NOW certificate', 'NOW cost']);
+    expect(opsTodo({ ...facts, ...after, rebate, today: day('2027-01-14') })[0]).toMatchObject({ state: 'URGENT', key: 'rebate', detail: 'By 14 Jan 2027' });
+    expect(says({ ...after, rebate: { ...rebate, applies: false } })).toEqual(['NOW certificate', 'NOW cost']);
+    // An approval nobody applied for is not forgotten because the job is done.
+    expect(says({ ...after, job: { ...settled, caStatus: 'TODO' }, rebate })[0]).toBe('NOW ca');
+    const applied = { ...rebate, applied: true };
+    expect(says({ ...after, rebate: applied, installationCost: true, balance: { certificateOnFile: true, asked: false, dueOn: null } })).toEqual(['NOW balance', 'WAITING rebate']);
+    const asked = { certificateOnFile: true, asked: true, dueOn: day('2027-01-20') };
+    expect(says({ ...after, rebate: { ...applied, received: true }, installationCost: true, balance: asked })).toEqual(['WAITING balance']);
+    expect(says({ ...after, rebate: { ...applied, received: true }, balance: asked, today: day('2027-01-20') })).toEqual(['URGENT balance', 'NOW cost']);
+    // The balance closes the job. A rebate that is still to be applied for stays on the list.
+    expect(says({ ...after, stage: 'COMPLETED', rebate, installationCost: true })).toEqual(['NOW rebate']);
+    expect(says({ ...after, stage: 'COMPLETED', rebate: { ...applied, received: true }, installationCost: true })).toEqual([]);
+  });
+
+  it('puts an e-mail that did not go out first, while it still matters', () => {
+    expect(says({ notSent: ['WELCOME'] })[0]).toBe('URGENT notice');
+    const done = { stage: 'INSTALLED', job: settled } as const;
+    expect(says({ ...done, notSent: ['WELCOME', 'SCHEDULE'] })).not.toContain('URGENT notice');
+    expect(says({ ...done, notSent: ['JOB_DONE'] })[0]).toBe('URGENT notice');
+    expect(says({ ...done, stage: 'COMPLETED', notSent: ['JOB_DONE'] })).not.toContain('URGENT notice');
   });
 });
 

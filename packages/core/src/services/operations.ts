@@ -8,6 +8,7 @@ import { getConfig } from '../config';
 import {
   CA_STATUSES,
   DELIVERY_MODES,
+  NOTICE_KINDS,
   REBATE_METHODS,
   REBATE_METHOD_LABEL,
   STC_PLATFORMS,
@@ -19,6 +20,7 @@ import {
   fullName,
   isWithOperations,
   opsItems,
+  opsTodo,
   rebateApplies,
   supplyLabel,
   supplyState,
@@ -26,6 +28,7 @@ import {
   workingDaysBetween,
   type OpsItem,
   type OpsJobFacts,
+  type OpsTodo,
   type OrderStage,
   type RebateMethod,
   type JobSupply,
@@ -491,6 +494,8 @@ export async function confirmFinalPayment(ctx: Ctx, input: FinalPaymentInput): P
 export interface OperationsView {
   stage: OrderStage;
   items: OpsItem[];
+  /** What there is to do now, and what is being waited for. Empty while the order is not with operations. */
+  todo: OpsTodo[];
   job: JobFields;
   acceptedAt: Date | null;
   jobDoneAt: Date | null;
@@ -564,9 +569,28 @@ export async function getOperationsView(ctx: Ctx, orderId: string): Promise<Oper
   });
   const lastSchedule = notices.find((n) => n.kind === 'SCHEDULE' && (n.status === 'SENT' || n.status === 'PENDING'));
   const day = (d: Date | null) => d?.toISOString().slice(0, 10) ?? null;
+  const scheduleUpToDate =
+    !!lastSchedule && lastSchedule.payload.installDate === day(job.installDate) && (lastSchedule.payload.deliveryMode ?? null) === job.deliveryMode && (lastSchedule.payload.deliveryEta ?? null) === day(job.deliveryEta);
+  const hasCertificate = await certificateOnFile(ctx.db, order.id);
+  const installationCosts = await ctx.db.jobCost.count({ where: { orderId: order.id, kind: 'INSTALLATION' } });
+  // Newest first: the first of each kind is its last attempt.
+  const notSent = NOTICE_KINDS.filter((kind) => ['FAILED', 'SKIPPED'].includes(notices.find((n) => n.kind === kind)?.status ?? ''));
   return {
     stage: order.stage,
     items,
+    todo:
+      order.sideState === 'NONE' && isWithOperations(order.stage)
+        ? opsTodo({
+            stage: order.stage,
+            job: opsJobFacts(job, supply.supply),
+            today,
+            datesToSend: settings.notices.SCHEDULE.enabled && !scheduleUpToDate,
+            notSent,
+            rebate: { applies, applied: !!job.rebateAppliedAt, received: !!job.rebateReceivedAt, dueOn: applies ? rebateDue : null },
+            balance: { certificateOnFile: hasCertificate, asked: !!job.balanceChaseAskedAt, dueOn: balanceDue },
+            installationCost: installationCosts > 0,
+          })
+        : [],
     job: Object.fromEntries(JOB_FIELDS.map((f) => [f, job[f]])) as JobFields,
     acceptedAt: row.handedOverAt,
     jobDoneAt: row.jobDoneAt,
@@ -585,7 +609,7 @@ export async function getOperationsView(ctx: Ctx, orderId: string): Promise<Oper
       overdue: applies && !!rebateDue && !job.rebateAppliedAt && today >= rebateDue,
     },
     balance: {
-      certificateOnFile: await certificateOnFile(ctx.db, order.id),
+      certificateOnFile: hasCertificate,
       askedAt: job.balanceChaseAskedAt,
       dueOn: balanceDue,
       overdue: !!balanceDue && !row.completedAt && today >= balanceDue,
@@ -594,8 +618,7 @@ export async function getOperationsView(ctx: Ctx, orderId: string): Promise<Oper
       note: job.finalNote,
     },
     notices,
-    scheduleUpToDate:
-      !!lastSchedule && lastSchedule.payload.installDate === day(job.installDate) && (lastSchedule.payload.deliveryMode ?? null) === job.deliveryMode && (lastSchedule.payload.deliveryEta ?? null) === day(job.deliveryEta),
+    scheduleUpToDate,
     notes: notes.map((n) => ({ id: n.id, body: n.body, at: n.occurredAt, by: n.actor?.name ?? 'Operations' })),
   };
 }
@@ -831,7 +854,7 @@ export async function runOperationsReminders(base: Ctx | Db): Promise<Operations
         const name = `${order.customer.firstName} ${order.customer.lastName}`.trim();
         if (rebateApplies(order.hasRebate) && !job.rebateAppliedAt && !job.rebateRemindedAt && passed >= settings.rebateReminderDays) {
           await tx.opsJob.update({ where: { orderId: id }, data: { rebateRemindedAt: now } });
-          await notifyRoles(tx, ctx, ['OPS'], { type: 'ops.rebate_due', title: `${order.orderNo}: apply for the rebate`, body: `The job for ${name} was done on ${formatDateOnly(todayDateOnly(order.jobDoneAt, timeZone))}.`, href: `/ops/orders/${id}`, orderId: id });
+          await notifyRoles(tx, ctx, ['OPS'], { type: 'ops.rebate_due', title: `${order.orderNo}: apply for the rebate`, body: `The job for ${name} was done on ${formatDateOnly(todayDateOnly(order.jobDoneAt, timeZone))}.`, href: `/ops/orders/${id}#after`, orderId: id });
           result.rebateReminders++;
         }
         // One reminder for each wait: until the balance is asked for, and after it has been. Asking clears the mark.
