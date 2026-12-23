@@ -36,7 +36,7 @@ export default async function TasksPage() {
               <CardHeader title={<span className={group.tone}>{group.title}</span>} description={group.items.length === 1 ? t('{n} task', { n: group.items.length }) : t('{n} tasks', { n: group.items.length })} />
               <ul className="divide-y divide-slate-100">
                 {group.items.map((task) => (
-                  <li key={task.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                  <li key={task.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
                     <div className="min-w-0">
                       <p className="text-sm font-medium text-slate-900">{taskWords(task).title}</p>
                       {task.notes && <p className="mt-0.5 line-clamp-2 text-sm text-slate-500">{taskWords(task).notes}</p>}

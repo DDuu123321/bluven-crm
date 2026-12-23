@@ -6,18 +6,20 @@ import {
   STAGE_LABEL,
   can,
   deriveStage,
+  hasRole,
   isOrderStaff,
   isSalesEditableStage,
   isWithOperations,
   localDateString,
   orderViewFor,
+  seesCosts,
   seesOperations,
   type OrderAccessFacts,
   type OrderView,
   type StageFacts,
 } from '../domain';
 import { getConfig } from '../config';
-import { ConflictError, ForbiddenError, NotFoundError } from '../errors';
+import { AppError, ConflictError, ForbiddenError, NotFoundError } from '../errors';
 import { addActivity } from './activity';
 import { CERTIFICATE_DOC_TYPE } from './reference';
 import { audit } from './audit';
@@ -112,6 +114,21 @@ export function documentsVisibleTo(ctx: Ctx): Prisma.DocumentWhereInput {
   return readsOpsSide(ctx) ? {} : { OR: [{ opsSide: false }, { type: { is: { key: CERTIFICATE_DOC_TYPE } } }] };
 }
 
+/** The entries on a job's timeline that say what it costs (services/costs.ts writes them). */
+const COST_ENTRIES = ['Cost entered', 'Cost changed', 'Cost removed'];
+
+/**
+ * Which entries of a timeline whoever is asking may read, as a filter on activities. Operations'
+ * side is not for the salesperson, and what a job costs is only for those who see costs.
+ */
+export function timelineVisibleTo(ctx: Ctx): Prisma.ActivityWhereInput {
+  if (ctx.actor.kind !== 'user') return {};
+  return {
+    ...(seesOperations(ctx.actor) ? {} : { opsSide: false }),
+    ...(seesCosts(ctx.actor) ? {} : { NOT: { type: 'HANDOFF', summary: { in: COST_ENTRIES } } }),
+  };
+}
+
 /**
  * Locks the order and requires the actor to be its salesperson, a manager, or the system.
  * `what` names the thing the caller asked for (a quote, a document…), so that something on an
@@ -201,7 +218,7 @@ export function opsFolderBlockReason(o: Pick<OrderState, 'stage' | 'sideState' |
   return o.stage === 'COMPLETED' ? 'This job is closed.' : 'This order is back with sales.';
 }
 
-/** In which capacity somebody adds to an order's folder: selling it, or as operations while the order is with them. */
+/** In which capacity somebody adds to an order's folder: selling it, or on operations' side of it, where after-sales works as well. */
 export type FolderRole = 'STAFF' | 'OPS';
 
 function folderRoleOf(ctx: Ctx, order: OrderState, what: string): FolderRole {
@@ -213,22 +230,36 @@ function folderRoleOf(ctx: Ctx, order: OrderState, what: string): FolderRole {
   if (!orderViewFor(ctx.actor, accessFacts(order))) throw new NotFoundError(`${what} not found.`);
   const staff = isOrderStaff(ctx.actor, order);
   const ops = can(ctx.actor, 'ops.handoffs');
-  if (!staff && !ops) throw new ForbiddenError('Only the people working on this order can add files to it.');
+  // What after-sales sends a customer is kept with the order, also years after the job was closed.
+  const support = hasRole(ctx.actor, 'SUPPORT') && !!order.firstPushedAt;
+  if (!staff && !ops && !support) throw new ForbiddenError('Only the people working on this order can add files to it.');
   const staffReason = staff ? workBlockReason(order) : null;
   if (staff && !staffReason) return 'STAFF';
   const opsReason = ops ? opsFolderBlockReason(order) : null;
-  if (ops && !opsReason) return 'OPS';
+  if ((ops && !opsReason) || support) return 'OPS';
   throw new ConflictError((staff ? staffReason : opsReason)!);
 }
 
 /**
  * Gate for adding a file to an order's folder, before the upload is read: the salesperson or a
- * manager while the order is theirs to work on, operations while it is with them.
+ * manager while the order is theirs to work on, operations while it is with them, after-sales on
+ * every order that has been with operations.
  */
 export async function requireFolderAccess(ctx: Ctx, orderId: string, what = 'Order'): Promise<{ order: OrderState; role: FolderRole }> {
   const order = await loadOrderState(ctx.db, orderId);
   if (!order) throw new NotFoundError(`${what} not found.`);
   return { order, role: folderRoleOf(ctx, order, what) };
+}
+
+/** Whether whoever is asking can add files to the order now, for a page that offers it. */
+export async function canAddToFolder(ctx: Ctx, orderId: string): Promise<boolean> {
+  try {
+    await requireFolderAccess(ctx, orderId);
+    return true;
+  } catch (e) {
+    if (e instanceof AppError) return false;
+    throw e;
+  }
 }
 
 /** The same check under the row lock, when the file is actually added. */
@@ -309,16 +340,19 @@ export async function touchStaffActivity(tx: Tx, ctx: Ctx, order: Pick<OrderStat
   await tx.task.updateMany({ where: { orderId: order.id, kind: 'IDLE', status: 'OPEN' }, data: { status: 'DONE', completedAt: nowOf(ctx), completedById: ctx.actor.id } });
 }
 
-/** Allocates the next order number of the current year, e.g. BLV-2026-00123. */
-export async function nextOrderNo(tx: Tx, now: Date): Promise<string> {
+/** Allocates the next number of a row that starts at 1 every year, e.g. "INV" and "invoiceNo" for INV-2026-00123. */
+export async function nextYearlyNo(tx: Tx, now: Date, prefix: string, counter: string): Promise<string> {
   const year = localDateString(now, getConfig().timeZone).slice(0, 4);
-  const key = `orderNo:${year}`;
+  const key = `${counter}:${year}`;
   const rows = await tx.$queryRaw<{ value: number }[]>(Prisma.sql`
     INSERT INTO "Counter" ("key", "value") VALUES (${key}, 1)
     ON CONFLICT ("key") DO UPDATE SET "value" = "Counter"."value" + 1
     RETURNING "value"`);
-  return `BLV-${year}-${String(rows[0]!.value).padStart(5, '0')}`;
+  return `${prefix}-${year}-${String(rows[0]!.value).padStart(5, '0')}`;
 }
+
+/** Allocates the next order number of the current year, e.g. BLV-2026-00123. */
+export const nextOrderNo = (tx: Tx, now: Date): Promise<string> => nextYearlyNo(tx, now, 'BLV', 'orderNo');
 
 /** In-app path of an order page. */
 export function orderHref(orderId: string): string {

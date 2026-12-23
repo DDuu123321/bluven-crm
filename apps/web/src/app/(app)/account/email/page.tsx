@@ -1,19 +1,19 @@
 import { can } from '@bluven/core';
-import { MAILBOX_SCOPE_LABEL, getOwnMailbox, zohoSettings } from '@bluven/integrations';
+import { MAILBOX_SCOPE_LABEL, getOwnMailbox, zohoSettings, type SupportMailMode } from '@bluven/integrations';
 import { retell, t } from '#i18n';
 import { ActionButton, ActionForm, FieldError, FormMessage, SubmitButton } from '@/components/client';
 import { Alert, Badge, Card, CardBody, CardHeader, Dl, Input, Label, PageHeader, buttonClass } from '@/components/ui';
 import { fmtDateTime, sentenceGap } from '@/lib/fmt';
 import { one } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
-import { checkSenderAction, disconnectMailboxAction, setMailboxScopeAction } from './actions';
+import { checkSenderAction, disconnectMailboxAction, setMailboxScopeAction, setSupportAddressAction } from './actions';
 import { MailCheckResult } from './check';
 
 export const generateMetadata = pageTitle('Your mailbox');
 
 const PROBLEMS: Record<string, string> = {
   setup: 'E-mail is not set up on this server yet. An administrator has to add the Zoho client id and secret first.',
-  role: 'Only sales, managers and operations connect a mailbox.',
+  role: 'Only sales, managers, operations and after-sales connect a mailbox.',
   state: 'The answer from Zoho did not match a request from this browser. Please try again.',
   declined: 'Zoho did not grant access. Nothing was connected.',
   taken: 'That mailbox is already connected by another user of the CRM.',
@@ -30,6 +30,9 @@ export default async function EmailAccountPage({ searchParams }: { searchParams:
   const configured = !!zohoSettings();
   const allowed = can(user, 'mail.connect');
   const operations = can(user, 'ops.handoffs');
+  const answersRequests = can(user, 'support.work');
+  // Somebody who has no orders of their own: the mailbox they connect is the one customers write to after the sale.
+  const onlyAfterSales = answersRequests && !operations && !can(user, 'orders.work');
   // Whatever the person's role is now: a mailbox that is still connected is theirs to see and to disconnect.
   const mailbox = await getOwnMailbox(ctx);
   const problem = PROBLEMS[one(sp.problem) ?? ''];
@@ -38,10 +41,21 @@ export default async function EmailAccountPage({ searchParams }: { searchParams:
     <>
       <PageHeader
         title={t('Your mailbox')}
-        description={t('Connect your own Zoho mailbox and your e-mail with customers appears on their orders. You write from the CRM, the message goes out from your address and sits in your sent folder as usual.')}
+        description={
+          onlyAfterSales
+            ? t('Connect the mailbox customers write to after the sale. An e-mail opens a request, or goes to the one it answers. You reply in the CRM, and the reply sits in the sent folder as usual.')
+            : t('Connect your own Zoho mailbox and your e-mail with customers appears on their orders. You write from the CRM, the message goes out from your address and sits in your sent folder as usual.')
+        }
       />
       <div className="mb-4 space-y-2">
-        {one(sp.connected) && mailbox && <Alert tone="green">{t('Connected. E-mail with your customers from the last two weeks appears on their orders within a few minutes.')}</Alert>}
+        {one(sp.connected) && mailbox && (
+          <Alert tone="green">
+            {mailbox.supportAddress
+              ? t('Connected. What customers wrote to {address} in the last two weeks appears on the After-sales page within a few minutes.', { address: mailbox.supportAddress })
+              : t('Connected. E-mail with your customers from the last two weeks appears on their orders within a few minutes.')}
+          </Alert>
+        )}
+        {mailbox && onlyAfterSales && !mailbox.supportAddress && <Alert tone="amber">{t('Say below which mail in this mailbox is for after-sales. Until then no e-mail opens a request.')}</Alert>}
         {problem && <Alert tone="red">{t(problem)}</Alert>}
         {!configured && <Alert tone="amber">{t('E-mail is not set up on this server yet. An administrator has to add the Zoho client id and secret (Administration, then Email).')}</Alert>}
         {mailbox?.needsReconnect && (
@@ -67,7 +81,11 @@ export default async function EmailAccountPage({ searchParams }: { searchParams:
             <p className="text-sm text-slate-600">{t('Nothing is read and nothing can be sent from the CRM until you connect your mailbox.')}</p>
           )}
           <ul className="list-disc space-y-1 pl-5 text-sm text-slate-600">
-            <li>{t('Only e-mail to or from customers who are in the CRM is kept. Everything else in your mailbox is left alone and is not stored.')}</li>
+            <li>
+              {mailbox?.supportAddress
+                ? t('E-mail with customers who are in the CRM is kept, and what people write to {address}, also when they are not on record yet. Mailings, automatic answers and e-mail between colleagues are left alone and are not stored.', { address: mailbox.supportAddress })
+                : t('Only e-mail to or from customers who are in the CRM is kept. Everything else in your mailbox is left alone and is not stored.')}
+            </li>
             <li>{t('The CRM reads your inbox, your sent folder and folders of your own. It does not delete, move or mark anything.')}</li>
             <li>{t('You can disconnect at any time. What is already on customers’ orders stays there.')}</li>
           </ul>
@@ -89,6 +107,15 @@ export default async function EmailAccountPage({ searchParams }: { searchParams:
         </CardBody>
       </Card>
 
+      {mailbox && answersRequests && (
+        <Card id="after-sales" className="mt-4 max-w-2xl">
+          <CardHeader title={t('Mail to after-sales')} description={t('It opens a request for whoever wrote it. Everybody in after-sales and every manager can read it and answer it.')} />
+          <CardBody>
+            <SupportMail address={mailbox.address} supportAddress={mailbox.supportAddress} />
+          </CardBody>
+        </Card>
+      )}
+
       {mailbox && (
         <Card className="mt-4 max-w-2xl">
           <CardHeader title={t('What is kept from this mailbox')} description={t('Your choice. It decides whose customers’ mail leaves your mailbox for the CRM, where the people working on those orders can read it.')} />
@@ -99,8 +126,16 @@ export default async function EmailAccountPage({ searchParams }: { searchParams:
               {mailbox.scope === 'OWN'
                 ? operations
                   ? t('Only e-mail with customers whose order operations has accepted, or whom you have written to from the CRM. E-mail with anyone else stays in your mailbox.')
-                  : t('Only e-mail with customers whose orders are or were yours, or whom you have written to from the CRM. E-mail with other salespeople’s customers stays in your mailbox.')
+                  : onlyAfterSales
+                    ? t('Only e-mail with customers you have written to from the CRM. E-mail with anyone else stays in your mailbox.')
+                    : t('Only e-mail with customers whose orders are or were yours, or whom you have written to from the CRM. E-mail with other salespeople’s customers stays in your mailbox.')
                 : t('E-mail with anyone who is on a customer’s record, including customers other people work with. This is meant for a mailbox several people share.')}
+              {mailbox.supportAddress && (
+                <>
+                  {sentenceGap()}
+                  {t('Mail to after-sales is kept in any case.')}
+                </>
+              )}
             </p>
             {mailbox.scope === 'OWN' ? (
               <ActionButton
@@ -157,5 +192,37 @@ export default async function EmailAccountPage({ searchParams }: { searchParams:
         </Card>
       )}
     </>
+  );
+}
+
+/** Which mail in the mailbox is mail to after-sales: none, all of it, or what is sent to one address, such as an alias or a group. */
+function SupportMail({ address, supportAddress }: { address: string; supportAddress: string | null }) {
+  const mode: SupportMailMode = supportAddress === null ? 'none' : supportAddress === address ? 'all' : 'address';
+  const choice = (value: SupportMailMode, label: string, hint?: string) => (
+    <label className="flex items-start gap-2 text-sm text-slate-700">
+      <input type="radio" name="mode" value={value} defaultChecked={mode === value} className="mt-0.5 size-4 accent-brand-600" />
+      <span>
+        <span className="font-medium text-slate-900">{label}</span>
+        {hint && <span className="block text-slate-500">{hint}</span>}
+      </span>
+    </label>
+  );
+  return (
+    <ActionForm action={setSupportAddressAction} keepValues className="group space-y-3">
+      <fieldset className="space-y-2.5">
+        <legend className="sr-only">{t('Which mail is for after-sales')}</legend>
+        {choice('all', t('Everything that arrives in this mailbox'), t('For a mailbox that is there for after-sales only.'))}
+        {choice('address', t('Only what is sent to one address'), t('For an address of after-sales whose mail lands in this mailbox: an alias of it, or a group you are in.'))}
+        <div className="hidden pl-6 group-has-[[value=address]:checked]:block">
+          <Input name="address" type="email" autoComplete="off" defaultValue={mode === 'address' ? supportAddress! : ''} aria-label={t('The after-sales address')} placeholder={`support@${address.slice(address.lastIndexOf('@') + 1)}`} className="max-w-80" />
+          <FieldError name="address" />
+        </div>
+        {choice('none', t('Nothing in this mailbox'))}
+      </fieldset>
+      <FormMessage />
+      <SubmitButton variant="secondary" size="sm">
+        {t('Save')}
+      </SubmitButton>
+    </ActionForm>
   );
 }

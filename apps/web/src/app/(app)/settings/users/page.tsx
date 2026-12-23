@@ -14,6 +14,7 @@ const ROLE_HELP: Record<Role, string> = {
   MANAGER: 'Sees every order, assigns leads, configures the checklist.',
   FINANCE: 'Enters what each job costs, makes and sends the invoices, and sees the payments.',
   OPS: 'Takes orders over from sales and arranges each job until it is closed.',
+  SUPPORT: 'Takes care of customers after the sale: answers their requests and reads every order that has gone to operations.',
   ADMIN: 'Manages users, intake channels and system rules.',
 };
 

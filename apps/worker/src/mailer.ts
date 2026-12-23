@@ -57,7 +57,8 @@ function relaySender(url: string, key: string): MailSender {
 
 function smtpSender(transport: Transporter, from: string): MailSender {
   return async (mail) => {
-    await transport.sendMail({ from, to: mail.to, subject: mail.subject, text: mail.text, html: mail.html });
+    // Marked as written by a machine, so that nobody's out-of-office notice answers it.
+    await transport.sendMail({ from, to: mail.to, subject: mail.subject, text: mail.text, html: mail.html, headers: { 'Auto-Submitted': 'auto-generated' } });
   };
 }
 

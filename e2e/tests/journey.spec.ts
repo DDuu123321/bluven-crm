@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { E2E } from '../env';
-import { expectStage, file, folder, pdf, png, shot, signIn, state } from './helpers';
+import { expectStage, file, folder, openTab, pdf, png, shot, signIn, state } from './helpers';
 
 // One lead, followed from the Bluven website all the way to the closed job: opened by the
 // salesperson, proposal, deposit, pushed to operations, installed, final payment.
@@ -36,11 +36,6 @@ function post(body: unknown, token: string) {
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify(body),
   });
-}
-
-async function openTab(page: Page, name: string) {
-  await page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name }).click();
-  await expect(page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name })).toHaveAttribute('aria-current', 'page');
 }
 
 test('the Bluven website forwards a lead over the API', async () => {

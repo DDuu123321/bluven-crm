@@ -9,6 +9,7 @@ export * from './pricing';
 export * from './quotelist';
 export * from './operations';
 export * from './permissions';
+export * from './support';
 export * from './normalize';
 export * from './lead';
 export * from './format';

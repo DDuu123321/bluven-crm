@@ -16,6 +16,8 @@ interface Attachment {
 }
 interface Message {
   messageId: string;
+  /** The mailbox it lies in. */
+  account: string;
   folderId: string;
   /** The id of the first message of the conversation this one belongs to. */
   conversation: string;
@@ -28,10 +30,26 @@ interface Message {
   html: string;
   messageIdHeader: string;
   inReplyTo: string | null;
+  replyTo?: string;
   attachments: Attachment[];
 }
 
-const ACCOUNT = '9001';
+interface Mailbox {
+  account: string;
+  address: string;
+  owner: string;
+  /** What signing in to it hands out. */
+  code: string;
+  access: string;
+  refresh: string;
+}
+
+const MAILBOXES: Mailbox[] = [
+  { account: '9001', address: E2E.mailbox, owner: 'Sam Sales', code: 'fake-code', access: 'at-1', refresh: 'rt-1' },
+  { account: '9002', address: E2E.supportMailbox, owner: 'Bluven Support', code: 'support-code', access: 'at-2', refresh: 'rt-2' },
+];
+/** The mailbox the next person signs in to, which a test chooses beforehand. */
+let signingInTo = MAILBOXES[0]!;
 const INBOX = '1001';
 const SENT = '1002';
 let seq = 100;
@@ -42,7 +60,7 @@ const SYDNEY_OFFSET_MS = 11 * 3_600_000;
 const revoked = new Set<string>();
 const messages: Message[] = [];
 const uploads = new Map<string, { name: string; body: Buffer }>();
-const sent: { to: string[]; cc: string[]; subject: string; content: string; attachments: string[]; replyTo: string | null }[] = [];
+const sent: { from: string; to: string[]; cc: string[]; subject: string; content: string; attachments: string[]; replyTo: string | null }[] = [];
 
 const encode = (addresses: string[]): string => (addresses.length ? addresses.map((a) => `&lt;${a}&gt;`).join(',') : 'Not Provided');
 
@@ -71,7 +89,7 @@ const server = http.createServer(async (req, res) => {
     if (path === '/oauth/v2/auth') {
       // The person "agrees" at once: straight back to the application with a code.
       const back = new URL(url.searchParams.get('redirect_uri') ?? '');
-      back.searchParams.set('code', 'fake-code');
+      back.searchParams.set('code', signingInTo.code);
       back.searchParams.set('state', url.searchParams.get('state') ?? '');
       back.searchParams.set('location', 'au');
       res.writeHead(302, { Location: back.toString() });
@@ -80,8 +98,9 @@ const server = http.createServer(async (req, res) => {
     if (path === '/oauth/v2/token' && req.method === 'POST') {
       const form = new URLSearchParams((await readBody(req)).toString());
       if (form.get('client_id') !== E2E.zohoClientId || form.get('client_secret') !== E2E.zohoClientSecret) return send(200, { error: 'invalid_client' });
-      if (form.get('grant_type') === 'authorization_code') return send(200, form.get('code') === 'fake-code' ? { access_token: 'at-1', refresh_token: 'rt-1', expires_in: 3600, token_type: 'Bearer' } : { error: 'invalid_code' });
-      return send(200, form.get('refresh_token') === 'rt-1' && !revoked.has('rt-1') ? { access_token: 'at-1', expires_in: 3600, token_type: 'Bearer' } : { error: 'invalid_code' });
+      const first = form.get('grant_type') === 'authorization_code';
+      const box = MAILBOXES.find((b) => (first ? b.code === form.get('code') : b.refresh === form.get('refresh_token') && !revoked.has(b.refresh)));
+      return send(200, box ? { access_token: box.access, ...(first ? { refresh_token: box.refresh } : {}), expires_in: 3600, token_type: 'Bearer' } : { error: 'invalid_code' });
     }
     // The documented form: the application's own credentials in the header, the token in the body.
     if (path === '/oauth/v2/revoke/token' && req.method === 'POST') {
@@ -98,24 +117,32 @@ const server = http.createServer(async (req, res) => {
     }
     if (path === '/__test/revoked') return send(200, [...revoked]);
 
-    // ---- what a test does as the customer
+    // ---- what a test does as the person at Zoho's sign-in page, and as the customer
+    if (path === '/__test/sign-in-to' && req.method === 'POST') {
+      const { address } = JSON.parse((await readBody(req)).toString()) as { address: string };
+      signingInTo = MAILBOXES.find((b) => b.address === address) ?? MAILBOXES[0]!;
+      return send(200, { address: signingInTo.address });
+    }
     if (path === '/__test/receive' && req.method === 'POST') {
-      const input = JSON.parse((await readBody(req)).toString()) as { from: string; fromName?: string; subject: string; html: string; inReplyToSubject?: string; attachments?: { name: string; base64: string }[] };
-      const answered = input.inReplyToSubject ? messages.find((m) => m.subject === input.inReplyToSubject) : undefined;
+      const input = JSON.parse((await readBody(req)).toString()) as { to?: string; from: string; fromName?: string; subject: string; html: string; inReplyToSubject?: string; replyTo?: string; attachments?: { name: string; base64: string }[] };
+      const box = MAILBOXES.find((b) => b.address === input.to) ?? MAILBOXES[0]!;
+      const answered = input.inReplyToSubject ? messages.find((m) => m.account === box.account && m.subject === input.inReplyToSubject) : undefined;
       const id = nextId();
       messages.push({
         messageId: id,
+        account: box.account,
         folderId: INBOX,
         conversation: answered?.conversation ?? id,
         subject: input.subject,
         fromAddress: input.from,
         sender: input.fromName ?? input.from,
-        to: [E2E.mailbox],
+        to: [box.address],
         cc: [],
         time: Date.now(),
         html: input.html,
         messageIdHeader: `customer-${id}@mail.example`,
         inReplyTo: answered?.messageIdHeader ?? null,
+        replyTo: input.replyTo,
         attachments: (input.attachments ?? []).map((a, i) => ({ attachmentId: `${++seq}${i}`, attachmentName: a.name, body: Buffer.from(a.base64, 'base64') })),
       });
       return send(200, { messageId: id });
@@ -124,12 +151,14 @@ const server = http.createServer(async (req, res) => {
 
     // ---- mail
     if (!path.startsWith('/api/')) return send(404, { error: 'not found' });
-    if (req.headers.authorization !== 'Zoho-oauthtoken at-1') return send(401, { status: { code: 401 }, data: { errorCode: 'INVALID_OAUTHTOKEN' } });
+    const box = MAILBOXES.find((b) => req.headers.authorization === `Zoho-oauthtoken ${b.access}`);
+    if (!box) return send(401, { status: { code: 401 }, data: { errorCode: 'INVALID_OAUTHTOKEN' } });
 
     if (path === '/api/accounts') {
-      return ok([{ accountId: ACCOUNT, primaryEmailAddress: E2E.mailbox, emailAddress: [{ mailId: E2E.mailbox, isPrimary: true, isAlias: false }], displayName: 'Sam Sales', type: 'ZOHO_ACCOUNT', enabled: true }]);
+      return ok([{ accountId: box.account, primaryEmailAddress: box.address, emailAddress: [{ mailId: box.address, isPrimary: true, isAlias: false }], displayName: box.owner, type: 'ZOHO_ACCOUNT', enabled: true }]);
     }
-    const base = `/api/accounts/${ACCOUNT}`;
+    const base = `/api/accounts/${box.account}`;
+    const held = messages.filter((m) => m.account === box.account);
     if (path === `${base}/folders`) {
       return ok([
         { folderId: INBOX, folderName: 'Inbox', folderType: 'Inbox', path: '/Inbox' },
@@ -141,7 +170,7 @@ const server = http.createServer(async (req, res) => {
       const start = Number(url.searchParams.get('start') ?? '1');
       const limit = Number(url.searchParams.get('limit') ?? '10');
       // As Zoho does: asked to include archived mail, it answers with none of the ordinary mail.
-      const asked = url.searchParams.get('includearchive') === 'true' ? [] : messages;
+      const asked = url.searchParams.get('includearchive') === 'true' ? [] : held;
       const list = asked
         .filter((m) => m.folderId === url.searchParams.get('folderId') && (m.folderId !== SENT || url.searchParams.get('includesent') === 'true'))
         .sort((a, b) => b.time - a.time)
@@ -151,7 +180,7 @@ const server = http.createServer(async (req, res) => {
           messageId: m.messageId,
           folderId: m.folderId,
           // No conversation id while the message is the only one of its conversation.
-          ...(messages.filter((x) => x.conversation === m.conversation).length > 1 ? { threadId: m.conversation } : {}),
+          ...(held.filter((x) => x.conversation === m.conversation).length > 1 ? { threadId: m.conversation } : {}),
           subject: m.subject.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;'),
           summary: '',
           sender: m.sender,
@@ -173,17 +202,18 @@ const server = http.createServer(async (req, res) => {
     const reply = new RegExp(`^${base}/messages/(\\d+)$`).exec(path);
     if ((path === `${base}/messages` || reply) && req.method === 'POST') {
       const body = JSON.parse((await readBody(req)).toString()) as { fromAddress: string; toAddress: string; ccAddress?: string; subject: string; content: string; attachments?: { storeName: string }[]; action?: string };
-      const original = reply ? messages.find((m) => m.messageId === reply[1]) : undefined;
+      const original = reply ? held.find((m) => m.messageId === reply[1]) : undefined;
       if (reply && (!original || body.action !== 'reply')) return send(404, { status: { code: 404 }, data: { errorCode: 'URL_RULE_NOT_CONFIGURED' } });
       const id = nextId();
       const files = (body.attachments ?? []).map((a) => uploads.get(a.storeName)).filter((u): u is { name: string; body: Buffer } => !!u);
       messages.push({
         messageId: id,
+        account: box.account,
         folderId: SENT,
         conversation: original?.conversation ?? id,
         subject: body.subject,
         fromAddress: body.fromAddress,
-        sender: 'Sam Sales',
+        sender: box.owner,
         to: body.toAddress.split(','),
         cc: body.ccAddress ? body.ccAddress.split(',') : [],
         time: Date.now(),
@@ -192,15 +222,15 @@ const server = http.createServer(async (req, res) => {
         inReplyTo: original?.messageIdHeader ?? null,
         attachments: files.map((f, i) => ({ attachmentId: `${++seq}${i}`, attachmentName: f.name, body: f.body })),
       });
-      sent.push({ to: body.toAddress.split(','), cc: body.ccAddress ? body.ccAddress.split(',') : [], subject: body.subject, content: body.content, attachments: files.map((f) => f.name), replyTo: original?.messageId ?? null });
+      sent.push({ from: body.fromAddress, to: body.toAddress.split(','), cc: body.ccAddress ? body.ccAddress.split(',') : [], subject: body.subject, content: body.content, attachments: files.map((f) => f.name), replyTo: original?.messageId ?? null });
       return ok({ messageId: id, mailId: `<crm-${id}@mail.example>`, subject: body.subject });
     }
     const one = new RegExp(`^${base}/folders/(\\d+)/messages/(\\d+)/(content|header|attachmentinfo|attachments/(\\d+))$`).exec(path);
     if (one) {
-      const message = messages.find((m) => m.messageId === one[2] && m.folderId === one[1]);
+      const message = held.find((m) => m.messageId === one[2] && m.folderId === one[1]);
       if (!message) return send(404, { status: { code: 404 }, data: { errorCode: 'EXTRA_KEY_FOUND_IN_JSON' } });
       if (one[3] === 'content') return ok({ messageId: message.messageId, content: message.html });
-      if (one[3] === 'header') return ok({ headerContent: { 'Message-Id': [`<${message.messageIdHeader}>`], ...(message.inReplyTo ? { 'In-Reply-To': [`<${message.inReplyTo}>`], References: [`<${message.inReplyTo}>`] } : {}) } });
+      if (one[3] === 'header') return ok({ headerContent: { 'Message-Id': [`<${message.messageIdHeader}>`], ...(message.inReplyTo ? { 'In-Reply-To': [`<${message.inReplyTo}>`], References: [`<${message.inReplyTo}>`] } : {}), ...(message.replyTo ? { 'Reply-To': [message.replyTo] } : {}) } });
       if (one[3] === 'attachmentinfo') return ok({ attachments: message.attachments.map((a) => ({ attachmentId: a.attachmentId, attachmentName: a.attachmentName, attachmentSize: a.body.length })), messageId: message.messageId });
       const attachment = message.attachments.find((a) => a.attachmentId === one[4]);
       if (!attachment) return send(404, { status: { code: 404 } });

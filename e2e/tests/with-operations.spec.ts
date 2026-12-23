@@ -1,37 +1,20 @@
-import { execFileSync } from 'node:child_process';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
-import { E2E, zohoEnv } from '../env';
-import { expectStage, shot, signIn, writeMessage } from './helpers';
+import { E2E } from '../env';
+import { expectStage, readMailboxes, runScript, sentByCrm, shot, signIn, writeMessage } from './helpers';
 
 // What operations does with the customer while an order is theirs: the welcome a customer gets
 // can differ by state, operations connect a mailbox of their own, write from the order and read
 // the answer there, and the job's list is written from the quote the assistant read at the push,
 // checked, and set back to what the quote says where it differs. At the very end the order's
 // salesperson is deleted and a colleague takes it over. Runs after the other files: it uses the
-// order the-assistant.spec.ts pushed and had read, and takes over the one mailbox the stand-in
-// for Zoho has.
+// order the-assistant.spec.ts pushed and had read, and takes over the salesperson's mailbox of the
+// stand-in for Zoho.
 test.describe.configure({ mode: 'serial' });
 
 const CUSTOMER = 'ava.assist@example.com';
 const SUBJECT = 'Your installation date';
 const NSW_SUBJECT = 'Welcome to Bluven in New South Wales';
 let orderUrl = '';
-
-function runScript<T>(script: string): T {
-  const out = execFileSync('pnpm', ['exec', 'tsx', `scripts/${script}`], {
-    cwd: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'),
-    env: { ...process.env, DATABASE_URL: E2E.databaseUrl, STORAGE_DIR: E2E.storageDir, APP_URL: E2E.baseURL, ...zohoEnv },
-    encoding: 'utf8',
-  });
-  return JSON.parse(out.trim().split('\n').pop()!) as T;
-}
-
-/** Reads the mailboxes once, as the worker does every minute. */
-const readMailboxes = () => runScript<{ mailboxes: number; stored: number; failed: number }>('sync-mail.ts');
-
-const sentByCrm = async () => (await (await fetch(`${E2E.zohoUrl}/__test/sent`)).json()) as { to: string[]; subject: string; content: string; attachments: string[]; replyTo: string | null }[];
 
 test('an administrator gives one state a welcome text of its own', async ({ browser }) => {
   const { context, page } = await signIn(browser, 'admin');

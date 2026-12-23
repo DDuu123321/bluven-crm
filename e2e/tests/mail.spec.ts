@@ -1,9 +1,6 @@
-import { execFileSync } from 'node:child_process';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { expect, test, type Page } from '@playwright/test';
-import { E2E, zohoEnv } from '../env';
-import { expectStage, file, folder, messageText, pdf, png, shot, signIn, state, writeMessage } from './helpers';
+import { expect, test } from '@playwright/test';
+import { E2E } from '../env';
+import { expectStage, file, folder, messageText, openTab, pdf, png, readMailboxes, sentByCrm, shot, signIn, state, writeMessage } from './helpers';
 
 // E-mail with a customer, against a stand-in for Zoho: connecting a mailbox, writing from an
 // order, the customer's answer arriving with an attachment, and filing that attachment.
@@ -12,23 +9,6 @@ test.describe.configure({ mode: 'serial' });
 const lead = { externalId: 'mail-1', firstName: 'Mia', lastName: 'Mailer', phone: '0413 222 333', email: 'mia.mailer@example.com', address: '5 Letter Ln', suburb: 'Ryde', state: 'NSW', postcode: '2112', components: ['Solar'] };
 const SUBJECT = 'Your solar options';
 let orderUrl = '';
-
-/** Reads the mailboxes once, as the worker does every minute. */
-function readMailboxes(): { mailboxes: number; stored: number; failed: number } {
-  const out = execFileSync('pnpm', ['exec', 'tsx', 'scripts/sync-mail.ts'], {
-    cwd: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'),
-    env: { ...process.env, DATABASE_URL: E2E.databaseUrl, STORAGE_DIR: E2E.storageDir, APP_URL: E2E.baseURL, ...zohoEnv },
-    encoding: 'utf8',
-  });
-  return JSON.parse(out.trim().split('\n').pop()!) as { mailboxes: number; stored: number; failed: number };
-}
-
-const sentByCrm = async () => (await (await fetch(`${E2E.zohoUrl}/__test/sent`)).json()) as { to: string[]; subject: string; content: string; attachments: string[]; replyTo: string | null }[];
-
-async function openTab(page: Page, name: string) {
-  await page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name }).click();
-  await expect(page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name })).toHaveAttribute('aria-current', 'page');
-}
 
 test('a salesperson connects their own mailbox', async ({ browser }) => {
   const res = await fetch(`${E2E.baseURL}/api/intake/leads`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${state().intakeToken}` }, body: JSON.stringify({ leads: [lead] }) });

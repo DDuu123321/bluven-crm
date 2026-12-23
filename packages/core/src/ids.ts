@@ -68,6 +68,7 @@ export type IdPrefix =
   | 'bil'
   | 'lor'
   | 'ntc'
+  | 'srq'
   | 'ins'
   | 'sup'
   | 'eqp'

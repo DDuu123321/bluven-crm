@@ -1,7 +1,8 @@
-import { latestQuoteReading, type OperationsView } from '@bluven/core';
+import { latestQuoteReading, requestsOf, type OperationsView } from '@bluven/core';
 import { t } from '#i18n';
 import { ActionForm, FieldError, FormMessage, SubmitButton } from '@/components/client';
 import { OpsNotes } from '@/components/operations';
+import { RequestsCard } from '@/components/requests';
 import { Card, CardBody, CardHeader, Label, Textarea } from '@/components/ui';
 import { fmtDateTime, sentences } from '@/lib/fmt';
 import { addOpsNoteAction } from '../../actions';
@@ -20,6 +21,7 @@ export async function OverviewTab({ o, base }: { o: OpsOrder; base: string }) {
   const { ctx, order, latest, view, active, pending, deciding } = o;
   // Before they accept, what the quote lists. The assistant reads it soon after the push, and again when asked.
   const [quote, reader] = pending ? await Promise.all([latestQuoteReading(ctx.db, order.id), quoteReaderFor(ctx, order.id)]) : [null, undefined];
+  const requests = await requestsOf(ctx, { orderId: order.id });
   // On a closed job the line above the sections says when.
   const accepted = latest.decidedBy ? t('Accepted {date} by {name}.', { date: fmtDateTime(latest.decidedAt), name: latest.decidedBy.name }) : t('Accepted {date}.', { date: fmtDateTime(latest.decidedAt) });
   return (
@@ -42,6 +44,7 @@ export async function OverviewTab({ o, base }: { o: OpsOrder; base: string }) {
               <SalesNotesCard o={o} />
             </>
           )}
+          {requests.length > 0 && <RequestsCard requests={requests} />}
           {view && <NotesCard o={o} view={view} />}
         </div>
       </div>

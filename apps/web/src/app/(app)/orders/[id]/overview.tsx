@@ -12,6 +12,7 @@ import {
   getOrderTasks,
   getOrderTimeline,
   readFieldSources,
+  requestsOf,
   type Ctx,
   type LeadDetails,
   type OrderHeader,
@@ -20,6 +21,7 @@ import { assistantConfigured, getOrderBills, getOrderSummary } from '@bluven/int
 import { pageLanguage, t } from '#i18n';
 import { BillsCard, SummaryCard } from '@/components/assistant';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
+import { RequestsCard } from '@/components/requests';
 import { Timeline } from '@/components/timeline';
 import { Card, CardBody, CardHeader, Dl, Input, Label, Select, StageBadge, Textarea, cx } from '@/components/ui';
 import { fmtDateTime, inputDateTime, taskWords } from '@/lib/fmt';
@@ -40,7 +42,13 @@ function contactFields(values: string[]): string[] {
 
 export async function OverviewTab({ ctx, header, editable, staff, opened }: { ctx: Ctx; header: OrderHeader; editable: boolean; staff: boolean; opened: boolean }) {
   const { order } = header;
-  const [timeline, tasks, summary, bills] = await Promise.all([getOrderTimeline(ctx, order.id), getOrderTasks(ctx, order.id), getOrderSummary(ctx, order.id, pageLanguage()), getOrderBills(ctx, order.id, pageLanguage())]);
+  const [timeline, tasks, summary, bills, requests] = await Promise.all([
+    getOrderTimeline(ctx, order.id),
+    getOrderTasks(ctx, order.id),
+    getOrderSummary(ctx, order.id, pageLanguage()),
+    getOrderBills(ctx, order.id, pageLanguage()),
+    requestsOf(ctx, { orderId: order.id }),
+  ]);
   const assistant = assistantConfigured();
   const sources = readFieldSources(order.property.fieldSources);
   /** A property value with a mark saying it was not typed by a person, when that is the case. */
@@ -128,7 +136,7 @@ export async function OverviewTab({ ctx, header, editable, staff, opened }: { ct
           ) : (
             <ul className="divide-y divide-slate-100">
               {openTasks.map((task) => (
-                <li key={task.id} className="flex items-start justify-between gap-3 px-4 py-2.5">
+                <li key={task.id} className="flex items-start justify-between gap-3 px-5 py-2.5">
                   <div className="min-w-0">
                     <p className="text-sm text-slate-900">{taskWords(task).title}</p>
                     {task.notes && <p className="mt-0.5 text-xs whitespace-pre-wrap text-slate-500">{taskWords(task).notes}</p>}
@@ -144,13 +152,15 @@ export async function OverviewTab({ ctx, header, editable, staff, opened }: { ct
                 </li>
               ))}
               {doneTasks.map((task) => (
-                <li key={task.id} className="px-4 py-2 text-sm text-slate-400 line-through">
+                <li key={task.id} className="px-5 py-2 text-sm text-slate-400 line-through">
                   {taskWords(task).title}
                 </li>
               ))}
             </ul>
           )}
         </Card>
+
+        {requests.length > 0 && <RequestsCard requests={requests} />}
 
         <Card>
           <CardHeader
@@ -335,7 +345,7 @@ export async function OverviewTab({ ctx, header, editable, staff, opened }: { ct
             <CardHeader title={t('Other orders of this customer')} />
             <ul className="divide-y divide-slate-100">
               {header.siblings.map((s) => (
-                <li key={s.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-sm">
+                <li key={s.id} className="flex flex-wrap items-center justify-between gap-2 px-5 py-2.5 text-sm">
                   <Link href={`/orders/${s.id}`} className="font-medium text-brand-700 hover:underline">
                     {s.orderNo}
                   </Link>

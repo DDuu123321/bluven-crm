@@ -1,5 +1,6 @@
-// Sample data for looking around on your own computer: one account per role and sixteen orders
-// at different points, from a lead in the pool to a job that is installed, paid and closed. It goes through the same services the screens use, so what
+// Sample data for looking around on your own computer: one account per role, sixteen orders at
+// different points, from a lead in the pool to a job that is installed, paid and closed, and what
+// customers asked about after the sale. It goes through the same services the screens use, so what
 // it leaves behind is what real work would have left. Never for the real system: it only fills
 // a database that has no users and no orders yet.
 import { Readable } from 'node:stream';
@@ -21,6 +22,7 @@ import { addJobCost } from './costs';
 import { addPurchaseLine, arrivalGroup, changeJobLine, createEquipment, createPurchaseOrder, createSupplier, markListChecked, markPurchaseArrived, markPurchasePaid, setJobEquipment } from './purchasing';
 import { createQuote, markQuoteSent } from './quotes';
 import { BILL_DOC_TYPE, CERTIFICATE_DOC_TYPE, SOURCE_KEY, ensureReferenceData } from './reference';
+import { closeRequest, createRequest, passRequest } from './requests';
 import { holdOrder, markLost } from './sidestate';
 import { createWarehouse, recordStockCount } from './stock';
 import { createTask, logActivity } from './timeline';
@@ -35,6 +37,7 @@ export const DEMO_USERS = [
   { key: 'alex', email: 'alex@bluven.demo', name: 'Alex Sales', roles: ['SALES'] },
   { key: 'finance', email: 'finance@bluven.demo', name: 'Fay Finance', roles: ['FINANCE'] },
   { key: 'ops', email: 'ops@bluven.demo', name: 'Olly Ops', roles: ['OPS'] },
+  { key: 'support', email: 'support@bluven.demo', name: 'Sue Support', roles: ['SUPPORT'] },
 ] as const satisfies readonly { key: string; email: string; name: string; roles: Role[] }[];
 
 type DemoUserKey = (typeof DEMO_USERS)[number]['key'];
@@ -368,6 +371,16 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
   await take(henry, 'sam', ago(6, 2));
   await call(henry, 'sam', ago(5, 3), 'Townhouse: he needs the strata committee to approve panels on the shared roof first. Meeting is in two weeks.');
   await holdOrder(as('sam', ago(5, 2)), { orderId: henry, until: dateOnly(new Date(today.getTime() + 14 * DAY_MS)), note: 'Waiting for strata approval.' });
+
+  // After the sale: what customers called about. One request is answered and closed, one is with operations, one is to do.
+  const customerOf = async (orderId: string): Promise<string> => (await db.order.findUniqueOrThrow({ where: { id: orderId }, select: { customerId: true } })).customerId;
+  const app = await createRequest(as('support', ago(12, 4)), { customerId: await customerOf(oliver), channel: 'PHONE', subject: 'The battery is missing in the app', body: 'The app shows what the panels make and nothing about the battery.' });
+  await closeRequest(as('support', ago(12, 3)), { requestId: app.id, resolution: 'Added the battery to his account with the supplier. He sees it now.' });
+  const rattle = await createRequest(as('support', ago(1, 5)), { customerId: await customerOf(ava), channel: 'PHONE', subject: 'A panel rattles in the wind', body: 'The one at the edge of the roof, above the back door.' });
+  await passRequest(as('support', ago(1, 4)), { requestId: rattle.id, line: 'OPERATIONS', note: 'Can the electrician go back and check the clamps?' });
+  await createRequest(as('support', ago(0, 3)), { customerId: await customerOf(oliver), channel: 'PHONE', subject: 'The battery shows an error', body: 'A red light since this morning, and E-204 on the display. The backup circuit still works.' });
+  // And somebody who is on no record. The address they name is on Oliver's.
+  await createRequest(as('support', ago(0, 1)), { channel: 'PHONE', contactName: 'Harper Reid', contactPhone: '0491 575 789', subject: 'Moving the inverter', body: 'Calls about the system at 8 Scribbly Gum Pl. Wants to know whether the inverter can go into the garage.' });
 
   return { users: DEMO_USERS.length, orders: received };
 }

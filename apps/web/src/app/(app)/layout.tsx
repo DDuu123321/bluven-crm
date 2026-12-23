@@ -71,6 +71,16 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
       ],
     });
   }
+  // Everybody who deals with customers finds them again here, and what they got in touch about.
+  if (can(user, 'customers.view')) {
+    sections.push({
+      title: t('Customer care'),
+      items: [
+        { href: '/customers', label: t('Customers') },
+        { href: '/support', label: t('After-sales'), countKey: 'support', urgent: true },
+      ],
+    });
+  }
   sections.push({ items: [{ href: '/notifications', label: t('Notifications'), countKey: 'notifications' }] });
   const admin = [
     ...(can(user, 'config.manage')
@@ -112,14 +122,14 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-10 flex h-14 items-center justify-between gap-4 border-b border-slate-200/70 bg-canvas/80 px-4 backdrop-blur-md md:px-6 2xl:px-8">
           <Brand className="md:hidden" />
-          {can(user, 'orders.work') ? (
-            <Form action="/orders" className="relative hidden max-w-md flex-1 md:block">
+          {can(user, 'customers.view') ? (
+            <Form action={can(user, 'orders.work') ? '/orders' : '/customers'} className="relative hidden max-w-md flex-1 md:block">
               <input type="hidden" name="view" value="all" />
               <Search aria-hidden className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-slate-400" strokeWidth={1.75} />
               <input
                 type="search"
                 name="q"
-                aria-label={t('Search orders')}
+                aria-label={can(user, 'orders.work') ? t('Search orders') : t('Search customers')}
                 placeholder={t('Search name, phone, email, address or order number')}
                 className="h-9 w-full rounded-lg border border-slate-200 bg-surface pr-3 pl-9 text-sm shadow-xs transition-[border-color,box-shadow] placeholder:text-slate-400 focus:border-brand-500 focus:ring-3 focus:ring-brand-500/15 focus:outline-none"
               />

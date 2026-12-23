@@ -33,7 +33,7 @@ export default async function UnassignedPage({ searchParams }: { searchParams: P
         ]}
       />
       <Card className="mb-4">
-        <Form action="/orders/unassigned" className="flex flex-wrap items-end gap-3 px-4 py-3">
+        <Form action="/orders/unassigned" className="flex flex-wrap items-end gap-3 px-5 py-3">
           {history && <input type="hidden" name="tab" value="history" />}
           <div className="min-w-56 flex-1">
             <label htmlFor="q" className="mb-1 block text-xs font-medium text-slate-600">
@@ -54,7 +54,7 @@ export default async function UnassignedPage({ searchParams }: { searchParams: P
           </EmptyState>
         ) : (
           <ActionForm action={assignAction}>
-            <div className="flex flex-wrap items-end gap-3 border-b border-slate-100 px-4 py-3">
+            <div className="flex flex-wrap items-end gap-3 border-b border-slate-100 px-5 py-3">
               <div>
                 <label htmlFor="ownerId" className="mb-1 block text-xs font-medium text-slate-600">
                   {t('Assign selected to')}

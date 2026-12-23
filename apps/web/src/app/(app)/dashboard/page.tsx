@@ -104,7 +104,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
         <Stat label={t('Idle {label}+ days', { label: d.idleDays[2] })} value={d.totals.idle[2]} href="/orders?idle=3" tone={d.totals.idle[2] > 0 ? 'bad' : undefined} hint={t('Those without a deposit go back to the pool')} />
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         <Card className="xl:col-span-2">
           <CardHeader
             title={t('Leads by intake channel')}

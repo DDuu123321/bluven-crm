@@ -1,8 +1,10 @@
-// Reading connected mailboxes: what is exchanged with known customers goes onto their timeline,
-// everything else is left where it is and never stored.
+// Reading connected mailboxes: what is exchanged with known customers goes onto their timeline, and
+// what anybody sends to after-sales, or writes to it on the website, opens a request. Everything
+// else is left where it is and never stored.
 import { Prisma, type Db, type EmailAccount, type EmailDirection } from '@bluven/db';
 import {
   addActivity,
+  announceRequestMail,
   baseSubject,
   can,
   cleanFileName,
@@ -14,15 +16,20 @@ import {
   htmlToText,
   inTx,
   isActiveOrder,
+  isIgnoredSender,
   isManager,
   isOrderStaff,
   lockOrder,
   managerIds,
   newId,
+  normalizeEmailAddress,
   notifyUsers,
   nowOf,
+  offSalesSide,
   orderHref,
   parseMessageIds,
+  pickOrder,
+  requestForMail,
   safeExtension,
   stripQuotedReply,
   syncOrderStage,
@@ -31,11 +38,13 @@ import {
   userIdsWithRoles,
   withJobLock,
   type Ctx,
+  type Mailbox,
   type Role,
   type TempFile,
 } from '@bluven/core';
 import { MailApiError, type MailApi, type MailFolder, type MailListItem } from '../zoho/client';
-import { MAX_READ_ATTEMPTS, problemsOf, removeOrphanedMailboxes, type MailDeps, type ProblemMessage } from './accounts';
+import { MAX_READ_ATTEMPTS, problemsOf, removeOrphanedMailboxes, supportAddressOf, type MailDeps, type ProblemMessage } from './accounts';
+import { answerTo, readWebsiteMail, websiteMailKind, type WebsiteMail } from './website';
 
 export interface MailFolderRef {
   id: string;
@@ -142,10 +151,11 @@ export interface MailSyncResult {
 
 export type SyncAccount = EmailAccount & { user: { id: string; name: string; email: string; roles: string[] } };
 
-/** Addresses that belong to the company's own people: staff accounts and connected mailboxes. */
+/** Addresses that are the company's own: staff accounts, connected mailboxes, after-sales, and the one the CRM sends its notices from. */
 export async function internalAddresses(db: Db): Promise<Set<string>> {
-  const [users, mailboxes] = await Promise.all([db.user.findMany({ select: { email: true } }), db.emailAccount.findMany({ select: { addresses: true } })]);
-  return new Set([...users.map((u) => u.email.toLowerCase()), ...mailboxes.flatMap((m) => m.addresses)]);
+  const [users, mailboxes] = await Promise.all([db.user.findMany({ select: { email: true } }), db.emailAccount.findMany({ select: { addresses: true, supportAddress: true } })]);
+  const others = [...mailboxes.map((m) => m.supportAddress), normalizeEmailAddress(getConfig().mailFrom)].filter((a): a is string => !!a);
+  return new Set([...users.map((u) => u.email.toLowerCase()), ...mailboxes.flatMap((m) => m.addresses), ...others]);
 }
 
 /** Whether the mailbox belongs to somebody in operations. */
@@ -153,13 +163,52 @@ const inOperations = (user: { id: string; roles: string[] }): boolean => can({ i
 
 /**
  * Whether mail in this mailbox is operations' correspondence with the customer, which the
- * salesperson does not read: the owner is in operations and is not selling the order it is on.
- * Mail on no order goes by whether the owner sells at all.
+ * salesperson does not read: the owner is in operations and is not selling the order it is on, or
+ * in after-sales and the order has been with operations. Mail on no order goes by whether the
+ * owner sells at all.
  */
-function onOpsSide(user: { id: string; roles: string[] }, order: { ownerId: string | null } | null): boolean {
-  if (!inOperations(user)) return false;
+function onOpsSide(user: { id: string; roles: string[] }, order: { ownerId: string | null; firstPushedAt: Date | null } | null): boolean {
   const who = { id: user.id, roles: user.roles as Role[] };
-  return order ? !isOrderStaff(who, order) : !isManager(who) && !who.roles.includes('SALES');
+  if (!inOperations(user) && !who.roles.includes('SUPPORT')) return false;
+  if (!order) return !isManager(who) && !who.roles.includes('SALES');
+  return !isOrderStaff(who, order) && (inOperations(user) || !!order.firstPushedAt);
+}
+
+/** What a mailbox is to after-sales: the address customers write to, and whether everything that arrives here counts as sent to it. */
+export interface SupportMail {
+  address: string;
+  all: boolean;
+}
+
+export function supportMailOf(account: SyncAccount): SupportMail | null {
+  const address = supportAddressOf(account);
+  return address ? { address, all: address === account.address } : null;
+}
+
+export const domainOf = (address: string): string => address.slice(address.lastIndexOf('@') + 1);
+
+/** Whether a message's headers say that no person wrote it: an out-of-office notice, a report, a mailing to many. */
+export function isAutomatic(headers: Record<string, string[]>): boolean {
+  const first = (name: string) => headers[name]?.[0]?.trim().toLowerCase() ?? '';
+  const submitted = first('auto-submitted');
+  return (!!submitted && submitted !== 'no') || /^(bulk|junk|auto_reply)/.test(first('precedence')) || !!first('x-autoreply') || !!first('x-autorespond');
+}
+
+/** A report that something we sent did not arrive. A machine writes it, and somebody has to see to it all the same. */
+const isFailureReport = (item: MailListItem, headers: Record<string, string[]>): boolean => /^(mailer-daemon|postmaster)@/.test(item.from?.address ?? '') || /report-type="?delivery-status/i.test(headers['content-type']?.[0] ?? '');
+
+const NO_REPLY = /(^|[._+-])(no-?reply|do-?not-?reply|mailer-daemon|postmaster|bounces?)([._+-]|@)/;
+
+/**
+ * Whether what a stranger sent to after-sales is a newsletter, a notice or another machine's mail,
+ * which nobody has to see to. A group puts list headers of its own on what it passes on to its
+ * members: those that name the company's domain say nothing about who wrote.
+ */
+export function isMachineMail(item: MailListItem, headers: Record<string, string[]>, supportAddress: string): boolean {
+  const lists = [...(headers['list-id'] ?? []), ...(headers['list-unsubscribe'] ?? [])];
+  const foreign = lists.filter((value) => !value.toLowerCase().includes(domainOf(supportAddress)));
+  const passedOn = lists.length > 0 && foreign.length === 0;
+  return NO_REPLY.test(item.from?.address ?? '') || isAutomatic(headers) || foreign.length > 0 || (!passedOn && /^list/i.test(headers['precedence']?.[0]?.trim() ?? ''));
 }
 
 /**
@@ -208,27 +257,16 @@ async function relationWatermark(db: Db, account: SyncAccount): Promise<string> 
   return newest ? new Date(newest).toISOString() : '';
 }
 
-/**
- * Which order a message belongs to: the one its conversation is already on; otherwise the
- * customer's only order that is still being worked on, by sales or by operations; with none,
- * their latest order, so that mail after a job is closed is still seen. With several a person
- * decides.
- */
-async function pickOrder(tx: Prisma.TransactionClient, customerId: string, threadOrderId: string | null): Promise<string | null> {
-  const orders = await tx.order.findMany({ where: { customerId }, orderBy: { createdAt: 'desc' }, select: { id: true, stage: true, sideState: true } });
-  if (threadOrderId && orders.some((o) => o.id === threadOrderId)) return threadOrderId;
-  const open = orders.filter(isActiveOrder);
-  if (open.length === 1) return open[0]!.id;
-  if (open.length === 0) return orders[0]?.id ?? null;
-  return null;
-}
-
 /** PostgreSQL does not take a NUL character in text, and one in a subject would stop the message from ever being stored. */
 const clean = (text: string): string => text.replaceAll('\u0000', '');
 
-async function stageAttachments(ctx: Ctx, api: MailApi, account: EmailAccount, item: MailListItem, customerId: string): Promise<StagedAttachment[]> {
+/** Where a message's files are kept. Those of a request stay where they were put when it is matched to a customer. */
+const attachmentKey = (m: { id: string; customerId: string | null }, attachmentId: string, fileName: string): string => `mail/${m.customerId ?? 'unmatched'}/${m.id}/${attachmentId}${safeExtension(fileName)}`;
+
+async function stageAttachments(ctx: Ctx, api: MailApi, account: EmailAccount, item: MailListItem, customerId: string | null): Promise<StagedAttachment[]> {
   const staged: StagedAttachment[] = [];
   const max = getConfig().maxUploadBytes;
+  // People who are not on record share one allowance: an address costs nothing to make up.
   const today = await ctx.db.emailAttachment.aggregate({ _sum: { sizeBytes: true }, where: { storageKey: { not: null }, createdAt: { gte: new Date(nowOf(ctx).getTime() - DAY_MS) }, message: { customerId, direction: 'IN' } } });
   let room = MAX_STORED_PER_CUSTOMER_PER_DAY - (today._sum.sizeBytes ?? 0);
   for (const info of (await api.listAttachments(account.providerAccountId, item.folderId, item.messageId)).slice(0, MAX_ATTACHMENTS)) {
@@ -239,7 +277,8 @@ async function stageAttachments(ctx: Ctx, api: MailApi, account: EmailAccount, i
       continue;
     }
     if (info.size > room) {
-      skip(`This customer has sent more than ${Math.round(MAX_STORED_PER_CUSTOMER_PER_DAY / 1024 / 1024)} MB of attachments within a day; open it in the mailbox.`);
+      const mb = Math.round(MAX_STORED_PER_CUSTOMER_PER_DAY / 1024 / 1024);
+      skip(customerId ? `This customer has sent more than ${mb} MB of attachments within a day; open it in the mailbox.` : `People who are not on record have sent more than ${mb} MB of attachments within a day; open it in the mailbox.`);
       continue;
     }
     try {
@@ -268,7 +307,7 @@ interface OnRecord {
 /** What the customer records say about the addresses on one page of messages. */
 export interface PageFacts {
   /** By provider message id: the message is stored already. */
-  known: Map<string, { id: string; providerThreadId: string | null; messageIdHeader: string | null; sentById: string | null }>;
+  known: Map<string, { id: string; providerThreadId: string | null; messageIdHeader: string | null; sentById: string | null; requestId: string | null; viaWebsite: boolean }>;
   /** By address: the customers who have it on record, the one who has had it longest first. */
   byAddress: Map<string, OnRecord[]>;
   /** By the provider's conversation id: the newest stored message of that conversation in this mailbox. */
@@ -285,27 +324,37 @@ function rememberChecked(key: string): void {
   headersChecked.add(key);
 }
 
-/** A message held in this mailbox that another one belongs with. */
+/** A message held in this mailbox that another one belongs with. Without a customer it is in a request that nobody has matched to one yet. */
 interface HeldMessage {
-  customerId: string;
+  customerId: string | null;
   orderId: string | null;
+  requestId: string | null;
+}
+
+/**
+ * The customers who have an address on record. The same address on two records goes to the one that
+ * had it first, as it does for leads, unless the message belongs to a conversation with one of the
+ * others.
+ */
+async function recordsOf(db: Db, addresses: string[]): Promise<Map<string, OnRecord[]>> {
+  const out = new Map<string, OnRecord[]>();
+  if (addresses.length === 0) return out;
+  for (const row of await db.customerEmail.findMany({ where: { email: { in: addresses } }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { email: true, customerId: true, unconfirmed: true } })) {
+    out.set(row.email, [...(out.get(row.email) ?? []), { customerId: row.customerId, unconfirmed: row.unconfirmed }]);
+  }
+  return out;
 }
 
 export async function factsFor(db: Db, account: SyncAccount, items: MailListItem[]): Promise<PageFacts> {
   const facts: PageFacts = { known: new Map(), byAddress: new Map(), threads: new Map() };
   if (items.length === 0) return facts;
-  for (const row of await db.emailMessage.findMany({ where: { accountId: account.id, providerMessageId: { in: items.map((i) => i.messageId) } }, select: { id: true, providerMessageId: true, providerThreadId: true, messageIdHeader: true, sentById: true } })) {
+  for (const row of await db.emailMessage.findMany({ where: { accountId: account.id, providerMessageId: { in: items.map((i) => i.messageId) } }, select: { id: true, providerMessageId: true, providerThreadId: true, messageIdHeader: true, sentById: true, requestId: true, viaWebsite: true } })) {
     facts.known.set(row.providerMessageId!, row);
   }
-  const fresh = items.filter((i) => !facts.known.has(i.messageId));
-  const addresses = [...new Set(fresh.flatMap((i) => [...(i.from ? [i.from.address] : []), ...i.to.map((m) => m.address), ...i.cc.map((m) => m.address)]))];
-  if (addresses.length) {
-    // The same address on two records goes to the one that had it first, as it does for leads,
-    // unless the message belongs to a conversation with one of the others.
-    for (const row of await db.customerEmail.findMany({ where: { email: { in: addresses } }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { email: true, customerId: true, unconfirmed: true } })) {
-      facts.byAddress.set(row.email, [...(facts.byAddress.get(row.email) ?? []), { customerId: row.customerId, unconfirmed: row.unconfirmed }]);
-    }
-  }
+  // In an after-sales mailbox a message that is stored already can still turn out to belong to a request.
+  const support = !!supportMailOf(account);
+  const fresh = items.filter((i) => !facts.known.has(i.messageId) || (support && !facts.known.get(i.messageId)!.requestId));
+  facts.byAddress = await recordsOf(db, [...new Set(fresh.flatMap((i) => [...(i.from ? [i.from.address] : []), ...i.to.map((m) => m.address), ...i.cc.map((m) => m.address)]))]);
   const threadIds = [...new Set(fresh.map((i) => i.threadId).filter((t): t is string => !!t))];
   if (threadIds.length) {
     // Zoho gives a conversation the id of its first message, and gives it only once there is a
@@ -313,23 +362,33 @@ export async function factsFor(db: Db, account: SyncAccount, items: MailListItem
     const rows = await db.emailMessage.findMany({
       where: { accountId: account.id, OR: [{ providerThreadId: { in: threadIds } }, { providerMessageId: { in: threadIds } }] },
       orderBy: [{ sentAt: 'asc' }, { id: 'asc' }],
-      select: { customerId: true, orderId: true, providerThreadId: true, providerMessageId: true },
+      select: { customerId: true, orderId: true, requestId: true, providerThreadId: true, providerMessageId: true },
     });
     for (const row of rows) {
-      for (const key of new Set([row.providerThreadId, row.providerMessageId])) if (key && threadIds.includes(key)) facts.threads.set(key, { customerId: row.customerId, orderId: row.orderId });
+      for (const key of new Set([row.providerThreadId, row.providerMessageId])) {
+        if (!key || !threadIds.includes(key)) continue;
+        // A conversation is a request's when any message of it is.
+        const before = facts.threads.get(key);
+        facts.threads.set(key, { customerId: row.customerId, orderId: row.orderId, requestId: row.requestId ?? (before?.customerId === row.customerId ? before.requestId : null) });
+      }
     }
   }
   return facts;
 }
 
 interface Placement {
-  customerId: string;
+  /** Null for somebody who is not on record: only what they send to after-sales is taken in. */
+  customerId: string | null;
   direction: EmailDirection;
   /** A sender whose address is not, or not confirmed to be, the customer's. */
   unknownSender: string | null;
   threadOrderId: string | null;
   /** Placed only because its conversation is followed: the addresses alone would not have matched. */
   viaThread: boolean;
+  /** Mail to or from after-sales, by its addresses or because its conversation is a request's. */
+  support: boolean;
+  /** The request its conversation belongs to. */
+  requestId: string | null;
 }
 
 /**
@@ -347,12 +406,23 @@ function betweenColleagues(item: MailListItem, folder: MailFolderRef, own: Set<s
   return directionOf(item, folder, own) === 'IN' && (!item.from || own.has(item.from.address) || internal.has(item.from.address));
 }
 
+/** Whether a message was sent to after-sales, or by it. */
+const addressedToSupport = (item: MailListItem, direction: EmailDirection, support: SupportMail): boolean =>
+  support.all || (direction === 'OUT' ? item.from?.address === support.address : [...item.to, ...item.cc].some((m) => m.address === support.address));
+
 /**
- * Whose mail this is, going by what the list shows. Null for mail that is not with a customer.
- * `answered` is the message held in this mailbox that the message's own headers say it answers,
- * for when the provider has not put the two in one conversation.
+ * Whose mail this is, going by what the list shows. Null for mail that is neither with a customer
+ * nor sent to after-sales. `answered` is the message held in this mailbox that the message's own
+ * headers say it answers, for when the provider has not put the two in one conversation.
  */
-export function placeMessage(item: MailListItem, folder: MailFolderRef, own: Set<string>, internal: Set<string>, facts: Pick<PageFacts, 'byAddress' | 'threads'> & { answered?: HeldMessage | null }): Placement | null {
+export function placeMessage(
+  item: MailListItem,
+  folder: MailFolderRef,
+  own: Set<string>,
+  internal: Set<string>,
+  facts: Pick<PageFacts, 'byAddress' | 'threads'> & { answered?: HeldMessage | null },
+  support: SupportMail | null = null,
+): Placement | null {
   const direction = directionOf(item, folder, own);
   if (betweenColleagues(item, folder, own, internal)) return null;
   const earlier = (item.threadId ? facts.threads.get(item.threadId) : undefined) ?? facts.answered ?? undefined;
@@ -389,25 +459,88 @@ export function placeMessage(item: MailListItem, folder: MailFolderRef, own: Set
     viaThread = true;
     if (direction === 'IN') unknownSender = item.from!.address;
   }
-  if (!customerId) return null;
-  return { customerId, direction, unknownSender, threadOrderId: earlier && earlier.customerId === customerId ? earlier.orderId : null, viaThread };
+  // A request that nobody has matched to a customer yet keeps its conversation, whoever is found to be writing.
+  const requestId = earlier && (!earlier.customerId || earlier.customerId === customerId) ? earlier.requestId : null;
+  const toSupport = !!requestId || (!!support && addressedToSupport(item, direction, support));
+  if (!customerId && !viaThread) {
+    // Somebody who is not on record. The company's own domain is a colleague without an account, or one of its systems.
+    if (direction === 'OUT' || !toSupport || domainOf(item.from!.address) === domainOf(support!.address)) return null;
+    unknownSender = item.from!.address;
+  }
+  return { customerId, direction, unknownSender, threadOrderId: earlier && earlier.customerId === customerId ? earlier.orderId : null, viaThread, support: toSupport, requestId };
 }
 
-/** Stores one message that belongs to a customer. Returns whether it was new. */
-async function storeMessage(ctx: Ctx, api: MailApi, account: SyncAccount, item: MailListItem, placed: Placement, headersRead?: Record<string, string[]>): Promise<{ stored: boolean; attachments: number }> {
+/** Whether an address is the company's: a colleague's, a mailbox's, the CRM's own, or any other of its domain. */
+const isOurs = (address: string, own: Set<string>, internal: Set<string>, support: SupportMail): boolean => own.has(address) || internal.has(address) || domainOf(address) === domainOf(support.address);
+
+/** Received mail to after-sales that comes from an address of the company itself. */
+export const fromTheCompany = (item: MailListItem, folder: MailFolderRef, own: Set<string>, internal: Set<string>, support: SupportMail): boolean =>
+  folder.kind !== 'sent' && !!item.from && isOurs(item.from.address, own, internal, support) && addressedToSupport(item, 'IN', support);
+
+/**
+ * Who is behind such a message. Mostly nobody else: it is a colleague's, or a notice of one of the
+ * company's systems. But the website writes for the customers who use its form or its chat, and a
+ * group may put its own address in the place of the sender's; such a message says whom to answer.
+ * `writer` is null for somebody who left the website's chat a telephone number only.
+ */
+export function writerBehind(item: MailListItem, headers: Record<string, string[]>, own: Set<string>, internal: Set<string>, support: SupportMail): { website: boolean; writer: Mailbox | null } | null {
+  const kind = websiteMailKind(item.subject);
+  if (kind === 'lead' || (kind === 'other' && ![...item.to, ...item.cc].some((m) => m.address === support.address))) return null;
+  const writer = answerTo(headers, (address) => isOurs(address, own, internal, support));
+  if (kind) return { website: true, writer };
+  // "Jane Smith via Support" is how a group names the sender whose place it takes.
+  return writer && { website: false, writer: { address: writer.address, name: writer.name || (/^['"]?(.*?\S)['"]?\s+via\s/i.exec(item.from!.name)?.[1] ?? '') } };
+}
+
+/** The website's message as the customer's own, with the original it was read from. */
+type FromWebsite = WebsiteMail & { html: string };
+
+/** Whose it is, going by the address they gave there. Every message sent from the website stands for itself, whatever the provider files it with. */
+function placeFromWebsite(address: string, facts: Pick<PageFacts, 'byAddress'>): Placement {
+  const theirs = facts.byAddress.get(address)?.[0];
+  return { customerId: theirs?.customerId ?? null, direction: 'IN', unknownSender: theirs && !theirs.unconfirmed ? null : address || null, threadOrderId: null, viaThread: false, support: true, requestId: null };
+}
+
+/** What after-sales is told about at once. Older mail that is read in later goes to the list without a notice. */
+const isRecent = (ctx: Ctx, at: Date): boolean => nowOf(ctx).getTime() - at.getTime() < 2 * DAY_MS;
+
+/**
+ * Puts a message that is stored already into a request: it reached a colleague's mailbox first, or
+ * it was read before this mailbox took in after-sales mail. It stays on the order it is on. What
+ * we sent only goes into the request its conversation has already.
+ */
+async function fileUnderRequest(ctx: Ctx, emailId: string, placed: Placement, automatic: boolean): Promise<void> {
+  await inTx(ctx.db, async (tx) => {
+    const m = await tx.emailMessage.findUniqueOrThrow({ where: { id: emailId }, select: { customerId: true, orderId: true, requestId: true, direction: true, fromName: true, fromAddress: true, subject: true, bodyText: true, sentAt: true, unknownSender: true, activityId: true } });
+    if (m.requestId || m.direction !== placed.direction) return;
+    const theirs = placed.requestId ? await tx.serviceRequest.count({ where: { id: placed.requestId, customerId: m.customerId } }) : 0;
+    const found = await requestForMail(tx, ctx, { direction: m.direction, at: m.sentAt, customerId: m.customerId, orderId: m.orderId, requestId: theirs ? placed.requestId : null, name: m.fromName, address: m.fromAddress, subject: m.subject, automatic });
+    if (!found) return;
+    await tx.emailMessage.update({ where: { id: emailId }, data: { requestId: found.request.id } });
+    if (m.activityId) await tx.activity.updateMany({ where: { id: m.activityId }, data: { requestId: found.request.id } });
+    if (m.direction !== 'IN' || automatic || !isRecent(ctx, m.sentAt)) return;
+    const who = m.unknownSender && m.fromName ? `${m.fromName} <${m.fromAddress}>` : m.fromName || m.fromAddress;
+    await announceRequestMail(tx, systemCtx(ctx.db, who, ctx.now), found.request, { isNew: found.isNew, who, subject: m.subject || '(no subject)', snippet: emailSnippet(stripQuotedReply(m.bodyText), 200) });
+  });
+}
+
+/** Stores one message that belongs to a customer or to a request. Returns whether it was new. */
+async function storeMessage(ctx: Ctx, api: MailApi, account: SyncAccount, item: MailListItem, placed: Placement, headersRead?: Record<string, string[]>, web?: FromWebsite): Promise<{ stored: boolean; attachments: number }> {
   const db = ctx.db;
   const none = { stored: false, attachments: 0 };
-  const { customerId, direction, unknownSender } = placed;
+  const { direction } = placed;
   const own = new Set(account.addresses);
 
   const headers = headersRead ?? (await api.getHeaders(account.providerAccountId, item.folderId, item.messageId));
   const messageIdHeader = parseMessageIds(headers['message-id']?.join(' '))[0] ?? null;
   const inReplyTo = parseMessageIds(headers['in-reply-to']?.join(' '))[0] ?? null;
   const references = parseMessageIds(headers['references']?.join(' '));
+  const answers = [...new Set([...(inReplyTo ? [inReplyTo] : []), ...references])];
+  const automatic = !web && isAutomatic(headers) && !isFailureReport(item, headers);
   const provider = { providerMessageId: item.messageId, providerThreadId: item.threadId ?? item.messageId, providerFolderId: item.folderId };
   if (messageIdHeader) {
     // The same message reached us before: through a colleague's mailbox, or it was written in the CRM.
-    const same = await db.emailMessage.findUnique({ where: { messageIdHeader }, select: { id: true, accountId: true, providerMessageId: true, providerThreadId: true, sentById: true, opsSide: true, activityId: true, order: { select: { ownerId: true } } } });
+    const same = await db.emailMessage.findUnique({ where: { messageIdHeader }, select: { id: true, accountId: true, providerMessageId: true, providerThreadId: true, sentById: true, opsSide: true, activityId: true, requestId: true, order: { select: { ownerId: true, firstPushedAt: true } } } });
     if (same) {
       if (same.accountId === account.id && !same.providerMessageId) await db.emailMessage.update({ where: { id: same.id }, data: provider });
       else if (same.accountId === account.id && same.sentById && direction === 'OUT' && same.providerMessageId !== item.messageId) {
@@ -418,10 +551,12 @@ async function storeMessage(ctx: Ctx, api: MailApi, account: SyncAccount, item: 
       }
       // It was filed as operations' mail and now turns up in a mailbox on the sales side too: the
       // customer wrote to both, so the salesperson has it anyway.
-      if (same.opsSide && same.accountId !== account.id && !onOpsSide(account.user, same.order)) {
+      if (same.opsSide && same.accountId !== account.id && !placed.support && !onOpsSide(account.user, same.order)) {
         await db.emailMessage.update({ where: { id: same.id }, data: { opsSide: false } });
         if (same.activityId) await db.activity.updateMany({ where: { id: same.activityId }, data: { opsSide: false } });
       }
+      // Written to a colleague and to after-sales at once, and the colleague's mailbox was read first.
+      if (placed.support && !same.requestId) await fileUnderRequest(ctx, same.id, placed, automatic);
       return none;
     }
   }
@@ -449,27 +584,42 @@ async function storeMessage(ctx: Ctx, api: MailApi, account: SyncAccount, item: 
 
   // Where the provider's conversation id does not lead, the message's own headers may: it answers something we hold.
   let threadOrderId = placed.threadOrderId;
-  if (!threadOrderId && (inReplyTo || references.length)) {
-    const answered = await db.emailMessage.findFirst({ where: { customerId, orderId: { not: null }, messageIdHeader: { in: [...new Set([...(inReplyTo ? [inReplyTo] : []), ...references])] } }, orderBy: { sentAt: 'desc' }, select: { orderId: true } });
+  if (!threadOrderId && placed.customerId && answers.length) {
+    const answered = await db.emailMessage.findFirst({ where: { customerId: placed.customerId, orderId: { not: null }, messageIdHeader: { in: answers } }, orderBy: { sentAt: 'desc' }, select: { orderId: true } });
     threadOrderId = answered?.orderId ?? null;
   }
+  let requestId = placed.requestId;
+  if (!requestId && placed.support && answers.length) {
+    const answered = await db.emailMessage.findFirst({ where: { customerId: placed.customerId, requestId: { not: null }, messageIdHeader: { in: answers } }, orderBy: { sentAt: 'desc' }, select: { requestId: true } });
+    requestId = answered?.requestId ?? null;
+  }
 
-  const html = await api.getContent(account.providerAccountId, item.folderId, item.messageId);
-  const bodyText = clean(html ? htmlToText(html.slice(0, MAX_HTML)) : item.summary).slice(0, MAX_TEXT);
+  const html = web?.html ?? (await api.getContent(account.providerAccountId, item.folderId, item.messageId));
+  const bodyText = clean(web?.text ?? (html ? htmlToText(html.slice(0, MAX_HTML)) : item.summary)).slice(0, MAX_TEXT);
   const subject = clean(item.subject).slice(0, 500);
-  const staged = item.hasAttachment ? await stageAttachments(ctx, api, account, item, customerId) : [];
-  const customer = await db.customer.findUniqueOrThrow({ where: { id: customerId }, select: { firstName: true, lastName: true } });
-  const customerName = fullName(customer);
+  const staged = item.hasAttachment ? await stageAttachments(ctx, api, account, item, placed.customerId) : [];
   const id = newId('eml');
   const committed: string[] = [];
 
   try {
     await inTx(db, async (tx) => {
-      const orderId = await pickOrder(tx, customerId, threadOrderId);
-      if (orderId) await lockOrder(tx, orderId);
-      const opsSide = onOpsSide(account.user, orderId ? await tx.order.findUniqueOrThrow({ where: { id: orderId }, select: { ownerId: true } }) : null);
       const others = (direction === 'OUT' ? [...item.to, ...item.cc] : [item.from!, ...item.to, ...item.cc]).filter((m) => !own.has(m.address));
       const counterpart = direction === 'IN' ? item.from! : (others[0] ?? item.to[0] ?? { name: '', address: '' });
+      const found = placed.support
+        ? await requestForMail(tx, ctx, { direction, at: item.time, customerId: placed.customerId, orderId: threadOrderId, requestId, name: clean(counterpart.name), address: counterpart.address, phone: clean(web?.phone ?? ''), viaWebsite: !!web, subject, automatic })
+        : null;
+      const request = found?.request ?? null;
+      // What is in a request goes where the request is, which somebody may have said since the message was placed.
+      const customerId = request ? request.customerId : placed.customerId;
+      const orderId = request ? request.orderId : customerId ? await pickOrder(tx, customerId, threadOrderId) : null;
+      if (orderId && !request) await lockOrder(tx, orderId);
+      const unknownSender = direction === 'IN' && !customerId ? counterpart.address || null : placed.unknownSender;
+      const customer = customerId ? await tx.customer.findUniqueOrThrow({ where: { id: customerId }, select: { firstName: true, lastName: true } }) : null;
+      const customerName = customer ? fullName(customer) : counterpart.name || counterpart.address || (web?.phone ?? '');
+      /** After-sales sees to it. What its people write to a customer without being asked is their mail like anybody else's. */
+      const afterSales = !!request || (placed.support && direction === 'IN');
+      const mailOrder = orderId ? await tx.order.findUniqueOrThrow({ where: { id: orderId }, select: { ownerId: true, firstPushedAt: true } }) : null;
+      const opsSide = afterSales ? offSalesSide(mailOrder) : onOpsSide(account.user, mailOrder);
       // A name is whatever its sender typed: for someone who is not confirmed to be the customer the address goes with it.
       const who = clean(direction === 'OUT' ? customerName : unknownSender ? (counterpart.name ? `${counterpart.name} <${counterpart.address}>` : counterpart.address) : counterpart.name || customerName);
       // Sent mail is the mailbox owner's doing; received mail is nobody's in the CRM.
@@ -478,8 +628,9 @@ async function storeMessage(ctx: Ctx, api: MailApi, account: SyncAccount, item: 
       const activityId = await addActivity(tx, actor, {
         customerId,
         orderId,
+        requestId: request?.id ?? null,
         type: direction === 'IN' ? 'EMAIL_IN' : 'EMAIL_OUT',
-        summary: `${direction === 'IN' ? 'Email from' : 'Email to'} ${who}: ${subject || '(no subject)'}`,
+        summary: `${web ? 'Website message from' : direction === 'IN' ? 'Email from' : 'Email to'} ${who}: ${subject || '(no subject)'}`,
         body: shown.slice(0, 4000),
         occurredAt: item.time,
         payload: { emailId: id, attachments: staged.length, unknownSender },
@@ -491,6 +642,7 @@ async function storeMessage(ctx: Ctx, api: MailApi, account: SyncAccount, item: 
           accountId: account.id,
           customerId,
           orderId,
+          requestId: request?.id ?? null,
           direction,
           ...provider,
           messageIdHeader,
@@ -505,6 +657,7 @@ async function storeMessage(ctx: Ctx, api: MailApi, account: SyncAccount, item: 
           bodyHtml: html ? clean(html).slice(0, MAX_HTML) : null,
           sentAt: item.time,
           unknownSender,
+          viaWebsite: !!web,
           activityId,
           opsSide,
           createdAt: nowOf(ctx),
@@ -514,7 +667,7 @@ async function storeMessage(ctx: Ctx, api: MailApi, account: SyncAccount, item: 
         const attachmentId = newId('ema');
         let storageKey: string | null = null;
         if (s.temp) {
-          storageKey = `mail/${customerId}/${id}/${attachmentId}${safeExtension(s.name)}`;
+          storageKey = attachmentKey({ id, customerId }, attachmentId, s.name);
           await getStorage().commit(s.temp.tempPath, storageKey);
           committed.push(storageKey);
         }
@@ -523,12 +676,16 @@ async function storeMessage(ctx: Ctx, api: MailApi, account: SyncAccount, item: 
         });
       }
 
-      const recent = nowOf(ctx).getTime() - item.time.getTime() < 2 * DAY_MS;
+      const recent = isRecent(ctx, item.time);
+      if (afterSales) {
+        if (found && direction === 'IN' && recent && !automatic) await announceRequestMail(tx, actor, found.request, { isNew: found.isNew, who, subject: subject || '(no subject)', snippet: emailSnippet(shown, 200) });
+        return;
+      }
       if (!orderId) {
         // The customer has several open orders and nobody has said which one this is about. The
         // people who could say are told; until then it is on no order's timeline.
         if (direction === 'IN' && recent && !opsSide) {
-          const open = (await tx.order.findMany({ where: { customerId }, orderBy: { createdAt: 'desc' }, select: { id: true, stage: true, sideState: true, ownerId: true } })).filter(isActiveOrder);
+          const open = (await tx.order.findMany({ where: { customerId: customerId! }, orderBy: { createdAt: 'desc' }, select: { id: true, stage: true, sideState: true, ownerId: true } })).filter(isActiveOrder);
           const owners = [...new Set(open.map((o) => o.ownerId).filter((o): o is string => !!o))];
           for (const ownerId of owners.length ? owners : await managerIds(tx)) {
             const theirs = open.find((o) => o.ownerId === ownerId) ?? open[0];
@@ -632,7 +789,7 @@ async function retryAttachments(ctx: Ctx, api: MailApi, account: SyncAccount, ca
     let temp: TempFile | null = null;
     try {
       temp = await getStorage().writeTemp(await api.downloadAttachment(account.providerAccountId, a.message.providerFolderId!, a.message.providerMessageId!, a.providerAttachmentId!), getConfig().maxUploadBytes);
-      const storageKey = `mail/${a.message.customerId}/${a.message.id}/${a.id}${safeExtension(a.fileName)}`;
+      const storageKey = attachmentKey(a.message, a.id, a.fileName);
       await getStorage().commit(temp.tempPath, storageKey);
       // The assistant set it aside as a file it could not see: now it can.
       await ctx.db.emailAttachment.update({
@@ -693,6 +850,7 @@ export async function syncMailbox(ctx: Ctx, accountId: string, api: MailApi, opt
   const rescanFrom = new Date(Math.max(account.syncFrom.getTime(), now.getTime() - RESCAN_DAYS * DAY_MS));
   const internal = await internalAddresses(db);
   const own = new Set(account.addresses);
+  const support = supportMailOf(account);
   const involved = new Map<string, boolean>();
   const isInvolved = async (customerId: string): Promise<boolean> => {
     if (account.scope === 'ALL') return true;
@@ -710,11 +868,11 @@ export async function syncMailbox(ctx: Ctx, accountId: string, api: MailApi, opt
     });
     return !!held;
   };
-  /** The message held in this mailbox that In-Reply-To or References names, the most recent first. */
+  /** The message held in this mailbox that In-Reply-To or References names, the most recent first. For after-sales, one of a request in whichever mailbox. */
   const heldAnswered = async (headers: Record<string, string[]>): Promise<HeldMessage | null> => {
     const ids = [...new Set([...parseMessageIds(headers['in-reply-to']?.join(' ')), ...parseMessageIds(headers['references']?.join(' '))])];
     if (!ids.length) return null;
-    return db.emailMessage.findFirst({ where: { accountId: account.id, messageIdHeader: { in: ids } }, orderBy: { sentAt: 'desc' }, select: { customerId: true, orderId: true } });
+    return db.emailMessage.findFirst({ where: { messageIdHeader: { in: ids }, OR: [{ accountId: account.id }, ...(support ? [{ requestId: { not: null } }] : [])] }, orderBy: { sentAt: 'desc' }, select: { customerId: true, orderId: true, requestId: true } });
   };
   const saveProblems = () => {
     // Old entries go, so the list cannot grow for ever.
@@ -728,7 +886,8 @@ export async function syncMailbox(ctx: Ctx, accountId: string, api: MailApi, opt
   const filed = folders.filter((f) => f.kind === 'filed');
   const turn = filed.length ? filed[progress.filedTurn % filed.length] : undefined;
   progress.filedTurn = filed.length ? (progress.filedTurn + 1) % filed.length : 0;
-  const toRead = folders.filter((f) => f.kind !== 'filed' || f === turn);
+  // What we received comes first: an answer of ours then finds the request it belongs to.
+  const toRead = folders.filter((f) => f.kind !== 'filed' || f === turn).sort((a, b) => Number(a.kind === 'sent') - Number(b.kind === 'sent'));
 
   for (const folder of toRead) {
     if (callsLeft() < 1) break;
@@ -738,7 +897,7 @@ export async function syncMailbox(ctx: Ctx, accountId: string, api: MailApi, opt
     const since = !cursor ? account.syncFrom : rescan ? rescanFrom : new Date(Math.max(account.syncFrom.getTime(), cursor.getTime() - OVERLAP_MS));
     const pageSize = now.getTime() - since.getTime() > DAY_MS ? CATCHUP_PAGE : STEADY_PAGE;
     let newest = cursor;
-    let seen = 0;
+    let looked = 0;
     /** The look got back to where it started from, with nothing left undone on the way. */
     let complete = false;
     let unfinished = false;
@@ -756,14 +915,16 @@ export async function syncMailbox(ctx: Ctx, accountId: string, api: MailApi, opt
       problems[item.messageId] = { attempts, error: error.slice(0, 300), subject: clean(item.subject).slice(0, 200), at: item.time.toISOString(), since } satisfies ProblemMessage;
     };
 
-    pages: for (let start = 1; seen < MAX_MESSAGES_PER_PASS; start += pageSize) {
+    pages: for (let start = 1; looked < MAX_MESSAGES_PER_PASS; start += pageSize) {
       const page = await meter.api.listMessages(account.providerAccountId, folder.id, { start, limit: pageSize, sent: folder.kind === 'sent' });
       // An entry that cannot be made out is left out of the list. When that is all of them, it is the CRM that reads them wrongly.
       if (page.received > 0 && page.items.length === 0) console.error(`[mail] ${account.address}: none of the ${page.received} messages listed in ${folder.name} could be made out`);
       const items = page.items.filter((i) => i.time >= since);
       const facts = await factsFor(db, account, items);
-      for (const item of items) {
-        seen++;
+      for (const listed of items) {
+        /** The message as it counts: one that the website or a group passed on is that of whoever wrote it. */
+        let item = listed;
+        looked++;
         if (!newest || item.time > newest) newest = item.time;
         const known = facts.known.get(item.messageId);
         if (known) {
@@ -771,12 +932,24 @@ export async function syncMailbox(ctx: Ctx, accountId: string, api: MailApi, opt
           // in the CRM gets its Message-ID here, so that the customer's answer finds it.
           const thread = item.threadId ?? item.messageId;
           const data: Prisma.EmailMessageUpdateInput = {};
-          if (known.providerThreadId !== thread && (item.threadId || !known.providerThreadId)) data.providerThreadId = thread;
+          if (!known.viaWebsite && known.providerThreadId !== thread && (item.threadId || !known.providerThreadId)) data.providerThreadId = thread;
           if (!known.messageIdHeader && known.sentById && callsLeft() >= 1) {
             const header = parseMessageIds((await meter.api.getHeaders(account.providerAccountId, item.folderId, item.messageId))['message-id']?.join(' '))[0];
             if (header && !(await db.emailMessage.findUnique({ where: { messageIdHeader: header }, select: { id: true } }))) data.messageIdHeader = header;
           }
           if (Object.keys(data).length) await db.emailMessage.update({ where: { id: known.id }, data: { ...data, providerFolderId: item.folderId } });
+          const settled = `${account.id}:${item.messageId}:no-request`;
+          const placed = support && !known.requestId && !headersChecked.has(settled) ? placeMessage(item, folder, own, internal, facts, support) : null;
+          if (placed?.support) {
+            // Read before the mailbox took in after-sales mail. An automatic answer that was stored without a request is one of these too, and stays so.
+            if (placed.direction === 'IN' && callsLeft() < 1) {
+              unfinished = true;
+              break pages;
+            }
+            const automatic = placed.direction === 'IN' && isAutomatic(await meter.api.getHeaders(account.providerAccountId, item.folderId, item.messageId));
+            await fileUnderRequest(ctx, known.id, placed, automatic);
+            if (placed.direction === 'IN') rememberChecked(settled);
+          }
           result.passedOver++;
           continue;
         }
@@ -785,9 +958,51 @@ export async function syncMailbox(ctx: Ctx, accountId: string, api: MailApi, opt
           continue;
         }
         try {
-          let placed = placeMessage(item, folder, own, internal, facts);
-          let kept = !!placed && (placed.viaThread || (await isInvolved(placed.customerId)));
           let headers: Record<string, string[]> | undefined;
+          let web: FromWebsite | undefined;
+          const ownMail = `${account.id}:${item.messageId}:own-mail`;
+          if (support && !headersChecked.has(ownMail) && fromTheCompany(item, folder, own, internal, support)) {
+            if (callsLeft() < 1 + CALLS_PER_MESSAGE) {
+              unfinished = true;
+              break pages;
+            }
+            headers = await meter.api.getHeaders(account.providerAccountId, item.folderId, item.messageId);
+            const behind = writerBehind(item, headers, own, internal, support);
+            if (!behind) rememberChecked(ownMail);
+            else {
+              if (behind.website) {
+                const html = await meter.api.getContent(account.providerAccountId, item.folderId, item.messageId);
+                web = { ...readWebsiteMail(item.subject, html.slice(0, MAX_HTML), behind.writer), html };
+                item = { ...item, from: { name: web.name, address: web.address }, subject: web.subject, threadId: null };
+              } else item = { ...item, from: behind.writer };
+              for (const [address, having] of await recordsOf(db, [item.from!.address])) facts.byAddress.set(address, having);
+            }
+          }
+          let placed = web ? placeFromWebsite(web.address, facts) : placeMessage(item, folder, own, internal, facts, support);
+          let kept = !!placed && (placed.support || placed.viaThread || (await isInvolved(placed.customerId!)));
+          if (placed && !placed.customerId && !placed.viaThread) {
+            // Somebody who is not on record wrote to after-sales. The headers say whether they answer
+            // something of ours after all, from another address, and whether a person wrote it.
+            const leftOut = `${account.id}:${item.messageId}:left-out`;
+            if (headersChecked.has(leftOut) || (await isIgnoredSender(db, item.from!.address))) {
+              result.passedOver++;
+              continue;
+            }
+            if (!web) {
+              if (callsLeft() < 1 + CALLS_PER_MESSAGE) {
+                unfinished = true;
+                break pages;
+              }
+              headers ??= await meter.api.getHeaders(account.providerAccountId, item.folderId, item.messageId);
+              const answered = await heldAnswered(headers);
+              if (answered) placed = placeMessage(item, folder, own, internal, { byAddress: new Map(), threads: new Map(), answered }, support);
+              else if (isMachineMail(item, headers, support!.address)) {
+                rememberChecked(leftOut);
+                result.passedOver++;
+                continue;
+              }
+            }
+          }
           // A reply from an address nobody has on record, or only on the record of a customer this
           // mailbox is not read for, which the provider did not put in a conversation we follow: its
           // own headers may say what it answers. Asked once of mail not looked at before, whose
@@ -795,7 +1010,7 @@ export async function syncMailbox(ctx: Ctx, accountId: string, api: MailApi, opt
           const lookedAtBefore = !!cursor && item.time.getTime() < cursor.getTime() - OVERLAP_MS;
           const checkKey = `${account.id}:${item.messageId}`;
           // An address several customers have does not say which of them this is with either.
-          const shared = !!placed && placed.direction === 'IN' && !placed.threadOrderId && (facts.byAddress.get(item.from!.address)?.length ?? 0) > 1;
+          const shared = !web && !!placed && placed.direction === 'IN' && !placed.threadOrderId && (facts.byAddress.get(item.from!.address)?.length ?? 0) > 1;
           if ((!kept || shared) && (shared || !lookedAtBefore) && !headersChecked.has(checkKey) && (await mayAnswerHeld(item, folder))) {
             if (callsLeft() < 1 + CALLS_PER_MESSAGE) {
               unfinished = true;
@@ -806,7 +1021,7 @@ export async function syncMailbox(ctx: Ctx, accountId: string, api: MailApi, opt
             if (answered) {
               // It goes with the conversation it answers, as a message in a followed conversation does.
               const theirs = new Map([...facts.byAddress].map(([address, having]) => [address, having.filter((c) => c.customerId === answered.customerId)]));
-              placed = placeMessage(item, folder, own, internal, { byAddress: theirs, threads: new Map(), answered });
+              placed = placeMessage(item, folder, own, internal, { byAddress: theirs, threads: new Map(), answered }, support);
               kept = !!placed;
             } else rememberChecked(checkKey);
           }
@@ -818,7 +1033,7 @@ export async function syncMailbox(ctx: Ctx, accountId: string, api: MailApi, opt
             unfinished = true;
             break pages;
           }
-          const handled = await storeMessage(ctx, meter.api, account, item, placed, headers);
+          const handled = await storeMessage(ctx, meter.api, account, item, placed, headers, web);
           if (handled.stored) result.stored++;
           else result.passedOver++;
           result.attachments += handled.attachments;
@@ -832,9 +1047,9 @@ export async function syncMailbox(ctx: Ctx, accountId: string, api: MailApi, opt
           if (e instanceof MailApiError && e.retryable) {
             // Twice in a row without a success in between: the service is having trouble, and no message is to blame.
             if (suspects.length) throw e;
-            suspects.push({ item, error: message });
+            suspects.push({ item: listed, error: message });
           } else {
-            note(item, message, true);
+            note(listed, message, true);
             if (!(e instanceof MailApiError)) console.error(`[mail] a message in ${account.address} could not be stored`, e);
           }
         }
@@ -845,7 +1060,7 @@ export async function syncMailbox(ctx: Ctx, accountId: string, api: MailApi, opt
         break;
       }
     }
-    if (seen >= MAX_MESSAGES_PER_PASS && !unfinished) complete = true; // more mail than the CRM reads back: carry on from the newest
+    if (looked >= MAX_MESSAGES_PER_PASS && !unfinished) complete = true; // more mail than the CRM reads back: carry on from the newest
     for (const s of suspects) note(s.item, s.error, false);
     if (complete) {
       if (newest) state.at = newest.toISOString();

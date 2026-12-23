@@ -29,7 +29,7 @@ export async function HandoffTab({ ctx, header, editable, staff }: { ctx: Ctx; h
   const briefOnItsWay = !!latest && assistant && latest.decision === 'PENDING' && now.getTime() - latest.pushedAt.getTime() < 10 * 60_000 && assistantSettings.autoBrief;
 
   return (
-    <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
       <Card>
         <CardHeader
           title={t('The folder')}
@@ -40,7 +40,7 @@ export async function HandoffTab({ ctx, header, editable, staff }: { ctx: Ctx; h
           {checklist.items.map((item) => {
             const href = item.key === 'address' ? base : item.key === 'rebate' ? `${base}?tab=handoff#handoff-rebate` : item.typeId ? `${base}?tab=documents#type-${item.key.replace('doc:', '')}` : `${base}?tab=deal`;
             return (
-              <li key={item.key} className="flex items-start gap-3 px-4 py-3">
+              <li key={item.key} className="flex items-start gap-3 px-5 py-3">
                 <span
                   aria-hidden
                   className={cx('mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full text-xs font-bold', item.ok ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700')}
@@ -150,7 +150,7 @@ export async function HandoffTab({ ctx, header, editable, staff }: { ctx: Ctx; h
             <CardHeader title={t('Submissions')} />
             <ul className="divide-y divide-slate-100">
               {packages.map((p) => (
-                <li key={p.id} className="px-4 py-3 text-sm">
+                <li key={p.id} className="px-5 py-3 text-sm">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-medium text-slate-900">{t('Submission {version}', { version: p.version })}</span>
                     <Badge tone={p.decision === 'ACCEPTED' ? 'green' : p.decision === 'RETURNED' ? 'red' : p.decision === 'PENDING' ? 'amber' : 'slate'}>

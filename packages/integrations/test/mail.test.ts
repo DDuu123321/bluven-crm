@@ -3,6 +3,7 @@ import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { acceptHandoff, assignOrders, confirmCustomerEmail, confirmFinalPayment, createQuote, getConfig, getOrderTimeline, ingestLeads, markJobDone, openSecret, parseDateOnly, pushOrder, resetConfigCache, systemCtx, updateCustomer, uploadDocument, type Ctx, type Mailbox } from '@bluven/core';
 import { as, docType, lead, makeUser, pdf, png, resetDb, source, stream, testDb } from '../../core/test/helpers';
 import { makeWorld, orderAt, type World } from '../../core/test/setup-order';
+import { FakeMail, SAM_MAIL, numbering, who, type FakeMessage } from './fake-mail';
 import {
   MailApiError,
   ZohoMailClient,
@@ -42,118 +43,8 @@ import {
 const db = testDb();
 let w: World;
 let ctx: Ctx;
-let n = 0;
 
-interface FakeMessage {
-  id: string;
-  folderId: string;
-  threadId: string | null;
-  subject: string;
-  from: Mailbox;
-  to: Mailbox[];
-  cc: Mailbox[];
-  time: Date;
-  html: string;
-  messageIdHeader: string;
-  inReplyTo?: string;
-  attachments: { id: string; name: string; body: Buffer | 'unreachable'; size?: number }[];
-}
-
-const SAM_MAIL = 'sam@bluven.example';
-const who = (address: string, name = ''): Mailbox => ({ address, name });
-
-/** A stand-in mailbox that the tests fill and inspect. */
-class FakeMail implements MailApi {
-  account = { accountId: 'acc_1', primaryAddress: SAM_MAIL, addresses: [SAM_MAIL, 'sam.alias@bluven.example'], displayName: 'Sam Sales' };
-  folders: MailFolder[] = [
-    { id: 'f_inbox', name: 'Inbox', type: 'Inbox', path: '/Inbox' },
-    { id: 'f_sent', name: 'Sent', type: 'Sent', path: '/Sent' },
-    { id: 'f_spam', name: 'Spam', type: 'Spam', path: '/Spam' },
-    { id: 'f_filed', name: 'Customers', type: 'Inbox', path: '/Customers' },
-  ];
-  messages: FakeMessage[] = [];
-  sent: OutgoingMail[] = [];
-  uploads: { name: string; bytes: number }[] = [];
-  calls: string[] = [];
-  authFailed = false;
-  down = false;
-  throttled = false;
-  reportSentId = true;
-  reportSentHeader = false;
-  /** Messages whose content the provider will not hand out: for good ("bad"), or for now ("flaky"). */
-  broken: Record<string, 'bad' | 'flaky'> = {};
-
-  private check(call: string) {
-    this.calls.push(call);
-    if (this.throttled) throw new MailApiError('Zoho Mail answered 429', 429, true, false, { throttled: true });
-    if (this.authFailed) throw new MailApiError('Zoho Mail answered 401 (INVALID_OAUTHTOKEN)', 401, false, true);
-    if (this.down) throw new MailApiError('Zoho Mail answered 503', 503, true);
-  }
-  add(over: Partial<FakeMessage> & Pick<FakeMessage, 'from' | 'to'>): FakeMessage {
-    n++;
-    const m: FakeMessage = { id: `m${n}`, folderId: 'f_inbox', threadId: `t${n}`, subject: 'Your solar quote', cc: [], time: new Date(w.clock.current.getTime() - 60_000), html: '<p>Hello</p>', messageIdHeader: `msg-${n}@mail.example`, attachments: [], ...over };
-    this.messages.push(m);
-    return m;
-  }
-  /** The requests of one kind made since the list was last emptied. */
-  made(prefix: string): string[] {
-    return this.calls.filter((c) => c.startsWith(prefix));
-  }
-  async listAccounts() {
-    this.check('accounts');
-    return [this.account];
-  }
-  async listFolders() {
-    this.check('folders');
-    return this.folders;
-  }
-  async listMessages(_account: string, folderId: string, opts: { start: number; limit: number }) {
-    this.check(`list:${folderId}:${opts.start}`);
-    const items = this.messages
-      .filter((m) => m.folderId === folderId)
-      .sort((a, b) => b.time.getTime() - a.time.getTime())
-      .slice(opts.start - 1, opts.start - 1 + opts.limit)
-      .map((m) => ({ messageId: m.id, folderId: m.folderId, threadId: m.threadId, subject: m.subject, from: m.from, to: m.to, cc: m.cc, time: m.time, hasAttachment: m.attachments.length > 0, summary: '' }));
-    return { items, received: items.length };
-  }
-  private find(id: string) {
-    return this.messages.find((m) => m.id === id)!;
-  }
-  async getContent(_a: string, _f: string, id: string) {
-    this.check(`content:${id}`);
-    if (this.broken[id] === 'bad') throw new MailApiError('Zoho Mail answered 400 (INVALID_MESSAGE)', 400, false);
-    if (this.broken[id] === 'flaky') throw new MailApiError('Zoho Mail answered 502', 502, true);
-    return this.find(id).html;
-  }
-  async getHeaders(_a: string, _f: string, id: string) {
-    this.check(`headers:${id}`);
-    const m = this.find(id);
-    return { 'message-id': [`<${m.messageIdHeader}>`], ...(m.inReplyTo ? { 'in-reply-to': [`<${m.inReplyTo}>`], references: [`<${m.inReplyTo}>`] } : {}) };
-  }
-  async listAttachments(_a: string, _f: string, id: string): Promise<MailAttachmentInfo[]> {
-    this.check(`attachments:${id}`);
-    return this.find(id).attachments.map((a) => ({ attachmentId: a.id, name: a.name, size: a.size ?? (a.body === 'unreachable' ? 10 : a.body.length) }));
-  }
-  async downloadAttachment(_a: string, _f: string, id: string, attachmentId: string) {
-    this.check(`download:${attachmentId}`);
-    const a = this.find(id).attachments.find((x) => x.id === attachmentId)!;
-    if (a.body === 'unreachable') throw new MailApiError('Zoho Mail answered 500', 500, true);
-    return Readable.from([a.body]);
-  }
-  async uploadAttachment(_a: string, fileName: string, body: Readable) {
-    this.check(`upload:${fileName}`);
-    let bytes = 0;
-    for await (const chunk of body) bytes += (chunk as Buffer).length;
-    this.uploads.push({ name: fileName, bytes });
-    return { storeName: `store-${this.uploads.length}`, attachmentPath: `/compose/${fileName}`, attachmentName: fileName };
-  }
-  async send(_a: string, mail: OutgoingMail) {
-    this.check('send');
-    this.sent.push(mail);
-    return { messageId: this.reportSentId ? `sent${this.sent.length}` : null, messageIdHeader: this.reportSentHeader ? `crm-${this.sent.length}@mail.example` : null };
-  }
-}
-
+const fakeMail = () => new FakeMail(() => w.clock.current);
 let mail: FakeMail;
 const JANE = who('jane@example.com', 'Jane Smith');
 const sam = () => as(w.sam, w.clock);
@@ -177,8 +68,8 @@ beforeEach(async () => {
   await resetDb();
   w = await makeWorld();
   ctx = systemCtx(db, 'Mail', w.clock.now);
-  mail = new FakeMail();
-  n = 0;
+  mail = fakeMail();
+  numbering.last = 0;
 });
 
 describe('Zoho client', () => {
@@ -288,7 +179,7 @@ describe('Zoho client', () => {
   });
 
   it('reads the inbox, the sent folder and folders of the user’s own, and nothing else', () => {
-    expect(classifyFolders(new FakeMail().folders)).toEqual([
+    expect(classifyFolders(fakeMail().folders)).toEqual([
       { id: 'f_inbox', name: 'Inbox', kind: 'inbox' },
       { id: 'f_sent', name: 'Sent', kind: 'sent' },
       { id: 'f_filed', name: 'Customers', kind: 'filed' },
@@ -518,7 +409,7 @@ describe('reading a mailbox', () => {
     // Only someone working on the order can add the address; then nothing asks again.
     await expect(addSenderToCustomer(as(w.alex, w.clock), { emailId: reply.id })).rejects.toMatchObject({ code: 'not_found' });
     expect(await addSenderToCustomer(sam(), { emailId: reply.id })).toEqual({ address: 'jane.work@corp.example' });
-    expect((await db.customerEmail.findMany({ where: { customerId: reply.customerId }, orderBy: { createdAt: 'asc' } })).map((e) => e.email)).toEqual(['jane@example.com', 'jane.work@corp.example']);
+    expect((await db.customerEmail.findMany({ where: { customerId: reply.customerId! }, orderBy: { createdAt: 'asc' } })).map((e) => e.email)).toEqual(['jane@example.com', 'jane.work@corp.example']);
     expect((await db.emailMessage.findUniqueOrThrow({ where: { id: reply.id } })).unknownSender).toBeNull();
     expect(await db.auditLog.count({ where: { action: 'customer.update', customerId: reply.customerId, summary: { contains: 'jane.work@corp.example' } } })).toBe(1);
   });
@@ -526,7 +417,7 @@ describe('reading a mailbox', () => {
   it('stores a message once however many mailboxes it reached', async () => {
     await orderAt(w, 'OPENED');
     await connect();
-    const alexMail = new FakeMail();
+    const alexMail = fakeMail();
     alexMail.account = { accountId: 'acc_2', primaryAddress: 'alex@bluven.example', addresses: ['alex@bluven.example'], displayName: 'Alex' };
     await connect(w.alex, alexMail);
     const shared = { from: JANE, to: [who(SAM_MAIL), who('alex@bluven.example')], subject: 'To you both', messageIdHeader: 'same@mail.example' };
@@ -596,7 +487,7 @@ describe('reading a mailbox', () => {
   it('switches off a mailbox whose permission was withdrawn, tells its owner, and carries on with the others', async () => {
     await orderAt(w, 'OPENED');
     await connect();
-    const alexMail = new FakeMail();
+    const alexMail = fakeMail();
     alexMail.account = { accountId: 'acc_2', primaryAddress: 'alex@bluven.example', addresses: ['alex@bluven.example'], displayName: 'Alex' };
     await connect(w.alex, alexMail);
     await setMailboxScope(as(w.alex, w.clock), { scope: 'ALL' });
@@ -623,7 +514,7 @@ describe('reading a mailbox', () => {
 
 /** A second mailbox, Alex's. */
 async function alexMailbox(): Promise<FakeMail> {
-  const fake = new FakeMail();
+  const fake = fakeMail();
   fake.account = { accountId: 'acc_2', primaryAddress: 'alex@bluven.example', addresses: ['alex@bluven.example'], displayName: 'Alex' };
   await connect(w.alex, fake);
   return fake;
@@ -675,7 +566,7 @@ describe('whose mail is kept', () => {
     expect(await db.notification.count({ where: { userId: w.alex.id, type: 'mail.received' } })).toBe(1);
 
     // A manager who writes to the customer from the CRM gets the answer onto the order too.
-    const managerMail = new FakeMail();
+    const managerMail = fakeMail();
     managerMail.account = { accountId: 'acc_3', primaryAddress: 'morgan@bluven.example', addresses: ['morgan@bluven.example'], displayName: 'Morgan' };
     await connect(w.manager, managerMail);
     managerMail.add({ from: JANE, to: [who('morgan@bluven.example')], subject: 'Before Morgan wrote' });
@@ -1113,7 +1004,7 @@ describe('when reading does not go smoothly', () => {
     expect(asked).toEqual(['https://accounts.zoho.com.au/oauth/v2/revoke/token', 'https://accounts.zoho.com.au/oauth/v2/revoke/token']);
     expect((await db.auditLog.findMany({ where: { action: 'mail.disconnect' }, orderBy: { summary: 'asc' } })).map((a) => a.summary)).toEqual([
       'The mailbox alex@bluven.example of Alex Sales was disconnected: their account is switched off',
-      'The mailbox sam@bluven.example of Sam Sales was disconnected: they no longer have a sales, manager or operations role',
+      'The mailbox sam@bluven.example of Sam Sales was disconnected: they no longer have a role that connects a mailbox',
     ]);
   });
 
@@ -1271,7 +1162,7 @@ describe('writing to the customer', () => {
 
 const OPS_MAIL = 'operations@bluven.example';
 async function opsMailbox(): Promise<FakeMail> {
-  const fake = new FakeMail();
+  const fake = fakeMail();
   fake.account = { accountId: 'acc_ops', primaryAddress: OPS_MAIL, addresses: [OPS_MAIL], displayName: 'Bluven Operations' };
   await connect(w.ops, fake);
   return fake;

@@ -65,6 +65,16 @@ export function dateTime(fd: FormData, name: string): Date | null {
   return s ? zonedTimeToUtc(s, getConfig().timeZone) : null;
 }
 
+/**
+ * The time chosen for something that happened. Null when the field was left at the value it was
+ * shown with, "<name>Default": it is only exact to the minute, and an entry should be stamped
+ * with the actual current time, or it would sort before things that happened earlier in that minute.
+ */
+export function chosenTime(fd: FormData, name: string): Date | null {
+  const value = str(fd, name);
+  return value && value !== str(fd, `${name}Default`) ? dateTime(fd, name) : null;
+}
+
 /** Uploaded files of a field, ignoring the empty placeholder browsers send for an untouched input. */
 export function files(fd: FormData, name: string): File[] {
   return fd.getAll(name).filter((v): v is File => typeof v !== 'string' && v.size > 0);

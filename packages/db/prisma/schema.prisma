@@ -24,6 +24,8 @@ enum Role {
   FINANCE
   OPS
   ADMIN
+  /// After-sales: deals with customers who contact Bluven, whichever order it is about.
+  SUPPORT
 }
 
 enum OrderStage {
@@ -129,6 +131,8 @@ enum ActivityType {
   HANDOFF
   TASK
   SYSTEM
+  /// What became of a customer's request: opened, passed on, closed.
+  REQUEST
 }
 
 enum TaskStatus {
@@ -196,6 +200,7 @@ model User {
   sentEmails        EmailMessage[]   @relation("EmailSender")
   openedOrders      Order[]          @relation("OrderOpener")
   savedPricings     OrderPricing[]
+  requests          ServiceRequest[] @relation("RequestAssignee")
 
   /// The language the person reads the CRM in: "en" or "zh". Null until they choose, which reads as English.
   language String?
@@ -240,6 +245,7 @@ model Customer {
   orders        Order[]
   activities    Activity[]
   emailMessages EmailMessage[]
+  requests      ServiceRequest[]
 }
 
 model CustomerEmail {
@@ -477,6 +483,7 @@ model Order {
   quoteReadings  QuoteReading[]
   invoices       Invoice[]
   pricing        OrderPricing?
+  requests       ServiceRequest[]
 
   // ---- document retention (counted from the day the order ended)
   /// Set by "Keep for another year": none of this order's documents expires before this moment.
@@ -668,27 +675,32 @@ model Document {
 // ----------------------------------------------------------------------------
 
 model Activity {
-  id         String       @id
-  customerId String
-  customer   Customer     @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  id         String          @id
+  /// Null only for what belongs to the request of somebody who has not been matched to a customer.
+  customerId String?
+  customer   Customer?       @relation(fields: [customerId], references: [id], onDelete: Cascade)
   orderId    String?
-  order      Order?       @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  order      Order?          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  /// The customer's request this was done for or said about.
+  requestId  String?
+  request    ServiceRequest? @relation(fields: [requestId], references: [id], onDelete: SetNull)
   type       ActivityType
   occurredAt DateTime
   actorId    String?
-  actor      User?        @relation(fields: [actorId], references: [id])
+  actor      User?           @relation(fields: [actorId], references: [id])
   /// Shown when there is no user actor, e.g. "System", "Bluven website", "Pylon".
-  actorLabel String       @default("")
+  actorLabel String          @default("")
   summary    String
-  body       String       @default("")
-  payload    Json         @default("{}")
+  body       String          @default("")
+  payload    Json            @default("{}")
   /// Operations' side of the order: what they noted and arranged, the files they added, their
   /// correspondence with the customer. Managers and operations read it; the salesperson does not.
-  opsSide    Boolean      @default(false)
-  createdAt  DateTime     @default(now())
+  opsSide    Boolean         @default(false)
+  createdAt  DateTime        @default(now())
 
   @@index([orderId, occurredAt])
   @@index([customerId, occurredAt])
+  @@index([requestId, occurredAt])
 }
 
 model Task {
@@ -1303,53 +1315,66 @@ model EmailAccount {
   problemMessages      Json       @default("{}")
   /// When the owner was last told that the mailbox has not been readable for a while.
   alertedAt            DateTime?
+  /// The address customers write to for after-sales, when this mailbox receives it. What arrives
+  /// there opens or continues a request, also from people who are not on record. The mailbox's
+  /// own main address means everything it receives; an alias or a group means what is sent to it.
+  supportAddress       String?
 
   messages EmailMessage[]
 }
 
-/// One e-mail exchanged with a customer. Only mail to or from known customers is stored.
+/// One e-mail exchanged with a customer. Only mail to or from known customers is stored, and what
+/// anybody writes to the after-sales address.
 model EmailMessage {
-  id                String         @id
+  id                String          @id
   /// The mailbox it was read from or sent with. Null once that mailbox has been removed.
   accountId         String?
-  account           EmailAccount?  @relation(fields: [accountId], references: [id], onDelete: SetNull)
-  customerId        String
-  customer          Customer       @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  account           EmailAccount?   @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  /// Null only on the request of somebody who has not been matched to a customer.
+  customerId        String?
+  customer          Customer?       @relation(fields: [customerId], references: [id], onDelete: Cascade)
   orderId           String?
-  order             Order?         @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  order             Order?          @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  /// The request it opened, continued or answered, for mail to and from the after-sales address.
+  requestId         String?
+  request           ServiceRequest? @relation(fields: [requestId], references: [id], onDelete: SetNull)
   direction         EmailDirection
   providerMessageId String?
   providerThreadId  String?
   providerFolderId  String?
   /// The Message-ID header, which is the same in every mailbox the message reached.
-  messageIdHeader   String?        @unique
+  messageIdHeader   String?         @unique
   inReplyTo         String?
   references        String[]
   fromAddress       String
-  fromName          String         @default("")
+  fromName          String          @default("")
   toAddresses       String[]
   ccAddresses       String[]
-  subject           String         @default("")
-  bodyText          String         @default("")
+  subject           String          @default("")
+  bodyText          String          @default("")
   /// As received. Only ever shown inside a sandbox; the text version is what pages display.
   bodyHtml          String?
   sentAt            DateTime
   /// Set when it was written in the CRM.
   sentById          String?
-  sentBy            User?          @relation("EmailSender", fields: [sentById], references: [id], onDelete: SetNull)
+  sentBy            User?           @relation("EmailSender", fields: [sentById], references: [id], onDelete: SetNull)
   /// A sender whose address is not on the customer's record yet (a reply from another address).
   unknownSender     String?
-  activityId        String?        @unique
+  /// Written on the company's website, which passed it on by e-mail. The sender is the customer it
+  /// named; the address is empty when they left none.
+  viaWebsite        Boolean         @default(false)
+  activityId        String?         @unique
   /// Operations' correspondence with the customer: written by operations from the order, sent
   /// for them by the CRM, or read from a mailbox of theirs. The salesperson does not see it.
-  opsSide           Boolean        @default(false)
-  createdAt         DateTime       @default(now())
+  opsSide           Boolean         @default(false)
+  createdAt         DateTime        @default(now())
 
   attachments EmailAttachment[]
 
   @@unique([accountId, providerMessageId])
   @@index([customerId, sentAt])
   @@index([orderId, sentAt])
+  @@index([requestId, sentAt])
   @@index([providerThreadId])
 }
 
@@ -1384,6 +1409,89 @@ model EmailAttachment {
 
   @@index([messageId])
   @@index([documentId])
+}
+
+// ----------------------------------------------------------------------------
+// Customers who contact us: requests
+// ----------------------------------------------------------------------------
+
+/// The team a request is with. The same three lines a telephone call can come in on.
+enum RequestLine {
+  SUPPORT
+  OPERATIONS
+  SALES
+}
+
+/// How the customer got in touch.
+enum RequestChannel {
+  EMAIL
+  PHONE
+  /// The support form or the chat on the company's website.
+  WEBSITE
+  OTHER
+}
+
+enum RequestState {
+  /// Something for us to do.
+  OPEN
+  /// Answered: the next step is the customer's.
+  WAITING
+  CLOSED
+}
+
+/// A customer got in touch about something, and somebody at Bluven is to see to it. Opened by
+/// mail to the after-sales address or by hand, for example after a telephone call.
+model ServiceRequest {
+  id           String         @id
+  /// Human-facing number, e.g. SR-2026-00012.
+  requestNo    String         @unique
+  /// Null while nobody has found out which customer this is.
+  customerId   String?
+  customer     Customer?      @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  /// The order it is about, once that is known.
+  orderId      String?
+  order        Order?         @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  channel      RequestChannel
+  line         RequestLine    @default(SUPPORT)
+  /// The salesperson it is with, for one passed on to sales. Null there: the managers see to it.
+  assigneeId   String?
+  assignee     User?          @relation("RequestAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  state        RequestState   @default(OPEN)
+  /// When what the state comes from happened. Mail read in later than it was written only changes
+  /// the state when it is newer than this.
+  stateAt      DateTime
+  subject      String
+  /// Who got in touch, as they gave it or as their message says.
+  contactName  String         @default("")
+  contactEmail String         @default("")
+  contactPhone String         @default("")
+  /// When the customer first got in touch about it.
+  openedAt     DateTime
+  /// When something was last said or done about it.
+  lastAt       DateTime
+  closedAt     DateTime?
+  closedById   String?
+  /// What was done, in the words of whoever closed it.
+  resolution   String         @default("")
+  createdById  String?
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  activities Activity[]
+  messages   EmailMessage[]
+
+  @@index([state, line, lastAt])
+  @@index([customerId])
+  @@index([orderId])
+  @@index([assigneeId, state])
+  @@index([contactEmail])
+}
+
+/// Somebody who writes to the after-sales address and is no customer: their mail is left out.
+model IgnoredSender {
+  address     String   @id
+  createdById String?
+  createdAt   DateTime @default(now())
 }
 
 /// Ready-made texts for e-mails written in the CRM. Managers maintain them.

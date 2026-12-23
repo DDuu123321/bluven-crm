@@ -319,4 +319,5 @@ export const client: Catalogue = {
   Save: '保存',
   'Not counted: this job has no panels.': '不计入：这一单没有光伏。',
   'Not counted: this job has no battery.': '不计入：这一单没有电池。',
+  'Open the request': '打开售后单',
 };

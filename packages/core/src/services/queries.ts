@@ -25,7 +25,7 @@ import {
 } from '../domain';
 import { ForbiddenError, NotFoundError } from '../errors';
 import { audit } from './audit';
-import { documentsVisibleTo, readsOpsSide, requireOrderView } from './orders';
+import { documentsVisibleTo, requireOrderView, timelineVisibleTo } from './orders';
 import { getHandoffChecklist, type Checklist } from './handoff';
 import { CURRENT_DOCUMENT } from './reference';
 import { getSettings } from './settings';
@@ -40,7 +40,7 @@ export function visibleOrdersWhere(actor: UserActor): Prisma.OrderWhereInput {
   if (isManager(actor)) return {};
   const or: Prisma.OrderWhereInput[] = [];
   if (hasRole(actor, 'SALES')) or.push({ ownerId: actor.id });
-  if (hasRole(actor, 'OPS')) or.push({ firstPushedAt: { not: null } });
+  if (hasRole(actor, 'OPS') || hasRole(actor, 'SUPPORT')) or.push({ firstPushedAt: { not: null } });
   if (hasRole(actor, 'FINANCE')) or.push({ deposits: { some: {} } });
   return or.length > 0 ? { OR: or } : { id: '__nothing__' };
 }
@@ -144,6 +144,19 @@ function viewWhere(view: OrderListView): Prisma.OrderWhereInput {
     case 'all':
       return {};
   }
+}
+
+/**
+ * The orders somebody knows a customer by. After-sales and the managers know every customer:
+ * whoever calls has to be found, also while the order is still with sales. A salesperson knows
+ * their own, operations those that were pushed to them.
+ */
+export function customerOrdersWhere(actor: UserActor): Prisma.OrderWhereInput {
+  if (can(actor, 'support.work')) return {};
+  const or: Prisma.OrderWhereInput[] = [];
+  if (hasRole(actor, 'SALES')) or.push({ ownerId: actor.id });
+  if (hasRole(actor, 'OPS')) or.push({ firstPushedAt: { not: null } });
+  return or.length > 0 ? { OR: or } : { id: '__nothing__' };
 }
 
 /**
@@ -322,13 +335,13 @@ export type TimelineEntry = Prisma.ActivityGetPayload<{ include: typeof activity
 /**
  * Timeline of an order, newest first. Finance does not see the timeline. The salesperson does
  * not see operations' side of it: their notes, what they arranged, the files they added and
- * their correspondence with the customer.
+ * their correspondence with the customer. After-sales does, but for what the job costs.
  */
 export async function getOrderTimeline(ctx: Ctx, orderId: string, limit = 200): Promise<TimelineEntry[]> {
   const { view } = await requireOrderView(ctx.db, ctx, orderId);
   if (view === 'FINANCE') return [];
   return ctx.db.activity.findMany({
-    where: { orderId, ...(readsOpsSide(ctx) ? {} : { opsSide: false }) },
+    where: { orderId, ...timelineVisibleTo(ctx) },
     include: activityInclude,
     orderBy: [{ occurredAt: 'desc' }, { id: 'desc' }],
     take: limit,

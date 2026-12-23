@@ -40,7 +40,7 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
         }
       />
       <Card className="mb-4">
-        <Form action="/audit" className="grid gap-3 px-4 py-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-8">
+        <Form action="/audit" className="grid gap-3 px-5 py-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-8">
           <div className="xl:col-span-2">
             <label htmlFor="q" className="mb-1 block text-xs font-medium text-slate-600">
               {t('Text')}

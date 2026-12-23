@@ -4,7 +4,7 @@ import sharp from 'sharp';
 import type { DocSource, Document, DocumentType, Tx } from '@bluven/db';
 import { actorId, inTx, nowOf, type Ctx } from '../context';
 import { getConfig } from '../config';
-import { FINANCE_VISIBLE_DOC_TYPES, zonedTimeToUtc } from '../domain';
+import { FINANCE_VISIBLE_DOC_TYPES, can, zonedTimeToUtc } from '../domain';
 import { ConflictError, ForbiddenError, GoneError, NotFoundError, ValidationError } from '../errors';
 import { newId } from '../ids';
 import { INLINE_SAFE_TYPES, THUMBNAIL_TYPES, cleanFileName, detectContentType, getStorage, safeExtension, type TempFile } from '../storage';
@@ -203,7 +203,7 @@ export async function uploadDocument(ctx: Ctx, input: UploadDocumentInput): Prom
       if (input.replacesId) {
         replaces = await tx.document.findFirst({ where: { id: input.replacesId, orderId: order.id, typeId: type.id, ...CURRENT_DOCUMENT, ...documentsVisibleTo(ctx) } });
         if (!replaces) throw new ValidationError('The file to replace no longer exists.');
-        if (role === 'OPS' && replaces.uploadedById !== actorId(ctx)) throw new ConflictError('This file was added by sales and stays on record. Add yours as a new file next to it.');
+        if (role === 'OPS' && replaces.uploadedById !== actorId(ctx)) throw new ConflictError(notTheirs(ctx, 'This file was added by sales and stays on record. Add yours as a new file next to it.'));
       }
       const created = await attachStaged(tx, ctx, order, staged, { type, note: input.note, replaces, source: input.source, opsSide: role === 'OPS' });
       await touchStaffActivity(tx, ctx, order);
@@ -227,6 +227,9 @@ export async function uploadDocument(ctx: Ctx, input: UploadDocumentInput): Prom
   return { id: doc.id };
 }
 
+/** Why somebody on operations' side leaves a file alone that is not theirs. After-sales finds operations' files there as well as those of sales. */
+const notTheirs = (ctx: Ctx, forOperations: string): string => (ctx.actor.kind === 'user' && can(ctx.actor, 'ops.handoffs') ? forOperations : 'You can only replace or remove files you added yourself.');
+
 /**
  * Soft-deletes a document. Contract and deposit files are never deleted here, whichever page of
  * the submission they are: they are the record of what was signed and what was paid, and leave
@@ -244,7 +247,7 @@ export async function deleteDocument(ctx: Ctx, input: { documentId: string }): P
     if (!doc || doc.deletedAt || (!readsOpsSide(ctx) && onOpsSide(doc, doc.type.key))) throw new NotFoundError('Document not found.');
     if (doc.type.key === DOC_TYPE.invoice) throw new ConflictError('Invoice files are kept as a record. To take an invoice back, finance voids it.');
     // Operations take back what they put there themselves, nothing else.
-    if (role === 'OPS' && doc.uploadedById !== actorId(ctx)) throw new ForbiddenError('This file was added by sales. Only the salesperson or a manager can remove it.');
+    if (role === 'OPS' && doc.uploadedById !== actorId(ctx)) throw new ForbiddenError(notTheirs(ctx, 'This file was added by sales. Only the salesperson or a manager can remove it.'));
     if (doc.type.key === DOC_TYPE.signedContract) throw new ConflictError('Contract files are kept as a record. To take a contract off the order, remove the contract.');
     if (doc.type.key === DOC_TYPE.depositProof) throw new ConflictError('Deposit files are kept as a record. To take a submission back, withdraw the deposit.');
     if (doc.quote?.sentAt) throw new ConflictError('This file belongs to a quote that was sent to the customer.');

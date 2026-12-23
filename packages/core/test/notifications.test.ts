@@ -10,6 +10,7 @@ const TYPES: Record<NotificationKind, string[]> = {
   leads: ['order.assigned', 'order.unassigned', 'order.possible_duplicate', 'order.restored', 'pool.new_leads', 'lead.duplicate', 'intake.pull_failing', 'intake.pull_rejected'],
   idle: ['order.idle_owner', 'order.idle_manager', 'order.idle_returned'],
   email: ['mail.received', 'mail.reconnect', 'mail.unplaced', 'mail.unreadable', 'mail.notice_failed'],
+  support: ['support.new', 'support.message', 'support.note', 'support.passed', 'support.closed'],
   deposits: ['deposit.received', 'deposit.gateway', 'payment.final', 'refund.pending', 'refund.updated', 'order.cancelled'],
   handoff: ['handoff.pushed', 'handoff.returned', 'handoff.accepted', 'handoff.withdrawn', 'ops.certificate', 'ops.job_done', 'ops.rebate_due', 'ops.balance_due', 'ops.balance_chase'],
   tasks: ['task.due', 'order.hold_ended'],

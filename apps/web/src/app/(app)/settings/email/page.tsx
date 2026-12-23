@@ -20,7 +20,7 @@ export default async function EmailSettingsPage() {
 
   return (
     <>
-      <PageHeader title={t('Email')} description={t('Each salesperson connects their own Zoho mailbox. E-mail with known customers then appears on their orders, and messages written in the CRM go out from the salesperson’s own address.')} />
+      <PageHeader title={t('Email')} description={t('Everybody who writes to customers connects their own Zoho mailbox. E-mail with known customers then appears on their orders, and messages written in the CRM go out from the writer’s own address. What customers write to the after-sales mailbox opens a request.')} />
       {!settings && (
         <div className="mb-4">
           <Alert tone="amber" title={t('E-mail is not set up yet')}>
@@ -64,6 +64,7 @@ export default async function EmailSettingsPage() {
               </li>
               <li>{t('Put the client id and the client secret Zoho shows in ZOHO_CLIENT_ID and ZOHO_CLIENT_SECRET.')}</li>
               <li>{t('Everyone in sales and operations, and every manager, then opens their name at the top right, chooses “Mailbox” and connects their own.')}</li>
+              <li>{t('Whoever looks after customers after the sale connects the mailbox customers write to, support@ for example, in the same way. If that address is an alias of their own mailbox or a group, they enter it on that page.')}</li>
             </ol>
             <p>
               {t('The CRM asks each person for these permissions and no others:')}{' '}<span className="font-mono text-xs text-slate-900">{ZOHO_SCOPES.join(', ')}</span>.
@@ -81,7 +82,10 @@ export default async function EmailSettingsPage() {
             {mailboxes.map((m) => (
               <tr key={m.userId}>
                 <Td className="font-medium text-slate-900">{m.userName}</Td>
-                <Td>{m.address}</Td>
+                <Td>
+                  {m.address}
+                  {m.supportAddress && <div className="text-xs text-slate-500">{m.supportAddress === m.address ? t('For after-sales') : t('For after-sales: {address}', { address: m.supportAddress })}</div>}
+                </Td>
                 <Td className="text-slate-600">{t(MAILBOX_SCOPE_LABEL[m.scope])}</Td>
                 <Td className="whitespace-nowrap text-slate-600">{fmtDateTime(m.connectedAt)}</Td>
                 <Td className="whitespace-nowrap text-slate-600">{m.lastOkAt ? fmtDateTime(m.lastOkAt) : t('not yet')}</Td>

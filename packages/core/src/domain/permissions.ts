@@ -1,7 +1,7 @@
 // Roles and access rules. Pure functions, safe for browser code.
 import { isSalesEditableStage, type OrderStage, type SideState } from './stages';
 
-export const ROLES = ['SALES', 'MANAGER', 'FINANCE', 'OPS', 'ADMIN'] as const;
+export const ROLES = ['SALES', 'MANAGER', 'FINANCE', 'OPS', 'SUPPORT', 'ADMIN'] as const;
 export type Role = (typeof ROLES)[number];
 
 export const ROLE_LABEL: Record<Role, string> = {
@@ -9,6 +9,7 @@ export const ROLE_LABEL: Record<Role, string> = {
   MANAGER: 'Manager',
   FINANCE: 'Finance',
   OPS: 'Operations',
+  SUPPORT: 'After-sales',
   ADMIN: 'Admin',
 };
 
@@ -43,7 +44,9 @@ export type Capability =
   | 'finance.costs' // enters what a job costs beyond its goods
   | 'finance.invoices' // makes, sends and voids the invoices
   | 'ops.handoffs'
-  | 'mail.connect' // writes to customers: sales, managers, and operations for the orders they have
+  | 'customers.view' // the list of customers, as far as their orders are the person's to see
+  | 'support.work' // after-sales: every customer, and every request that comes in
+  | 'mail.connect' // writes to customers: sales, managers, operations for the orders they have, and after-sales
   | 'admin.users'
   | 'admin.leadSources'
   | 'admin.settings'
@@ -67,8 +70,11 @@ export function can(u: Principal, capability: Capability): boolean {
       return hasRole(u, 'FINANCE');
     case 'ops.handoffs':
       return hasRole(u, 'OPS');
+    case 'support.work':
+      return hasRole(u, 'SUPPORT') || isManager(u);
+    case 'customers.view':
     case 'mail.connect':
-      return hasRole(u, 'SALES') || isManager(u) || hasRole(u, 'OPS');
+      return hasRole(u, 'SALES') || isManager(u) || hasRole(u, 'OPS') || hasRole(u, 'SUPPORT');
     case 'admin.users':
     case 'admin.leadSources':
     case 'admin.settings':
@@ -93,25 +99,27 @@ export interface OrderAccessFacts {
 /**
  * The widest view the user is entitled to, or null when the order is invisible to them.
  *  - FULL: the owning salesperson, managers and admins.
- *  - OPS: operations, but only once the order has been pushed.
+ *  - OPS: operations and after-sales, but only once the order has been pushed. After-sales
+ *    reads what operations reads, and changes nothing on the job.
  *  - FINANCE: finance, only for orders with a deposit record, and only the deposit-related parts.
  */
 export function orderViewFor(u: Principal, o: OrderAccessFacts): OrderView | null {
   if (isManager(u)) return 'FULL';
   if (hasRole(u, 'SALES') && o.ownerId === u.id) return 'FULL';
-  if (hasRole(u, 'OPS') && o.firstPushedAt) return 'OPS';
+  if ((hasRole(u, 'OPS') || hasRole(u, 'SUPPORT')) && o.firstPushedAt) return 'OPS';
   if (hasRole(u, 'FINANCE') && o.hasDepositRecord) return 'FINANCE';
   return null;
 }
 
 /**
  * Who reads operations' side of an order: what they noted and arranged, the files they added
- * and their correspondence with the customer. Operations themselves, managers and admins. A
- * salesperson does not: once the order is pushed they hear what they have to act on (accepted,
- * refused or returned, the certificate of compliance, the balance) and see the stage it is at.
+ * and their correspondence with the customer. Operations themselves, after-sales, managers and
+ * admins. A salesperson does not: once the order is pushed they hear what they have to act on
+ * (accepted, refused or returned, the certificate of compliance, the balance) and see the stage
+ * it is at.
  */
 export function seesOperations(u: Principal): boolean {
-  return isManager(u) || hasRole(u, 'OPS');
+  return isManager(u) || hasRole(u, 'OPS') || hasRole(u, 'SUPPORT');
 }
 
 /** The owning salesperson or a manager. */
@@ -131,14 +139,19 @@ export function canLogActivity(u: Principal, o: OrderAccessFacts): boolean {
   return isOrderStaff(u, o);
 }
 
-/** Who reads the invoices: finance, who make them, operations and the managers. */
+/** Who reads the invoices of an order: finance, who make them, operations, after-sales and the managers. */
 export function seesInvoices(u: Principal): boolean {
   return seesOperations(u) || hasRole(u, 'FINANCE');
 }
 
-/** Who reads what a job costs: finance, who enter the costs, operations and the managers. Sales never does. */
+/** Who reads what a job costs: finance, who enter the costs, operations and the managers. Sales and after-sales never do. */
 export function seesCosts(u: Principal): boolean {
-  return seesOperations(u) || hasRole(u, 'FINANCE');
+  return isManager(u) || hasRole(u, 'OPS') || hasRole(u, 'FINANCE');
+}
+
+/** Who reads the lists of everybody's invoices. After-sales reads those of the order in front of them. */
+export function seesInvoiceLists(u: Principal): boolean {
+  return seesCosts(u);
 }
 
 /**

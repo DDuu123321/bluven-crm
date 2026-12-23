@@ -4,7 +4,7 @@ import { assistantConfigured, getAssistantSettings, getOrderBills, getOrderSumma
 import { pageLanguage, retell, t } from '#i18n';
 import { BillsCard, BriefCard, SummaryCard } from '@/components/assistant';
 import { ActionButton } from '@/components/client';
-import { Badge, Card, CardBody, CardHeader, Dl } from '@/components/ui';
+import { Badge, Card, CardBody, CardHeader, Dl, LinkButton } from '@/components/ui';
 import { fmtDateTime, formatDateOnly } from '@/lib/fmt';
 import { writeBriefAction } from '../../../orders/[id]/actions';
 import { hasRebateAction } from '../../actions';
@@ -19,7 +19,14 @@ export async function CustomerTab({ o }: { o: OpsOrder }) {
     <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
       <div className="space-y-4">
         <Card>
-          <CardHeader title={t('Customer')} />
+          <CardHeader
+            title={t('Customer')}
+            actions={
+              <LinkButton href={`/customers/${order.customerId}`} size="sm">
+                {t('Everything about them')}
+              </LinkButton>
+            }
+          />
           <CardBody>
             <Dl
               rows={[
@@ -32,23 +39,7 @@ export async function CustomerTab({ o }: { o: OpsOrder }) {
             />
           </CardBody>
         </Card>
-        <Card>
-          <CardHeader title={t('Site')} />
-          <CardBody>
-            <Dl
-              rows={[
-                [t('Address'), snap.property.address],
-                [t('Property type'), snap.property.propertyType && t(snap.property.propertyType)],
-                ['NMI', snap.property.nmi],
-                [t('Retailer'), snap.property.retailer],
-                [t('Supply'), snap.property.phase && t(snap.property.phase)],
-                [t('Roof'), snap.property.roofType && t(snap.property.roofType)],
-                [t('Storeys'), snap.property.storeys],
-                [t('Site notes'), snap.property.notes ? <span key="n" className="whitespace-pre-wrap">{snap.property.notes}</span> : null],
-              ]}
-            />
-          </CardBody>
-        </Card>
+        <SiteCard o={o} />
         <BillsCard bills={bills} available={false} />
       </div>
       <div className="space-y-4">
@@ -65,7 +56,7 @@ export async function CustomerTab({ o }: { o: OpsOrder }) {
           <CardHeader title={t('Checklist at the time of the push')} description={t('Submission {version}, pushed {date}', { version: latest.version, date: fmtDateTime(latest.pushedAt) })} />
           <ul className="divide-y divide-slate-100">
             {snap.checklist.map((item) => (
-              <li key={item.key} className="flex items-start justify-between gap-3 px-4 py-2.5 text-sm">
+              <li key={item.key} className="flex items-start justify-between gap-3 px-5 py-2.5 text-sm">
                 <div>
                   <p className="font-medium text-slate-900">{t(item.label)}</p>
                   <p className="text-slate-500">{retell(item.detail)}</p>
@@ -80,9 +71,33 @@ export async function CustomerTab({ o }: { o: OpsOrder }) {
   );
 }
 
+/** The house, as sales described it with the push. */
+export function SiteCard({ o }: { o: OpsOrder }) {
+  const { property } = o.snap;
+  return (
+    <Card>
+      <CardHeader title={t('Site')} />
+      <CardBody>
+        <Dl
+          rows={[
+            [t('Address'), property.address],
+            [t('Property type'), property.propertyType && t(property.propertyType)],
+            ['NMI', property.nmi],
+            [t('Retailer'), property.retailer],
+            [t('Supply'), property.phase && t(property.phase)],
+            [t('Roof'), property.roofType && t(property.roofType)],
+            [t('Storeys'), property.storeys],
+            [t('Site notes'), property.notes ? <span key="n" className="whitespace-pre-wrap">{property.notes}</span> : null],
+          ]}
+        />
+      </CardBody>
+    </Card>
+  );
+}
+
 /** What was sold, the deposit, and whether the job comes with a rebate. */
 export function SoldCard({ o }: { o: OpsOrder }) {
-  const { header, order, snap, view, canAddFiles } = o;
+  const { header, order, snap, view, canAddFiles, arranges } = o;
   const dep = snap.deposit;
   // Sales says before the push whether the job comes with a rebate. Operations can correct it while the order is with them.
   const hasRebate = order.hasRebate;
@@ -112,7 +127,7 @@ export function SoldCard({ o }: { o: OpsOrder }) {
               t('Rebate'),
               <span key="r" className="flex flex-wrap items-center gap-2">
                 {hasRebate === null ? t('Sales did not say. Handled as a job with a rebate.') : hasRebate ? t('The job comes with a rebate') : t('No rebate on this job')}
-                {canAddFiles && !view?.rebate.appliedAt && (
+                {arranges && canAddFiles && !view?.rebate.appliedAt && (
                   <ActionButton
                     action={hasRebateAction.bind(null, order.id, hasRebate === false ? 'yes' : 'no')}
                     variant="link"

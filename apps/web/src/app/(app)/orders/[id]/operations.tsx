@@ -1,4 +1,4 @@
-import { STAGE_HINT, getJobCost, getOperationsView, getOrderInvoices, supplyLabel, type Ctx } from '@bluven/core';
+import { STAGE_HINT, getJobCost, getOperationsView, getOrderInvoices, seesCosts, supplyLabel, type Ctx, type SessionUser } from '@bluven/core';
 import { getMailPause } from '@bluven/integrations';
 import { t } from '#i18n';
 import { InvoiceCard } from '@/components/invoices';
@@ -8,11 +8,12 @@ import { fmtDateTime } from '@/lib/fmt';
 
 /**
  * What operations has arranged, for the managers to read. Only operations changes any of it,
- * on their own page of the order. The salesperson does not get this tab.
+ * on their own page of the order. The salesperson does not get this tab, unless they look after
+ * customers after the sale as well; the costs stay with those who see costs.
  */
-export async function OperationsTab({ ctx, orderId }: { ctx: Ctx; orderId: string }) {
+export async function OperationsTab({ ctx, user, orderId }: { ctx: Ctx; user: SessionUser; orderId: string }) {
   const [view, mailPause] = await Promise.all([getOperationsView(ctx, orderId), getMailPause(ctx.db)]);
-  const [cost, invoices] = view ? await Promise.all([getJobCost(ctx, orderId), getOrderInvoices(ctx, orderId)]) : [null, null];
+  const [cost, invoices] = view ? await Promise.all([seesCosts(user) ? getJobCost(ctx, orderId) : null, getOrderInvoices(ctx, orderId)]) : [null, null];
   if (!view) {
     return (
       <Card>
@@ -34,7 +35,7 @@ export async function OperationsTab({ ctx, orderId }: { ctx: Ctx; orderId: strin
           {t('{label} Accepted {date}.', { label: t(STAGE_HINT[view.stage]), date: fmtDateTime(view.acceptedAt) })}
         </Alert>
       )}
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <div className="space-y-4">
           <Card>
             <CardHeader

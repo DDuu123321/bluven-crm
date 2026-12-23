@@ -45,6 +45,7 @@ async function main(): Promise<void> {
     ['alex', 'Alex Sales', ['SALES']],
     ['fin', 'Fay Finance', ['FINANCE']],
     ['ops', 'Olly Ops', ['OPS']],
+    ['support', 'Sue Support', ['SUPPORT']],
   ];
   const users = {} as E2EState['users'];
   const ids = {} as Record<string, string>;

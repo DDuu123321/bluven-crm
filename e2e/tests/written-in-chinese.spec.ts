@@ -55,7 +55,8 @@ const PAGES = {
   manager: ['/dashboard', '/orders', '/orders/unassigned', '/orders/new', '/leads/import', '/team', '/tasks', '/costs', '/costs?tab=closed', '/invoices', '/pricing', '/pricing?tab=orders', '/pricing?tab=standard', '/notifications'],
   alex: ['/dashboard', '/orders', '/orders/new', '/tasks', '/notifications', '/account/email', '/account/password'],
   fin: ['/finance', '/finance?tab=closed', '/costs', '/costs?tab=missing', '/costs?tab=closed', '/costs?tab=cancelled', '/invoices', '/invoices?tab=without', '/pricing', '/pricing?tab=orders', '/pricing?tab=standard', '/notifications'],
-  ops: ['/ops', '/ops?tab=jobs', '/ops?tab=closed', '/ops/installers', '/ops/purchasing', '/ops/purchasing?tab=orders', '/ops/purchasing/equipment', '/ops/purchasing/suppliers', '/ops/purchasing/stock', '/notifications', '/account/email'],
+  support: ['/support', '/support?list=passed', '/support?list=closed', '/support?q=Jane', '/customers', '/customers?view=all', '/notifications', '/account/email'],
+  ops: ['/customers', '/support', '/ops', '/ops?tab=jobs', '/ops?tab=closed', '/ops/installers', '/ops/purchasing', '/ops/purchasing?tab=orders', '/ops/purchasing/equipment', '/ops/purchasing/suppliers', '/ops/purchasing/stock', '/notifications', '/account/email'],
 } as const;
 
 for (const [who, pages] of Object.entries(PAGES) as [keyof typeof PAGES, readonly string[]][]) {
@@ -120,6 +121,38 @@ test('an order tells its story in Chinese, and leaves the customer’s words and
   // Letters are for the customer, who reads English.
   await section('邮件');
   await expect(page.getByText('In New South Wales the next step is the application to your network.', { exact: false }).filter({ visible: true }).first()).toBeVisible();
+  await context.close();
+});
+
+test('after-sales reads a request, the customer and the order in Chinese', async ({ browser }) => {
+  const { context, page } = await signIn(browser, 'support');
+  await useChinese(page);
+  await page.goto('/support?q=The+battery+shows');
+  await page.getByRole('link', { name: 'The battery shows an error' }).click();
+  await expect(page.locator('h1').getByText('待处理')).toBeVisible();
+  await expect(page.getByText('It says E-204.')).toBeVisible();
+  expect(await english(page)).toEqual([]);
+  await page.getByRole('button', { name: '转交' }).click();
+  await expect(page.getByRole('dialog').getByLabel('转给')).toBeVisible();
+  expect(await english(page)).toEqual([]);
+  await page.getByRole('dialog').getByRole('button', { name: '取消' }).click();
+  await shot(page, '47-chinese-request');
+
+  await page.goto(`${page.url().split('?')[0]}?change=1`);
+  await expect(page.getByRole('heading', { name: '是哪位客户？' })).toBeVisible();
+  expect(await english(page)).toEqual([]);
+  await page.locator('#customer').getByRole('link', { name: '查看客户' }).click();
+  await page.waitForURL(/\/customers\/cus_/);
+  expect(await english(page)).toEqual(['Jane Smith']);
+  await page.locator('main').getByRole('link', { name: /^BLV-/ }).first().click();
+  await page.waitForURL(/\/support\/orders\/ord_/);
+  for (const name of ['概览', '发票', '资料', '邮件', '时间线']) {
+    const section = page.getByRole('navigation', { name: '分栏' }).getByRole('link', { name, exact: true });
+    await section.click();
+    await expect(section).toHaveAttribute('aria-current', 'page');
+    expect(await english(page), name).toEqual([]);
+  }
+  await expect(page.getByText('客户来电：The app shows no production').first()).toBeVisible();
   await context.close();
 });
 

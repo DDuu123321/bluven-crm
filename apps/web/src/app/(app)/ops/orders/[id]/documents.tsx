@@ -17,7 +17,9 @@ export async function DocumentsTab({ o }: { o: OpsOrder }) {
         title={t('Documents')}
         description={
           canAddFiles
-            ? t('Add what you get from the customer or the installer. Of what you add, sales sees only the certificate of compliance.')
+            ? o.arranges
+              ? t('Add what you get from the customer or the installer. Of what you add, sales sees only the certificate of compliance.')
+              : t('Everything on file for this order. What you add here, operations and the managers see as well; sales does not.')
             : t('The files as they are now.')
         }
       />

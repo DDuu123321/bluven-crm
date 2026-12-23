@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { INVOICE_PAGE, can, companyDetailsComplete, financeHref, formatCents, getCompanyDetails, listInvoices, listInvoicesToMake, listUndeliveredInvoices, seesInvoices } from '@bluven/core';
+import { INVOICE_PAGE, can, companyDetailsComplete, financeHref, formatCents, getCompanyDetails, listInvoices, listInvoicesToMake, listUndeliveredInvoices, seesInvoiceLists } from '@bluven/core';
 import { retell, t } from '#i18n';
 import { CompanyDetailsMissing, InvoiceBadge, InvoiceBalance, InvoiceFile } from '@/components/invoices';
 import { Alert, Card, CardHeader, EmptyState, LinkButton, PageHeader, StageBadge, Table, Tabs, Td } from '@/components/ui';
@@ -13,7 +13,7 @@ export const generateMetadata = pageTitle('Invoices');
 /** Every invoice, and the jobs that are done and have none. Finance makes them; operations and the managers read them. */
 export default async function InvoicesPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const { user, ctx } = await requireSession();
-  if (!seesInvoices(user)) notFound();
+  if (!seesInvoiceLists(user)) notFound();
   const makes = can(user, 'finance.invoices');
   const [missing, undelivered] = await Promise.all([listInvoicesToMake(ctx), listUndeliveredInvoices(ctx)]);
   const requested = one((await searchParams).tab);

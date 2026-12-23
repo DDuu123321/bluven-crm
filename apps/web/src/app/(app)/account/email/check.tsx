@@ -13,7 +13,7 @@ export interface MailCheckView {
   folders: string[];
   /** Zoho listed no message in any folder, which for a mailbox in use means the reading itself fails. */
   nothingListed: boolean;
-  messages: { subject: string; at: string; folder: string; says: string; orderId: string | null }[];
+  messages: { subject: string; at: string; folder: string; says: string; orderId: string | null; requestId: string | null }[];
 }
 
 const orderLink = (orderId: string | null, label: string) =>
@@ -67,6 +67,11 @@ export function MailCheckResult() {
               </span>
               <div>
                 {m.says} {m.orderId && orderLink(m.orderId, t('Open the order'))}
+                {m.requestId && (
+                  <Link href={`/support/${m.requestId}`} className="text-brand-700 underline">
+                    {t('Open the request')}
+                  </Link>
+                )}
               </div>
             </li>
           ))}

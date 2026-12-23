@@ -18,22 +18,26 @@ const TYPE_STYLE: Record<string, { label: string; dot: string }> = {
   CONTRACT: { label: 'Contract', dot: 'bg-violet-500' },
   DEPOSIT: { label: 'Deposit', dot: 'bg-amber-500' },
   HANDOFF: { label: 'Operations', dot: 'bg-amber-500' },
+  REQUEST: { label: 'After-sales', dot: 'bg-amber-500' },
   TASK: { label: 'Task', dot: 'bg-slate-400' },
   SYSTEM: { label: 'Update', dot: 'bg-slate-400' },
 };
 
 /** Entries whose text is somebody's own words. They are shown as written, in whichever language that was. */
-const WRITTEN_BY_PEOPLE = new Set(['NOTE', 'CALL', 'MEETING', 'MESSAGE', 'EMAIL_IN', 'EMAIL_OUT']);
+const WRITTEN_BY_PEOPLE = new Set(['NOTE', 'CALL', 'MEETING', 'MESSAGE', 'EMAIL_IN', 'EMAIL_OUT', 'REQUEST']);
+
+/** An entry, with the number of its order where the page is about more than one. */
+export type StoryEntry = TimelineEntry & { order?: { orderNo: string } | null };
 
 interface Group {
   key: string;
-  first: TimelineEntry;
+  first: StoryEntry;
   /** Further file entries by the same person within a few minutes, folded into this one. */
-  more: TimelineEntry[];
+  more: StoryEntry[];
 }
 
 /** Folds runs of file uploads by the same person into one entry so they do not drown the conversation. */
-function group(entries: TimelineEntry[]): Group[] {
+function group(entries: StoryEntry[]): Group[] {
   const out: Group[] = [];
   for (const e of entries) {
     const last = out[out.length - 1];
@@ -87,41 +91,49 @@ function LeadDetails({ lead }: { lead: Partial<LeadInput> }) {
   );
 }
 
-/** The story of an order, newest first. */
-export function Timeline({ entries }: { entries: TimelineEntry[] }) {
+/** One entry: what happened, in whose words, who recorded it and when. */
+export function StoryItem({ entry: e, more = [], now }: { entry: StoryEntry; more?: StoryEntry[]; now: Date }) {
+  const style = TYPE_STYLE[e.type] ?? TYPE_STYLE.SYSTEM!;
+  const lead = e.type === 'LEAD' ? ((e.payload as { lead?: Partial<LeadInput> } | null)?.lead ?? null) : null;
+  const quiet = e.type === 'STAGE_CHANGE' || e.type === 'DOCUMENT' || e.type === 'ASSIGNMENT' || e.type === 'TASK';
+  return (
+    <div className="flex gap-3">
+      <span aria-hidden className={cx('mt-1.5 size-2.5 shrink-0 rounded-full ring-4 ring-surface', style.dot)} />
+      <div className="min-w-0 flex-1">
+        <p className={cx('text-sm break-words', quiet ? 'text-slate-600' : 'font-medium text-slate-900')}>
+          {more.length > 0 ? t('{n} file changes', { n: more.length + 1 }) : retell(e.summary)}
+        </p>
+        {more.length > 0 && (
+          <ul className="mt-0.5 text-sm text-slate-600">
+            {[e, ...more].map((d) => (
+              <li key={d.id} className="truncate">
+                {retell(d.summary)}
+              </li>
+            ))}
+          </ul>
+        )}
+        {e.body && <p className="mt-1 text-sm leading-relaxed break-words whitespace-pre-wrap text-slate-700">{WRITTEN_BY_PEOPLE.has(e.type) ? e.body : retell(e.body)}</p>}
+        {lead && <LeadDetails lead={lead} />}
+        <p className="mt-0.5 text-xs text-slate-400">
+          {e.order && `${e.order.orderNo} · `}
+          {e.actor?.name ?? t(e.actorLabel || 'System')} · <time dateTime={e.occurredAt.toISOString()} title={fmtDateTime(e.occurredAt)}>{relativeTime(e.occurredAt, now)}</time> · {fmtDateTime(e.occurredAt)}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+/** The story of an order or of a customer, newest first. */
+export function Timeline({ entries }: { entries: StoryEntry[] }) {
   if (entries.length === 0) return <EmptyState title={t('Nothing has happened yet')} />;
   const now = new Date();
   return (
-    <ol className="relative space-y-4 px-4 py-4">
-      {group(entries).map(({ key, first: e, more }) => {
-        const style = TYPE_STYLE[e.type] ?? TYPE_STYLE.SYSTEM!;
-        const lead = e.type === 'LEAD' ? ((e.payload as { lead?: Partial<LeadInput> } | null)?.lead ?? null) : null;
-        const quiet = e.type === 'STAGE_CHANGE' || e.type === 'DOCUMENT' || e.type === 'ASSIGNMENT' || e.type === 'TASK';
-        return (
-          <li key={key} className="flex gap-3">
-            <span aria-hidden className={cx('mt-1.5 size-2.5 shrink-0 rounded-full ring-4 ring-surface', style.dot)} />
-            <div className="min-w-0 flex-1">
-              <p className={cx('text-sm', quiet ? 'text-slate-600' : 'font-medium text-slate-900')}>
-                {more.length > 0 ? t('{n} file changes', { n: more.length + 1 }) : retell(e.summary)}
-              </p>
-              {more.length > 0 && (
-                <ul className="mt-0.5 text-sm text-slate-600">
-                  {[e, ...more].map((d) => (
-                    <li key={d.id} className="truncate">
-                      {retell(d.summary)}
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {e.body && <p className="mt-1 text-sm leading-relaxed break-words whitespace-pre-wrap text-slate-700">{WRITTEN_BY_PEOPLE.has(e.type) ? e.body : retell(e.body)}</p>}
-              {lead && <LeadDetails lead={lead} />}
-              <p className="mt-0.5 text-xs text-slate-400">
-                {e.actor?.name ?? t(e.actorLabel || 'System')} · <time dateTime={e.occurredAt.toISOString()} title={fmtDateTime(e.occurredAt)}>{relativeTime(e.occurredAt, now)}</time> · {fmtDateTime(e.occurredAt)}
-              </p>
-            </div>
-          </li>
-        );
-      })}
+    <ol className="relative space-y-4 px-5 py-4">
+      {group(entries).map(({ key, first, more }) => (
+        <li key={key}>
+          <StoryItem entry={first} more={more} now={now} />
+        </li>
+      ))}
     </ol>
   );
 }

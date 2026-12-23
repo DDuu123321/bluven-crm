@@ -22,6 +22,8 @@ export interface ComposeData {
   templates: FilledTemplate[];
   /** Said under the list of files, where attaching one means more than sending it. */
   attachNote?: string;
+  /** Said in place of the list of files where none can go with the message. */
+  noFiles?: string;
 }
 
 /**
@@ -66,7 +68,7 @@ export function Compose({ data, idPrefix, subject = '', replyTo }: { data: Compo
         <FieldError name="body" />
       </div>
       <div>
-        <ComposeAttachments documents={data.documents} upload={data.upload ?? null} note={data.attachNote} />
+        {data.noFiles ? <p className="text-xs text-slate-500">{data.noFiles}</p> : <ComposeAttachments documents={data.documents} upload={data.upload ?? null} note={data.attachNote} />}
         <FieldError name="documentIds" />
       </div>
       <FormMessage />

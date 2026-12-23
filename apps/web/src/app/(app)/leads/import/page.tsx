@@ -18,7 +18,7 @@ export default async function ImportPage() {
   return (
     <>
       <PageHeader title={t('Import leads')} description={t('Upload a CSV of leads from an outside source. Preview first: nothing is saved until you choose Import.')} />
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <Card>
           <CardBody>
             <ActionForm action={importCsvAction} keepValues stayOpen className="space-y-4">

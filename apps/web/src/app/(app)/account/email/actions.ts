@@ -1,18 +1,22 @@
 'use server';
 
-import { checkSender, disconnectMailbox, setMailboxScope, type MailOutcome, type SenderCheck } from '@bluven/integrations';
+import { checkSender, disconnectMailbox, setMailboxScope, setSupportAddress, type MailOutcome, type SenderCheck } from '@bluven/integrations';
 import { INVALID_REQUEST, runAction, validArgs } from '@/lib/action';
 import type { ActionResult } from '@/lib/action-types';
 import { fmtDateTime } from '@/lib/fmt';
+import { str } from '@/lib/form';
 import type { MailCheckView } from './check';
 
 const OUTCOME: Record<MailOutcome, string> = {
   'on-order': 'It is on the order.',
+  'on-request': 'It is in a request, under After-sales.',
   'on-customer': 'It is with the customer, but on no order yet. Someone has to place it on the Email tab of one of their orders.',
   'other-customer': 'It was filed with another customer, whom you do not work with. Please ask your manager.',
   colleague: 'Left out: the CRM takes the sender for a colleague.',
   'not-on-record': 'Left out: the address is on no customer’s record, and the message answers nothing the CRM holds.',
   'not-yours': 'Left out: only mail with the customers you work with is kept from this mailbox, and this customer is not one of them.',
+  'no-customer': 'Left out: a colleague said that this address is no customer. It can be let in again on the After-sales page.',
+  automatic: 'Left out: no person wrote it. It is an automatic answer, a report or a mailing to many.',
   unreadable: 'Left out: the CRM tried several times and could not read it.',
   'too-old': 'Left out: it is older than the CRM looks back.',
   'next-look': 'Not in the CRM yet. It should be within about five minutes.',
@@ -47,6 +51,15 @@ export async function setMailboxScopeAction(scope: string): Promise<ActionResult
   });
 }
 
+/** The signed-in person says which mail in their own mailbox is mail to after-sales. */
+export async function setSupportAddressAction(form: FormData): Promise<ActionResult> {
+  if (!validArgs(form)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    const { address } = await setSupportAddress(ctx, { mode: str(form, 'mode'), address: str(form, 'address') });
+    return { message: address ? 'Saved. What arrived in the last two weeks is looked through again within a few minutes.' : 'Saved.' };
+  });
+}
+
 /** Where mail from one address went, looked up in the signed-in person's own mailbox. */
 export async function checkSenderAction(form: FormData): Promise<ActionResult> {
   if (!validArgs(form)) return INVALID_REQUEST;
@@ -60,7 +73,7 @@ export async function checkSenderAction(form: FormData): Promise<ActionResult> {
         otherCustomers: found.otherCustomers,
         folders: found.folders.map((f) => `${f.name}: ${folderSays(f)}`),
         nothingListed: found.folders.length > 0 && found.folders.every((f) => f.listed === 0),
-        messages: found.messages.map((m) => ({ subject: m.subject || '(no subject)', at: fmtDateTime(m.at), folder: m.folder, says: `${OUTCOME[m.outcome]}${m.error ? ` Last error: ${m.error}` : ''}`, orderId: m.orderId })),
+        messages: found.messages.map((m) => ({ subject: m.subject || '(no subject)', at: fmtDateTime(m.at), folder: m.folder, says: `${OUTCOME[m.outcome]}${m.error ? ` Last error: ${m.error}` : ''}`, orderId: m.orderId, requestId: m.requestId })),
       };
       return { data: { check: view } };
     },

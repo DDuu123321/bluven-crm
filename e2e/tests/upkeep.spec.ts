@@ -1,9 +1,6 @@
-import { execFileSync } from 'node:child_process';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
-import { E2E, modelEnv, zohoEnv } from '../env';
-import { messageText, shot, signIn, state } from './helpers';
+import { E2E } from '../env';
+import { messageText, runScript, shot, signIn, state } from './helpers';
 
 // What keeps the CRM in order over time: ready-made e-mail texts, notifications by kind and the
 // daily summary, the report with its export, and what happens to documents when their time is up.
@@ -11,10 +8,6 @@ test.describe.configure({ mode: 'serial' });
 
 const lead = { externalId: 'keep-1', firstName: 'Rex', lastName: 'Retain', phone: '0415 777 888', email: 'rex.retain@example.com', address: '4 Archive Ave', suburb: 'Hornsby', state: 'NSW', postcode: '2077', components: ['Solar'] };
 let orderUrl = '';
-
-const here = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const env = { ...process.env, DATABASE_URL: E2E.databaseUrl, STORAGE_DIR: E2E.storageDir, APP_URL: E2E.baseURL, ...zohoEnv, ...modelEnv };
-const run = (script: string, args: string[] = []): unknown => JSON.parse(execFileSync('pnpm', ['exec', 'tsx', `scripts/${script}`, ...args], { cwd: here, env, encoding: 'utf8' }).trim().split('\n').pop()!);
 
 test('a manager adds an e-mail template and a salesperson writes from it', async ({ browser }) => {
   const res = await fetch(`${E2E.baseURL}/api/intake/leads`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${state().intakeToken}` }, body: JSON.stringify({ leads: [lead] }) });
@@ -142,7 +135,7 @@ test('the report shows twelve months and idle orders by one measure, and exports
 test('documents near the end of their retention period wait for a decision', async ({ browser }) => {
   const orderId = orderUrl.split('/').pop()!;
   // Lost two years ago all but ten days: the two-year period ends in ten days.
-  expect(run('lose-and-age.ts', [orderId, String(2 * 365 - 10)])).toMatchObject({ ok: true });
+  expect(runScript('lose-and-age.ts', [orderId, String(2 * 365 - 10)])).toMatchObject({ ok: true });
 
   const manager = await signIn(browser, 'manager');
   const nav = manager.page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /Documents to review/ });

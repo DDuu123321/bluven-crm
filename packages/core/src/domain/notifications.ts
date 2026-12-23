@@ -1,13 +1,14 @@
 // Notification kinds: the many machine-readable notification types, grouped into a few plain
 // categories people can filter by. Pure, safe for browser code.
 
-export const NOTIFICATION_KINDS = ['leads', 'idle', 'email', 'deposits', 'handoff', 'tasks', 'documents', 'pylon', 'other'] as const;
+export const NOTIFICATION_KINDS = ['leads', 'idle', 'email', 'support', 'deposits', 'handoff', 'tasks', 'documents', 'pylon', 'other'] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
 export const NOTIFICATION_KIND_LABEL: Record<NotificationKind, string> = {
   leads: 'Leads & assignments',
   idle: 'Idle reminders',
   email: 'Customer e-mail',
+  support: 'After-sales',
   deposits: 'Deposits & payments',
   handoff: 'Operations',
   tasks: 'Tasks',
@@ -31,6 +32,7 @@ export const NOTIFICATION_KIND_RULES: Record<Exclude<NotificationKind, 'other'>,
   leads: { types: ['order.assigned', 'order.unassigned', 'order.possible_duplicate', 'order.restored'], prefixes: ['pool.', 'lead.', 'intake.'] },
   idle: { types: ['order.idle_owner', 'order.idle_manager', 'order.idle_returned'], prefixes: [] },
   email: { types: [], prefixes: ['mail.'] },
+  support: { types: [], prefixes: ['support.'] },
   deposits: { types: ['order.cancelled'], prefixes: ['deposit.', 'refund.', 'payment.'] },
   handoff: { types: [], prefixes: ['handoff.', 'ops.'] },
   tasks: { types: ['order.hold_ended'], prefixes: ['task.'] },

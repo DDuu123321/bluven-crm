@@ -17,9 +17,9 @@ import {
   invoicePayments,
   invoiceSums,
   isAbn,
-  localDateString,
   normalizeEmailAddress,
   rebateApplies,
+  seesInvoiceLists,
   seesInvoices,
   todayDateOnly,
   unprintable,
@@ -38,7 +38,7 @@ import { audit } from './audit';
 import { attachStaged, cleanupStaged, stageUpload, supersedeDocuments, type StagedFile } from './documents';
 import { NO_INVOICE_MAILBOX, getOperationsSettings, noticeMailbox, queueNotice, type QueueOutcome } from './notices';
 import { notifyFinance } from './notify';
-import { loadOrderState, lockOrder, type OrderState } from './orders';
+import { loadOrderState, lockOrder, nextYearlyNo, type OrderState } from './orders';
 import { DOC_TYPE } from './reference';
 
 // ---------------------------------------------------------------------------
@@ -180,15 +180,7 @@ async function lockForInvoice(tx: Tx, orderId: string): Promise<OrderState> {
 }
 
 /** Numbers run through a year without a gap that is not a voided invoice. */
-async function nextInvoiceNo(tx: Tx, now: Date): Promise<string> {
-  const year = localDateString(now, getConfig().timeZone).slice(0, 4);
-  const key = `invoiceNo:${year}`;
-  const rows = await tx.$queryRaw<{ value: number }[]>(Prisma.sql`
-    INSERT INTO "Counter" ("key", "value") VALUES (${key}, 1)
-    ON CONFLICT ("key") DO UPDATE SET "value" = "Counter"."value" + 1
-    RETURNING "value"`);
-  return `INV-${year}-${String(rows[0]!.value).padStart(5, '0')}`;
-}
+const nextInvoiceNo = (tx: Tx, now: Date): Promise<string> => nextYearlyNo(tx, now, 'INV', 'invoiceNo');
 
 const paymentsOf = (invoice: Pick<Invoice, 'payableCents'>, facts: Pick<OrderFacts, 'deposit' | 'final'>): InvoicePayment[] => invoicePayments({ payableCents: invoice.payableCents, deposit: facts.deposit, final: facts.final });
 
@@ -550,7 +542,7 @@ export interface OrderInvoices {
   prefill: { billToName: string; billToAddress: string; description: string; payableCents: number | null; rebateApplies: boolean; notedRebateCents: number | null };
 }
 
-/** The invoices of one order, for finance, operations and the managers. Null before operations has accepted it. */
+/** The invoices of one order, for finance, operations, after-sales and the managers. Null before operations has accepted it. */
 export async function getOrderInvoices(ctx: Ctx, orderId: string): Promise<OrderInvoices | null> {
   if (ctx.actor.kind !== 'user' || !seesInvoices(ctx.actor)) throw new ForbiddenError();
   const job = await ctx.db.opsJob.findUnique({ where: { orderId }, select: { invoiceHeld: true } });
@@ -575,7 +567,7 @@ export const INVOICE_PAGE = 200;
 
 /** The invoices that were made, newest first, the voided ones included. For finance, operations and the managers. */
 export async function listInvoices(ctx: Ctx): Promise<{ rows: InvoiceView[]; more: boolean }> {
-  if (ctx.actor.kind !== 'user' || !seesInvoices(ctx.actor)) throw new ForbiddenError();
+  if (ctx.actor.kind !== 'user' || !seesInvoiceLists(ctx.actor)) throw new ForbiddenError();
   const rows = await ctx.db.invoice.findMany({ include: INVOICE_WITH_ORDER, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: INVOICE_PAGE + 1 });
   return { rows: await invoiceViews(ctx.db, rows.slice(0, INVOICE_PAGE)), more: rows.length > INVOICE_PAGE };
 }
@@ -595,7 +587,7 @@ const WITHOUT_INVOICE = { sideState: 'NONE', stage: { in: ['INSTALLED', 'COMPLET
 
 /** The jobs that are done and have no invoice, the one done longest ago first. */
 export async function listInvoicesToMake(ctx: Ctx): Promise<{ rows: InvoiceToMake[]; more: boolean }> {
-  if (ctx.actor.kind !== 'user' || !seesInvoices(ctx.actor)) throw new ForbiddenError();
+  if (ctx.actor.kind !== 'user' || !seesInvoiceLists(ctx.actor)) throw new ForbiddenError();
   const orders = await ctx.db.order.findMany({
     where: WITHOUT_INVOICE,
     select: { id: true, orderNo: true, stage: true, jobDoneAt: true, customer: { select: { firstName: true, lastName: true } }, quotes: { where: { isAccepted: true }, take: 1, select: { totalCents: true } } },
@@ -639,7 +631,7 @@ async function loadUndelivered(db: DbOrTx): Promise<UndeliveredInvoice[]> {
 
 /** The invoices the customer should have and does not: held back with the final payment, or their e-mail did not go out. */
 export async function listUndeliveredInvoices(ctx: Ctx): Promise<UndeliveredInvoice[]> {
-  if (ctx.actor.kind !== 'user' || !seesInvoices(ctx.actor)) throw new ForbiddenError();
+  if (ctx.actor.kind !== 'user' || !seesInvoiceLists(ctx.actor)) throw new ForbiddenError();
   return loadUndelivered(ctx.db);
 }
 

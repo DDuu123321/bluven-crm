@@ -15,7 +15,7 @@ export function OpsItemList({ items }: { items: OpsItem[] }) {
   return (
     <ul className="divide-y divide-slate-100">
       {items.map((item) => (
-        <li key={item.key} className="flex items-start gap-3 px-4 py-2.5">
+        <li key={item.key} className="flex items-start gap-3 px-5 py-2.5">
           <span
             aria-hidden
             className={cx('mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full text-xs font-bold', item.done ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500')}
@@ -74,7 +74,7 @@ export function JobLineList({ lines, actions }: { lines: JobLine[]; /** For oper
         // The line's own words, where the catalogue calls it something else: the quote's, or those operations listed it as.
         const own = l.equipmentId && l.text && lineKey(l.text) !== lineKey(l.name) ? (l.source === 'QUOTE' ? t('On the quote: {text}', { text: l.text }) : t('Listed as: {text}', { text: l.text })) : '';
         return (
-          <li key={l.id} className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 px-4 py-2.5">
+          <li key={l.id} className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 px-5 py-2.5">
             <div className="min-w-0">
               <p className="text-sm font-medium text-slate-900">
                 {l.quantity} × {l.name}
@@ -124,11 +124,11 @@ export function JobPurchaseOrders({ purchaseOrders, linked, className }: { purch
 
 /** A job's list and the purchase orders that have something for it, to read. */
 export function SupplyLines({ supply, linked }: { supply: JobSupplyView; /** For operations, who can open a purchase order. */ linked?: boolean }) {
-  if (supply.lines.length === 0) return <p className="px-4 py-3 text-sm text-slate-500">{supply.tracked ? t('Nothing is listed yet.') : t('This job was accepted before its goods were listed here.')}</p>;
+  if (supply.lines.length === 0) return <p className="px-5 py-3 text-sm text-slate-500">{supply.tracked ? t('Nothing is listed yet.') : t('This job was accepted before its goods were listed here.')}</p>;
   return (
     <>
       <JobLineList lines={supply.lines} />
-      <JobPurchaseOrders purchaseOrders={supply.purchaseOrders} linked={linked} className="border-t border-slate-100 px-4 py-2.5" />
+      <JobPurchaseOrders purchaseOrders={supply.purchaseOrders} linked={linked} className="border-t border-slate-100 px-5 py-2.5" />
     </>
   );
 }
@@ -150,7 +150,7 @@ export function JobCostCard({
   actions?: (m: JobCostView['manual'][number]) => ReactNode;
 }) {
   const row = (key: string, label: ReactNode, amount: ReactNode, extra?: ReactNode) => (
-    <li key={key} className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 px-4 py-2 text-sm">
+    <li key={key} className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 px-5 py-2 text-sm">
       <div className="min-w-0 text-slate-700">{label}</div>
       <div className="flex shrink-0 items-center gap-3">
         <span className="tabular-nums text-slate-900">{amount}</span>
@@ -169,7 +169,7 @@ export function JobCostCard({
         actions={entry}
       />
       {empty ? (
-        <p className="px-4 py-3 text-sm text-slate-500">{t('Nothing to cost yet: no goods are listed and no cost has been entered.')}</p>
+        <p className="px-5 py-3 text-sm text-slate-500">{t('Nothing to cost yet: no goods are listed and no cost has been entered.')}</p>
       ) : (
         <ul className="divide-y divide-slate-100">
           {cost.goods.map((g, i) =>
@@ -196,7 +196,7 @@ export function JobCostCard({
               actions?.(m),
             ),
           )}
-          <li className="flex items-center justify-between gap-3 bg-slate-50/60 px-4 py-2.5 text-sm font-semibold text-slate-900">
+          <li className="flex items-center justify-between gap-3 bg-slate-50/60 px-5 py-2.5 text-sm font-semibold text-slate-900">
             <span>{cost.warnings.length > 0 ? t('Total so far') : t('Total')}</span>
             <span className="tabular-nums">{formatCents(cost.totalCents)}</span>
           </li>
@@ -251,7 +251,7 @@ function waitingFor(n: NoticeView, pausedUntil: Date | null): string {
  * when the CRM next turns to the mail service, while it is holding back.
  */
 export function NoticeList({ notices, pausedUntil, retry }: { notices: NoticeView[]; pausedUntil: Date | null; retry?: (notice: NoticeView) => (() => Promise<ActionResult>) | null }) {
-  if (notices.length === 0) return <p className="px-4 py-3 text-sm text-slate-500">{t('Nothing has gone to the customer from here yet.')}</p>;
+  if (notices.length === 0) return <p className="px-5 py-3 text-sm text-slate-500">{t('Nothing has gone to the customer from here yet.')}</p>;
   return (
     <>
       {notices.some((n) => n.status === 'PENDING') && <RefreshSoon />}
@@ -259,7 +259,7 @@ export function NoticeList({ notices, pausedUntil, retry }: { notices: NoticeVie
         {notices.map((n) => {
           const again = n.status === 'FAILED' || n.status === 'SKIPPED' ? retry?.(n) : null;
           return (
-            <li key={n.id} className="px-4 py-3 text-sm">
+            <li key={n.id} className="px-5 py-3 text-sm">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-medium text-slate-900">{t(n.kindLabel)}</span>
                 <Badge tone={NOTICE_TONE[n.status]}>{t(NOTICE_STATUS[n.status])}</Badge>

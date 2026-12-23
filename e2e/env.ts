@@ -22,6 +22,8 @@ export const E2E = {
   zohoClientId: 'e2e-client-id',
   zohoClientSecret: 'e2e-client-secret',
   mailbox: 'sam.mailbox@bluven.example',
+  /** The mailbox customers write to after the sale. */
+  supportMailbox: 'support@bluven.example',
   /** A stand-in for the language model's service. */
   modelPort: port + 60,
   modelUrl: `http://127.0.0.1:${port + 60}`,
@@ -49,5 +51,5 @@ export const modelEnv = {
 
 export interface E2EState {
   intakeToken: string;
-  users: Record<'admin' | 'manager' | 'sam' | 'alex' | 'fin' | 'ops', { email: string; name: string }>;
+  users: Record<'admin' | 'manager' | 'sam' | 'alex' | 'fin' | 'ops' | 'support', { email: string; name: string }>;
 }

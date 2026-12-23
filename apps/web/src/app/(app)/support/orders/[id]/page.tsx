@@ -1,0 +1,157 @@
+import { notFound, redirect } from 'next/navigation';
+import { can, getOrderTimeline, requestsOf } from '@bluven/core';
+import { getOrderMail, type EmailView } from '@bluven/integrations';
+import { pageLanguage, t } from '#i18n';
+import { EmailList } from '@/components/email-list';
+import { InvoiceReading } from '@/components/invoices';
+import { AfterInstallation, OpsItemList, OpsNotes, SupplyLines } from '@/components/operations';
+import { NewRequest, RequestsCard } from '@/components/requests';
+import { Timeline } from '@/components/timeline';
+import { Alert, Card, CardBody, CardHeader, Dl, EmptyState, LinkButton, PageHeader, StageBadge, Tabs } from '@/components/ui';
+import { fmtDate } from '@/lib/fmt';
+import { one } from '@/lib/params';
+import { pageTitle, requireSession } from '@/lib/session';
+import { SalesNotesCard, SiteCard, SoldCard } from '../../../ops/orders/[id]/customer';
+import { DocumentsTab } from '../../../ops/orders/[id]/documents';
+import { loadOpsOrder } from '../../../ops/orders/[id]/order';
+import { PhoneLink } from '../../[id]/customer';
+
+export const generateMetadata = pageTitle('Order');
+
+const TABS = ['overview', 'invoice', 'documents', 'email', 'history'] as const;
+type Tab = (typeof TABS)[number];
+
+/**
+ * An order as after-sales reads it, from the day it was pushed to operations: what was sold, what
+ * was installed, the files, the invoice and everything that was written. Nothing of it can be
+ * changed here, but files can be added.
+ */
+export default async function SupportOrderPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const { user, ctx } = await requireSession();
+  const { id } = await params;
+  if (!can(user, 'support.work')) notFound();
+  // Who works on orders has a page of their own for it.
+  if (can(user, 'ops.handoffs')) redirect(`/ops/orders/${id}`);
+  if (can(user, 'orders.assign')) redirect(`/orders/${id}`);
+  const o = await loadOpsOrder(ctx, user, id);
+  const { order, snap, view, invoices, installed, arranging } = o;
+  const asked = one((await searchParams).tab);
+  const tab: Tab = TABS.find((key) => key === asked && (key !== 'invoice' || invoices)) ?? 'overview';
+  const base = `/support/orders/${order.id}`;
+  const c = order.customer;
+
+  return (
+    <>
+      <PageHeader
+        back={{ href: `/customers/${order.customerId}`, label: snap.customer.name }}
+        title={
+          <span className="flex flex-wrap items-center gap-3">
+            {snap.customer.name}
+            <span className="text-sm font-normal text-slate-500">{order.orderNo}</span>
+            <StageBadge stage={order.stage} sideState={order.sideState} />
+          </span>
+        }
+        description={[snap.property.address, ...(order.jobDoneAt ? [t('Installed {date}', { date: fmtDate(order.jobDoneAt) })] : []), t('Salesperson: {name}', { name: order.owner?.name ?? t('unassigned') })].join(' · ')}
+        actions={<NewRequest customer={{ id: order.customerId, orders: [{ id: order.id, label: order.orderNo }] }} />}
+      />
+
+      <div className="mb-4 space-y-2 empty:hidden">
+        {order.sideState === 'CANCELLED' && <Alert tone="red" title={t('This order was cancelled')}>{order.cancelNote}</Alert>}
+        {order.stage === 'RETURNED' && <Alert tone="amber">{t('Operations sent this order back to sales. It shows as it was when it was last pushed.')}</Alert>}
+        {o.pending && <Alert tone="blue">{t('Sales has pushed this order, and operations has not accepted it yet.')}</Alert>}
+      </div>
+
+      <Tabs
+        current={tab}
+        tabs={[
+          { key: 'overview', label: t('Overview'), href: base },
+          ...(invoices ? [{ key: 'invoice', label: t('Invoice'), href: `${base}?tab=invoice` }] : []),
+          { key: 'documents', label: t('Documents'), href: `${base}?tab=documents` },
+          { key: 'email', label: t('Email|letters'), href: `${base}?tab=email` },
+          { key: 'history', label: t('Timeline'), href: `${base}?tab=history` },
+        ]}
+      />
+
+      {tab === 'overview' && (
+        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+          <div className="space-y-4">
+            <SoldCard o={o} />
+            {view && view.supply.lines.length > 0 && (
+              <Card>
+                <CardHeader title={t('What the customer bought')} description={t('The equipment and the work on this job, as operations listed it.')} />
+                <SupplyLines supply={view.supply} />
+              </Card>
+            )}
+            {view && (arranging || installed) && (
+              <Card>
+                <CardHeader title={t('What operations has arranged')} />
+                <OpsItemList items={view.items} />
+              </Card>
+            )}
+            {view?.jobDoneAt && (
+              <Card>
+                <CardHeader title={t('After the installation')} />
+                <CardBody>
+                  <AfterInstallation view={view} />
+                </CardBody>
+              </Card>
+            )}
+          </div>
+          <div className="space-y-4">
+            <Card>
+              <CardHeader
+                title={t('Customer')}
+                actions={
+                  <LinkButton href={`/customers/${order.customerId}`} size="sm">
+                    {t('Everything about them')}
+                  </LinkButton>
+                }
+              />
+              <CardBody>
+                <Dl
+                  rows={[
+                    [t('Phone'), c.phones.length ? <span key="p" className="flex flex-col">{c.phones.map((phone) => <PhoneLink key={phone.id} phone={phone.raw} />)}</span> : null],
+                    [t('Email'), c.emails.length ? <span key="e" className="flex flex-col break-all">{c.emails.map((e) => <span key={e.id}>{e.email}</span>)}</span> : null],
+                  ]}
+                />
+              </CardBody>
+            </Card>
+            <RequestsCard requests={await requestsOf(ctx, { orderId: order.id })} />
+            <SiteCard o={o} />
+            <SalesNotesCard o={o} />
+            {view && view.notes.length > 0 && (
+              <Card>
+                <CardHeader title={t('Notes from operations')} />
+                <CardBody>
+                  <OpsNotes notes={view.notes} />
+                </CardBody>
+              </Card>
+            )}
+          </div>
+        </div>
+      )}
+      {tab === 'invoice' && invoices && (
+        <div className="max-w-3xl">
+          <InvoiceReading invoices={invoices} closed={order.stage === 'COMPLETED'} />
+        </div>
+      )}
+      {tab === 'documents' && <DocumentsTab o={o} />}
+      {tab === 'email' && (
+        <Card>
+          <CardHeader title={t('Email with the customer')} description={t('What everybody at the company and the customer wrote to each other about this order, newest first. To write to them, open or enter a request.')} />
+          <OrderMail emails={(await getOrderMail(ctx, order.id, pageLanguage())).emails} />
+        </Card>
+      )}
+      {tab === 'history' && (
+        <Card>
+          <CardHeader title={t('Timeline')} description={t('The full history of the sale, for context.')} />
+          <Timeline entries={await getOrderTimeline(ctx, order.id)} />
+        </Card>
+      )}
+    </>
+  );
+}
+
+function OrderMail({ emails }: { emails: EmailView[] }) {
+  return emails.length === 0 ? <EmptyState title={t('No email yet')} /> : <EmailList emails={emails} />;
+}

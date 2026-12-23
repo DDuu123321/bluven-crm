@@ -16,7 +16,7 @@ export default async function TeamPage() {
   return (
     <>
       <PageHeader title={t('Team')} description={t("Who is carrying what, and a way to move a person's orders to a colleague when they leave or go on holiday.")} />
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Card>
           <CardHeader title={t('Salespeople')} />
           {salespeople.length === 0 ? (

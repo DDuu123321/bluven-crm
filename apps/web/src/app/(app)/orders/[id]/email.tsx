@@ -1,8 +1,9 @@
 import Link from 'next/link';
 import { CURRENT_DOCUMENT, documentsVisibleTo, fullName, replySubject, type Ctx, type OrderHeader } from '@bluven/core';
 import { NO_FOLDER, assistantConfigured, getOrderMail, getOwnMailbox, templatesForOrder, zohoSettings, type EmailAttachmentView, type EmailView } from '@bluven/integrations';
-import { pageLanguage, t } from '#i18n';
+import { pageLanguage, retell, t } from '#i18n';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
+import { senderOf } from '@/components/email-list';
 import { Compose, composeUpload, type ComposeData } from '@/components/mail-compose';
 import { Alert, Badge, Card, CardBody, CardHeader, EmptyState, Input, Label, Select, buttonClass } from '@/components/ui';
 import { fmtDateTime, inputDate, sentenceGap } from '@/lib/fmt';
@@ -36,7 +37,7 @@ function Message({ email, compose, filing, labels }: { email: EmailView; compose
   const lines = email.bodyText.split('\n');
   const long = lines.length > 14 || email.bodyText.length > 1200;
   return (
-    <li className="px-4 py-4" id={email.id}>
+    <li className="px-5 py-4" id={email.id}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <div className="min-w-0">
           <Badge tone={incoming ? 'blue' : 'slate'}>{incoming ? t('Received') : t('Sent')}</Badge>
@@ -45,7 +46,7 @@ function Message({ email, compose, filing, labels }: { email: EmailView; compose
         <span className="text-xs whitespace-nowrap text-slate-500">{fmtDateTime(email.sentAt)}</span>
       </div>
       <p className="mt-1 text-xs text-slate-500">
-        {incoming ? t('From {value}', { value: email.fromName ? `${email.fromName} <${email.fromAddress}>` : email.fromAddress }) : t('From {sentByName} to {to}', { sentByName: email.sentByName ?? email.fromName ?? email.fromAddress, to: email.to.join(', ') })}
+        {incoming ? t('From {value}', { value: senderOf(email) }) : t('From {sentByName} to {to}', { sentByName: email.sentByName ?? email.fromName ?? email.fromAddress, to: email.to.join(', ') })}
         {email.cc.length > 0 && t(' · copy to {cc}', { cc: email.cc.join(', ') })}
         {!incoming && email.sentByName && t(' · written in the CRM')}
       </p>
@@ -95,7 +96,7 @@ function Message({ email, compose, filing, labels }: { email: EmailView; compose
                 <span className="font-medium text-slate-700">{a.fileName}</span>
               )}
               <span className="text-xs text-slate-400">{size(a.sizeBytes)}</span>
-              {a.skippedReason && <span className="text-xs text-amber-700">{a.skippedReason}</span>}
+              {a.skippedReason && <span className="text-xs text-amber-700">{retell(a.skippedReason)}</span>}
               {a.documentLabel && <Badge tone="green">{incoming ? t('Filed as {documentLabel}', { documentLabel: t(a.documentLabel) }) : t(a.documentLabel)}</Badge>}
               {suggestion && (
                 <span className="text-xs text-violet-700" title={t('What the assistant made of this file. It can be wrong.')}>
@@ -160,7 +161,7 @@ function Message({ email, compose, filing, labels }: { email: EmailView; compose
       <div className="mt-3 flex flex-wrap items-center gap-3 text-sm">
         {compose && incoming && (
           <Modal trigger={t('Reply')} title={t('Reply to {fromName}', { fromName: email.fromName || email.fromAddress })} size="sm" variant="secondary">
-            <Compose data={{ ...compose, to: email.unknownSender ? compose.to : email.fromAddress }} idPrefix={`reply-${email.id}`} subject={replySubject(email.subject)} replyTo={email.id} />
+            <Compose data={{ ...compose, to: email.unknownSender || !email.fromAddress ? compose.to : email.fromAddress }} idPrefix={`reply-${email.id}`} subject={replySubject(email.subject)} replyTo={email.id} />
           </Modal>
         )}
         {email.hasHtml && (
@@ -236,7 +237,7 @@ export async function EmailTab({ ctx, header, staff, editable }: { ctx: Ctx; hea
           <CardHeader title={t('Not on an order yet')} description={t('{name} has more than one open order, so these could not be placed automatically. Put them where they belong.', { name: fullName(order.customer) })} />
           <ul className="divide-y divide-slate-100">
             {mail.unplaced.map((m) => (
-              <li key={m.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
+              <li key={m.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-sm">
                 <div className="min-w-0">
                   <Badge tone={m.direction === 'IN' ? 'blue' : 'slate'}>{m.direction === 'IN' ? t('Received') : t('Sent')}</Badge>
                   <span className="ml-2 font-medium text-slate-900">{m.subject || t('(no subject)')}</span>

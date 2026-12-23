@@ -1,9 +1,6 @@
-import { execFileSync } from 'node:child_process';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
-import { E2E, modelEnv, zohoEnv } from '../env';
-import { messageText, pdf, shot, signIn, state, writeMessage } from './helpers';
+import { E2E, modelEnv } from '../env';
+import { messageText, pdf, readMailboxes, runScript, sentByCrm, shot, signIn, state, writeMessage } from './helpers';
 
 // The assistant, against a stand-in for the language model: a summary and a suggestion taken
 // over, a bill recognised, filed and read, a reply drafted and sent by a person, the brief for
@@ -14,14 +11,8 @@ test.describe.configure({ mode: 'serial' });
 const lead = { externalId: 'ai-1', firstName: 'Ava', lastName: 'Assist', phone: '0414 555 666', email: 'ava.assist@example.com', address: '8 Summary St', suburb: 'Epping', state: 'NSW', postcode: '2121', components: ['Solar', 'Battery'], notes: 'North-facing tiled roof' };
 let orderUrl = '';
 
-const here = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const env = { ...process.env, DATABASE_URL: E2E.databaseUrl, STORAGE_DIR: E2E.storageDir, APP_URL: E2E.baseURL, ...zohoEnv, ...modelEnv };
-const run = (script: string, args: string[] = []): unknown => JSON.parse(execFileSync('pnpm', ['exec', 'tsx', `scripts/${script}`, ...args], { cwd: here, env, encoding: 'utf8' }).trim().split('\n').pop()!);
-
-/** Reads the mailboxes once, as the worker does every minute. */
-const readMailboxes = () => run('sync-mail.ts') as { stored: number; failed: number };
 /** One round of the assistant's background work. `later` runs it as if three minutes had passed. */
-const assistantWork = (later = false) => run('assistant-work.ts', later ? ['--later'] : []) as { briefs: number; quotes: number; attachments: number; bills: number; summaries: number; failed: number; setupProblem: string | null };
+const assistantWork = (later = false) => runScript<{ briefs: number; quotes: number; attachments: number; bills: number; summaries: number; failed: number; setupProblem: string | null }>('assistant-work.ts', later ? ['--later'] : []);
 /** Lets the assistant finish whatever earlier tests of this run left for it, so that what follows is about this order alone. */
 function catchUp(): void {
   for (let round = 0; round < 12; round++) {
@@ -31,7 +22,6 @@ function catchUp(): void {
   throw new Error('The assistant did not get through its background work.');
 }
 const modelRequests = async () => (await (await fetch(`${E2E.modelUrl}/__test/requests`)).json()) as { kind: string; model: string; effort: string | null; files: string[]; text: string }[];
-const sentByCrm = async () => (await (await fetch(`${E2E.zohoUrl}/__test/sent`)).json()) as { to: string[]; subject: string; content: string; replyTo: string | null }[];
 
 const card = (page: Page, title: string) => page.locator('section').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
 
@@ -178,7 +168,7 @@ test('a reply is drafted, then read, changed and sent by the salesperson', async
 
 test('operations get a brief with the order', async ({ browser }) => {
   const orderId = orderUrl.split('/').pop()!;
-  expect(run('push-order.ts', [orderId])).toMatchObject({ version: 1 });
+  expect(runScript('push-order.ts', [orderId])).toMatchObject({ version: 1 });
 
   // Straight after the push the brief is on its way.
   const ops = await signIn(browser, 'ops');

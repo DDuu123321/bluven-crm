@@ -52,7 +52,7 @@ export async function EmailTab({ o }: { o: OpsOrder }) {
           }
         />
         {mailbox?.needsReconnect && (
-          <div className="px-4 pt-3">
+          <div className="px-5 pt-3">
             <Alert tone="red" title={t('Your mailbox has to be connected again')}>
               {t('You cannot write from here and new e-mails are not arriving.')}
               {sentenceGap()}
@@ -71,7 +71,7 @@ export async function EmailTab({ o }: { o: OpsOrder }) {
               compose
                 ? (email) => (
                     <Modal trigger={t('Reply')} title={t('Reply to {fromName}', { fromName: email.fromName || email.fromAddress })} size="sm" variant="secondary">
-                      <Compose data={{ ...compose, to: email.unknownSender ? compose.to : email.fromAddress }} idPrefix={`reply-${email.id}`} subject={replySubject(email.subject)} replyTo={email.id} />
+                      <Compose data={{ ...compose, to: email.unknownSender || !email.fromAddress ? compose.to : email.fromAddress }} idPrefix={`reply-${email.id}`} subject={replySubject(email.subject)} replyTo={email.id} />
                     </Modal>
                   )
                 : undefined
@@ -83,7 +83,7 @@ export async function EmailTab({ o }: { o: OpsOrder }) {
         <Card id="notices">
           <CardHeader title={t('E-mails to the customer')} description={t('They go out by themselves: the welcome when you accept, the dates when you send them, and the thank-you when the job is done.')} />
           {addresses.some((a) => a.unconfirmed) && active && (
-            <div className="border-b border-slate-100 px-4 py-3">
+            <div className="border-b border-slate-100 px-5 py-3">
               <p className="text-sm text-slate-700">{noConfirmedAddress ? t('Nobody has confirmed the customer’s e-mail address yet, so nothing can be sent.') : t('One of the customer’s addresses has not been confirmed.')}</p>
               <ul className="mt-2 space-y-1.5">
                 {addresses

@@ -30,7 +30,7 @@ import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal,
 import { OrderPricing } from '@/components/order-pricing';
 import { Alert, Badge, Card, Input, Label, LinkButton, PageHeader, Select, StageBadge, StageTracker, Tabs, Textarea } from '@/components/ui';
 import { fmtDate, fmtDateTime, inputDate, sentenceGap } from '@/lib/fmt';
-import { one } from '@/lib/params';
+import { one, withParams } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
 import { assignOneAction, cancelOrderAction, dismissDuplicateAction, holdAction, intentAction, leadOriginAction, markLostAction, openJobAction, restoreLostAction, resumeAction } from './actions';
 import { DealTab } from './deal';
@@ -58,8 +58,8 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
     if (e instanceof NotFoundError) notFound();
     throw e;
   }
-  // Operations and finance have their own, narrower pages for an order.
-  if (header.view === 'OPS') redirect(`/ops/orders/${id}`);
+  // Operations, after-sales and finance have their own, narrower pages for an order.
+  if (header.view === 'OPS') redirect(withParams(can(user, 'ops.handoffs') ? `/ops/orders/${id}` : `/support/orders/${id}`, { tab: one(sp.tab) }));
   if (header.view === 'FINANCE') redirect('/finance');
 
   const { order } = header;
@@ -438,7 +438,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
       {tab === 'deal' && <DealTab ctx={ctx} header={header} editable={workable} staff={staff} manager={manager} />}
       {tab === 'pricing' && showPricing && <OrderPricing ctx={ctx} orderId={order.id} />}
       {tab === 'handoff' && <HandoffTab ctx={ctx} header={header} editable={workable} staff={staff} />}
-      {tab === 'operations' && showOperations && <OperationsTab ctx={ctx} orderId={order.id} />}
+      {tab === 'operations' && showOperations && <OperationsTab ctx={ctx} user={user} orderId={order.id} />}
       {tab === 'history' && showHistory && <HistoryTab ctx={ctx} orderId={order.id} />}
     </>
   );

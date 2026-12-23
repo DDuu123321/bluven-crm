@@ -3,8 +3,11 @@ import { actorId, actorLabel, nowOf, type Ctx } from '../context';
 import { newId } from '../ids';
 
 export interface ActivityInput {
-  customerId: string;
+  /** Null only together with a request whose customer is not known yet. */
+  customerId: string | null;
   orderId?: string | null;
+  /** The customer's request it was done for or said about. */
+  requestId?: string | null;
   type: ActivityType;
   /** One line shown in the timeline. */
   summary: string;
@@ -26,6 +29,7 @@ export async function addActivity(db: DbOrTx, ctx: Ctx, a: ActivityInput): Promi
       id,
       customerId: a.customerId,
       orderId: a.orderId ?? null,
+      requestId: a.requestId ?? null,
       type: a.type,
       occurredAt: a.occurredAt ?? now,
       actorId: actorId(ctx),

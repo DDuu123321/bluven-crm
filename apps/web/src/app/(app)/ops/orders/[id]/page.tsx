@@ -1,9 +1,9 @@
 import { notFound } from 'next/navigation';
-import { NotFoundError, can, getOperationsSettings, getOperationsView, getOrderHandoff, getOrderHeader, getOrderInvoices, getOrderTimeline, opsFolderBlockReason, type Ctx, type HandoffSnapshot, type OrderHeader } from '@bluven/core';
+import { can, getOrderTimeline, type Ctx } from '@bluven/core';
 import { t } from '#i18n';
 import { Timeline } from '@/components/timeline';
 import { Alert, Card, CardHeader, PageHeader, StageBadge, Tabs } from '@/components/ui';
-import { fmtDateTime, inputDate } from '@/lib/fmt';
+import { fmtDateTime } from '@/lib/fmt';
 import { one } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
 import { CustomerTab } from './customer';
@@ -13,7 +13,7 @@ import { EmailTab } from './email';
 import { GoodsTab } from './goods';
 import { InvoiceTab } from './invoice';
 import { OldLinks } from './old-links';
-import type { OpsOrder } from './order';
+import { loadOpsOrder } from './order';
 import { OverviewTab } from './overview';
 
 export const generateMetadata = pageTitle('Order with operations');
@@ -25,25 +25,8 @@ export default async function OpsOrderPage({ params, searchParams }: { params: P
   const { user, ctx } = await requireSession();
   if (!can(user, 'ops.handoffs')) notFound();
   const { id } = await params;
-  let header: OrderHeader;
-  try {
-    header = await getOrderHeader(ctx, id);
-  } catch (e) {
-    if (e instanceof NotFoundError) notFound();
-    throw e;
-  }
-  const { order } = header;
-  const [{ packages }, view, settings, invoices] = await Promise.all([getOrderHandoff(ctx, id), getOperationsView(ctx, id), getOperationsSettings(ctx.db), getOrderInvoices(ctx, id)]);
-  const latest = packages.find((p) => p.decision !== 'WITHDRAWN') ?? packages[0];
-  if (!latest) notFound();
-  const snap = latest.snapshot as unknown as HandoffSnapshot;
-  const active = order.sideState === 'NONE';
-  const pending = latest.decision === 'PENDING' && active;
-  // After acceptance: being arranged, then installed and waiting for the balance, then closed.
-  const arranging = active && order.stage === 'IN_PROGRESS';
-  const installed = active && order.stage === 'INSTALLED';
-  const deciding = pending || !view;
-  const o: OpsOrder = { ctx, user, header, order, latest, snap, view, settings, invoices, active, pending, deciding, arranging, installed, canAddFiles: opsFolderBlockReason(order) === null, today: inputDate(new Date()) };
+  const o = await loadOpsOrder(ctx, user, id);
+  const { order, latest, packages, snap, view, invoices, active, pending, deciding, arranging, installed } = o;
 
   const requested = one((await searchParams).tab) as Tab | undefined;
   const tab: Tab = requested && TABS.includes(requested) && (requested !== 'goods' || view) && (requested !== 'invoice' || invoices) ? requested : 'overview';

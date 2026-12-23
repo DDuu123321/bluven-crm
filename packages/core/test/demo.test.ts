@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { loadStockBalances, supplyStates, verifyPassword } from '../src';
+import { loadStockBalances, suggestCustomers, supplyStates, userCtx, verifyPassword } from '../src';
 import { DEMO_PASSWORD, DEMO_USERS, createDemoData, samplePdf } from '../src/services/demo';
 import { makeUser, resetDb } from './helpers';
 
@@ -106,6 +106,17 @@ describe('demo data', () => {
     const closed = byStage.get('COMPLETED')!.orderId;
     expect(await db.jobCost.count()).toBe(1);
     expect(await db.jobEquipment.count({ where: { orderId: closed, unitPriceCents: null } })).toBe(0);
+
+    // Customers got in touch after the sale: to do, with operations, answered, and one caller nobody knows, whose address is on an order.
+    const requests = await db.serviceRequest.findMany({ orderBy: { createdAt: 'asc' }, select: { id: true, line: true, state: true, customerId: true, orderId: true } });
+    expect(requests.map((r) => [r.line, r.state, r.customerId !== null, r.orderId !== null])).toEqual([
+      ['SUPPORT', 'CLOSED', true, true],
+      ['OPERATIONS', 'OPEN', true, true],
+      ['SUPPORT', 'OPEN', true, true],
+      ['SUPPORT', 'OPEN', false, false],
+    ]);
+    const support = users.find((u) => u.roles.includes('SUPPORT'))!;
+    expect(await suggestCustomers(userCtx(db, support), requests[3]!.id)).toMatchObject([{ name: 'Oliver King', reasons: ['address'] }]);
 
     // Dated back from the day it runs, so the lists and the report have something to show.
     const oldest = await db.order.findFirstOrThrow({ orderBy: { leadCreatedAt: 'asc' }, select: { leadCreatedAt: true } });

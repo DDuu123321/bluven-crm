@@ -9,6 +9,7 @@ export default async function Home() {
   if (can(user, 'orders.work')) redirect('/orders');
   if (can(user, 'finance.deposits')) redirect('/finance');
   if (can(user, 'ops.handoffs')) redirect('/ops');
+  if (can(user, 'support.work')) redirect('/support');
   if (can(user, 'admin.users')) redirect('/settings/users');
   redirect('/notifications');
 }

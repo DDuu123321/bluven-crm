@@ -71,13 +71,15 @@ export async function deleteUser(ctx: Ctx, input: DeleteUserInput): Promise<{ tr
       data: { isActive: false, deletedAt: nowOf(ctx), email: `${user.id.toLowerCase()}@deleted.invalid`, passwordHash: 'deleted', dailySummary: false },
     });
     await tx.session.deleteMany({ where: { userId: user.id } });
+    // A customer's request that was passed on to them goes the way of their orders. Without a successor the managers have it.
+    const requests = await tx.serviceRequest.updateMany({ where: { assigneeId: user.id, state: { not: 'CLOSED' } }, data: { assigneeId: transferred ? input.ordersTo! : null } });
     await audit(tx, ctx, {
       action: 'user.delete',
       entityType: 'User',
       entityId: user.id,
       summary: `Deleted user ${user.name} (${user.email})`,
       before: { email: user.email, name: user.name, roles: user.roles, isActive: user.isActive },
-      meta: { ordersTransferred: transferred, ordersTo: transferred ? input.ordersTo : null },
+      meta: { ordersTransferred: transferred, requestsTransferred: requests.count, ordersTo: transferred ? input.ordersTo : null },
     });
   });
   return { transferred };

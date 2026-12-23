@@ -1,8 +1,8 @@
 // Editing the customer and the property behind an order.
 import { Prisma, type Tx } from '@bluven/db';
 import { inTx, nowOf, type Ctx } from '../context';
-import { AU_STATES, PROPERTY_TYPES, addressKey, formatAddress, isManager, isOrderStaff, normalizeEmail, normalizePhone, orderViewFor } from '../domain';
-import { FieldErrors, ForbiddenError, NotFoundError } from '../errors';
+import { AU_STATES, PROPERTY_TYPES, addressKey, can, formatAddress, fullName, isManager, isOrderStaff, normalizeEmail, normalizePhone, orderViewFor } from '../domain';
+import { FieldErrors, ForbiddenError, NotFoundError, ValidationError } from '../errors';
 import { newId } from '../ids';
 import { addActivity } from './activity';
 import { audit, diff } from './audit';
@@ -23,18 +23,19 @@ export interface UpdateCustomerInput {
 export const MAX_CONTACT_POINTS = 6;
 
 /**
- * Which of these addresses are the company's own people's: a CRM user's, or one of a connected
- * mailbox's. By address, whose it is. Mail from them is never filed on a customer.
+ * Which of these addresses are the company's own people's: a CRM user's, one of a connected
+ * mailbox's, or the after-sales address. By address, whose it is. Mail from them is never filed on
+ * a customer.
  */
 export async function staffAddresses(db: Pick<Tx, 'user' | 'emailAccount'>, addresses: string[]): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   if (!addresses.length) return out;
   const [users, mailboxes] = await Promise.all([
     db.user.findMany({ where: { OR: addresses.map((e) => ({ email: { equals: e, mode: 'insensitive' as const } })) }, select: { email: true, name: true } }),
-    db.emailAccount.findMany({ where: { addresses: { hasSome: addresses } }, select: { addresses: true, user: { select: { name: true } } } }),
+    db.emailAccount.findMany({ where: { OR: [{ addresses: { hasSome: addresses } }, { supportAddress: { in: addresses } }] }, select: { addresses: true, supportAddress: true, user: { select: { name: true } } } }),
   ]);
   for (const e of addresses) {
-    const whose = users.find((u) => u.email.toLowerCase() === e)?.name ?? mailboxes.find((m) => m.addresses.includes(e))?.user.name;
+    const whose = users.find((u) => u.email.toLowerCase() === e)?.name ?? mailboxes.find((m) => m.addresses.includes(e) || m.supportAddress === e)?.user.name;
     if (whose) out.set(e, whose);
   }
   return out;
@@ -126,6 +127,73 @@ export async function updateCustomer(ctx: Ctx, input: UpdateCustomerInput): Prom
       summary: `${order.orderNo}: updated customer details`,
       ...change,
     });
+  });
+}
+
+/**
+ * Puts a telephone number or an e-mail address on a customer's record for somebody who deals with
+ * the customer without editing the order: after-sales, long after the sale. The rules are those of
+ * updateCustomer. Returns what stands in the way, by field; that part is left out.
+ */
+export async function addContactPoints(tx: Tx, ctx: Ctx, input: { customerId: string; phone?: string; email?: string }): Promise<{ phone?: string; email?: string }> {
+  await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "Customer" WHERE "id" = ${input.customerId} FOR UPDATE`);
+  const customer = await tx.customer.findUnique({ where: { id: input.customerId }, include: { phones: true, emails: true } });
+  if (!customer) throw new NotFoundError('Customer not found.');
+  const alone = ctx.actor.kind === 'user' && !isManager(ctx.actor);
+  const problems: { phone?: string; email?: string } = {};
+  const added: string[] = [];
+
+  const rawPhone = (input.phone ?? '').trim();
+  const phone = rawPhone ? normalizePhone(rawPhone) : null;
+  if (phone && !phone.valid) problems.phone = `“${rawPhone}” is not a valid phone number.`;
+  else if (phone && !customer.phones.some((p) => p.normalized === phone.normalized)) {
+    if (customer.phones.length >= MAX_CONTACT_POINTS) problems.phone = `A customer can have at most ${MAX_CONTACT_POINTS} phone numbers.`;
+    else if (alone && (await tx.customerPhone.count({ where: { normalized: phone.normalized } }))) problems.phone = 'This number is already on file for another customer. Ask a manager to add it if it really is shared.';
+    else {
+      await tx.customerPhone.create({ data: { id: newId('cph'), customerId: customer.id, raw: rawPhone, normalized: phone.normalized, isPrimary: customer.phones.length === 0, createdAt: nowOf(ctx) } });
+      added.push(rawPhone);
+    }
+  }
+
+  const rawEmail = (input.email ?? '').trim();
+  const email = rawEmail ? normalizeEmail(rawEmail) : null;
+  const onRecord = customer.emails.find((e) => e.email === email);
+  if (rawEmail && !email) problems.email = `“${rawEmail}” is not a valid email address.`;
+  else if (onRecord?.unconfirmed) {
+    // It came with an enquiry from the website. Now somebody who speaks to the customer says it is theirs.
+    await tx.customerEmail.update({ where: { id: onRecord.id }, data: { unconfirmed: false } });
+    added.push(onRecord.email);
+  } else if (email && !onRecord) {
+    const whose = (await staffAddresses(tx, [email])).get(email);
+    if (whose) problems.email = `This is ${whose}’s address in the CRM. Mail from a colleague is never filed on a customer, so the customer’s mail would not arrive here. Enter an address of the customer’s own.`;
+    else if (customer.emails.length >= MAX_CONTACT_POINTS) problems.email = `A customer can have at most ${MAX_CONTACT_POINTS} email addresses.`;
+    else if (alone && (await tx.customerEmail.count({ where: { email } }))) problems.email = 'This address is already on file for another customer. Ask a manager to add it if it really is shared.';
+    else {
+      await tx.customerEmail.create({ data: { id: newId('cem'), customerId: customer.id, email, isPrimary: customer.emails.length === 0, createdAt: nowOf(ctx) } });
+      added.push(email);
+    }
+  }
+  if (added.length === 0) return problems;
+  if (email && !problems.email) await tx.emailMessage.updateMany({ where: { customerId: customer.id, unknownSender: email }, data: { unknownSender: null } });
+  await audit(tx, ctx, {
+    action: 'customer.update',
+    entityType: 'Customer',
+    entityId: customer.id,
+    customerId: customer.id,
+    summary: `Added to ${fullName(customer)}’s contact details: ${added.join(', ')}`,
+    before: { phones: customer.phones.map((p) => p.raw), emails: customer.emails.map((e) => e.email) },
+    after: { added },
+  });
+  return problems;
+}
+
+/** The same from the customer's page. */
+export async function addCustomerContact(ctx: Ctx, input: { customerId: string; phone?: string; email?: string }): Promise<void> {
+  if (ctx.actor.kind !== 'user' || !can(ctx.actor, 'support.work')) throw new ForbiddenError();
+  if (!input.phone?.trim() && !input.email?.trim()) throw new ValidationError('Enter a phone number or an e-mail address.', { phone: 'Enter a phone number or an e-mail address.' });
+  await inTx(ctx.db, async (tx) => {
+    const problems = await addContactPoints(tx, ctx, input);
+    if (Object.keys(problems).length) throw new ValidationError('Please correct the highlighted fields.', problems as Record<string, string>);
   });
 }
 

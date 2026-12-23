@@ -1,6 +1,6 @@
 // Mailboxes: connecting one, keeping its tokens, and building the API to talk to it.
 import type { Db, EmailAccount, EmailScope } from '@bluven/db';
-import { ConflictError, ForbiddenError, NotFoundError, ValidationError, audit, can, getConfig, isManager, newId, nowOf, openSecret, requireUser, sealSecret, type Ctx } from '@bluven/core';
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError, audit, can, getConfig, isManager, newId, normalizeEmailAddress, nowOf, openSecret, requireUser, sealSecret, staffAddresses, type Ctx, type Role } from '@bluven/core';
 import { MailApiError, ZohoMailClient, exchangeZohoCode, refreshZohoToken, revokeZohoToken, type MailApi, type ZohoSettings } from '../zoho/client';
 
 const TOKEN_PURPOSE = 'mail-token';
@@ -72,6 +72,20 @@ export function mailApiFor(db: Db, account: Pick<EmailAccount, 'id'>, deps: Mail
   });
 }
 
+/** The names under which customers usually ask for help: support@, service@, after-sales@ and so on. */
+const SUPPORT_NAMES = /^(support|service|help|help-?desk|care|customer-?(care|service)|after-?sales|warranty)$/;
+
+const supportAmong = (addresses: string[]): string | null => addresses.find((a) => SUPPORT_NAMES.test(a.slice(0, a.lastIndexOf('@')).replace(/[._]/g, '-'))) ?? null;
+
+/**
+ * The address customers ask for help at, when its mail arrives in this mailbox: what they send
+ * there opens requests. Only for somebody who does after-sales, or a manager; when they stop, the
+ * mailbox is read like any other. With the mailbox's own main address, all of its mail counts.
+ */
+export function supportAddressOf(account: Pick<EmailAccount, 'supportAddress'> & { user: { id: string; roles: string[] } }): string | null {
+  return account.supportAddress && can({ id: account.user.id, roles: account.user.roles as Role[] }, 'support.work') ? account.supportAddress : null;
+}
+
 /**
  * Finishes connecting a mailbox: the code Zoho passed back becomes tokens, the mailbox is looked
  * up, and both are stored for the signed-in user. Connecting again replaces the tokens and keeps
@@ -79,7 +93,7 @@ export function mailApiFor(db: Db, account: Pick<EmailAccount, 'id'>, deps: Mail
  */
 export async function connectMailbox(ctx: Ctx, input: { code: string }, deps: MailDeps = {}): Promise<{ address: string }> {
   const actor = requireUser(ctx);
-  if (!can(actor, 'mail.connect')) throw new ForbiddenError('Only sales, managers and operations connect a mailbox.');
+  if (!can(actor, 'mail.connect')) throw new ForbiddenError('Only sales, managers, operations and after-sales connect a mailbox.');
   const settings = requireSettings();
   const now = nowOf(ctx);
 
@@ -117,14 +131,16 @@ export async function connectMailbox(ctx: Ctx, input: { code: string }, deps: Ma
     lastError: null,
     consecutiveFailures: 0,
   };
+  // Somebody in after-sales who connects support@ means it to be read as such. Any other address is theirs to name, on the mailbox page.
+  const supportAddress = actor.roles.includes('SUPPORT') ? supportAmong(mailbox.addresses) : null;
   if (existing) {
     // Another mailbox than before starts from scratch; the same one carries on where it was.
     await ctx.db.emailAccount.update({
       where: { id: existing.id },
-      data: sameMailbox ? data : { ...data, folders: [], foldersCheckedAt: null, cursors: {}, filedFoldersAt: null, syncFrom: new Date(now.getTime() - FIRST_SYNC_DAYS * 86_400_000) },
+      data: sameMailbox ? data : { ...data, supportAddress, folders: [], foldersCheckedAt: null, cursors: {}, filedFoldersAt: null, syncFrom: new Date(now.getTime() - FIRST_SYNC_DAYS * 86_400_000) },
     });
   } else {
-    await ctx.db.emailAccount.create({ data: { id: newId('mbx'), userId: actor.id, ...data, syncFrom: new Date(now.getTime() - FIRST_SYNC_DAYS * 86_400_000) } });
+    await ctx.db.emailAccount.create({ data: { id: newId('mbx'), userId: actor.id, ...data, supportAddress, syncFrom: new Date(now.getTime() - FIRST_SYNC_DAYS * 86_400_000) } });
   }
   await audit(ctx.db, ctx, {
     action: 'mail.connect',
@@ -171,7 +187,7 @@ export async function disconnectMailbox(ctx: Ctx, input: { userId?: string } = {
 
 /**
  * Removes the mailboxes of people who may no longer have one: someone whose account was switched
- * off, or who no longer sells or works in operations. Reading their mail stops at once and the
+ * off, or whose role deals with no customers any more. Reading their mail stops at once and the
  * permission is withdrawn.
  * Returns how many were removed.
  */
@@ -185,7 +201,7 @@ export async function removeOrphanedMailboxes(ctx: Ctx, deps: MailDeps = {}): Pr
       action: 'mail.disconnect',
       entityType: 'User',
       entityId: account.userId,
-      summary: `The mailbox ${account.address} of ${account.user.name} was disconnected: ${account.user.isActive ? 'they no longer have a sales, manager or operations role' : 'their account is switched off'}`,
+      summary: `The mailbox ${account.address} of ${account.user.name} was disconnected: ${account.user.isActive ? 'they no longer have a role that connects a mailbox' : 'their account is switched off'}`,
       before: { address: account.address },
       meta: { revokedAtProvider: revoked },
     });
@@ -221,10 +237,52 @@ export async function setMailboxScope(ctx: Ctx, input: { scope: string }): Promi
   });
 }
 
+/** What of a mailbox is mail to after-sales: none of it, all of it, or what is sent to one address. */
+export const SUPPORT_MAIL_MODES = ['none', 'all', 'address'] as const;
+export type SupportMailMode = (typeof SUPPORT_MAIL_MODES)[number];
+
+/**
+ * The owner says which mail in their mailbox is mail to after-sales. An alias of the mailbox or a
+ * group the owner is in can be named; the last two weeks are then looked through again.
+ */
+export async function setSupportAddress(ctx: Ctx, input: { mode: string; address?: string }): Promise<{ address: string | null }> {
+  const actor = requireUser(ctx);
+  if (!can(actor, 'support.work')) throw new ForbiddenError();
+  if (!(SUPPORT_MAIL_MODES as readonly string[]).includes(input.mode)) throw new ValidationError('Choose one of the three.');
+  const account = await ctx.db.emailAccount.findUnique({ where: { userId: actor.id } });
+  if (!account) throw new NotFoundError('No mailbox is connected.');
+  let address: string | null = input.mode === 'all' ? account.address : null;
+  if (input.mode === 'address') {
+    address = normalizeEmailAddress(input.address ?? '');
+    if (!address) throw new ValidationError('Enter one e-mail address.', { address: 'Enter one e-mail address.' });
+    if (!account.addresses.includes(address) && address !== account.supportAddress) {
+      // Mail a colleague gets at their own address is not mail to after-sales because it was copied here.
+      const shared = await ctx.db.emailAccount.count({ where: { supportAddress: address } });
+      const whose = shared ? undefined : (await staffAddresses(ctx.db, [address])).get(address);
+      if (whose && address !== actor.email.toLowerCase()) throw new ValidationError(`This is ${whose}’s own address.`, { address: `This is ${whose}’s own address.` });
+    }
+  }
+  if (account.supportAddress === address) return { address };
+  await ctx.db.emailAccount.update({ where: { id: account.id }, data: { supportAddress: address, scopeChangedAt: nowOf(ctx) } });
+  await audit(ctx.db, ctx, {
+    action: 'mail.support_address',
+    entityType: 'User',
+    entityId: actor.id,
+    summary: address ? `${actor.name} set the after-sales address of the mailbox ${account.address}: ${address}` : `${actor.name} switched off after-sales mail in the mailbox ${account.address}`,
+    before: { supportAddress: account.supportAddress },
+    after: { supportAddress: address },
+  });
+  return { address };
+}
+
 export interface MailboxStatus {
   userId: string;
   userName: string;
   address: string;
+  /** Its main address and its aliases. */
+  addresses: string[];
+  /** Where customers write to after-sales, when that mail arrives here. */
+  supportAddress: string | null;
   connectedAt: Date;
   lastOkAt: Date | null;
   lastError: string | null;
@@ -259,10 +317,12 @@ export function problemsOf(account: Pick<EmailAccount, 'problemMessages'>): Reco
   return out;
 }
 
-const statusOf = (a: EmailAccount & { user: { name: string } }): MailboxStatus => ({
+const statusOf = (a: EmailAccount & { user: { id: string; name: string; roles: string[] } }): MailboxStatus => ({
   userId: a.userId,
   userName: a.user.name,
   address: a.address,
+  addresses: a.addresses,
+  supportAddress: supportAddressOf(a),
   connectedAt: a.connectedAt,
   lastOkAt: a.lastOkAt,
   lastError: a.lastError,
@@ -277,7 +337,7 @@ const statusOf = (a: EmailAccount & { user: { name: string } }): MailboxStatus =
 /** The signed-in user's own mailbox, if they have connected one. */
 export async function getOwnMailbox(ctx: Ctx): Promise<MailboxStatus | null> {
   const actor = requireUser(ctx);
-  const account = await ctx.db.emailAccount.findUnique({ where: { userId: actor.id }, include: { user: { select: { name: true } } } });
+  const account = await ctx.db.emailAccount.findUnique({ where: { userId: actor.id }, include: { user: { select: { id: true, name: true, roles: true } } } });
   return account ? statusOf(account) : null;
 }
 
@@ -285,6 +345,12 @@ export async function getOwnMailbox(ctx: Ctx): Promise<MailboxStatus | null> {
 export async function listMailboxes(ctx: Ctx): Promise<MailboxStatus[]> {
   const actor = requireUser(ctx);
   if (!isManager(actor)) throw new ForbiddenError();
-  const accounts = await ctx.db.emailAccount.findMany({ include: { user: { select: { name: true } } }, orderBy: { address: 'asc' } });
+  const accounts = await ctx.db.emailAccount.findMany({ include: { user: { select: { id: true, name: true, roles: true } } }, orderBy: { address: 'asc' } });
   return accounts.map(statusOf);
+}
+
+/** The connected mailboxes that after-sales mail arrives in, the one connected first on top. */
+export async function supportMailboxes(db: Db): Promise<(EmailAccount & { supportAddress: string })[]> {
+  const accounts = await db.emailAccount.findMany({ where: { supportAddress: { not: null } }, include: { user: { select: { id: true, roles: true } } }, orderBy: [{ connectedAt: 'asc' }, { id: 'asc' }] });
+  return accounts.filter((a) => supportAddressOf(a)).map((a) => ({ ...a, supportAddress: a.supportAddress! }));
 }

@@ -334,7 +334,7 @@ export function JobListCard({
       )}
 
       {checking && (
-        <div className="border-b border-slate-100 px-4 py-3">
+        <div className="border-b border-slate-100 px-5 py-3">
           <Alert tone="violet" title={t('Check this list against the quote')}>
             <p>
               {sentences(checkWords(supply.checkReason, fromQuote, { differences: differences.length > 0, doubts: unsure.length > 0 }), t('Nothing is ordered for this job, and nobody is booked, until it is checked.'))}
@@ -355,7 +355,7 @@ export function JobListCard({
       )}
 
       {canChange && differences.length > 0 && (
-        <div className="border-b border-slate-100 px-4 py-3">
+        <div className="border-b border-slate-100 px-5 py-3">
           <p className="text-sm font-medium text-slate-900">{t('Where the quote and the list differ')}</p>
           <ul className="mt-2 space-y-2">
             {differences.map((d) => (
@@ -372,7 +372,7 @@ export function JobListCard({
       )}
 
       {canChange && unsure.length > 0 && (
-        <div className="border-b border-slate-100 px-4 py-3">
+        <div className="border-b border-slate-100 px-5 py-3">
           <p className="text-sm font-medium text-slate-900">{t('Where the quote is not clear')}</p>
           <ul className="mt-2 space-y-2">
             {unsure.map((d) => (

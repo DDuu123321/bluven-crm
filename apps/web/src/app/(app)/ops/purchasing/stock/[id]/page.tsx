@@ -57,7 +57,7 @@ export default async function WarehousePage({ params }: { params: Promise<{ id: 
           </Modal>
         }
       />
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <div className="space-y-4">
           <Card>
             <CardHeader
@@ -100,7 +100,7 @@ export default async function WarehousePage({ params }: { params: Promise<{ id: 
                   ))}
                 </Table>
                 {warehouse.isActive && (
-                  <div className="space-y-3 border-t border-slate-100 px-4 py-3">
+                  <div className="space-y-3 border-t border-slate-100 px-5 py-3">
                     <FieldError name="counts" />
                     <div className="flex flex-wrap items-end gap-3">
                       <div className="min-w-64 flex-1">
@@ -121,7 +121,7 @@ export default async function WarehousePage({ params }: { params: Promise<{ id: 
           <Card>
             <CardHeader title={t('Counts and goods gone out')} description={t('The latest hundred.')} />
             {movements.length === 0 ? (
-              <p className="px-4 py-3 text-sm text-slate-500">{t('Nothing yet.')}</p>
+              <p className="px-5 py-3 text-sm text-slate-500">{t('Nothing yet.')}</p>
             ) : (
               <Table head={[t('When'), t('What'), t('Goods'), t('Change'), t('Job')]}>
                 {movements.map((m) => (
@@ -154,12 +154,12 @@ export default async function WarehousePage({ params }: { params: Promise<{ id: 
           <Card>
             <CardHeader title={t('Held for jobs')} description={t('What jobs being arranged take from stock here, and what came in here for them. It leaves when it is sent to the site, or when the job is done.')} />
             {held.length === 0 ? (
-              <p className="px-4 py-3 text-sm text-slate-500">{t('Nothing is held here.')}</p>
+              <p className="px-5 py-3 text-sm text-slate-500">{t('Nothing is held here.')}</p>
             ) : (
               <ul className="divide-y divide-slate-100">
                 {held.flatMap((i) =>
                   i.heldBy.map((h) => (
-                    <li key={`${i.equipmentId}|${h.orderId}`} className="px-4 py-2.5 text-sm">
+                    <li key={`${i.equipmentId}|${h.orderId}`} className="px-5 py-2.5 text-sm">
                       <span className="text-slate-900">
                         {h.quantity} × {i.equipment}
                       </span>{' '}
@@ -181,7 +181,7 @@ export default async function WarehousePage({ params }: { params: Promise<{ id: 
             ) : (
               <ul className="divide-y divide-slate-100">
                 {arrivals.map((a, n) => (
-                  <li key={n} className="px-4 py-2.5 text-sm">
+                  <li key={n} className="px-5 py-2.5 text-sm">
                     <span className="text-slate-500">{formatDateOnly(a.arrivedOn)}: </span>
                     <span className="text-slate-900">
                       {a.quantity} × {a.equipment}

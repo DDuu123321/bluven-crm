@@ -87,10 +87,15 @@ spending alert.
   [docs/pricing-rules.md](docs/pricing-rules.md).
 - **Decided, not built:** having Xero make the same invoice (23 December); how, and what is needed for it, is
   in [docs/xero-invoices.md](docs/xero-invoices.md).
-- **Next (asked for on 23 December):** a page of all customers, and an account for after-sales that is told
-  when a customer writes to the support mailbox, finds the customer and their earlier orders, and answers.
+- **Customers and after-sales:** since 23 December one page lists every customer with their orders, done and
+  under way, and there is an after-sales role. An e-mail to the after-sales address, and what customers send
+  through the website's support form and chat, opens a request by itself, matched to the customer and the order
+  or, for somebody who is not on record, with suggestions of who it may be. After-sales reads the earlier orders,
+  answers from the after-sales mailbox, passes on to operations or a salesperson what is theirs, and closes it.
+  Calls are entered by hand until the hotline is connected. Somebody has to be given the role and connect the
+  mailbox; it has only been tried against stand-ins, not with the real support mailbox.
 - **Decided, not built:** connecting the company hotline to the CRM (18 December), with three
-  lines (sales, operations, after-sales), no call recording, and a summary of each call on the
+  lines (sales, operations, after-sales; requests are divided the same way already), no call recording, and a summary of each call on the
   timeline. The phone provider has not been chosen. RingCentral was met on 21 December: a
   demonstration is to be booked for the week of 11 January, and the provider is to be chosen in
   January. The answers heard and the follow-up e-mail are in
@@ -111,9 +116,9 @@ What comes before go-live, who does it, and what to have at hand on the day of t
 |---|---|---|
 | [docs/project-status.md](docs/project-status.md) | Everyone: where the project stands and what comes before go-live | 中文 |
 | [docs/meeting-2026-12-01.md](docs/meeting-2026-12-01.md) | Everyone: the changes asked for at the meeting of 1 December 2026, how each was built, the business's answers, and the defaults still to be confirmed | 中文 |
-| [docs/sales-process-guide.md](docs/sales-process-guide.md) | Sales, managers, operations, finance: how an order goes from lead to closed job | 中文 |
+| [docs/sales-process-guide.md](docs/sales-process-guide.md) | Sales, managers, operations, finance, after-sales: how an order goes from lead to closed job, and what happens when the customer comes back | 中文 |
 | [docs/deployment-guide.md](docs/deployment-guide.md) | Whoever installs and runs the system | 中文 |
-| [docs/bluven-lead-forwarding-spec.md](docs/bluven-lead-forwarding-spec.md) | Whoever maintains the Bluven website: how its leads reach the CRM | 中文 |
+| [docs/bluven-lead-forwarding-spec.md](docs/bluven-lead-forwarding-spec.md) | Whoever maintains the Bluven website: how its leads, and what customers send to after-sales, reach the CRM | 中文 |
 | [docs/sales-crm-design.md](docs/sales-crm-design.md) | Developers: design, data model, rules, phases | 中文 |
 | [docs/hotline-research.md](docs/hotline-research.md) | Everyone: connecting the company hotline to the CRM: the research, what was decided on 18 December and what is still open; not built | 中文 |
 | [docs/ringcentral-questions.md](docs/ringcentral-questions.md) | Whoever meets RingCentral: how to introduce the business, every question to ask with the answer hoped for, the answers heard on 21 December and the follow-up e-mail | 中文 |
@@ -286,8 +291,9 @@ The first start builds the application and takes several minutes. Then open
 |---|---|---|
 | `manager@bluven.demo` | Manager | The dashboard, every order, the unassigned leads |
 | `sam@bluven.demo`, `alex@bluven.demo` | Sales | Their own orders, tasks and reminders |
-| `finance@bluven.demo` | Finance | Deposits, balances that are due, final payments |
+| `finance@bluven.demo` | Finance | Balances that are due, final payments, costs, invoices and pricing |
 | `ops@bluven.demo` | Operations | The order to accept, the jobs being arranged and the one waiting for its balance |
+| `support@bluven.demo` | After-sales | What customers got in touch about, every customer and their orders |
 | `admin@bluven.demo` | Admin | Users, rules and the integrations |
 
 The sample data is sixteen orders at different points: two unassigned leads, a lead that is
@@ -297,7 +303,9 @@ pushed and waiting for operations (with what the assistant read from its quote),
 arranged by operations (its list came from the quote; the bollard is taken from a warehouse, the
 panels and the inverter have come in, the battery is still on order, so no electrician can be
 booked yet), two warehouses with their opening stock, one installed whose balance
-was asked for and is overdue, one completed, and one each lost and on hold. Customer e-mail, the AI assistant,
+was asked for and is overdue, one completed, and one each lost and on hold. Four times somebody
+got in touch after the sale: one request is to do, one is with operations, one is closed, and one
+caller is on no record. Customer e-mail, the AI assistant,
 Pylon and notification e-mails are not connected in the demo; their pages say so, and the e-mails
 to customers are kept on the orders, marked as not sent. The one exception is the assistant: with
 `GEMINI_API_KEY` or `ANTHROPIC_API_KEY` set in the shell or in the `.env` next to the compose file,

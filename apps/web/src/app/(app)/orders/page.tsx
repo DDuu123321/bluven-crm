@@ -71,7 +71,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
       />
 
       <Card className="mb-4">
-        <Form action="/orders" className="flex flex-wrap items-end gap-3 px-4 py-3">
+        <Form action="/orders" className="flex flex-wrap items-end gap-3 px-5 py-3">
           <div className="min-w-56 flex-1">
             <label htmlFor="q" className="mb-1 block text-xs font-medium text-slate-600">
               {t('Search')}
@@ -143,7 +143,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
           )}
         </Form>
         {view === 'active' && (
-          <div className="flex flex-wrap gap-1.5 border-t border-slate-100 px-4 py-2.5">
+          <div className="flex flex-wrap gap-1.5 border-t border-slate-100 px-5 py-2.5">
             <Chip href={withParams('/orders', { ...base, stage: undefined, page: undefined })} active={!stage && !idleOnly}>
               {t('All stages')}
             </Chip>

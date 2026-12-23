@@ -63,7 +63,7 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
           )
         }
       />
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <Card>
           <CardHeader
             title={t('What is on the order')}
@@ -187,7 +187,7 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
                 ))}
               </Table>
               {waiting.length > 0 && (
-                <div className="space-y-3 border-t border-slate-100 px-4 py-3">
+                <div className="space-y-3 border-t border-slate-100 px-5 py-3">
                   <FieldError name="lineIds" />
                   <fieldset>
                     <legend className="mb-1.5 text-xs font-medium text-slate-600">{t('Where they came in')}</legend>

@@ -135,7 +135,7 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
                 ))}
               </Table>
               {/* A plain form: the ticked lines travel in the address of the next page. */}
-              <form id="lines-to-order" action="/ops/purchasing/new" method="get" className="flex flex-wrap items-center gap-3 border-t border-slate-100 px-4 py-3">
+              <form id="lines-to-order" action="/ops/purchasing/new" method="get" className="flex flex-wrap items-center gap-3 border-t border-slate-100 px-5 py-3">
                 <button type="submit" disabled={!canTick} className={buttonClass('primary', 'sm')}>
                   {t('Enter a purchase order for the ticked lines')}
                 </button>

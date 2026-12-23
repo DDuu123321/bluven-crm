@@ -49,6 +49,7 @@ const ACTIVITY_WORD: Record<string, string> = {
   MESSAGE: 'Message',
   EMAIL_IN: 'E-mail received',
   EMAIL_OUT: 'E-mail sent',
+  REQUEST: 'After-sales',
 };
 
 /**
@@ -165,6 +166,9 @@ function outsideParts(a: { type: string; payload: unknown }): { summary: 'all' |
       return { summary: 'all', body: false };
     case 'LEAD':
       return { summary: null, body: true };
+    // What a customer got in touch about, in the words of whoever took it down, and the customer's name.
+    case 'REQUEST':
+      return { summary: 'all', body: false };
     // "Uploaded Electricity bill: scan.pdf", or a list of files below the line. The name of a file is whatever its sender called it.
     case 'DOCUMENT':
       return { summary: 'name', body: true };

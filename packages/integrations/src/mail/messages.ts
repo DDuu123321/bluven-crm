@@ -1,6 +1,6 @@
-// E-mail on an order: writing to the customer, reading what was exchanged, and turning what the
-// customer sent into documents of the order.
-import type { Db, EmailAccount, Prisma } from '@bluven/db';
+// E-mail with a customer, on an order or in a request: writing to them, reading what was exchanged,
+// and turning what they sent into documents of the order.
+import type { Db, Document, EmailAccount, Prisma, Tx } from '@bluven/db';
 import {
   ConflictError,
   FieldErrors,
@@ -10,6 +10,7 @@ import {
   ValidationError,
   actorId,
   addActivity,
+  addContactPoints,
   archiveContract,
   audit,
   can,
@@ -23,14 +24,19 @@ import {
   loadOrderState,
   lockOrder,
   lockOrderForStaff,
+  mailOnRequest,
   markQuoteSentInTx,
   newId,
   normalizeEmailAddress,
   nowOf,
+  offSalesSide,
   opsFolderBlockReason,
   readsOpsSide,
   replySubject,
+  requestWho,
+  requestsVisibleWhere,
   requireOrderView,
+  requireRequest,
   requireUser,
   staffAddresses,
   stageUpload,
@@ -44,15 +50,14 @@ import {
 } from '@bluven/core';
 import type { Language } from '@bluven/core/i18n';
 import { MailApiError, type MailApi, type UploadedAttachment } from '../zoho/client';
-import { mailApiFor, type MailDeps } from './accounts';
+import { mailApiFor, supportMailboxes, type MailDeps } from './accounts';
 import { MAX_MESSAGE_HTML_CHARS, messageFromEditor } from './html';
 
 /** What one message may carry in attachments. Mail systems refuse much more than this. */
 const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 const MAX_RECIPIENTS = 10;
 
-export interface SendEmailInput {
-  orderId: string;
+export interface MessageInput {
   to: string[];
   cc?: string[];
   subject: string;
@@ -64,6 +69,10 @@ export interface SendEmailInput {
   documentIds?: string[];
   /** The message this one answers. */
   replyToEmailId?: string | null;
+}
+
+export interface SendEmailInput extends MessageInput {
+  orderId: string;
 }
 
 function recipients(raw: string[], field: string, errors: FieldErrors): string[] {
@@ -93,6 +102,185 @@ export function mailRoleFor(actor: UserActor, order: OrderState): MailRole {
   return 'OPS';
 }
 
+/** A message as it goes out. */
+interface Draft {
+  to: string[];
+  cc: string[];
+  subject: string;
+  text: string;
+  html: string;
+}
+
+/** Reads what was typed, and notes what is wrong with it. */
+function draftFrom(input: MessageInput, errors: FieldErrors): Draft {
+  const to = recipients(input.to, 'to', errors);
+  const cc = recipients(input.cc ?? [], 'cc', errors).filter((a) => !to.includes(a));
+  const subject = input.subject.replace(/[\r\n]+/g, ' ').trim();
+  // A formatted message is rebuilt from what is allowed in it; a plain one is laid out as paragraphs.
+  const formatted = input.bodyHtml?.trim() ? messageFromEditor(input.bodyHtml) : null;
+  const text = formatted ? formatted.text : input.body.replace(/\r\n?/g, '\n').trim();
+  if (to.length === 0 && !errors.has('to')) errors.add('to', 'Enter who the message goes to.');
+  if (!subject) errors.add('subject', 'Give the message a subject.');
+  if (subject.length > 300) errors.add('subject', 'Use at most 300 characters.');
+  if (!text) errors.add('body', 'Write the message.');
+  if (text.length > 50_000 || (input.bodyHtml?.length ?? 0) > MAX_MESSAGE_HTML_CHARS) errors.add('body', 'Use at most 50,000 characters.');
+  return { to, cc, subject, text, html: formatted ? formatted.html : textToHtml(text) };
+}
+
+/** The documents of the order that go with a message. */
+async function filesFor(ctx: Ctx, orderId: string | null, input: MessageInput, errors: FieldErrors): Promise<Document[]> {
+  const ids = [...new Set(input.documentIds ?? [])];
+  if (!ids.length) return [];
+  if (!orderId) {
+    errors.add('documentIds', 'Say which order this is about first. Files are sent from an order.');
+    return [];
+  }
+  const documents = await ctx.db.document.findMany({ where: { id: { in: ids }, orderId, deletedAt: null, ...documentsVisibleTo(ctx) } });
+  if (documents.length !== ids.length) errors.add('documentIds', 'One of the chosen files is no longer in this order.');
+  if (documents.reduce((sum, d) => sum + d.sizeBytes, 0) > MAX_ATTACHMENT_BYTES) errors.add('documentIds', `The attachments are larger than ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MB together. Send fewer or smaller files.`);
+  return documents;
+}
+
+const answeredSelect = { id: true, providerMessageId: true, providerThreadId: true, accountId: true, messageIdHeader: true, viaWebsite: true } satisfies Prisma.EmailMessageSelect;
+type Answered = Prisma.EmailMessageGetPayload<{ select: typeof answeredSelect }>;
+
+/** The message being answered, out of those that may be. */
+async function answeredFrom(db: Db, emailId: string | null | undefined, where: Prisma.EmailMessageWhereInput): Promise<Answered | null> {
+  if (!emailId) return null;
+  const answered = await db.emailMessage.findFirst({ where: { AND: [{ id: emailId }, where] }, select: answeredSelect });
+  if (!answered) throw new NotFoundError('The message you are answering was not found.');
+  return answered;
+}
+
+interface Outgoing {
+  mailbox: EmailAccount;
+  from: string;
+  draft: Draft;
+  documents: Document[];
+  answered: Answered | null;
+}
+
+/**
+ * Whether the provider files an answer with the message it answers: when that is in the mailbox it
+ * is sent from. What the website passed on is a notice to us, and the customer never saw it: the
+ * answer to it is a message of its own.
+ */
+const answersHere = ({ answered, mailbox }: Outgoing): boolean => !!answered && answered.accountId === mailbox.id && !answered.viaWebsite;
+
+type Sent = { messageId: string | null; messageIdHeader?: string | null };
+
+async function deliver(ctx: Ctx, out: Outgoing, deps: MailDeps): Promise<Sent> {
+  const { mailbox, from, draft, documents } = out;
+  const api = deps.apiFor ? deps.apiFor(mailbox) : mailApiFor(ctx.db, mailbox, deps);
+  try {
+    const attachments: UploadedAttachment[] = [];
+    for (const doc of documents) attachments.push(await api.uploadAttachment(mailbox.providerAccountId, doc.fileName, getStorage().createReadStream(doc.storageKey)));
+    // Answering in the mailbox the original is in lets the provider thread it properly.
+    const replyToMessageId = answersHere(out) ? out.answered!.providerMessageId : null;
+    return await api.send(mailbox.providerAccountId, { from, to: draft.to, cc: draft.cc, subject: draft.subject, html: draft.html, attachments, replyToMessageId });
+  } catch (e) {
+    if (!(e instanceof MailApiError)) throw e;
+    if (e.authFailed) {
+      await ctx.db.emailAccount.update({ where: { id: mailbox.id }, data: { needsReconnect: true, lastError: e.message.slice(0, 500) } });
+      throw new ValidationError(
+        mailbox.userId === requireUser(ctx).id
+          ? 'Zoho no longer accepts the CRM’s access to your mailbox. Connect it again under your account, then send the message.'
+          : `Zoho no longer accepts the CRM’s access to ${mailbox.address}. Whoever connected it has to connect it again under their account.`,
+      );
+    }
+    throw new ValidationError(`The message was not sent: ${e.retryable ? 'the mail service could not be reached. Try again in a moment.' : e.message}`);
+  }
+}
+
+/** Puts a message that has gone out on the timeline and among the customer's mail. */
+async function recordSent(tx: Tx, ctx: Ctx, out: Outgoing, sent: Sent, on: { customerId: string | null; orderId: string | null; requestId?: string; who: string; opsSide: boolean; reference: string }): Promise<string> {
+  const { mailbox, from, draft, documents, answered } = out;
+  const { customerId, orderId, opsSide } = on;
+  const requestId = on.requestId ?? null;
+  const actor = requireUser(ctx);
+  const now = nowOf(ctx);
+  const emailId = newId('eml');
+  // The provider's conversation: the one being answered, when it is in this mailbox; otherwise this
+  // message starts one, and the provider gives a conversation the id of its first message.
+  const answeredHere = answersHere(out) ? (answered!.providerThreadId ?? answered!.providerMessageId) : null;
+  // Its Message-ID lets the customer's answer, and the copy in the sent folder, be matched to it.
+  const header = sent.messageIdHeader && !(await tx.emailMessage.findUnique({ where: { messageIdHeader: sent.messageIdHeader }, select: { id: true } })) ? sent.messageIdHeader : null;
+  const activityId = await addActivity(tx, ctx, {
+    customerId,
+    orderId,
+    requestId,
+    type: 'EMAIL_OUT',
+    summary: `Email to ${on.who}: ${draft.subject}`,
+    body: draft.text.slice(0, 4000),
+    occurredAt: now,
+    payload: { emailId, attachments: documents.length },
+    opsSide,
+  });
+  await tx.emailMessage.create({
+    data: {
+      id: emailId,
+      accountId: mailbox.id,
+      customerId,
+      orderId,
+      requestId,
+      direction: 'OUT',
+      providerMessageId: sent.messageId,
+      providerThreadId: answeredHere ?? sent.messageId,
+      messageIdHeader: header,
+      inReplyTo: answered?.messageIdHeader ?? null,
+      fromAddress: from,
+      fromName: actor.name,
+      toAddresses: draft.to,
+      ccAddresses: draft.cc,
+      subject: draft.subject,
+      bodyText: draft.text,
+      bodyHtml: draft.html,
+      sentAt: now,
+      sentById: actor.id,
+      activityId,
+      opsSide,
+      createdAt: now,
+    },
+  });
+  for (const doc of documents) {
+    await tx.emailAttachment.create({ data: { id: newId('ema'), messageId: emailId, fileName: doc.fileName, mimeType: doc.mimeType, sizeBytes: doc.sizeBytes, documentId: doc.id, createdAt: now } });
+  }
+  await audit(tx, ctx, {
+    action: 'mail.send',
+    entityType: 'EmailMessage',
+    entityId: emailId,
+    orderId,
+    customerId,
+    summary: `${on.reference}: sent an e-mail to ${draft.to.join(', ')}`,
+    after: { from, to: draft.to, cc: draft.cc, subject: draft.subject, attachments: documents.map((d) => d.fileName), inReplyTo: answered?.id ?? null },
+  });
+  return emailId;
+}
+
+/** What a message to the customer means for the order it is about. */
+async function countAsContact(tx: Tx, ctx: Ctx, order: OrderState, documents: Document[], role: MailRole): Promise<void> {
+  const now = nowOf(ctx);
+  if (!order.firstContactedAt) await tx.order.update({ where: { id: order.id }, data: { firstContactedAt: now } });
+  // Sending the file of a quote version is sending that version, when it is sales who sends it.
+  if (role === 'STAFF' && documents.length && !editBlockReason(order)) {
+    const quotes = await tx.quote.findMany({ where: { orderId: order.id, documentId: { in: documents.map((d) => d.id) }, sentAt: null }, select: { id: true } });
+    for (const quote of quotes) await markQuoteSentInTx(tx, ctx, order, quote.id, { sentAt: now, via: 'EMAIL' });
+  }
+  // Work on the sale, when sales writes. A message from operations does not reset the salesperson's idle clock.
+  await touchStaffActivity(tx, ctx, order);
+  await syncOrderStage(tx, ctx, order.id);
+}
+
+/** The message is out. If recording it fails, the next read of the sent folder puts it on the timeline anyway. */
+async function recorded(work: Promise<string>): Promise<{ id: string | null }> {
+  try {
+    return { id: await work };
+  } catch (e) {
+    console.error('[mail] the message was sent but could not be recorded', e);
+    return { id: null };
+  }
+}
+
 /**
  * Sends an e-mail to the customer from the writer's own mailbox, so it sits in their sent
  * folder like any other, and records it on the order. Attaching the file of a quote version
@@ -106,26 +294,15 @@ export async function sendOrderEmail(ctx: Ctx, input: SendEmailInput, deps: Mail
   if (!order.openedAt) throw new ConflictError('Open the job first. Until then it is only a lead.');
 
   const errors = new FieldErrors();
-  const to = recipients(input.to, 'to', errors);
-  const cc = recipients(input.cc ?? [], 'cc', errors).filter((a) => !to.includes(a));
-  const subject = input.subject.replace(/[\r\n]+/g, ' ').trim();
-  // A formatted message is rebuilt from what is allowed in it; a plain one is laid out as paragraphs.
-  const formatted = input.bodyHtml?.trim() ? messageFromEditor(input.bodyHtml) : null;
-  const body = formatted ? formatted.text : input.body.replace(/\r\n?/g, '\n').trim();
-  if (to.length === 0 && !errors.has('to')) errors.add('to', 'Enter who the message goes to.');
-  if (!subject) errors.add('subject', 'Give the message a subject.');
-  if (subject.length > 300) errors.add('subject', 'Use at most 300 characters.');
-  if (!body) errors.add('body', 'Write the message.');
-  if (body.length > 50_000 || (input.bodyHtml?.length ?? 0) > MAX_MESSAGE_HTML_CHARS) errors.add('body', 'Use at most 50,000 characters.');
-
+  const draft = draftFrom(input, errors);
   // A message from an order goes to that order's customer. Others may be copied in, but an
   // address typed wrongly must not send one customer's quote to a stranger unnoticed.
   // An address that only came with a website enquiry does not count until someone has confirmed it:
   // anybody can fill in that form with another person's phone number and their own address.
   const addresses = await db.customerEmail.findMany({ where: { customerId: order.customerId }, select: { email: true, unconfirmed: true } });
   const onRecord = new Set(addresses.filter((e) => !e.unconfirmed).map((e) => e.email));
-  if (to.length > 0 && !to.some((a) => onRecord.has(a))) {
-    const waiting = addresses.find((e) => e.unconfirmed && to.includes(e.email));
+  if (draft.to.length > 0 && !draft.to.some((a) => onRecord.has(a))) {
+    const waiting = addresses.find((e) => e.unconfirmed && draft.to.includes(e.email));
     errors.add(
       'to',
       waiting
@@ -133,118 +310,99 @@ export async function sendOrderEmail(ctx: Ctx, input: SendEmailInput, deps: Mail
         : 'At least one recipient must be an address on this customer’s record. Add the address to the customer first.',
     );
   }
-
-  const ids = [...new Set(input.documentIds ?? [])];
-  const documents = ids.length ? await db.document.findMany({ where: { id: { in: ids }, orderId: order.id, deletedAt: null, ...documentsVisibleTo(ctx) } }) : [];
-  if (documents.length !== ids.length) errors.add('documentIds', 'One of the chosen files is no longer in this order.');
-  if (documents.reduce((sum, d) => sum + d.sizeBytes, 0) > MAX_ATTACHMENT_BYTES) errors.add('documentIds', `The attachments are larger than ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MB together. Send fewer or smaller files.`);
+  const documents = await filesFor(ctx, order.id, input, errors);
   errors.throwIfAny();
 
   const mailbox = await db.emailAccount.findUnique({ where: { userId: actor.id } });
   if (!mailbox) throw new ValidationError('Connect your mailbox first, under your account, so the message can be sent from your own address.');
   if (mailbox.needsReconnect) throw new ValidationError('Your mailbox has to be connected again before you can send. You can do that under your account.');
+  const answered = await answeredFrom(db, input.replyToEmailId, { customerId: order.customerId, ...mailVisibleTo(ctx) });
 
-  let replyTo: { id: string; providerMessageId: string | null; providerThreadId: string | null; accountId: string | null; messageIdHeader: string | null } | null = null;
-  if (input.replyToEmailId) {
-    replyTo = await db.emailMessage.findFirst({ where: { id: input.replyToEmailId, customerId: order.customerId, ...mailVisibleTo(ctx) }, select: { id: true, providerMessageId: true, providerThreadId: true, accountId: true, messageIdHeader: true } });
-    if (!replyTo) throw new NotFoundError('The message you are answering was not found.');
-  }
-
-  const api = deps.apiFor ? deps.apiFor(mailbox) : mailApiFor(db, mailbox, deps);
-  const html = formatted ? formatted.html : textToHtml(body);
-  let sent: { messageId: string | null; messageIdHeader?: string | null };
-  try {
-    const attachments: UploadedAttachment[] = [];
-    for (const doc of documents) attachments.push(await api.uploadAttachment(mailbox.providerAccountId, doc.fileName, getStorage().createReadStream(doc.storageKey)));
-    // Answering in the mailbox the original is in lets the provider thread it properly.
-    const replyToMessageId = replyTo && replyTo.accountId === mailbox.id ? replyTo.providerMessageId : null;
-    sent = await api.send(mailbox.providerAccountId, { from: mailbox.address, to, cc, subject, html, attachments, replyToMessageId });
-  } catch (e) {
-    if (!(e instanceof MailApiError)) throw e;
-    if (e.authFailed) {
-      await db.emailAccount.update({ where: { id: mailbox.id }, data: { needsReconnect: true, lastError: e.message.slice(0, 500) } });
-      throw new ValidationError('Zoho no longer accepts the CRM’s access to your mailbox. Connect it again under your account, then send the message.');
-    }
-    throw new ValidationError(`The message was not sent: ${e.retryable ? 'the mail service could not be reached. Try again in a moment.' : e.message}`);
-  }
-
-  // From here on the customer has the message. If recording fails, the next read of the sent
-  // folder puts it on the timeline anyway.
-  try {
-    const id = await inTx(db, async (tx) => {
+  const out: Outgoing = { mailbox, from: mailbox.address, draft, documents, answered };
+  const sent = await deliver(ctx, out, deps);
+  return recorded(
+    inTx(db, async (tx) => {
       // Operations was let through above. The message is out: it is recorded whatever has happened to the order since.
       const locked = role === 'STAFF' ? await lockOrderForStaff(tx, ctx, order.id) : (await lockOrder(tx, order.id), (await loadOrderState(tx, order.id))!);
-      const now = nowOf(ctx);
-      const emailId = newId('eml');
       const customer = await tx.customer.findUniqueOrThrow({ where: { id: locked.customerId }, select: { firstName: true, lastName: true } });
-      // The provider's conversation: the one being answered, when it is in this mailbox; otherwise this
-      // message starts one, and the provider gives a conversation the id of its first message.
-      const answeredHere = replyTo && replyTo.accountId === mailbox.id ? (replyTo.providerThreadId ?? replyTo.providerMessageId) : null;
-      // Its Message-ID lets the customer's answer, and the copy in the sent folder, be matched to it.
-      const header = sent.messageIdHeader && !(await tx.emailMessage.findUnique({ where: { messageIdHeader: sent.messageIdHeader }, select: { id: true } })) ? sent.messageIdHeader : null;
-      const activityId = await addActivity(tx, ctx, {
-        customerId: locked.customerId,
-        orderId: locked.id,
-        type: 'EMAIL_OUT',
-        summary: `Email to ${fullName(customer)}: ${subject}`,
-        body: body.slice(0, 4000),
-        occurredAt: now,
-        payload: { emailId, attachments: documents.length },
-        opsSide: role === 'OPS',
-      });
-      await tx.emailMessage.create({
-        data: {
-          id: emailId,
-          accountId: mailbox.id,
-          customerId: locked.customerId,
-          orderId: locked.id,
-          direction: 'OUT',
-          providerMessageId: sent.messageId,
-          providerThreadId: answeredHere ?? sent.messageId,
-          messageIdHeader: header,
-          inReplyTo: replyTo?.messageIdHeader ?? null,
-          fromAddress: mailbox.address,
-          fromName: actor.name,
-          toAddresses: to,
-          ccAddresses: cc,
-          subject,
-          bodyText: body,
-          bodyHtml: html,
-          sentAt: now,
-          sentById: actor.id,
-          activityId,
-          opsSide: role === 'OPS',
-          createdAt: now,
-        },
-      });
-      for (const doc of documents) {
-        await tx.emailAttachment.create({ data: { id: newId('ema'), messageId: emailId, fileName: doc.fileName, mimeType: doc.mimeType, sizeBytes: doc.sizeBytes, documentId: doc.id, createdAt: now } });
-      }
-      if (!locked.firstContactedAt) await tx.order.update({ where: { id: locked.id }, data: { firstContactedAt: now } });
-      // Sending the file of a quote version is sending that version, when it is sales who sends it.
-      if (role === 'STAFF' && documents.length && !editBlockReason(locked)) {
-        const quotes = await tx.quote.findMany({ where: { orderId: locked.id, documentId: { in: documents.map((d) => d.id) }, sentAt: null }, select: { id: true } });
-        for (const quote of quotes) await markQuoteSentInTx(tx, ctx, locked, quote.id, { sentAt: now, via: 'EMAIL' });
-      }
-      // Work on the sale, when sales writes. A message from operations does not reset the salesperson's idle clock.
-      await touchStaffActivity(tx, ctx, locked);
-      await syncOrderStage(tx, ctx, locked.id);
-      await audit(tx, ctx, {
-        action: 'mail.send',
-        entityType: 'EmailMessage',
-        entityId: emailId,
-        orderId: locked.id,
-        customerId: locked.customerId,
-        summary: `${locked.orderNo}: sent an e-mail to ${to.join(', ')}`,
-        after: { from: mailbox.address, to, cc, subject, attachments: documents.map((d) => d.fileName), inReplyTo: replyTo?.id ?? null },
-      });
+      const emailId = await recordSent(tx, ctx, out, sent, { customerId: locked.customerId, orderId: locked.id, who: fullName(customer), opsSide: role === 'OPS', reference: locked.orderNo });
+      await countAsContact(tx, ctx, locked, documents, role);
       return emailId;
-    });
-    return { id };
-  } catch (e) {
-    console.error('[mail] the message was sent but could not be recorded', e);
-    return { id: null };
+    }),
+  );
+}
+
+export interface SendRequestEmailInput extends MessageInput {
+  requestId: string;
+}
+
+/**
+ * The mailbox a request is answered from, and the address: the after-sales one its mail came
+ * through, whoever writes, so that the customer's answer comes back to the request. While no
+ * after-sales mailbox is connected, the writer's own.
+ */
+async function senderFor(ctx: Ctx, requestId: string): Promise<Pick<Outgoing, 'mailbox' | 'from'>> {
+  const actor = requireUser(ctx);
+  const shared = await supportMailboxes(ctx.db);
+  const usable = shared.filter((m) => !m.needsReconnect);
+  if (shared.length && !usable.length) throw new ValidationError(`The after-sales mailbox ${shared[0]!.address} has to be connected again before a request can be answered. Whoever connected it does that under their account.`);
+  if (usable.length) {
+    const through = await ctx.db.emailMessage.findMany({ where: { requestId, accountId: { in: usable.map((m) => m.id) } }, orderBy: { sentAt: 'desc' }, take: 1, select: { accountId: true } });
+    const mailbox = usable.find((m) => m.id === through[0]?.accountId) ?? usable.find((m) => m.userId === actor.id) ?? usable[0]!;
+    // A group is not an address of the mailbox itself, and the provider sends from those only.
+    return { mailbox, from: mailbox.addresses.includes(mailbox.supportAddress) ? mailbox.supportAddress : mailbox.address };
   }
+  const own = await ctx.db.emailAccount.findUnique({ where: { userId: actor.id } });
+  if (!own) throw new ValidationError('No mailbox is connected for after-sales. Connect it under “Your mailbox”, or connect your own.');
+  if (own.needsReconnect) throw new ValidationError('Your mailbox has to be connected again before you can send. You can do that under your account.');
+  return { mailbox: own, from: own.address };
+}
+
+/** The address a request would be answered from, or why it cannot be answered by e-mail now. */
+export async function requestSender(ctx: Ctx, requestId: string): Promise<{ from: string; problem: null } | { from: null; problem: string }> {
+  try {
+    return { from: (await senderFor(ctx, requestId)).from, problem: null };
+  } catch (e) {
+    if (e instanceof ValidationError) return { from: null, problem: e.message };
+    throw e;
+  }
+}
+
+/**
+ * Writes to whoever a request is from. The next step is theirs afterwards. Files come from the
+ * order the request is about.
+ */
+export async function sendRequestEmail(ctx: Ctx, input: SendRequestEmailInput, deps: MailDeps = {}): Promise<{ id: string | null }> {
+  const actor = requireUser(ctx);
+  const db = ctx.db;
+  const { request, handles } = await requireRequest(db, ctx, input.requestId);
+  if (!handles) throw new ForbiddenError('This request is with somebody else. Add a note if there is something they should know.');
+
+  const errors = new FieldErrors();
+  const draft = draftFrom(input, errors);
+  // As on an order, one recipient at least must be known: on the customer's record, or somebody who wrote here.
+  const [onRecord, wrote] = await Promise.all([
+    request.customerId ? db.customerEmail.findMany({ where: { customerId: request.customerId, unconfirmed: false }, select: { email: true } }) : Promise.resolve([]),
+    db.emailMessage.findMany({ where: { requestId: request.id, direction: 'IN' }, distinct: ['fromAddress'], select: { fromAddress: true } }),
+  ]);
+  const known = new Set([request.contactEmail, ...onRecord.map((e) => e.email), ...wrote.map((m) => m.fromAddress)]);
+  if (draft.to.length > 0 && !draft.to.some((a) => known.has(a))) errors.add('to', 'At least one recipient must be an address they wrote from, or one on the customer’s record.');
+  const documents = await filesFor(ctx, request.orderId, input, errors);
+  errors.throwIfAny();
+
+  const answered = await answeredFrom(db, input.replyToEmailId, { requestId: request.id });
+  const out: Outgoing = { ...(await senderFor(ctx, request.id)), draft, documents, answered };
+  const sent = await deliver(ctx, out, deps);
+  return recorded(
+    inTx(db, async (tx) => {
+      const r = await mailOnRequest(tx, request.id, { direction: 'OUT', at: nowOf(ctx) });
+      const emailId = await recordSent(tx, ctx, out, sent, { customerId: r.customerId, orderId: r.orderId, requestId: r.id, who: requestWho(r), opsSide: offSalesSide(r.order), reference: r.requestNo });
+      // A salesperson answering about an order they are selling is working on the sale.
+      const order = r.orderId ? await loadOrderState(tx, r.orderId) : null;
+      if (order && isOrderStaff(actor, order)) await countAsContact(tx, ctx, order, documents, 'STAFF');
+      return emailId;
+    }),
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -284,10 +442,16 @@ export interface EmailView {
   bodyText: string;
   hasHtml: boolean;
   orderId: string | null;
+  /** The request it belongs to. */
+  request: { id: string; requestNo: string } | null;
   /** Who wrote it in the CRM, when that is how it was sent. */
   sentByName: string | null;
   /** Sent by operations: written by one of them in the CRM, or sent from a mailbox of theirs. */
   fromOperations: boolean;
+  /** The same for after-sales. */
+  fromSupport: boolean;
+  /** Written on the company's website, which passed it on. `fromAddress` is empty when they left none there. */
+  viaWebsite: boolean;
   /** A sender whose address is not, or not confirmed to be, the customer's. */
   unknownSender: string | null;
   /** That address is on the customer's record, waiting for someone to confirm it. */
@@ -295,11 +459,13 @@ export interface EmailView {
   attachments: EmailAttachmentView[];
 }
 
-const emailInclude = { sentBy: { select: { name: true, roles: true } }, account: { select: { user: { select: { roles: true } } } }, attachments: { orderBy: { createdAt: 'asc' }, include: { document: { select: { deletedAt: true, type: { select: { label: true } } } } } } } satisfies Prisma.EmailMessageInclude;
+const emailInclude = { sentBy: { select: { name: true, roles: true } }, request: { select: { id: true, requestNo: true } }, account: { select: { user: { select: { roles: true } } } }, attachments: { orderBy: { createdAt: 'asc' }, include: { document: { select: { deletedAt: true, type: { select: { label: true } } } } } } } satisfies Prisma.EmailMessageInclude;
 type EmailRow = Prisma.EmailMessageGetPayload<{ include: typeof emailInclude }>;
 
 /** Somebody who is in operations and does not sell: what they send is operations' mail. */
 const isOperationsOnly = (roles: readonly string[]): boolean => roles.includes('OPS') && !roles.includes('SALES') && !roles.includes('MANAGER') && !roles.includes('ADMIN');
+const isSupportOnly = (roles: readonly string[]): boolean => roles.includes('SUPPORT') && !roles.includes('OPS') && !roles.includes('SALES') && !roles.includes('MANAGER') && !roles.includes('ADMIN');
+const writerRoles = (m: EmailRow): readonly string[] => m.sentBy?.roles ?? m.account?.user.roles ?? [];
 
 const toView = (m: EmailRow, unconfirmed: ReadonlySet<string> = new Set(), language: Language = 'en'): EmailView => ({
   id: m.id,
@@ -313,8 +479,11 @@ const toView = (m: EmailRow, unconfirmed: ReadonlySet<string> = new Set(), langu
   bodyText: m.bodyText,
   hasHtml: !!m.bodyHtml,
   orderId: m.orderId,
+  request: m.request,
   sentByName: m.sentBy?.name ?? null,
-  fromOperations: m.direction === 'OUT' && isOperationsOnly(m.sentBy?.roles ?? m.account?.user.roles ?? []),
+  fromOperations: m.direction === 'OUT' && isOperationsOnly(writerRoles(m)),
+  fromSupport: m.direction === 'OUT' && isSupportOnly(writerRoles(m)),
+  viaWebsite: m.viaWebsite,
   unknownSender: m.unknownSender,
   senderAwaitsConfirmation: !!m.unknownSender && unconfirmed.has(m.unknownSender),
   attachments: m.attachments.map((a) => ({
@@ -341,12 +510,24 @@ export function mailVisibleTo(ctx: Ctx): Prisma.EmailMessageWhereInput {
   return readsOpsSide(ctx) ? {} : { opsSide: false };
 }
 
-/** Whether the actor may read this customer's correspondence that is not tied to an order. */
-async function canSeeCustomerMail(ctx: Ctx, customerId: string): Promise<boolean> {
+/** Whether the actor may read a message that is on no order: the managers, and whoever sells to the customer. After-sales, what is not sales' own. */
+async function canSeeCustomerMail(ctx: Ctx, m: { customerId: string | null; opsSide: boolean }): Promise<boolean> {
   if (ctx.actor.kind !== 'user') return true;
   if (isManager(ctx.actor)) return true;
-  return !!(await ctx.db.order.findFirst({ where: { customerId, ownerId: ctx.actor.id }, select: { id: true } }));
+  if (!m.customerId) return false;
+  if (m.opsSide && can(ctx.actor, 'support.work')) return true;
+  return !!(await ctx.db.order.findFirst({ where: { customerId: m.customerId, ownerId: ctx.actor.id }, select: { id: true } }));
 }
+
+/** Whether the actor sees the request a message belongs to. Whoever does reads its messages. */
+const seesRequestOf = async (ctx: Ctx, requestId: string): Promise<boolean> =>
+  requireRequest(ctx.db, ctx, requestId).then(
+    () => true,
+    (e: unknown) => {
+      if (e instanceof NotFoundError) return false;
+      throw e;
+    },
+  );
 
 /**
  * E-mail is correspondence about the sale: sales and managers read it, and operations once the
@@ -362,7 +543,7 @@ async function requireMailView(ctx: Ctx, orderId: string): Promise<{ staff: bool
 export interface OrderMail {
   /** Newest first. */
   emails: EmailView[];
-  /** Mail with this customer that is not on any order yet, for staff to place. */
+  /** Mail with this customer that is not on any order yet, for staff to place. What is in a request is placed there. */
   unplaced: EmailView[];
   /** Addresses on the customer's record that are a colleague's in the CRM: mail from them is never filed here. */
   colleagues: { address: string; name: string }[];
@@ -372,7 +553,7 @@ export async function getOrderMail(ctx: Ctx, orderId: string, language: Language
   const { staff, customerId } = await requireMailView(ctx, orderId);
   const [emails, unplaced, addresses] = await Promise.all([
     ctx.db.emailMessage.findMany({ where: { orderId, ...mailVisibleTo(ctx) }, orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], include: emailInclude, take: 200 }),
-    staff ? ctx.db.emailMessage.findMany({ where: { customerId, orderId: null, ...mailVisibleTo(ctx) }, orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], include: emailInclude, take: 50 }) : Promise.resolve([]),
+    staff ? ctx.db.emailMessage.findMany({ where: { customerId, orderId: null, requestId: null, ...mailVisibleTo(ctx) }, orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], include: emailInclude, take: 50 }) : Promise.resolve([]),
     ctx.db.customerEmail.findMany({ where: { customerId }, select: { email: true, unconfirmed: true } }),
   ]);
   const unconfirmed = new Set(addresses.filter((e) => e.unconfirmed).map((e) => e.email));
@@ -380,14 +561,44 @@ export async function getOrderMail(ctx: Ctx, orderId: string, language: Language
   return { emails: emails.map((m) => toView(m, unconfirmed, language)), unplaced: unplaced.map((m) => toView(m, unconfirmed, language)), colleagues: [...colleagues].map(([address, name]) => ({ address, name })) };
 }
 
+/** The messages of a request, newest first, for whoever sees it. */
+export async function getRequestMail(ctx: Ctx, requestId: string, language: Language = 'en'): Promise<EmailView[]> {
+  const { request } = await requireRequest(ctx.db, ctx, requestId);
+  const [emails, unconfirmed] = await Promise.all([
+    ctx.db.emailMessage.findMany({ where: { requestId }, orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], include: emailInclude, take: 200 }),
+    request.customerId ? ctx.db.customerEmail.findMany({ where: { customerId: request.customerId, unconfirmed: true }, select: { email: true } }) : Promise.resolve([]),
+  ]);
+  return emails.map((m) => toView(m, new Set(unconfirmed.map((e) => e.email)), language));
+}
+
+/**
+ * All mail with a customer that whoever is asking may read, on whichever order or request it is,
+ * newest first: sales on their own orders and without what is operations' side, operations and
+ * after-sales on every order that has been with operations, and everybody in the requests they see.
+ */
+export async function getCustomerMail(ctx: Ctx, customerId: string, language: Language = 'en'): Promise<EmailView[]> {
+  const actor = requireUser(ctx);
+  if (!can(actor, 'customers.view')) throw new ForbiddenError();
+  const or: Prisma.EmailMessageWhereInput[] = [can(actor, 'support.work') ? { requestId: { not: null } } : { request: { is: requestsVisibleWhere(actor) } }];
+  if (actor.roles.includes('SALES')) or.push({ opsSide: false, OR: [{ order: { is: { ownerId: actor.id } } }, { orderId: null, customer: { is: { orders: { some: { ownerId: actor.id } } } } }] });
+  if (actor.roles.includes('OPS') || actor.roles.includes('SUPPORT')) or.push({ order: { is: { firstPushedAt: { not: null } } } });
+  if (actor.roles.includes('SUPPORT')) or.push({ orderId: null, opsSide: true });
+  const [emails, unconfirmed] = await Promise.all([
+    ctx.db.emailMessage.findMany({ where: { customerId, ...(isManager(actor) ? {} : { OR: or }) }, orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], include: emailInclude, take: 200 }),
+    ctx.db.customerEmail.findMany({ where: { customerId, unconfirmed: true }, select: { email: true } }),
+  ]);
+  return emails.map((m) => toView(m, new Set(unconfirmed.map((e) => e.email)), language));
+}
+
 async function loadVisibleEmail(ctx: Ctx, emailId: string): Promise<EmailRow & { bodyHtml: string | null }> {
   const email = await ctx.db.emailMessage.findUnique({ where: { id: emailId }, include: emailInclude });
+  if (email?.requestId && (await seesRequestOf(ctx, email.requestId))) return email;
   if (!email || (email.opsSide && !readsOpsSide(ctx))) throw new NotFoundError('E-mail not found.');
   if (email.orderId) {
     await requireMailView(ctx, email.orderId).catch(() => {
       throw new NotFoundError('E-mail not found.');
     });
-  } else if (!(await canSeeCustomerMail(ctx, email.customerId))) throw new NotFoundError('E-mail not found.');
+  } else if (!(await canSeeCustomerMail(ctx, email))) throw new NotFoundError('E-mail not found.');
   return email;
 }
 
@@ -441,7 +652,8 @@ export async function assignEmailToOrder(ctx: Ctx, input: { emailId: string; ord
     if (!email || email.customerId !== order.customerId || (email.opsSide && !readsOpsSide(ctx))) throw new NotFoundError('E-mail not found.');
     if (email.orderId === order.id) return;
     if (email.orderId) throw new ConflictError('This message is already on another order.');
-    const thread = email.providerThreadId ? await tx.emailMessage.findMany({ where: { customerId: order.customerId, orderId: null, accountId: email.accountId, providerThreadId: email.providerThreadId } }) : [email];
+    if (email.requestId) throw new ConflictError('This message is part of a request. Choose the order there.');
+    const thread = email.providerThreadId ? await tx.emailMessage.findMany({ where: { customerId: order.customerId, orderId: null, requestId: null, accountId: email.accountId, providerThreadId: email.providerThreadId } }) : [email];
     const moved = thread.some((m) => m.id === email.id) ? thread : [...thread, email];
     await tx.emailMessage.updateMany({ where: { id: { in: moved.map((m) => m.id) } }, data: { orderId: order.id } });
     const activityIds = moved.map((m) => m.activityId).filter((id): id is string => !!id);
@@ -471,11 +683,16 @@ export async function addSenderToCustomer(ctx: Ctx, input: { emailId: string }):
   const actor = requireUser(ctx);
   return inTx(ctx.db, async (tx) => {
     const email = await tx.emailMessage.findUnique({ where: { id: input.emailId } });
-    if (!email || !email.unknownSender || (email.opsSide && !readsOpsSide(ctx))) throw new NotFoundError('E-mail not found.');
+    if (!email || !email.unknownSender || !email.customerId || (email.opsSide && !readsOpsSide(ctx))) throw new NotFoundError('E-mail not found.');
+    const { customerId, unknownSender: address } = email;
+    if (email.requestId && can(actor, 'support.work')) {
+      const problem = (await addContactPoints(tx, ctx, { customerId, email: address })).email;
+      if (problem) throw new ConflictError(problem);
+      return { address };
+    }
     if (email.orderId) await lockOrderForStaff(tx, ctx, email.orderId, 'E-mail');
-    else if (!isManager(actor) && !(await tx.order.findFirst({ where: { customerId: email.customerId, ownerId: actor.id }, select: { id: true } }))) throw new NotFoundError('E-mail not found.');
-    const address = email.unknownSender;
-    const existing = await tx.customerEmail.findMany({ where: { customerId: email.customerId }, select: { id: true, email: true, unconfirmed: true } });
+    else if (!isManager(actor) && !(await tx.order.findFirst({ where: { customerId, ownerId: actor.id }, select: { id: true } }))) throw new NotFoundError('E-mail not found.');
+    const existing = await tx.customerEmail.findMany({ where: { customerId }, select: { id: true, email: true, unconfirmed: true } });
     const onRecord = existing.find((e) => e.email === address);
     if (onRecord?.unconfirmed) {
       // It came with a website enquiry; now a person says it is the customer's.
@@ -483,9 +700,9 @@ export async function addSenderToCustomer(ctx: Ctx, input: { emailId: string }):
       await audit(tx, ctx, {
         action: 'customer.update',
         entityType: 'Customer',
-        entityId: email.customerId,
+        entityId: customerId,
         orderId: email.orderId,
-        customerId: email.customerId,
+        customerId,
         summary: `Confirmed that ${address} is the customer’s address`,
         before: { email: address, unconfirmed: true },
         after: { email: address, unconfirmed: false },
@@ -493,21 +710,21 @@ export async function addSenderToCustomer(ctx: Ctx, input: { emailId: string }):
     } else if (!onRecord) {
       if (existing.length >= 6) throw new ValidationError('This customer already has six e-mail addresses. Remove one that is no longer used first.');
       // The same rule as when editing a customer by hand: an address on somebody else's customer is a manager's call.
-      const elsewhere = await tx.customerEmail.findFirst({ where: { email: address, customerId: { not: email.customerId } }, select: { id: true } });
+      const elsewhere = await tx.customerEmail.findFirst({ where: { email: address, customerId: { not: customerId } }, select: { id: true } });
       if (elsewhere && !isManager(actor)) throw new ConflictError('This address is on another customer’s record. Please ask your manager.');
-      await tx.customerEmail.create({ data: { id: newId('cem'), customerId: email.customerId, email: address, isPrimary: false, createdAt: nowOf(ctx) } });
+      await tx.customerEmail.create({ data: { id: newId('cem'), customerId, email: address, isPrimary: false, createdAt: nowOf(ctx) } });
       await audit(tx, ctx, {
         action: 'customer.update',
         entityType: 'Customer',
-        entityId: email.customerId,
+        entityId: customerId,
         orderId: email.orderId,
-        customerId: email.customerId,
+        customerId,
         summary: `Added the e-mail address ${address}, which the customer wrote from`,
         before: { emails: existing.map((e) => e.email) },
         after: { emails: [...existing.map((e) => e.email), address] },
       });
     }
-    await tx.emailMessage.updateMany({ where: { customerId: email.customerId, unknownSender: address }, data: { unknownSender: null } });
+    await tx.emailMessage.updateMany({ where: { customerId, unknownSender: address }, data: { unknownSender: null } });
     return { address };
   });
 }
@@ -517,7 +734,7 @@ async function attachmentForFiling(db: Db, ctx: Ctx, attachmentId: string) {
   if (!attachment || attachment.message.direction !== 'IN' || (attachment.message.opsSide && !readsOpsSide(ctx))) throw new NotFoundError('Attachment not found.');
   if (!attachment.message.orderId) {
     // Not found rather than an explanation for someone who may not see this customer's mail at all.
-    if (!(await canSeeCustomerMail(ctx, attachment.message.customerId))) throw new NotFoundError('Attachment not found.');
+    if (!(await canSeeCustomerMail(ctx, attachment.message))) throw new NotFoundError('Attachment not found.');
     throw new ValidationError('Place the e-mail on an order first.');
   }
   // Not found rather than forbidden for someone who may not see the order at all.

@@ -60,7 +60,7 @@ export default async function StockPage() {
                 }
               />
               {items.length === 0 ? (
-                <p className="px-4 py-3 text-sm text-slate-500">{t('Nothing is on record here. Count what is on the shelves to start.')}</p>
+                <p className="px-5 py-3 text-sm text-slate-500">{t('Nothing is on record here. Count what is on the shelves to start.')}</p>
               ) : (
                 <Table head={[t('Goods'), t('On the shelf'), t('Held for jobs'), t('Free')]}>
                   {items.map((i) => (

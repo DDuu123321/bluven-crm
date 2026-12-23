@@ -19,8 +19,7 @@ export const CALL_OUTCOME_LABEL: Record<CallOutcome, string> = {
   voicemail: 'left a voicemail',
 };
 
-export interface LogActivityInput {
-  orderId: string;
+export interface EntryInput {
   type: string;
   /** What was said or done. */
   body: string;
@@ -31,11 +30,22 @@ export interface LogActivityInput {
   direction?: string | null;
 }
 
-/**
- * Adds a manual entry to the timeline. Calls, meetings and messages count as contact with the
- * customer and move a new order to "Contacted".
- */
-export async function logActivity(ctx: Ctx, input: LogActivityInput): Promise<{ id: string }> {
+export interface LogActivityInput extends EntryInput {
+  orderId: string;
+}
+
+export interface CheckedEntry {
+  type: LoggableType;
+  /** The heading on the timeline. */
+  summary: string;
+  body: string;
+  occurredAt: Date;
+  outcome: CallOutcome | null;
+  direction: 'inbound' | 'outbound';
+}
+
+/** Checks what somebody typed for the timeline, of an order or of a customer's request, and gives it its heading. */
+export function checkEntry(ctx: Ctx, input: EntryInput): CheckedEntry {
   const errors = new FieldErrors();
   const type = (LOGGABLE_TYPES as readonly string[]).includes(input.type) ? (input.type as LoggableType) : null;
   if (!type) errors.add('type', 'Choose what kind of entry this is.');
@@ -49,23 +59,33 @@ export async function logActivity(ctx: Ctx, input: LogActivityInput): Promise<{ 
   if (type === 'CALL' && !outcome) errors.add('outcome', 'Choose how the call went.');
   const direction = input.direction === 'inbound' ? 'inbound' : 'outbound';
   errors.throwIfAny();
+  const summary =
+    type === 'NOTE'
+      ? 'Note'
+      : type === 'CALL'
+        ? `${direction === 'inbound' ? 'Incoming' : 'Outgoing'} call: ${CALL_OUTCOME_LABEL[outcome!]}`
+        : type === 'MEETING'
+          ? 'Meeting or site visit'
+          : 'Message (SMS, WhatsApp or similar)';
+  return { type: type!, summary, body, occurredAt, outcome, direction };
+}
+
+/**
+ * Adds a manual entry to the timeline. Calls, meetings and messages count as contact with the
+ * customer and move a new order to "Contacted".
+ */
+export async function logActivity(ctx: Ctx, input: LogActivityInput): Promise<{ id: string }> {
+  const { type, summary, body, occurredAt, outcome, direction } = checkEntry(ctx, input);
+  const now = nowOf(ctx);
 
   return inTx(ctx.db, async (tx) => {
     const order = await lockOrderForStaff(tx, ctx, input.orderId);
     // Notes stay possible in every later state, but a lead nobody has opened is not being worked on yet.
     if (!order.openedAt) throw new ConflictError('Open the job first. Until then it is only a lead.');
-    const summary =
-      type === 'NOTE'
-        ? 'Note'
-        : type === 'CALL'
-          ? `${direction === 'inbound' ? 'Incoming' : 'Outgoing'} call: ${CALL_OUTCOME_LABEL[outcome!]}`
-          : type === 'MEETING'
-            ? 'Meeting or site visit'
-            : 'Message (SMS, WhatsApp or similar)';
     const id = await addActivity(tx, ctx, {
       customerId: order.customerId,
       orderId: order.id,
-      type: type!,
+      type,
       summary,
       body,
       occurredAt,

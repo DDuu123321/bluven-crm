@@ -52,18 +52,8 @@ import {
 import { INVALID_REQUEST, runAction, validArgs } from '@/lib/action';
 import { requireAssistant } from '@/lib/assistant';
 import type { ActionResult } from '@/lib/action-types';
-import { dateOnly, dateTime, kilo, list, money, str } from '@/lib/form';
+import { chosenTime, dateOnly, kilo, list, money, str } from '@/lib/form';
 import { describePylonSync, withPylon } from '@/lib/pylon';
-
-/**
- * A date-time field pre-filled with "now" only carries minutes. When the user leaves it alone the
- * entry should be stamped with the actual current time, otherwise it would sort before things
- * that happened earlier in the same minute.
- */
-function chosenTime(formData: FormData, name: string): Date | null {
-  const value = str(formData, name);
-  return value && value !== str(formData, `${name}Default`) ? dateTime(formData, name) : null;
-}
 
 // ---- the job
 

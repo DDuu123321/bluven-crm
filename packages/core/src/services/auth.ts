@@ -2,7 +2,7 @@ import { createHash, randomBytes, scrypt as scryptCb, timingSafeEqual } from 'no
 import { Prisma, type Db, type Role } from '@bluven/db';
 import { FailureLimiter } from '../attempts';
 import { inTx, type Ctx, type UserActor } from '../context';
-import { normalizeEmail } from '../domain';
+import { ROLES, normalizeEmail } from '../domain';
 import { FieldErrors, ForbiddenError, ValidationError } from '../errors';
 import { LANGUAGE_LABEL, parseLanguage, type Language } from '../i18n';
 import { newId } from '../ids';
@@ -287,7 +287,6 @@ export async function changeOwnPassword(ctx: Ctx, input: { current: string; next
 // User administration
 // ---------------------------------------------------------------------------
 
-const ALL_ROLES: Role[] = ['SALES', 'MANAGER', 'FINANCE', 'OPS', 'ADMIN'];
 
 function requireAdmin(ctx: Ctx): UserActor {
   if (ctx.actor.kind !== 'user' || !ctx.actor.roles.includes('ADMIN')) throw new ForbiddenError();
@@ -295,7 +294,7 @@ function requireAdmin(ctx: Ctx): UserActor {
 }
 
 function cleanRoles(roles: readonly string[], errors: FieldErrors): Role[] {
-  const out = [...new Set(roles)].filter((r): r is Role => (ALL_ROLES as string[]).includes(r));
+  const out = [...new Set(roles)].filter((r): r is Role => (ROLES as readonly string[]).includes(r));
   if (out.length === 0) errors.add('roles', 'Choose at least one role.');
   return out;
 }

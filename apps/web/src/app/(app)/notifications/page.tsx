@@ -71,7 +71,7 @@ export default async function NotificationsPage({ searchParams }: { searchParams
                 </>
               );
               return (
-                <li key={n.id} className="flex gap-3 px-4 py-3">
+                <li key={n.id} className="flex gap-3 px-5 py-3">
                   <span aria-hidden className={cx('mt-1.5 size-2 shrink-0 rounded-full', n.readAt ? 'bg-transparent' : 'bg-brand-500')} />
                   <div className="min-w-0 flex-1">
                     {n.href ? (

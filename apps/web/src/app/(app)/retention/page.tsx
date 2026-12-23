@@ -53,7 +53,7 @@ export default async function RetentionPage() {
             ))}
           </Table>
         )}
-        {total > rows.length && <p className="border-t border-slate-100 px-4 py-2 text-xs text-slate-500">{t('The {n} most urgent are shown.', { n: rows.length })}</p>}
+        {total > rows.length && <p className="border-t border-slate-100 px-5 py-2 text-xs text-slate-500">{t('The {n} most urgent are shown.', { n: rows.length })}</p>}
       </Card>
     </>
   );

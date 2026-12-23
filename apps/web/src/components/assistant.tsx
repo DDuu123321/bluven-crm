@@ -214,7 +214,7 @@ export function BillsCard({ bills, available, read, takeValue }: { bills: OrderB
       />
       <ul className="divide-y divide-slate-100">
         {bills.readings.map((r) => (
-          <li key={r.id} className="space-y-2 px-4 py-3">
+          <li key={r.id} className="space-y-2 px-5 py-3">
             <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
               <a href={`/api/documents/${r.documentId}`} target="_blank" rel="noreferrer" className="font-medium text-brand-700 hover:underline">
                 {r.fileName}
@@ -261,7 +261,7 @@ export function BillsCard({ bills, available, read, takeValue }: { bills: OrderB
         ))}
         {available &&
           bills.unread.map((u) => (
-            <li key={u.documentId} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm">
+            <li key={u.documentId} className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 text-sm">
               <span className="text-slate-700">
                 {u.fileName} <span className="text-xs text-slate-400">· {u.readable ? t('not read yet') : t('only PDFs and pictures can be read')}</span>
               </span>
