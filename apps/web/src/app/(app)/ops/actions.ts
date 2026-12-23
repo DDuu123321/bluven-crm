@@ -3,7 +3,6 @@
 import {
   acceptHandoff,
   addInstallerToJob,
-  addJobCost,
   addJobLine,
   addOpsNote,
   addPurchaseLine,
@@ -20,19 +19,16 @@ import {
   deletePurchaseOrder,
   linkJobLine,
   linkJobLineToNew,
-  makeInvoice,
   markJobDone,
   markListChecked,
   markPurchaseArrived,
   markPurchasePaid,
   recordHeldGoodsOut,
   recordStockCount,
-  removeJobCost,
   removeJobLine,
   removePurchaseLine,
   retryNotice,
   returnHandoff,
-  sendInvoice,
   sendScheduleNotice,
   setHasRebate,
   setJobEquipment,
@@ -41,12 +37,10 @@ import {
   undoPurchaseArrival,
   updateEquipment,
   updateInstaller,
-  updateJobCost,
   updateOpsJob,
   updatePurchaseOrder,
   updateSupplier,
   updateWarehouse,
-  voidInvoice,
   ValidationError,
 } from '@bluven/core';
 import { readQuoteNow, sendOrderEmail } from '@bluven/integrations';
@@ -226,43 +220,6 @@ export async function finalPaymentAction(orderId: string, formData: FormData): P
   });
 }
 
-// ---- the invoice
-
-/** Makes the invoice of an order, in place of the one it has when a reason is given. */
-export async function makeInvoiceAction(orderId: string, formData: FormData): Promise<ActionResult> {
-  if (!validArgs(orderId, formData)) return INVALID_REQUEST;
-  return runAction(async (ctx) => {
-    const { number } = await makeInvoice(ctx, {
-      orderId,
-      issuedOn: dateOnly(formData, 'issuedOn'),
-      billToName: str(formData, 'billToName'),
-      billToAddress: str(formData, 'billToAddress'),
-      description: str(formData, 'description'),
-      payableCents: money(formData, 'payable'),
-      rebateCents: money(formData, 'rebate'),
-      replaceReason: str(formData, 'reason'),
-    });
-    return { message: `Invoice ${number} is made.` };
-  });
-}
-
-export async function voidInvoiceAction(invoiceId: string, formData: FormData): Promise<ActionResult> {
-  if (!validArgs(invoiceId, formData)) return INVALID_REQUEST;
-  return runAction(async (ctx) => {
-    await voidInvoice(ctx, { invoiceId, reason: str(formData, 'reason') });
-    return { message: 'Voided.' };
-  });
-}
-
-export async function sendInvoiceAction(invoiceId: string): Promise<ActionResult> {
-  if (!validArgs(invoiceId)) return INVALID_REQUEST;
-  return runAction(async (ctx) => {
-    const outcome = await sendInvoice(ctx, { invoiceId });
-    if (outcome !== 'queued') throw new ValidationError('It could not be sent. The “Email” tab says why.');
-    return { message: 'On its way.' };
-  });
-}
-
 // ---- the e-mails to the customer
 
 export async function retryNoticeAction(noticeId: string): Promise<ActionResult> {
@@ -396,31 +353,6 @@ export async function heldGoodsOutAction(orderId: string, formData: FormData): P
       reason: str(formData, 'reason'),
       note: str(formData, 'note'),
     });
-  });
-}
-
-// ---- what a job costs
-
-const costFields = (formData: FormData) => ({ kind: str(formData, 'kind'), amountCents: money(formData, 'amount'), note: str(formData, 'note') });
-
-export async function addJobCostAction(orderId: string, formData: FormData): Promise<ActionResult> {
-  if (!validArgs(orderId, formData)) return INVALID_REQUEST;
-  return runAction(async (ctx) => {
-    await addJobCost(ctx, { orderId, ...costFields(formData) });
-  });
-}
-
-export async function updateJobCostAction(costId: string, formData: FormData): Promise<ActionResult> {
-  if (!validArgs(costId, formData)) return INVALID_REQUEST;
-  return runAction(async (ctx) => {
-    await updateJobCost(ctx, { costId, ...costFields(formData) });
-  });
-}
-
-export async function removeJobCostAction(costId: string): Promise<ActionResult> {
-  if (!validArgs(costId)) return INVALID_REQUEST;
-  return runAction(async (ctx) => {
-    await removeJobCost(ctx, { costId });
   });
 }
 

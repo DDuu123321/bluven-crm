@@ -19,9 +19,7 @@ const PLACE: Record<OpsTodoKey, string | null> = {
   jobDone: null,
   rebate: '#after',
   certificate: '?tab=documents#folder-compliance_certificate',
-  invoice: '?tab=invoice',
   balance: '#after',
-  cost: '?tab=goods#cost',
 };
 
 /** The first thing on the page: what operations has to do for this job now, each with the way there, and what is being waited for. */

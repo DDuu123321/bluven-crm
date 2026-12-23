@@ -1,30 +1,31 @@
 import Form from 'next/form';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { JOB_COST_KINDS, JOB_COST_KIND_SHORT, JOB_COST_LISTS, JOB_COST_PAGE, can, formatCents, getConfig, listJobCosts, localDateString, parseDateOnly, seesOperations, type JobCostList, type JobCostRow } from '@bluven/core';
+import { JOB_COST_KINDS, JOB_COST_KIND_SHORT, JOB_COST_LISTS, JOB_COST_PAGE, can, financeHref, formatCents, getConfig, installationCostMissingCount, listJobCosts, localDateString, parseDateOnly, seesCosts, type JobCostList, type JobCostRow } from '@bluven/core';
 import { retell, t } from '#i18n';
 import { Badge, Card, CardHeader, EmptyState, Input, PageHeader, StageBadge, Stat, Table, Tabs, Td, buttonClass } from '@/components/ui';
 import { fmtDate, formatDateOnly } from '@/lib/fmt';
 import { one, withParams } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
-import { EnterCost } from '../orders/[id]/cost';
+import { EnterCost } from '../finance/job-cost';
 
 export const generateMetadata = pageTitle('Costs');
 
-const LIST_KEY: Record<JobCostList, string> = { OPEN: 'open', CLOSED: 'closed', CANCELLED: 'cancelled' };
-const LIST_LABEL: Record<JobCostList, string> = { OPEN: 'Under way', CLOSED: 'Closed|jobs', CANCELLED: 'Cancelled' };
+const LIST_KEY: Record<JobCostList, string> = { OPEN: 'open', MISSING: 'missing', CLOSED: 'closed', CANCELLED: 'cancelled' };
+const LIST_LABEL: Record<JobCostList, string> = { OPEN: 'Under way', MISSING: 'Installation cost missing', CLOSED: 'Closed|jobs', CANCELLED: 'Cancelled' };
 const LIST_HINT: Record<JobCostList, string> = {
   OPEN: 'The jobs operations has accepted and whose final payment has not arrived yet.',
+  MISSING: 'The jobs that are done and have no installation cost yet. Enter it from the electrician’s invoice, or 0 if there was none. The longest ago first.',
   CLOSED: 'The jobs whose final payment arrived in the period. The prices of their goods are fixed.',
   CANCELLED: 'The orders cancelled after operations had accepted them: what went to the site or was written off, and what was spent on them.',
 };
 
 const sum = (rows: readonly JobCostRow[], of: (row: JobCostRow) => number) => rows.reduce((total, row) => total + of(row), 0);
 
-/** What every job costs, in one place. For operations and the managers. */
+/** What every job costs, in one place. Finance enters the costs that are not goods; operations and the managers read them. */
 export default async function CostsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const { user, ctx } = await requireSession();
-  if (!seesOperations(user)) notFound();
+  if (!seesCosts(user)) notFound();
   const sp = await searchParams;
   const list = JOB_COST_LISTS.find((l) => LIST_KEY[l] === one(sp.tab)) ?? 'OPEN';
   const tz = getConfig().timeZone;
@@ -33,9 +34,9 @@ export default async function CostsPage({ searchParams }: { searchParams: Promis
   const daysAgo = (n: number) => localDateString(new Date(now.getTime() - n * 86_400_000), tz);
   const asked = { from: parseDateOnly(one(sp.from) ?? '') ? one(sp.from)! : daysAgo(89), to: parseDateOnly(one(sp.to) ?? '') ? one(sp.to)! : today };
   const period = asked.from <= asked.to ? asked : { from: asked.to, to: asked.from };
-  const { rows, more } = await listJobCosts(ctx, { list, ...(list === 'CLOSED' ? period : {}) });
-  const enters = can(user, 'ops.handoffs');
-  const orderLink = (id: string) => (enters ? `/ops/orders/${id}?tab=goods#cost` : `/orders/${id}?tab=operations#cost`);
+  const [{ rows, more }, missing] = await Promise.all([listJobCosts(ctx, { list, ...(list === 'CLOSED' ? period : {}) }), installationCostMissingCount(ctx.db)]);
+  const enters = can(user, 'finance.costs');
+  const orderLink = (id: string) => (enters ? `${financeHref(id)}?tab=cost` : can(user, 'ops.handoffs') ? `/ops/orders/${id}?tab=goods#cost` : `/orders/${id}?tab=operations#cost`);
   const incomplete = rows.filter((r) => r.warnings.length > 0).length;
   const amount = (cents: number) => (cents === 0 ? <span className="text-slate-300">—</span> : formatCents(cents));
 
@@ -43,12 +44,12 @@ export default async function CostsPage({ searchParams }: { searchParams: Promis
     <>
       <PageHeader
         title={t('Costs')}
-        description={t('What each job costs us, without GST: its goods at their purchase price, the freight that brought them in, and what is entered by hand for the delivery, the installation and anything else. Only operations and the managers see this.')}
+        description={t('What each job costs us, without GST: its goods at their purchase price, the freight that brought them in, and what finance enters by hand for the delivery, the installation and anything else. Sales does not see this.')}
       />
-      <Tabs current={LIST_KEY[list]} tabs={JOB_COST_LISTS.map((l) => ({ key: LIST_KEY[l], label: t(LIST_LABEL[l]), href: l === 'OPEN' ? '/ops/costs' : `/ops/costs?tab=${LIST_KEY[l]}` }))} />
+      <Tabs current={LIST_KEY[list]} tabs={JOB_COST_LISTS.map((l) => ({ key: LIST_KEY[l], label: t(LIST_LABEL[l]), href: l === 'OPEN' ? '/costs' : `/costs?tab=${LIST_KEY[l]}`, count: l === 'MISSING' ? missing : undefined }))} />
 
       {list === 'CLOSED' && (
-        <Form action="/ops/costs" className="mb-4 flex flex-wrap items-end gap-2">
+        <Form action="/costs" className="mb-4 flex flex-wrap items-end gap-2">
           <input type="hidden" name="tab" value="closed" />
           <div>
             <label htmlFor="from" className="mb-1 block text-xs font-medium text-slate-600">
@@ -67,7 +68,7 @@ export default async function CostsPage({ searchParams }: { searchParams: Promis
           </button>
           <span className="flex gap-2 pb-2 text-xs">
             {[30, 90, 365].map((n) => (
-              <Link key={n} href={withParams('/ops/costs', { tab: 'closed', from: daysAgo(n - 1), to: today })} className="text-slate-500 hover:text-slate-800">
+              <Link key={n} href={withParams('/costs', { tab: 'closed', from: daysAgo(n - 1), to: today })} className="text-slate-500 hover:text-slate-800">
                 {n === 365 ? t('12 months') : t('{n} days', { n })}
               </Link>
             ))}
@@ -93,7 +94,7 @@ export default async function CostsPage({ searchParams }: { searchParams: Promis
           actions={incomplete > 0 ? <Badge tone="amber">{incomplete === 1 ? t('{n} job with figures missing', { n: incomplete }) : t('{n} jobs with figures missing', { n: incomplete })}</Badge> : undefined}
         />
         {rows.length === 0 ? (
-          <EmptyState title={t('No job here')}>{list === 'OPEN' ? t('A job appears here as soon as operations accepts the order.') : list === 'CLOSED' ? t('No job was closed in this period.') : undefined}</EmptyState>
+          <EmptyState title={list === 'MISSING' ? t('Every finished job has its installation cost') : t('No job here')}>{list === 'OPEN' ? t('A job appears here as soon as operations accepts the order.') : list === 'CLOSED' ? t('No job was closed in this period.') : undefined}</EmptyState>
         ) : (
           <Table head={[t('Order'), t('Customer'), t('Goods'), t('Freight in'), ...JOB_COST_KINDS.map((kind) => t(JOB_COST_KIND_SHORT[kind])), t('Total'), ...(enters ? [''] : [])]}>
             {rows.map((r) => (

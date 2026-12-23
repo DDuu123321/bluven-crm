@@ -144,9 +144,9 @@ export function JobCostCard({
   actions,
 }: {
   cost: JobCostView;
-  /** For operations: the button that enters a cost by hand. */
+  /** For finance: the button that enters a cost by hand. */
   entry?: ReactNode;
-  /** For operations: what can be done with a cost entered by hand. */
+  /** For finance: what can be done with a cost entered by hand. */
   actions?: (m: JobCostView['manual'][number]) => ReactNode;
 }) {
   const row = (key: string, label: ReactNode, amount: ReactNode, extra?: ReactNode) => (
@@ -165,7 +165,7 @@ export function JobCostCard({
     <Card id="cost">
       <CardHeader
         title={t('What this job costs us')}
-        description={t('Without GST. The goods at their purchase price, the freight that brought them in shared out by weight, and the costs entered by hand. Only operations and the managers see this.')}
+        description={t('Without GST. The goods at their purchase price, the freight that brought them in shared out by weight, and the costs finance enters by hand. Sales does not see this.')}
         actions={entry}
       />
       {empty ? (
@@ -247,46 +247,49 @@ function waitingFor(n: NoticeView, pausedUntil: Date | null): string {
 
 /**
  * The e-mails that go to the customer by themselves, newest first. With `retry`, one that did
- * not go out can be sent again. `pausedUntil`: when the CRM next turns to the mail service, while
- * it is holding back.
+ * not go out can be sent again; null for one that is not the reader's to send. `pausedUntil`:
+ * when the CRM next turns to the mail service, while it is holding back.
  */
-export function NoticeList({ notices, pausedUntil, retry }: { notices: NoticeView[]; pausedUntil: Date | null; retry?: (noticeId: string) => () => Promise<ActionResult> }) {
+export function NoticeList({ notices, pausedUntil, retry }: { notices: NoticeView[]; pausedUntil: Date | null; retry?: (notice: NoticeView) => (() => Promise<ActionResult>) | null }) {
   if (notices.length === 0) return <p className="px-4 py-3 text-sm text-slate-500">{t('Nothing has gone to the customer from here yet.')}</p>;
   return (
     <>
       {notices.some((n) => n.status === 'PENDING') && <RefreshSoon />}
       <ul className="divide-y divide-slate-100">
-        {notices.map((n) => (
-          <li key={n.id} className="px-4 py-3 text-sm">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-medium text-slate-900">{t(n.kindLabel)}</span>
-              <Badge tone={NOTICE_TONE[n.status]}>{t(NOTICE_STATUS[n.status])}</Badge>
-            </div>
-            <p className="mt-0.5 text-xs text-slate-500">
-              {n.status === 'SENT' ? t('Sent {date}', { date: fmtDateTime(n.sentAt) }) : t('Written {date}', { date: fmtDateTime(n.createdAt) })}
-              {n.toAddress ? t(' · to {toAddress}', { toAddress: n.toAddress }) : ''}
-            </p>
-            {(n.status === 'PENDING' || (n.note && n.status !== 'SENT')) && (
-              <p className={cx('mt-1.5 rounded-md px-3 py-2', n.status === 'FAILED' ? 'bg-red-50 text-red-800' : 'bg-slate-50 text-slate-600')}>{n.status === 'PENDING' ? waitingFor(n, pausedUntil) : retell(n.note)}</p>
-            )}
-            {n.subject && (
-              <details className="mt-1.5">
-                <summary className="cursor-pointer text-xs font-medium text-brand-700 hover:underline">{t('Read it')}</summary>
-                <div className="mt-1.5 rounded-md bg-slate-50 px-3 py-2">
-                  <p className="font-medium text-slate-900">{n.subject}</p>
-                  <p className="mt-1 whitespace-pre-wrap text-slate-700">{n.body}</p>
-                </div>
-              </details>
-            )}
-            {retry && (n.status === 'FAILED' || n.status === 'SKIPPED') && (
-              <div className="mt-2">
-                <ActionButton action={retry(n.id)} size="sm">
-                  {t('Send again')}
-                </ActionButton>
+        {notices.map((n) => {
+          const again = n.status === 'FAILED' || n.status === 'SKIPPED' ? retry?.(n) : null;
+          return (
+            <li key={n.id} className="px-4 py-3 text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-medium text-slate-900">{t(n.kindLabel)}</span>
+                <Badge tone={NOTICE_TONE[n.status]}>{t(NOTICE_STATUS[n.status])}</Badge>
               </div>
-            )}
-          </li>
-        ))}
+              <p className="mt-0.5 text-xs text-slate-500">
+                {n.status === 'SENT' ? t('Sent {date}', { date: fmtDateTime(n.sentAt) }) : t('Written {date}', { date: fmtDateTime(n.createdAt) })}
+                {n.toAddress ? t(' · to {toAddress}', { toAddress: n.toAddress }) : ''}
+              </p>
+              {(n.status === 'PENDING' || (n.note && n.status !== 'SENT')) && (
+                <p className={cx('mt-1.5 rounded-md px-3 py-2', n.status === 'FAILED' ? 'bg-red-50 text-red-800' : 'bg-slate-50 text-slate-600')}>{n.status === 'PENDING' ? waitingFor(n, pausedUntil) : retell(n.note)}</p>
+              )}
+              {n.subject && (
+                <details className="mt-1.5">
+                  <summary className="cursor-pointer text-xs font-medium text-brand-700 hover:underline">{t('Read it')}</summary>
+                  <div className="mt-1.5 rounded-md bg-slate-50 px-3 py-2">
+                    <p className="font-medium text-slate-900">{n.subject}</p>
+                    <p className="mt-1 whitespace-pre-wrap text-slate-700">{n.body}</p>
+                  </div>
+                </details>
+              )}
+              {again && (
+                <div className="mt-2">
+                  <ActionButton action={again} size="sm">
+                    {t('Send again')}
+                  </ActionButton>
+                </div>
+              )}
+            </li>
+          );
+        })}
       </ul>
     </>
   );

@@ -26,7 +26,7 @@ const ICONS: Record<string, LucideIcon> = {
   '/ops/purchasing/equipment': SolarPanel,
   '/ops/purchasing/suppliers': Truck,
   '/ops/installers': HardHat,
-  '/ops/costs': CircleDollarSign,
+  '/costs': CircleDollarSign,
   '/invoices': ReceiptText,
   '/notifications': Bell,
   '/settings/lead-sources': Signpost,

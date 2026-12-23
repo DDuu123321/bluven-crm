@@ -3,7 +3,7 @@ import { retell, t } from '#i18n';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
 import { JobCostCard } from '@/components/operations';
 import { Input, Label, Select } from '@/components/ui';
-import { addJobCostAction, removeJobCostAction, updateJobCostAction } from '../../actions';
+import { addJobCostAction, removeJobCostAction, updateJobCostAction } from './actions';
 
 const dollars = (cents: number): string => (cents / 100).toFixed(2);
 
@@ -59,8 +59,8 @@ export function EnterCost({ orderId, title, size }: { orderId: string; title: st
   );
 }
 
-/** What the job costs, with the costs operations enters by hand: the delivery to the customer, the installation, anything else. */
-export function OpsJobCost({ orderId, cost }: { orderId: string; cost: JobCostView }) {
+/** What the job costs, with the costs finance enters by hand: the delivery to the customer, the installation, anything else. */
+export function FinanceJobCost({ orderId, cost }: { orderId: string; cost: JobCostView }) {
   return (
     <JobCostCard
       cost={cost}

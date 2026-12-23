@@ -1,9 +1,9 @@
 // What a job costs us: its goods at their purchase price, its share of the freight that brought
-// them in, and the costs operations enters by hand. Pure functions, safe for browser code. All
+// them in, and the costs finance enters by hand. Pure functions, safe for browser code. All
 // amounts are without GST. Nothing is guessed: a figure that is missing is named in a warning
 // and left out of the total.
 
-/** Costs operations enters by hand on a job. */
+/** Costs finance enters by hand on a job. */
 export const JOB_COST_KINDS = ['DELIVERY', 'INSTALLATION', 'OTHER'] as const;
 export type JobCostKind = (typeof JOB_COST_KINDS)[number];
 export const JOB_COST_KIND_LABEL: Record<JobCostKind, string> = {

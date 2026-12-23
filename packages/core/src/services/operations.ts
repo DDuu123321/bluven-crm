@@ -46,7 +46,7 @@ import { lockOrder, loadOrderState, orderHref, readsOpsSide, requireOrderView, s
 import { CERTIFICATE_DOC_TYPE, CURRENT_DOCUMENT } from './reference';
 import { fixJobPrices } from './costs';
 import { cleanupStaged, type StagedFile } from './documents';
-import { invoiceState, settleInvoice } from './invoices';
+import { settleInvoice } from './invoices';
 import { settleStockAtJobDone } from './joblist';
 import { jobSupplies, loadJobSupply, supplyOfJob, type JobSupplyView } from './supply';
 import { completeSystemTasks } from './timeline';
@@ -450,7 +450,7 @@ export interface FinalPaymentInput {
 /**
  * The final payment has arrived: operations or finance says so, and the job is closed. Finance
  * is told, as are the salesperson and the managers. The customer gets the invoice, unless
- * something about it is in doubt: operations is told what.
+ * something about it is in doubt: finance is told what.
  */
 export async function confirmFinalPayment(ctx: Ctx, input: FinalPaymentInput): Promise<void> {
   const actor = requireAccountAccess(ctx);
@@ -580,10 +580,8 @@ export async function getOperationsView(ctx: Ctx, orderId: string): Promise<Oper
   const scheduleUpToDate =
     !!lastSchedule && lastSchedule.payload.installDate === day(job.installDate) && (lastSchedule.payload.deliveryMode ?? null) === job.deliveryMode && (lastSchedule.payload.deliveryEta ?? null) === day(job.deliveryEta);
   const hasCertificate = await certificateOnFile(ctx.db, order.id);
-  const installationCosts = await ctx.db.jobCost.count({ where: { orderId: order.id, kind: 'INSTALLATION' } });
-  const invoice = await invoiceState(ctx.db, order.id, order.stage);
-  // Newest first: the first of each kind is its last attempt. For the invoice, only the one that counts.
-  const notSent = NOTICE_KINDS.filter((kind) => ['FAILED', 'SKIPPED'].includes(notices.find((n) => n.kind === kind && (kind !== 'INVOICE' || n.payload.invoiceId === invoice.liveId))?.status ?? ''));
+  // Newest first: the first of each kind is its last attempt.
+  const notSent = NOTICE_KINDS.filter((kind) => ['FAILED', 'SKIPPED'].includes(notices.find((n) => n.kind === kind)?.status ?? ''));
   return {
     stage: order.stage,
     items,
@@ -597,8 +595,6 @@ export async function getOperationsView(ctx: Ctx, orderId: string): Promise<Oper
             notSent,
             rebate: { applies, applied: !!job.rebateAppliedAt, received: !!job.rebateReceivedAt, dueOn: applies ? rebateDue : null },
             balance: { certificateOnFile: hasCertificate, asked: !!job.balanceChaseAskedAt, dueOn: balanceDue },
-            installationCost: installationCosts > 0,
-            invoice: { missing: invoice.missing, held: job.invoiceHeld },
           })
         : [],
     job: Object.fromEntries(JOB_FIELDS.map((f) => [f, job[f]])) as JobFields,

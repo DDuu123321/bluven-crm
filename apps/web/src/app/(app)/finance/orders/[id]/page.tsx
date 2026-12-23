@@ -1,0 +1,121 @@
+import Link from 'next/link';
+import { notFound } from 'next/navigation';
+import { NotFoundError, can, formatAddress, formatCents, fullName, getJobCost, getOrderDeal, getOrderHeader, getOrderInvoices, isManager, type OrderHeader, type OrderInvoices } from '@bluven/core';
+import { t } from '#i18n';
+import { InvoiceReading } from '@/components/invoices';
+import { JobCostCard } from '@/components/operations';
+import { Card, CardBody, CardHeader, Dl, EmptyState, PageHeader, StageBadge, Tabs } from '@/components/ui';
+import { formatDateOnly, inputDate } from '@/lib/fmt';
+import { one } from '@/lib/params';
+import { pageTitle, requireSession } from '@/lib/session';
+import { FinanceJobCost } from '../../job-cost';
+import { FinanceInvoice } from './invoice';
+
+export const generateMetadata = pageTitle('Invoice and cost');
+
+/** One order as finance has it: its invoice, and what it costs us. The managers can read it. */
+export default async function FinanceOrderPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const { user, ctx } = await requireSession();
+  if (!can(user, 'finance.deposits') && !isManager(user)) notFound();
+  const { id } = await params;
+  let header: OrderHeader;
+  try {
+    header = await getOrderHeader(ctx, id);
+  } catch (e) {
+    if (e instanceof NotFoundError) notFound();
+    throw e;
+  }
+  const { order } = header;
+  const [invoices, cost, { deposits, quotes }] = await Promise.all([getOrderInvoices(ctx, id), getJobCost(ctx, id), getOrderDeal(ctx, id)]);
+  const tab = one((await searchParams).tab) === 'cost' ? 'cost' : 'invoice';
+  const base = `/finance/orders/${order.id}`;
+  const closed = order.stage === 'COMPLETED';
+  // The one that counts, otherwise the last one there was.
+  const deposit = deposits.find((d) => d.status === 'CONFIRMED' || d.status === 'PENDING') ?? deposits[0];
+
+  return (
+    <>
+      <PageHeader
+        back={tab === 'cost' ? { href: '/costs', label: t('Costs') } : { href: '/invoices', label: t('Invoices') }}
+        title={
+          <span className="flex flex-wrap items-center gap-3">
+            {fullName(order.customer)}
+            <span className="text-sm font-normal text-slate-500">{order.orderNo}</span>
+            <StageBadge stage={order.stage} sideState={order.sideState} />
+          </span>
+        }
+        description={[formatAddress(order.property), t('Salesperson: {name}', { name: order.owner?.name ?? t('unassigned') })].filter(Boolean).join(' · ')}
+      />
+      <Tabs
+        current={tab}
+        tabs={[
+          { key: 'invoice', label: t('Invoice'), href: base },
+          { key: 'cost', label: t('Cost'), href: `${base}?tab=cost` },
+        ]}
+      />
+      {!invoices || !cost ? (
+        <Card>
+          <EmptyState title={t('Nothing here yet')}>{t('An order has its invoice and its costs from the day operations accepts it.')}</EmptyState>
+        </Card>
+      ) : (
+        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+          {tab === 'cost' ? (
+            can(user, 'finance.costs') ? <FinanceJobCost orderId={order.id} cost={cost} /> : <JobCostCard cost={cost} />
+          ) : can(user, 'finance.invoices') ? (
+            <FinanceInvoice o={{ orderId: order.id, active: order.sideState === 'NONE', closed, admin: can(user, 'admin.settings'), today: inputDate(new Date()) }} invoices={invoices} />
+          ) : (
+            <InvoiceReading invoices={invoices} closed={closed} />
+          )}
+          <Payments invoices={invoices} priceCents={quotes.find((q) => q.isAccepted)?.totalCents ?? null} due={order.stage === 'INSTALLED' && order.sideState === 'NONE'} depositHref={deposit && can(user, 'finance.deposits') ? `/finance/deposits/${deposit.id}` : null} />
+        </div>
+      )}
+    </>
+  );
+}
+
+/** What the customer pays and has paid. */
+function Payments({ invoices, priceCents, due, depositHref }: { invoices: OrderInvoices; priceCents: number | null; due: boolean; depositHref: string | null }) {
+  const { deposit, final } = invoices;
+  const paid = (p: { amountCents: number | null; receivedOn: Date | null }) => {
+    const amount = p.amountCents !== null ? formatCents(p.amountCents) : t('Amount not recorded');
+    return p.receivedOn ? t('{amount} on {date}', { amount, date: formatDateOnly(p.receivedOn) }) : amount;
+  };
+  return (
+    <Card>
+      <CardHeader title={t('What the customer pays')} />
+      <CardBody>
+        <Dl
+          rows={[
+            [t('Accepted proposal'), priceCents !== null ? formatCents(priceCents) : t('Not known')],
+            [
+              t('Deposit'),
+              <span key="d">
+                {deposit ? paid(deposit) : t('Not confirmed')}
+                {depositHref && (
+                  <Link href={depositHref} className="ml-2 text-brand-700 hover:underline">
+                    {t('Proof and contract')}
+                  </Link>
+                )}
+              </span>,
+            ],
+            [
+              t('Final payment'),
+              final ? (
+                paid(final)
+              ) : (
+                <span key="f">
+                  {t('Not yet')}
+                  {due && depositHref && (
+                    <Link href="/finance?tab=final" className="ml-2 text-brand-700 hover:underline">
+                      {t('Balances due')}
+                    </Link>
+                  )}
+                </span>
+              ),
+            ],
+          ]}
+        />
+      </CardBody>
+    </Card>
+  );
+}

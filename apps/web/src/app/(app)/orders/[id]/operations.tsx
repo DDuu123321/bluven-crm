@@ -1,7 +1,7 @@
 import { STAGE_HINT, getJobCost, getOperationsView, getOrderInvoices, supplyLabel, type Ctx } from '@bluven/core';
 import { getMailPause } from '@bluven/integrations';
 import { t } from '#i18n';
-import { InvoiceBadge, InvoiceFacts, InvoiceFile } from '@/components/invoices';
+import { InvoiceCard } from '@/components/invoices';
 import { AfterInstallation, JobCostCard, NoticeList, OpsItemList, OpsNotes, SupplyBadge, SupplyLines } from '@/components/operations';
 import { Alert, Badge, Card, CardBody, CardHeader, EmptyState } from '@/components/ui';
 import { fmtDateTime } from '@/lib/fmt';
@@ -55,22 +55,7 @@ export async function OperationsTab({ ctx, orderId }: { ctx: Ctx; orderId: strin
             </Card>
           )}
           {cost && <JobCostCard cost={cost} />}
-          {invoices?.live && (
-            <Card id="invoice">
-              <CardHeader
-                title={
-                  <span className="flex flex-wrap items-center gap-2">
-                    {t('Invoice {number}', { number: invoices.live.number })}
-                    <InvoiceBadge invoice={invoices.live} />
-                  </span>
-                }
-                actions={<InvoiceFile invoice={invoices.live} />}
-              />
-              <CardBody>
-                <InvoiceFacts invoice={invoices.live} />
-              </CardBody>
-            </Card>
-          )}
+          {invoices?.live && <InvoiceCard invoice={invoices.live} />}
           {view.jobDoneAt && (
             <Card>
               <CardHeader title={t('After the installation')} description={t('Operations ask for the balance once the certificate of compliance is on file. The salesperson collects it; operations and finance see the account.')} />

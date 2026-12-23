@@ -99,7 +99,7 @@ export async function EmailTab({ o }: { o: OpsOrder }) {
               </ul>
             </div>
           )}
-          <NoticeList notices={view.notices} pausedUntil={mailPause?.until ?? null} retry={active ? (noticeId) => retryNoticeAction.bind(null, noticeId) : undefined} />
+          <NoticeList notices={view.notices} pausedUntil={mailPause?.until ?? null} retry={active ? (notice) => (notice.kind === 'INVOICE' ? null : retryNoticeAction.bind(null, notice.id)) : undefined} />
         </Card>
       )}
     </div>

@@ -4,7 +4,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { Plus, Search } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { ROLE_LABEL, can, isManager, seesOperations } from '@bluven/core';
+import { ROLE_LABEL, can, isManager } from '@bluven/core';
 import { pageLanguage, t } from '#i18n';
 import { AppNav, type NavSection } from '@/components/app-nav';
 import { LanguageCheck } from '@/components/language-switch';
@@ -45,15 +45,18 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
       ],
     });
   }
-  const costs = { href: '/ops/costs', label: t('Costs') };
-  const invoices = { href: '/invoices', label: t('Invoices'), countKey: 'invoices' };
-  const withOperations = can(user, 'ops.handoffs');
-  if (can(user, 'finance.deposits')) {
-    sections.push({ title: t('Finance'), items: [{ href: '/finance', label: t('Payments'), countKey: 'finance', urgent: true }, ...(seesOperations(user) ? [] : [invoices])] });
+  // Finance keeps the costs and the invoices; the managers read them. Operations reads them on the order.
+  if (can(user, 'finance.deposits') || isManager(user)) {
+    sections.push({
+      title: t('Finance'),
+      items: [
+        ...(can(user, 'finance.deposits') ? [{ href: '/finance', label: t('Payments'), countKey: 'finance', urgent: true }] : []),
+        { href: '/costs', label: t('Costs'), countKey: 'costs' },
+        { href: '/invoices', label: t('Invoices'), countKey: 'invoices' },
+      ],
+    });
   }
-  // The managers read what a job costs and what was invoiced; the rest of it is for operations.
-  if (!withOperations && seesOperations(user)) sections.push({ title: t('Operations'), items: [costs, invoices] });
-  if (withOperations) {
+  if (can(user, 'ops.handoffs')) {
     sections.push({
       title: t('Operations'),
       items: [
@@ -63,8 +66,6 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
         { href: '/ops/purchasing/equipment', label: t('Equipment') },
         { href: '/ops/purchasing/suppliers', label: t('Suppliers') },
         { href: '/ops/installers', label: t('Electricians') },
-        costs,
-        invoices,
       ],
     });
   }

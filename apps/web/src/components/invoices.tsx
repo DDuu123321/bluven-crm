@@ -1,12 +1,15 @@
-import { INVOICE_PAYMENT_LABEL, formatCents, type InvoiceOutlook, type InvoiceView } from '@bluven/core';
-import { retell, t } from '#i18n';
+import Link from 'next/link';
+import type { ReactNode } from 'react';
+import { INVOICE_PAYMENT_LABEL, formatCents, type InvoiceOutlook, type InvoiceView, type OrderInvoices } from '@bluven/core';
+import { retell, rich, t } from '#i18n';
 import { fmtDateTime, formatDateOnly } from '@/lib/fmt';
-import { Alert, Badge, Dl } from './ui';
+import { Alert, Badge, Card, CardBody, CardHeader, Dl, buttonClass } from './ui';
 
 /** Whether the customer has the invoice, or that it no longer counts. */
 export function InvoiceBadge({ invoice }: { invoice: InvoiceView }) {
   if (invoice.isVoid) return <Badge>{t('Void')}</Badge>;
   if (invoice.sending) return <Badge tone="blue">{t('On its way')}</Badge>;
+  if (invoice.problem) return <Badge tone="red">{t('Not sent')}</Badge>;
   return invoice.sentAt ? <Badge tone="green">{t('Sent|letter')}</Badge> : <Badge tone="amber">{t('Not sent yet')}</Badge>;
 }
 
@@ -40,11 +43,99 @@ export function InvoiceFacts({ invoice }: { invoice: InvoiceView }) {
   );
 }
 
+/** The invoice of an order that counts, to read. `children`: what can be done with it. */
+export function InvoiceCard({ invoice, description, children }: { invoice: InvoiceView; description?: ReactNode; children?: ReactNode }) {
+  return (
+    <Card id="invoice">
+      <CardHeader
+        title={
+          <span className="flex flex-wrap items-center gap-2">
+            {t('Invoice {number}', { number: invoice.number })}
+            <InvoiceBadge invoice={invoice} />
+          </span>
+        }
+        description={description}
+        actions={<InvoiceFile invoice={invoice} className={buttonClass('secondary', 'sm')} />}
+      />
+      {invoice.problem && (
+        <CardBody className="border-b border-slate-100">
+          <Alert tone="amber" title={t('The customer has not got it')}>
+            {retell(invoice.problem)}
+          </Alert>
+        </CardBody>
+      )}
+      <CardBody>
+        <InvoiceFacts invoice={invoice} />
+      </CardBody>
+      {children && <CardBody className="flex flex-wrap gap-2 border-t border-slate-100">{children}</CardBody>}
+    </Card>
+  );
+}
+
+/** The invoices of an order that were voided. */
+export function VoidedInvoices({ voided }: { voided: InvoiceView[] }) {
+  if (voided.length === 0) return null;
+  return (
+    <Card>
+      <CardHeader title={t('Voided invoices')} description={t('Kept on record with their numbers.')} />
+      <ul className="divide-y divide-slate-100">
+        {voided.map((v) => (
+          <li key={v.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-5 py-3 text-sm">
+            <span className="min-w-0">
+              <span className="font-medium text-slate-700">{v.number}</span> <span className="tabular-nums text-slate-500">{formatCents(v.payableCents)}</span>
+              <span className="block text-xs text-slate-500">
+                {t('Issued {date}', { date: formatDateOnly(v.issuedOn) })} · {v.voidReason}
+              </span>
+            </span>
+            <InvoiceFile invoice={v} />
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
+/** The order's invoice for those who read it: operations and the managers. Finance makes and sends it. */
+export function InvoiceReading({ invoices, closed }: { invoices: OrderInvoices; closed: boolean }) {
+  const { live, voided, outlook, held } = invoices;
+  return (
+    <div className="space-y-4">
+      {live ? (
+        <InvoiceCard invoice={live} description={t('Finance makes, sends and replaces the invoice.')} />
+      ) : (
+        <Card id="invoice">
+          <CardHeader
+            title={t('No invoice yet')}
+            description={
+              outlook.automatic && !closed && outlook.missing === null
+                ? t('The CRM makes it and sends it to the customer by itself once the final payment is confirmed.')
+                : t('Finance makes it and sends it to the customer.')
+            }
+          />
+          {closed && held && <CardBody className="text-sm text-slate-600">{retell(held)}</CardBody>}
+        </Card>
+      )}
+      <VoidedInvoices voided={voided} />
+    </div>
+  );
+}
+
 /** What is still to pay of an invoice. */
 export function InvoiceBalance({ cents }: { cents: number }) {
   if (cents === 0) return <span className="text-emerald-700">{t('Paid in full')}</span>;
   if (cents < 0) return <span className="text-red-700">{t('{amount} too much', { amount: formatCents(-cents) })}</span>;
   return <span className="tabular-nums">{formatCents(cents)}</span>;
+}
+
+/** Said while no invoice can be made: the company's name and ABN are not there yet. `admin`: the reader can fill them in. */
+export function CompanyDetailsMissing({ admin }: { admin: boolean }) {
+  return (
+    <Alert tone="amber" title={t('The company’s details are missing')}>
+      {admin
+        ? rich(t('An invoice needs the company’s name and ABN. Fill them in under <a>Company details</a>.'), { a: (c) => <Link href="/settings/company" className="font-medium underline">{c}</Link> })
+        : t('An invoice needs the company’s name and ABN. An administrator fills them in under Administration, “Company details”.')}
+    </Alert>
+  );
 }
 
 /** The file of an invoice. */

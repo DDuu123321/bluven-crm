@@ -1,5 +1,5 @@
 import { getJobCost, listEquipment, listStock, listWarehouses, quoteDifferences, type OperationsView } from '@bluven/core';
-import { OpsJobCost } from './cost';
+import { JobCostCard } from '@/components/operations';
 import { JobListCard, type FreeStock } from './equipment';
 import type { OpsOrder } from './order';
 import { quoteReaderFor } from './quote';
@@ -31,7 +31,7 @@ export async function GoodsTab({ o, view }: { o: OpsOrder; view: OperationsView 
         reader={reader}
         legacyStock={view.items.find((i) => i.key === 'purchase')!.detail}
       />
-      {cost && <OpsJobCost orderId={order.id} cost={cost} />}
+      {cost && <JobCostCard cost={cost} />}
     </div>
   );
 }

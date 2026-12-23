@@ -5,14 +5,17 @@
 import type { CustomerNotice, Document } from '@bluven/db';
 import {
   NOTICE_KIND_LABEL,
+  NO_INVOICE_MAILBOX,
   NO_NOTICE_MAILBOX,
   addActivity,
   can,
+  financeHref,
   fullName,
   getStorage,
   inTx,
   newId,
   noticeMailbox,
+  notifyFinance,
   notifyRoles,
   notifyUsers,
   nowOf,
@@ -30,7 +33,7 @@ export interface NoticeRun {
   sent: number;
   /** Tried and not sent this time; they are tried again later. */
   waiting: number;
-  /** Given up on, or impossible to send. Operations is told and can send them again. */
+  /** Given up on, or impossible to send. Operations is told and can send them again; for an invoice, finance. */
   stopped: number;
 }
 
@@ -43,8 +46,12 @@ async function stop(ctx: Ctx, notice: CustomerNotice & { order: { orderNo: strin
   await ctx.db.customerNotice.update({ where: { id: notice.id }, data: { status, nextAttemptAt: null, note: note.slice(0, 500) } });
   const what = NOTICE_KIND_LABEL[notice.kind as NoticeKind] ?? notice.kind;
   const news = { type: 'mail.notice_failed', title: `${notice.order.orderNo}: the “${what}” e-mail to the customer was not sent`, body: note, href: `/ops/orders/${notice.orderId}?tab=email#notices`, orderId: notice.orderId };
-  // Whoever took the step, and failing that everyone in operations. Finance can take one of them (the
-  // final payment), but cannot open the order to send the e-mail again: then it is for operations.
+  // The invoice is finance's to send again.
+  if (notice.kind === 'INVOICE') {
+    await notifyFinance(ctx.db, ctx, { ...news, type: 'payment.invoice_failed', href: financeHref(notice.orderId) });
+    return;
+  }
+  // The others go to whoever took the step, and failing that to everyone in operations.
   const sender = notice.createdById ? await ctx.db.user.findUnique({ where: { id: notice.createdById }, select: { id: true, roles: true, isActive: true } }) : null;
   if (notice.createdById && sender?.isActive && can(sender, 'ops.handoffs')) await notifyUsers(ctx.db, ctx, [notice.createdById], news);
   else await notifyRoles(ctx.db, ctx, ['OPS'], news);
@@ -86,7 +93,7 @@ export async function sendCustomerNotices(base: Ctx, deps: MailDeps = {}, limit 
       }
       const mailbox = await noticeMailbox(ctx.db, notice.createdById);
       if (!mailbox) {
-        await stop(ctx, notice, 'SKIPPED', NO_NOTICE_MAILBOX);
+        await stop(ctx, notice, 'SKIPPED', notice.kind === 'INVOICE' ? NO_INVOICE_MAILBOX : NO_NOTICE_MAILBOX);
         run.stopped++;
         continue;
       }

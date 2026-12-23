@@ -19,7 +19,7 @@ deployment step still lacks the backups of the database and the disk, a restore 
 spending alert.
 
 - **Built and covered by tests:** the whole flow from lead to closed job: sales, operations
-  (with ordering, deliveries, stock, what each job costs and tax invoices), payments, customer e-mail through
+  (with ordering, deliveries and stock), finance (payments, what each job costs, tax invoices), customer e-mail through
   Zoho Mail, the AI assistant, document retention, the report and e-mail templates. Everything the
   meeting of 1 December asked for is in. The defaults the business has still to confirm are listed
   in [docs/meeting-2026-12-01.md](docs/meeting-2026-12-01.md).
@@ -73,8 +73,9 @@ spending alert.
   job's page of operations is split into sections, with what there is to do now at the top; both were
   merged into `main` on 23 December, and so was the side menu with stock, equipment, suppliers and
   electricians in it.
-- **Costs and invoices:** since 23 December a page of its own lists what every job costs, and operations make
-  the customer's tax invoice in the CRM. When the final payment is confirmed the invoice is written with the
+- **Costs and invoices:** since 23 December a page of its own lists what every job costs, and the customer's
+  tax invoice is made in the CRM. Both are finance's: they enter the costs and make the invoices, operations
+  and managers read them. When the final payment is confirmed the invoice is written with the
   payments on it and e-mailed to the customer by itself; a job without a rebate, with nothing in doubt, gets
   its invoice made as well. An administrator has to enter the company's name and ABN first. Merged into
   `main` the same day.

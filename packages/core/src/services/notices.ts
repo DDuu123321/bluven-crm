@@ -375,6 +375,10 @@ export async function noticeMailbox(db: DbOrTx, userId: string | null): Promise<
   return null;
 }
 
+/** Finance sends the invoices and has no mailbox of its own here. */
+export const NO_INVOICE_MAILBOX =
+  'There is no mailbox to send it from. An administrator chooses one under Administration, “Operations and customer e-mails”; otherwise it goes out from the mailbox of whoever in operations took the order on, once they have connected it. Then send the invoice again.';
+
 export const NO_NOTICE_MAILBOX =
   'There is no mailbox to send it from. Connect yours under your name at the top right, “Mailbox”, or have an administrator choose one under Administration, “Operations and customer e-mails”. Then send it again from here.';
 
@@ -382,7 +386,8 @@ export const NO_NOTICE_MAILBOX =
  * Puts an e-mail that did not go out back in the queue, as it was written. For operations, after
  * whatever stopped it has been put right: a mailbox connected, an address added to the customer.
  * Whoever sends it again has now taken the step: it goes out from their mailbox, unless one is
- * chosen in the settings, and they hear about it when it fails.
+ * chosen in the settings, and they hear about it when it fails. An invoice is sent again by
+ * finance, from the page of its order.
  */
 export async function retryNotice(ctx: Ctx, input: { noticeId: string }): Promise<void> {
   if (ctx.actor.kind !== 'user' || !can(ctx.actor, 'ops.handoffs')) throw new ForbiddenError('Only operations can send these e-mails.');
@@ -391,11 +396,7 @@ export async function retryNotice(ctx: Ctx, input: { noticeId: string }): Promis
     if (!notice) throw new NotFoundError('E-mail not found.');
     if (notice.status !== 'FAILED' && notice.status !== 'SKIPPED') throw new ConflictError(notice.status === 'SENT' ? 'This e-mail has already been sent.' : 'This e-mail is already waiting to be sent.');
     if (notice.order.sideState === 'CANCELLED') throw new ConflictError('This order has been cancelled.');
-    if (notice.kind === 'INVOICE') {
-      const invoiceId = (notice.payload as { invoiceId?: string } | null)?.invoiceId;
-      const invoice = invoiceId ? await tx.invoice.findUnique({ where: { id: invoiceId }, select: { status: true } }) : null;
-      if (invoice?.status !== 'ISSUED') throw new ConflictError('The invoice this e-mail was about has been voided. Send the new one from the “Invoice” tab of the order.');
-    }
+    if (notice.kind === 'INVOICE') throw new ConflictError('Finance sends the invoice again, from the page of its order.');
     const to = notice.toAddress || (await recipientOf(tx, notice.order.customerId)).to;
     if (!to) throw new ConflictError('The customer still has no confirmed e-mail address on record.');
     if (unfilledTemplateFields(`${notice.subject}\n${notice.body}`, NOTICE_FIELDS).length > 0) throw new ConflictError('This text was written while something it needs was missing. Send the e-mail afresh instead.');

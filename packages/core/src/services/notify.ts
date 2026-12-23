@@ -56,6 +56,12 @@ export function managerIds(db: DbOrTx): Promise<string[]> {
   return userIdsWithRoles(db, ['MANAGER']);
 }
 
+/** Tells finance. While nobody has that role, the managers hear it in their place. */
+export async function notifyFinance(db: DbOrTx, ctx: Ctx, n: NotificationInput): Promise<number> {
+  const finance = await userIdsWithRoles(db, ['FINANCE']);
+  return notifyUsers(db, ctx, finance.length > 0 ? finance : await managerIds(db), n);
+}
+
 export async function notifyRoles(db: DbOrTx, ctx: Ctx, roles: Role[], n: NotificationInput): Promise<number> {
   return notifyUsers(db, ctx, await userIdsWithRoles(db, roles), n);
 }

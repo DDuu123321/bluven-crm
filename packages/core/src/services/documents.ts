@@ -191,7 +191,7 @@ export async function uploadDocument(ctx: Ctx, input: UploadDocumentInput): Prom
   const type = await ctx.db.documentType.findUnique({ where: { id: input.typeId } });
   if (!type || !type.isActive) throw new ValidationError('Choose a document type.');
   // Quote, contract and deposit files come in through their own flows, which create the matching record.
-  if (type.key === DOC_TYPE.invoice) throw new ValidationError('Invoices are made on the “Invoice” tab of the order.');
+  if (type.key === DOC_TYPE.invoice) throw new ValidationError('Finance makes the invoices, on their own page of the order.');
   if (type.isSystem) throw new ValidationError(`${type.label} files are added from the “Proposal & deposit” tab of the order.`);
 
   const staged = await stageUpload(input.body, input.fileName);
@@ -242,11 +242,11 @@ export async function deleteDocument(ctx: Ctx, input: { documentId: string }): P
       include: { type: true, quote: true },
     });
     if (!doc || doc.deletedAt || (!readsOpsSide(ctx) && onOpsSide(doc, doc.type.key))) throw new NotFoundError('Document not found.');
+    if (doc.type.key === DOC_TYPE.invoice) throw new ConflictError('Invoice files are kept as a record. To take an invoice back, finance voids it.');
     // Operations take back what they put there themselves, nothing else.
     if (role === 'OPS' && doc.uploadedById !== actorId(ctx)) throw new ForbiddenError('This file was added by sales. Only the salesperson or a manager can remove it.');
     if (doc.type.key === DOC_TYPE.signedContract) throw new ConflictError('Contract files are kept as a record. To take a contract off the order, remove the contract.');
     if (doc.type.key === DOC_TYPE.depositProof) throw new ConflictError('Deposit files are kept as a record. To take a submission back, withdraw the deposit.');
-    if (doc.type.key === DOC_TYPE.invoice) throw new ConflictError('Invoice files are kept as a record. To take an invoice back, void it.');
     if (doc.quote?.sentAt) throw new ConflictError('This file belongs to a quote that was sent to the customer.');
     await tx.document.update({
       where: { id: doc.id },

@@ -1,8 +1,8 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { INVOICE_PAGE, can, companyDetailsComplete, formatCents, getCompanyDetails, isManager, listInvoices, listInvoicesToMake, seesInvoices } from '@bluven/core';
-import { retell, rich, t } from '#i18n';
-import { InvoiceBadge, InvoiceBalance, InvoiceFile } from '@/components/invoices';
+import { INVOICE_PAGE, can, companyDetailsComplete, financeHref, formatCents, getCompanyDetails, listInvoices, listInvoicesToMake, listUndeliveredInvoices, seesInvoices } from '@bluven/core';
+import { retell, t } from '#i18n';
+import { CompanyDetailsMissing, InvoiceBadge, InvoiceBalance, InvoiceFile } from '@/components/invoices';
 import { Alert, Card, CardHeader, EmptyState, LinkButton, PageHeader, StageBadge, Table, Tabs, Td } from '@/components/ui';
 import { fmtDate, formatDateOnly } from '@/lib/fmt';
 import { one } from '@/lib/params';
@@ -10,37 +10,28 @@ import { pageTitle, requireSession } from '@/lib/session';
 
 export const generateMetadata = pageTitle('Invoices');
 
-/** Every invoice, and the jobs that are done and have none. Operations makes them; the managers and finance read them. */
+/** Every invoice, and the jobs that are done and have none. Finance makes them; operations and the managers read them. */
 export default async function InvoicesPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const { user, ctx } = await requireSession();
   if (!seesInvoices(user)) notFound();
-  const makes = can(user, 'ops.handoffs');
-  const missing = await listInvoicesToMake(ctx);
+  const makes = can(user, 'finance.invoices');
+  const [missing, undelivered] = await Promise.all([listInvoicesToMake(ctx), listUndeliveredInvoices(ctx)]);
   const requested = one((await searchParams).tab);
   const tab = requested === 'without' || requested === 'made' ? requested : makes && missing.rows.some((r) => r.missing) ? 'without' : 'made';
   const [made, company] = await Promise.all([tab === 'made' ? listInvoices(ctx) : { rows: [], more: false }, getCompanyDetails(ctx.db)]);
-  /** Where this person reads the order. Finance has no page of it. */
-  const orderLink = (id: string, no: string) => {
-    const href = makes ? `/ops/orders/${id}?tab=invoice` : isManager(user) ? `/orders/${id}?tab=operations` : null;
-    return href ? (
-      <Link href={href} className="font-medium text-brand-700 hover:underline">
-        {no}
-      </Link>
-    ) : (
-      <span className="font-medium text-slate-900">{no}</span>
-    );
-  };
+  /** Where this person reads the order. */
+  const orderLink = (id: string, no: string) => (
+    <Link href={makes ? financeHref(id) : can(user, 'ops.handoffs') ? `/ops/orders/${id}?tab=invoice` : `/orders/${id}?tab=operations#invoice`} className="font-medium text-brand-700 hover:underline">
+      {no}
+    </Link>
+  );
 
   return (
     <>
-      <PageHeader title={t('Invoices')} description={t('The tax invoices for the customers. Operations makes one on the “Invoice” tab of the order. Once the final payment is confirmed, the customer gets it by e-mail by itself.')} />
+      <PageHeader title={t('Invoices')} description={t('The tax invoices for the customers. Finance makes them. Once the final payment is confirmed, the customer gets the invoice by e-mail by itself.')} />
       {!companyDetailsComplete(company) && (
         <div className="mb-4">
-          <Alert tone="amber" title={t('The company’s details are missing')}>
-            {can(user, 'admin.settings')
-              ? rich(t('An invoice needs the company’s name and ABN. Fill them in under <a>Company details</a>.'), { a: (c) => <Link href="/settings/company" className="font-medium underline">{c}</Link> })
-              : t('An invoice needs the company’s name and ABN. An administrator fills them in under Administration, “Company details”.')}
-          </Alert>
+          <CompanyDetailsMissing admin={can(user, 'admin.settings')} />
         </div>
       )}
       <Tabs
@@ -50,6 +41,19 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
           { key: 'made', label: t('Invoices made'), href: '/invoices?tab=made' },
         ]}
       />
+      {undelivered.length > 0 && (
+        <div className="mb-4">
+          <Alert tone="amber" title={undelivered.length === 1 ? t('{n} invoice did not reach its customer', { n: undelivered.length }) : t('{n} invoices did not reach their customers', { n: undelivered.length })}>
+            <ul className="mt-1 space-y-1">
+              {undelivered.map((u) => (
+                <li key={u.number}>
+                  {u.number} · {orderLink(u.orderId, u.orderNo)} · {retell(u.reason)}
+                </li>
+              ))}
+            </ul>
+          </Alert>
+        </div>
+      )}
       {tab === 'without' && (
         <Card>
           <CardHeader title={t('Jobs without an invoice')} description={t('The installation is done and the order has no invoice. The longest ago first.')} />
@@ -71,7 +75,7 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
                   <Td className="max-w-sm whitespace-normal text-slate-600">{r.missing ? retell(r.missing) : t('Nothing: the CRM makes and sends it with the final payment.')}</Td>
                   {makes && (
                     <Td className="text-right">
-                      <LinkButton href={`/ops/orders/${r.orderId}?tab=invoice`} size="sm" variant={r.missing ? 'primary' : 'secondary'}>
+                      <LinkButton href={financeHref(r.orderId)} size="sm" variant={r.missing ? 'primary' : 'secondary'}>
                         {r.missing ? t('Make the invoice') : t('Open')}
                       </LinkButton>
                     </Td>

@@ -22,11 +22,12 @@ import {
   invoiceOutlooks,
   invoicePayments,
   invoiceSums,
-  invoicesToMakeCount,
+  invoicesToDoCount,
   isAbn,
   listInvoices,
   listInvoicesToMake,
   listNotices,
+  listUndeliveredInvoices,
   makeInvoice,
   markJobDone,
   openDocument,
@@ -199,7 +200,7 @@ describe('invoices of an order', () => {
     await markJobDone(ops(), { orderId });
     return orderId;
   };
-  /** Operations has a mailbox, so that an invoice can be sent by hand. */
+  /** Operations has a mailbox, from which the invoices go out. */
   const mailbox = () => db.emailAccount.create({ data: { id: 'mbx_ops', userId: w.ops.id, address: 'olly@bluven.example', addresses: ['olly@bluven.example'], displayName: '', providerAccountId: 'acc', refreshTokenEnc: 'x', syncFrom: w.clock.current } });
 
   beforeEach(async () => {
@@ -221,16 +222,16 @@ describe('invoices of an order', () => {
     expect(await db.auditLog.findFirstOrThrow({ where: { entityId: 'company' } })).toMatchObject({ action: 'settings.update', actorId: admin.id });
   });
 
-  it('is made by operations once the company’s details are there, and is on the order for them, the managers and finance', async () => {
+  it('is made by finance once the company’s details are there, and is on the order for them, operations and the managers', async () => {
     const { orderId } = await orderAt(w, 'ACCEPTED');
-    await expect(makeInvoice(ops(), input(orderId))).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('not filled in yet') });
+    await expect(makeInvoice(fin(), input(orderId))).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('not filled in yet') });
     await company();
-    for (const who of [w.sam, w.manager, w.fin]) await expect(makeInvoice(as(who, w.clock), input(orderId))).rejects.toMatchObject({ code: 'forbidden' });
-    await expect(makeInvoice(ops(), input(orderId, { billToName: ' ', billToAddress: '', description: '王', payableCents: null, rebateCents: null, issuedOn: day('2027-01-01') }))).rejects.toMatchObject({
+    for (const who of [w.sam, w.manager, w.ops]) await expect(makeInvoice(as(who, w.clock), input(orderId))).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(makeInvoice(fin(), input(orderId, { billToName: ' ', billToAddress: '', description: '王', payableCents: null, rebateCents: null, issuedOn: day('2027-01-01') }))).rejects.toMatchObject({
       fieldErrors: { billToName: expect.any(String), billToAddress: expect.any(String), description: expect.stringContaining('王'), payable: expect.any(String), rebate: expect.stringContaining('Enter 0'), issuedOn: expect.any(String) },
     });
     const pushed = await orderAt(w, 'PUSHED', second);
-    await expect(makeInvoice(ops(), input(pushed.orderId))).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('once operations has accepted') });
+    await expect(makeInvoice(fin(), input(pushed.orderId))).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('once operations has accepted') });
 
     // What the form starts from: the customer, the accepted proposal, what was noted about the rebate.
     await setRebateAppliedFor(orderId);
@@ -244,20 +245,20 @@ describe('invoices of an order', () => {
     });
     expect(await getOrderInvoices(ops(), pushed.orderId)).toBeNull();
 
-    const { id, number } = await makeInvoice(ops(), input(orderId));
+    const { id, number } = await makeInvoice(fin(), input(orderId));
     expect(number).toBe('INV-2026-00001');
     const live = (await getOrderInvoices(manager(), orderId))!.live!;
-    expect(live).toMatchObject({ id, number, isVoid: false, billToName: 'Jane Smith', priceCents: 1_120_000, rebateCents: 220_000, payableCents: 900_000, gstCents: 101_818, balanceCents: 810_000, automatic: false, createdBy: 'Olly Ops', sentAt: null, sending: false });
+    expect(live).toMatchObject({ id, number, isVoid: false, billToName: 'Jane Smith', priceCents: 1_120_000, rebateCents: 220_000, payableCents: 900_000, gstCents: 101_818, balanceCents: 810_000, automatic: false, createdBy: 'Fay Finance', sentAt: null, sending: false, problem: '' });
     expect(live.payments).toMatchObject([{ kind: 'DEPOSIT', amountCents: 90_000 }]);
     expect(await fileOf(live.documentId!)).toEqual(expect.arrayContaining(['Tax invoice', 'INV-2026-00001', 'Balance due']));
 
     // A file of the CRM's own: nobody adds one to its folder, moves it or takes it away.
     const folder = await docType('invoice');
     expect(folder).toMatchObject({ isSystem: true, neverAutoDelete: true });
-    await expect(uploadDocument(ops(), { orderId, typeId: folder.id, fileName: 'mine.pdf', body: stream(pdf('mine')) })).rejects.toMatchObject({ code: 'validation', message: expect.stringContaining('“Invoice” tab') });
-    await expect(deleteDocument(ops(), { documentId: live.documentId! })).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('void it') });
+    await expect(uploadDocument(ops(), { orderId, typeId: folder.id, fileName: 'mine.pdf', body: stream(pdf('mine')) })).rejects.toMatchObject({ code: 'validation', message: expect.stringContaining('Finance makes the invoices') });
+    await expect(deleteDocument(ops(), { documentId: live.documentId! })).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('finance voids it') });
 
-    // Read by operations, the managers and finance. The salesperson does not follow what operations does.
+    // Read by finance, operations and the managers. The salesperson does not follow what happens after the handover.
     for (const ctx of [ops(), manager(), fin()]) expect(await openDocument(ctx, { documentId: live.documentId!, purpose: 'view' })).toMatchObject({ fileName: 'INV-2026-00001.pdf', mimeType: 'application/pdf' });
     await expect(openDocument(sam(), { documentId: live.documentId!, purpose: 'view' })).rejects.toMatchObject({ code: 'not_found' });
     await expect(getOrderInvoices(sam(), orderId)).rejects.toMatchObject({ code: 'forbidden' });
@@ -277,9 +278,9 @@ describe('invoices of an order', () => {
   it('is never changed: one that is wrong is voided, with a reason, and the new one has a number of its own', async () => {
     await company();
     const { orderId } = await orderAt(w, 'ACCEPTED');
-    const first = await makeInvoice(ops(), input(orderId));
-    await expect(makeInvoice(ops(), input(orderId, { billToName: 'Jane Smyth' }))).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('INV-2026-00001') });
-    const next = await makeInvoice(ops(), input(orderId, { billToName: 'Jane Smyth', replaceReason: 'The name was misspelt' }));
+    const first = await makeInvoice(fin(), input(orderId));
+    await expect(makeInvoice(fin(), input(orderId, { billToName: 'Jane Smyth' }))).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('INV-2026-00001') });
+    const next = await makeInvoice(fin(), input(orderId, { billToName: 'Jane Smyth', replaceReason: 'The name was misspelt' }));
     expect(next.number).toBe('INV-2026-00002');
     const both = (await getOrderInvoices(ops(), orderId))!;
     expect(both.live).toMatchObject({ number: 'INV-2026-00002', billToName: 'Jane Smyth' });
@@ -288,20 +289,20 @@ describe('invoices of an order', () => {
     expect(await openDocument(ops(), { documentId: both.voided[0]!.documentId!, purpose: 'view' })).toMatchObject({ fileName: 'INV-2026-00001.pdf' });
     expect((await getOrderDocuments(ops(), orderId)).documents.filter((d) => d.fileName.startsWith('INV-')).map((d) => d.fileName)).toEqual(['INV-2026-00002.pdf']);
 
-    await expect(voidInvoice(ops(), { invoiceId: next.id, reason: ' ' })).rejects.toMatchObject({ fieldErrors: { reason: expect.any(String) } });
-    for (const who of [w.sam, w.manager, w.fin]) await expect(voidInvoice(as(who, w.clock), { invoiceId: next.id, reason: 'No' })).rejects.toMatchObject({ code: 'forbidden' });
-    await voidInvoice(ops(), { invoiceId: next.id, reason: 'Sold as something else' });
-    await expect(voidInvoice(ops(), { invoiceId: next.id, reason: 'Again' })).rejects.toMatchObject({ code: 'conflict' });
-    await expect(sendInvoice(ops(), { invoiceId: next.id })).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('voided') });
+    await expect(voidInvoice(fin(), { invoiceId: next.id, reason: ' ' })).rejects.toMatchObject({ fieldErrors: { reason: expect.any(String) } });
+    for (const who of [w.sam, w.manager, w.ops]) await expect(voidInvoice(as(who, w.clock), { invoiceId: next.id, reason: 'No' })).rejects.toMatchObject({ code: 'forbidden' });
+    await voidInvoice(fin(), { invoiceId: next.id, reason: 'Sold as something else' });
+    await expect(voidInvoice(fin(), { invoiceId: next.id, reason: 'Again' })).rejects.toMatchObject({ code: 'conflict' });
+    await expect(sendInvoice(fin(), { invoiceId: next.id })).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('voided') });
     expect((await getOrderInvoices(ops(), orderId))!.live).toBeNull();
-    expect((await makeInvoice(ops(), input(orderId))).number).toBe('INV-2026-00003');
+    expect((await makeInvoice(fin(), input(orderId))).number).toBe('INV-2026-00003');
     expect(await db.auditLog.count({ where: { orderId, action: { in: ['invoice.create', 'invoice.void'] } } })).toBe(5);
   });
 
   it('has one that counts per order, also when two are made at the same moment', async () => {
     await company();
     const { orderId } = await orderAt(w, 'ACCEPTED');
-    const results = await Promise.allSettled([makeInvoice(ops(), input(orderId)), makeInvoice(ops(), input(orderId))]);
+    const results = await Promise.allSettled([makeInvoice(fin(), input(orderId)), makeInvoice(fin(), input(orderId))]);
     expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
     expect(await db.invoice.count({ where: { orderId, status: 'ISSUED' } })).toBe(1);
     expect((await db.invoice.findMany()).map((i) => i.number)).toEqual(['INV-2026-00001']);
@@ -310,19 +311,19 @@ describe('invoices of an order', () => {
   it('can be voided on an order that was cancelled, where no new one can be made', async () => {
     await company();
     const { orderId } = await orderAt(w, 'ACCEPTED');
-    const { id } = await makeInvoice(ops(), input(orderId));
+    const { id } = await makeInvoice(fin(), input(orderId));
     await cancelOrder(manager(), { orderId, note: 'Customer moved away.', refundStatus: 'PENDING' });
-    await expect(sendInvoice(ops(), { invoiceId: id })).rejects.toMatchObject({ code: 'conflict', message: 'This order is cancelled.' });
-    await expect(makeInvoice(ops(), input(orderId, { replaceReason: 'x' }))).rejects.toMatchObject({ code: 'conflict' });
+    await expect(sendInvoice(fin(), { invoiceId: id })).rejects.toMatchObject({ code: 'conflict', message: 'This order is cancelled.' });
+    await expect(makeInvoice(fin(), input(orderId, { replaceReason: 'x' }))).rejects.toMatchObject({ code: 'conflict' });
     expect((await listInvoices(ops())).rows).toMatchObject([{ number: 'INV-2026-00001', isVoid: false, sideState: 'CANCELLED' }]);
-    await voidInvoice(ops(), { invoiceId: id, reason: 'The order was cancelled' });
+    await voidInvoice(fin(), { invoiceId: id, reason: 'The order was cancelled' });
     expect((await listInvoices(ops())).rows).toMatchObject([{ isVoid: true }]);
   });
 
   it('goes to the customer with the final payment on it once that is confirmed, also by finance', async () => {
     await company();
     const { orderId } = await orderAt(w, 'INSTALLED');
-    const { id } = await makeInvoice(ops(), input(orderId));
+    const { id } = await makeInvoice(fin(), input(orderId));
     const before = (await getOrderInvoices(ops(), orderId))!.live!;
     expect((await invoiceOutlooks(db, [orderId])).get(orderId)).toEqual({ automatic: true, number: 'INV-2026-00001', missing: null });
 
@@ -340,16 +341,15 @@ describe('invoices of an order', () => {
     expect(notice!.body).toContain('The total is $9,000.00, including GST. It is paid in full. Thank you.');
     // Finance has no mailbox in operations: it goes out from that of whoever took the order on.
     expect(await db.customerNotice.findUniqueOrThrow({ where: { id: notice!.id } })).toMatchObject({ createdById: w.ops.id });
-    expect((await getOperationsView(ops(), orderId))!.todo.map((i) => i.key)).not.toContain('invoice');
+    expect(await invoicesToDoCount(db)).toBe(0);
   });
 
   it('is made by the CRM itself with the final payment where nothing about it is in doubt', async () => {
     await company();
     const orderId = await plainJob();
     expect((await invoiceOutlooks(db, [orderId])).get(orderId)).toEqual({ automatic: true, number: null, missing: null });
-    expect((await getOperationsView(ops(), orderId))!.todo.map((i) => i.key)).not.toContain('invoice');
-    expect((await listInvoicesToMake(ops())).rows).toMatchObject([{ orderId, missing: null }]);
-    expect(await invoicesToMakeCount(db)).toBe(0);
+    expect((await listInvoicesToMake(fin())).rows).toMatchObject([{ orderId, missing: null }]);
+    expect(await invoicesToDoCount(db)).toBe(0);
     // The amount was not noted: it closed the job, so it was the balance.
     await confirmFinalPayment(ops(), { orderId });
     const { live } = (await getOrderInvoices(ops(), orderId))!;
@@ -359,36 +359,50 @@ describe('invoices of an order', () => {
     expect((await listInvoicesToMake(ops())).rows).toEqual([]);
   });
 
-  it('does not go out while something about it is in doubt: operations is told what, and the payment is confirmed all the same', async () => {
+  it('does not go out while something about it is in doubt: finance is told what, and the payment is confirmed all the same', async () => {
     await company();
     await mailbox();
     // The job comes with a rebate and nobody has made the invoice.
     const { orderId } = await orderAt(w, 'INSTALLED');
-    expect((await getOperationsView(ops(), orderId))!.todo.find((i) => i.key === 'invoice')).toMatchObject({ state: 'NOW', title: 'Make the invoice', detail: expect.stringContaining('comes with a rebate') });
-    expect(await invoicesToMakeCount(db)).toBe(1);
+    expect((await listInvoicesToMake(fin())).rows).toMatchObject([{ orderId, missing: expect.stringContaining('comes with a rebate') }]);
+    expect(await invoicesToDoCount(db)).toBe(1);
     await confirmFinalPayment(fin(), { orderId, amountCents: 810_000 });
     expect((await db.order.findUniqueOrThrow({ where: { id: orderId } })).stage).toBe('COMPLETED');
     expect(await held(orderId)).toContain('comes with a rebate');
     expect(await invoiceNotices(orderId)).toEqual([]);
-    expect(await db.notification.findFirstOrThrow({ where: { userId: w.ops.id, type: 'ops.invoice_held' } })).toMatchObject({ title: 'BLV-2026-00001: the invoice did not go out by itself', href: `/ops/orders/${orderId}?tab=invoice` });
-    expect((await getOperationsView(ops(), orderId))!.todo.find((i) => i.key === 'invoice')).toMatchObject({ state: 'URGENT', title: 'Send the customer the invoice', detail: expect.stringContaining('comes with a rebate') });
+    // Finance hears it, also when it was they who confirmed the payment. Operations has no part in it.
+    const told = await db.notification.findMany({ where: { type: 'payment.invoice_held' } });
+    expect(told).toMatchObject([{ userId: w.fin.id, title: 'BLV-2026-00001: the invoice did not go out by itself', href: `/finance/orders/${orderId}` }]);
     expect((await listInvoicesToMake(ops())).rows).toMatchObject([{ orderId, stage: 'COMPLETED', missing: expect.stringContaining('comes with a rebate') }]);
-    expect(await invoicesToMakeCount(db)).toBe(1);
+    expect(await invoicesToDoCount(db)).toBe(1);
 
-    // Operations makes it afterwards, looks at it and sends it.
-    const { id } = await makeInvoice(ops(), input(orderId));
-    expect((await getOperationsView(ops(), orderId))!.todo.map((i) => i.key)).toContain('invoice');
-    expect(await sendInvoice(ops(), { invoiceId: id })).toBe('queued');
-    await expect(sendInvoice(ops(), { invoiceId: id })).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('already waiting') });
+    // Finance makes it afterwards, looks at it and sends it. Until then it waits for them.
+    const { id } = await makeInvoice(fin(), input(orderId));
+    expect(await listUndeliveredInvoices(fin())).toEqual([{ orderId, orderNo: 'BLV-2026-00001', number: 'INV-2026-00001', reason: expect.stringContaining('comes with a rebate') }]);
+    expect((await getOrderInvoices(fin(), orderId))!.live!.problem).toContain('comes with a rebate');
+    expect(await invoicesToDoCount(db)).toBe(1);
+    expect(await sendInvoice(fin(), { invoiceId: id })).toBe('queued');
+    expect(await listUndeliveredInvoices(fin())).toEqual([]);
+    expect(await invoicesToDoCount(db)).toBe(0);
+    await expect(sendInvoice(fin(), { invoiceId: id })).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('already waiting') });
     expect(await held(orderId)).toBe('');
-    expect((await getOperationsView(ops(), orderId))!.todo.map((i) => i.key)).not.toContain('invoice');
     expect(await invoiceNotices(orderId)).toMatchObject([{ status: 'PENDING', body: expect.stringContaining('It is paid in full.') }]);
+    // It goes out from the mailbox of whoever in operations took the order on: finance has none here.
+    expect(await db.customerNotice.findFirstOrThrow({ where: { orderId, kind: 'INVOICE' } })).toMatchObject({ createdById: w.ops.id });
+  });
+
+  it('is the managers’ to hear about while nobody is in finance', async () => {
+    await company();
+    const { orderId } = await orderAt(w, 'INSTALLED');
+    await db.user.update({ where: { id: w.fin.id }, data: { isActive: false } });
+    await confirmFinalPayment(ops(), { orderId });
+    expect((await db.notification.findMany({ where: { type: 'payment.invoice_held' } })).map((n) => n.userId)).toEqual([w.manager.id]);
   });
 
   it('is held back when the payments do not come to what it is for', async () => {
     await company();
     const { orderId } = await orderAt(w, 'INSTALLED');
-    await makeInvoice(ops(), input(orderId));
+    await makeInvoice(fin(), input(orderId));
     await confirmFinalPayment(ops(), { orderId, amountCents: 800_000 });
     expect(await held(orderId)).toBe('The payments on record come to $8,900.00, and the invoice is for $9,000.00. Check both, then send the invoice from the order.');
     expect(await invoiceNotices(orderId)).toEqual([]);
@@ -405,52 +419,55 @@ describe('invoices of an order', () => {
     expect(await db.invoice.count()).toBe(1);
   });
 
-  it('stays with operations when it is not to go out by itself, and can be sent by hand all the same', async () => {
+  it('stays with finance when it is not to go out by itself, and can be sent by hand all the same', async () => {
     await company();
     await mailbox();
     const settings = await getOperationsSettings(db);
     await updateOperationsSettings(as(admin, w.clock), { ...settings, notices: { ...settings.notices, INVOICE: { ...settings.notices.INVOICE, enabled: false } } });
     const plain = await plainJob();
     const { orderId } = await orderAt(w, 'INSTALLED', second);
-    const { id } = await makeInvoice(ops(), input(orderId));
-    expect((await getOperationsView(ops(), plain))!.todo.map((i) => i.key)).not.toContain('invoice');
+    const { id } = await makeInvoice(fin(), input(orderId));
     expect((await invoiceOutlooks(db, [plain])).get(plain)).toMatchObject({ automatic: false });
     // Without the CRM making any, each job without one is waiting for somebody.
     expect((await listInvoicesToMake(ops())).rows).toMatchObject([{ orderId: plain, missing: 'Not made yet.' }]);
-    expect(await invoicesToMakeCount(db)).toBe(1);
+    expect(await invoicesToDoCount(db)).toBe(1);
     await confirmFinalPayment(ops(), { orderId: plain });
     await confirmFinalPayment(ops(), { orderId });
     expect([await held(plain), await held(orderId)]).toEqual(['', '']);
     expect((await getOrderInvoices(ops(), plain))!.live).toBeNull();
     expect((await getOrderInvoices(ops(), orderId))!.live).toMatchObject({ balanceCents: 0, sending: false });
     expect(await db.customerNotice.count({ where: { kind: 'INVOICE' } })).toBe(0);
-    expect(await sendInvoice(ops(), { invoiceId: id })).toBe('queued');
+    expect(await sendInvoice(fin(), { invoiceId: id })).toBe('queued');
   });
 
   it('can be sent before the final payment, saying what is still open, and says why when it cannot be', async () => {
     await company();
     const { orderId } = await orderAt(w, 'ACCEPTED');
-    const { id } = await makeInvoice(ops(), input(orderId));
-    await expect(sendInvoice(ops(), { invoiceId: id })).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('no mailbox to send it from') });
+    const { id } = await makeInvoice(fin(), input(orderId));
+    await expect(sendInvoice(fin(), { invoiceId: id })).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('no mailbox to send it from') });
     await mailbox();
-    for (const who of [w.sam, w.manager, w.fin]) await expect(sendInvoice(as(who, w.clock), { invoiceId: id })).rejects.toMatchObject({ code: 'forbidden' });
-    expect(await sendInvoice(ops(), { invoiceId: id })).toBe('queued');
+    for (const who of [w.sam, w.manager, w.ops]) await expect(sendInvoice(as(who, w.clock), { invoiceId: id })).rejects.toMatchObject({ code: 'forbidden' });
+    expect(await sendInvoice(fin(), { invoiceId: id })).toBe('queued');
     expect((await invoiceNotices(orderId))[0]!.body).toContain('The amount still open is $8,100.00.');
     // Nothing on it has changed: it is the same file.
     expect(await db.document.count({ where: { orderId, type: { key: 'invoice' } } })).toBe(1);
 
     // Voided before it went out: it does not, and cannot be sent again. The one in its place can.
-    const next = await makeInvoice(ops(), input(orderId, { payableCents: 880_000, replaceReason: 'Agreed on less' }));
+    const next = await makeInvoice(fin(), input(orderId, { payableCents: 880_000, replaceReason: 'Agreed on less' }));
     const [stopped] = await invoiceNotices(orderId);
     expect(stopped).toMatchObject({ status: 'SKIPPED', note: 'The invoice was voided before this went out.' });
-    await expect(retryNotice(ops(), { noticeId: stopped!.id })).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('has been voided') });
+    await expect(retryNotice(ops(), { noticeId: stopped!.id })).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('Finance sends the invoice again') });
     // The voided one's e-mail is nobody's to look after any more.
-    expect((await getOperationsView(ops(), orderId))!.todo.map((i) => i.key)).not.toContain('notice');
+    expect(await listUndeliveredInvoices(fin())).toEqual([]);
 
     await db.customerEmail.deleteMany({ where: { customer: { orders: { some: { id: orderId } } } } });
-    expect(await sendInvoice(ops(), { invoiceId: next.id })).toBe('no_address');
+    expect(await sendInvoice(fin(), { invoiceId: next.id })).toBe('no_address');
     expect((await invoiceNotices(orderId))[0]).toMatchObject({ status: 'SKIPPED', note: expect.stringContaining('no e-mail address on record') });
-    expect((await getOperationsView(ops(), orderId))!.todo[0]).toMatchObject({ state: 'URGENT', key: 'notice' });
+    // That is for finance to put right, and not on the list of operations.
+    expect(await listUndeliveredInvoices(fin())).toMatchObject([{ orderId, number: next.number, reason: expect.stringContaining('no e-mail address on record') }]);
+    expect(await invoicesToDoCount(db)).toBe(1);
+    expect((await getOperationsView(ops(), orderId))!.todo.map((i) => i.key)).not.toContain('notice');
+    await expect(listUndeliveredInvoices(sam())).rejects.toMatchObject({ code: 'forbidden' });
   });
 
   it('lists the jobs without one and the invoices made', async () => {
@@ -459,9 +476,9 @@ describe('invoices of an order', () => {
     const b = await plainJob(second);
     await orderAt(w, 'ACCEPTED', third);
     expect((await listInvoicesToMake(manager())).rows.map((r) => [r.customerName, r.payableCents, r.missing === null])).toEqual([['Jane Smith', 900_000, false], ['Bo Lee', 900_000, true]]);
-    const first = await makeInvoice(ops(), input(a.orderId));
-    await makeInvoice(ops(), input(a.orderId, { replaceReason: 'Wrong date' }));
-    await makeInvoice(ops(), input(b, { billToName: 'Bo Lee', rebateCents: 0 }));
+    const first = await makeInvoice(fin(), input(a.orderId));
+    await makeInvoice(fin(), input(a.orderId, { replaceReason: 'Wrong date' }));
+    await makeInvoice(fin(), input(b, { billToName: 'Bo Lee', rebateCents: 0 }));
     expect((await listInvoicesToMake(ops())).rows).toEqual([]);
     const { rows, more } = await listInvoices(ops());
     expect(more).toBe(false);
@@ -487,6 +504,6 @@ describe('invoices of an order', () => {
     const { orderId } = await orderAt(w, 'INSTALLED');
     await setRebateApplied(ops(), { orderId, applied: true, amountCents: 230_000 });
     expect((await getOrderInvoices(ops(), orderId))!.prefill).toMatchObject({ rebateApplies: true, notedRebateCents: 230_000 });
-    await expect(makeInvoice(ops(), input(orderId, { rebateCents: null }))).rejects.toMatchObject({ fieldErrors: { rebate: expect.any(String) } });
+    await expect(makeInvoice(fin(), input(orderId, { rebateCents: null }))).rejects.toMatchObject({ fieldErrors: { rebate: expect.any(String) } });
   });
 });

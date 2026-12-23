@@ -349,7 +349,7 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
   await confirmInstallDate(as('ops', ago(30, 2)), { orderId: oliver, confirmed: true });
   await markPurchasePaid(as('ops', ago(20, 2)), { purchaseOrderId: oliverPo, paidOn: dateOnly(ago(20, 2)) });
   await markJobDone(as('ops', ago(25, 1)), { orderId: oliver });
-  await addJobCost(as('ops', ago(24, 6)), { orderId: oliver, kind: 'INSTALLATION', amountCents: 97_500, note: 'Electrician’s invoice' });
+  await addJobCost(as('finance', ago(24, 6)), { orderId: oliver, kind: 'INSTALLATION', amountCents: 97_500, note: 'Electrician’s invoice' });
   await certificate(oliver, ago(24, 5));
   await askForBalance(as('ops', ago(24, 4)), { orderId: oliver });
   await setRebateApplied(as('ops', ago(24, 3)), { orderId: oliver, applied: true, amountCents: 285_000, method: 'NEXT_DAY' });

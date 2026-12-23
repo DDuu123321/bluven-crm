@@ -16,6 +16,7 @@ import {
   createWarehouse,
   fixJobPrices,
   getJobCost,
+  installationCostMissingCount,
   getOperationsView,
   getPurchaseOrder,
   getWarehouse,
@@ -58,6 +59,7 @@ const second = { phone: '0400 555 666', email: 'second@example.com', address: '2
 const third = { phone: '0400 777 888', email: 'third@example.com', address: '3 Third Rd' };
 const day = (s: string) => parseDateOnly(s)!;
 const ops = () => as(w.ops, w.clock);
+const fin = () => as(w.fin, w.clock);
 const po = (over: Partial<PurchaseOrderInput> = {}): PurchaseOrderInput => ({ supplierId, poNumber: `PO-${++poSeq}`, quoteNumber: 'SQ-1', orderedOn: day('2026-11-10'), payBy: null, ...over });
 /** Lists goods on a job; what comes from stock comes from the main warehouse unless said. */
 const need = (orderId: string, equipmentId: string, quantity: number, fromStock = 0, at = store) => setJobEquipment(ops(), { orderId, equipmentId, quantity, fromStock, stockWarehouseId: fromStock > 0 ? at : null });
@@ -486,7 +488,7 @@ describe('what a job costs', () => {
     await arrive(id, 'SITE', { freightCents: 21_500 });
 
     await expect(getJobCost(as(w.sam, w.clock), a.orderId)).rejects.toMatchObject({ code: 'forbidden' });
-    expect(await getJobCost(as(w.manager, w.clock), a.orderId)).not.toBeNull();
+    for (const who of [w.manager, w.fin]) expect(await getJobCost(as(who, w.clock), a.orderId)).not.toBeNull();
     let cost = (await getJobCost(ops(), a.orderId))!;
     expect(cost.goods).toEqual([
       { name: 'Helio 440 W panel', units: 10, writtenOff: 0, extra: 0, priceCents: 10_000, amountCents: 100_000, priceFixed: false },
@@ -501,14 +503,14 @@ describe('what a job costs', () => {
     expect(cost.pricesFixedAt).toBeNull();
 
     // Costs entered by hand, without GST: by operations only.
-    await expect(addJobCost(as(w.manager, w.clock), { orderId: a.orderId, kind: 'INSTALLATION', amountCents: 1 })).rejects.toMatchObject({ code: 'forbidden' });
-    await expect(addJobCost(ops(), { orderId: a.orderId, kind: 'PARTY', amountCents: null })).rejects.toMatchObject({ fieldErrors: { kind: expect.any(String), amount: expect.any(String) } });
-    await addJobCost(ops(), { orderId: a.orderId, kind: 'INSTALLATION', amountCents: 150_000, note: 'Electrician’s invoice' });
-    const delivery = await addJobCost(ops(), { orderId: a.orderId, kind: 'DELIVERY', amountCents: 12_000 });
+    for (const who of [w.manager, w.ops, w.sam]) await expect(addJobCost(as(who, w.clock), { orderId: a.orderId, kind: 'INSTALLATION', amountCents: 1 })).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(addJobCost(fin(), { orderId: a.orderId, kind: 'PARTY', amountCents: null })).rejects.toMatchObject({ fieldErrors: { kind: expect.any(String), amount: expect.any(String) } });
+    await addJobCost(fin(), { orderId: a.orderId, kind: 'INSTALLATION', amountCents: 150_000, note: 'Electrician’s invoice' });
+    const delivery = await addJobCost(fin(), { orderId: a.orderId, kind: 'DELIVERY', amountCents: 12_000 });
     expect((await getJobCost(ops(), a.orderId))!.totalCents).toBe(376_675);
-    await updateJobCost(ops(), { costId: delivery.id, kind: 'DELIVERY', amountCents: 13_000, note: 'Second trip' });
+    await updateJobCost(fin(), { costId: delivery.id, kind: 'DELIVERY', amountCents: 13_000, note: 'Second trip' });
     expect((await getJobCost(ops(), a.orderId))!.manual.map((m) => [m.kind, m.amountCents, m.note])).toEqual([['INSTALLATION', 150_000, 'Electrician’s invoice'], ['DELIVERY', 13_000, 'Second trip']]);
-    await removeJobCost(ops(), { costId: delivery.id });
+    await removeJobCost(fin(), { costId: delivery.id });
     expect((await getJobCost(ops(), a.orderId))!.totalCents).toBe(364_675);
     expect((await db.activity.findMany({ where: { orderId: a.orderId, summary: { in: ['Cost entered', 'Cost changed', 'Cost removed'] } } })).map((x) => x.opsSide)).toEqual([true, true, true, true]);
     expect(await db.auditLog.count({ where: { orderId: a.orderId, action: { in: ['ops.cost_add', 'ops.cost_change', 'ops.cost_remove'] } } })).toBe(4);
@@ -537,7 +539,7 @@ describe('what a job costs', () => {
     await arrive(id, 'SITE', { lineIds: [inverterLine] });
     await recordHeldGoodsOut(ops(), { orderId: a.orderId, equipmentId: panel, warehouseId: store, quantity: 3, reason: 'SENT' });
     await recordHeldGoodsOut(ops(), { orderId: a.orderId, equipmentId: panel, warehouseId: store, quantity: 1, reason: 'LOST', note: 'Dropped' });
-    await addJobCost(ops(), { orderId: a.orderId, kind: 'DELIVERY', amountCents: 12_000 });
+    await addJobCost(fin(), { orderId: a.orderId, kind: 'DELIVERY', amountCents: 12_000 });
     await cancelOrder(as(w.manager, w.clock), { orderId: a.orderId, note: 'Customer moved away.', refundStatus: 'PENDING' });
 
     const cost = (await getJobCost(ops(), a.orderId))!;
@@ -983,16 +985,19 @@ describe('the list of what every job costs', () => {
     await need(d.orderId, panel, 2, 2);
     await need(d.orderId, battery, 1);
     await recordHeldGoodsOut(ops(), { orderId: d.orderId, equipmentId: panel, warehouseId: store, quantity: 1, reason: 'SENT' });
-    await addJobCost(ops(), { orderId: a.orderId, kind: 'DELIVERY', amountCents: 12_000 });
-    await addJobCost(ops(), { orderId: a.orderId, kind: 'DELIVERY', amountCents: 1_000 });
-    await addJobCost(ops(), { orderId: b.orderId, kind: 'INSTALLATION', amountCents: 150_000 });
-    await addJobCost(ops(), { orderId: b.orderId, kind: 'OTHER', amountCents: 700 });
+    await addJobCost(fin(), { orderId: a.orderId, kind: 'DELIVERY', amountCents: 12_000 });
+    await addJobCost(fin(), { orderId: a.orderId, kind: 'DELIVERY', amountCents: 1_000 });
+    await addJobCost(fin(), { orderId: b.orderId, kind: 'INSTALLATION', amountCents: 150_000 });
+    await addJobCost(fin(), { orderId: b.orderId, kind: 'OTHER', amountCents: 700 });
     await markJobDone(ops(), { orderId: c.orderId });
     await cancelOrder(as(w.manager, w.clock), { orderId: d.orderId, note: 'Customer moved away.', refundStatus: 'PENDING' });
 
-    const lists = Object.fromEntries(await Promise.all((['OPEN', 'CLOSED', 'CANCELLED'] as const).map(async (list) => [list, await listJobCosts(ops(), { list })] as const)));
+    const lists = Object.fromEntries(await Promise.all((['OPEN', 'MISSING', 'CLOSED', 'CANCELLED'] as const).map(async (list) => [list, await listJobCosts(ops(), { list })] as const)));
     expect(lists.OPEN!.rows.map((r) => r.orderId).sort()).toEqual([a.orderId, b.orderId, c.orderId].sort());
     expect(lists.CLOSED!.rows).toEqual([]);
+    // Done, and nobody has entered what the installation cost.
+    expect(lists.MISSING!.rows.map((r) => r.orderId)).toEqual([c.orderId]);
+    expect(await installationCostMissingCount(db)).toBe(1);
     expect(lists.CANCELLED!.rows).toMatchObject([{ orderId: d.orderId, sideState: 'CANCELLED', closedAt: expect.any(Date), goodsCents: 10_000 }]);
     for (const row of [...lists.OPEN!.rows, ...lists.CANCELLED!.rows]) {
       const own = (await getJobCost(ops(), row.orderId))!;
@@ -1026,10 +1031,22 @@ describe('the list of what every job costs', () => {
     expect(await ids('CLOSED', undefined, '2026-12-02')).toEqual([a.orderId]);
   });
 
-  it('is for operations and the managers', async () => {
+  it('keeps a job that is done under the ones without an installation cost until one is entered, paid or not', async () => {
+    const { orderId } = await orderAt(w, 'INSTALLED');
+    const missing = async () => (await listJobCosts(fin(), { list: 'MISSING' })).rows.map((r) => r.orderId);
+    expect(await missing()).toEqual([orderId]);
+    await confirmFinalPayment(ops(), { orderId });
+    expect(await missing()).toEqual([orderId]);
+    // Done by our own people: nothing to pay, and that is an answer too.
+    await addJobCost(fin(), { orderId, kind: 'INSTALLATION', amountCents: 0 });
+    expect(await missing()).toEqual([]);
+    expect(await installationCostMissingCount(db)).toBe(0);
+  });
+
+  it('is for finance, operations and the managers', async () => {
     await orderAt(w, 'PUSHED');
     // An order operations has not accepted costs nothing yet, and is not in it.
-    expect(await listJobCosts(as(w.manager, w.clock), { list: 'OPEN' })).toEqual({ rows: [], more: false });
-    for (const who of [w.sam, w.fin]) await expect(listJobCosts(as(who, w.clock), { list: 'OPEN' })).rejects.toMatchObject({ code: 'forbidden' });
+    for (const who of [w.manager, w.ops, w.fin]) expect(await listJobCosts(as(who, w.clock), { list: 'OPEN' })).toEqual({ rows: [], more: false });
+    await expect(listJobCosts(as(w.sam, w.clock), { list: 'OPEN' })).rejects.toMatchObject({ code: 'forbidden' });
   });
 });

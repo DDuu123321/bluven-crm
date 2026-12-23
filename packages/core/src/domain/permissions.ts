@@ -40,6 +40,8 @@ export type Capability =
   | 'audit.view'
   | 'config.manage' // checklist, lost reasons
   | 'finance.deposits'
+  | 'finance.costs' // enters what a job costs beyond its goods
+  | 'finance.invoices' // makes, sends and voids the invoices
   | 'ops.handoffs'
   | 'mail.connect' // writes to customers: sales, managers, and operations for the orders they have
   | 'admin.users'
@@ -60,6 +62,8 @@ export function can(u: Principal, capability: Capability): boolean {
     case 'config.manage':
       return isManager(u);
     case 'finance.deposits':
+    case 'finance.costs':
+    case 'finance.invoices':
       return hasRole(u, 'FINANCE');
     case 'ops.handoffs':
       return hasRole(u, 'OPS');
@@ -127,8 +131,13 @@ export function canLogActivity(u: Principal, o: OrderAccessFacts): boolean {
   return isOrderStaff(u, o);
 }
 
-/** Who reads the invoices: operations, who make them, the managers, and finance. */
+/** Who reads the invoices: finance, who make them, operations and the managers. */
 export function seesInvoices(u: Principal): boolean {
+  return seesOperations(u) || hasRole(u, 'FINANCE');
+}
+
+/** Who reads what a job costs: finance, who enter the costs, operations and the managers. Sales never does. */
+export function seesCosts(u: Principal): boolean {
   return seesOperations(u) || hasRole(u, 'FINANCE');
 }
 

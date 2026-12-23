@@ -281,8 +281,6 @@ describe('what operations has to do now', () => {
     notSent: [],
     rebate: { applies: true, applied: false, received: false, dueOn: null },
     balance: { certificateOnFile: false, asked: false, dueOn: null },
-    installationCost: false,
-    invoice: { missing: '', held: '' },
   };
   const says = (f: Partial<OpsTodoFacts>) => opsTodo({ ...facts, ...f }).map((i) => `${i.state} ${i.key}`);
 
@@ -312,33 +310,22 @@ describe('what operations has to do now', () => {
     expect(says({ job: { ...settled, installDateConfirmed: false }, today: day('2027-01-13') })).toEqual(['NOW jobDone']);
   });
 
-  it('asks for the rebate, the certificate, the balance and the cost after the installation', () => {
+  it('asks for the rebate, the certificate and the balance after the installation', () => {
     const after = { stage: 'INSTALLED', job: settled, today: day('2027-01-13') } as const;
     const rebate = { ...facts.rebate, dueOn: day('2027-01-14') };
-    expect(says({ ...after, rebate })).toEqual(['NOW rebate', 'NOW certificate', 'NOW cost']);
+    expect(says({ ...after, rebate })).toEqual(['NOW rebate', 'NOW certificate']);
     expect(opsTodo({ ...facts, ...after, rebate, today: day('2027-01-14') })[0]).toMatchObject({ state: 'URGENT', key: 'rebate', detail: 'By 14 Jan 2027' });
-    expect(says({ ...after, rebate: { ...rebate, applies: false } })).toEqual(['NOW certificate', 'NOW cost']);
+    expect(says({ ...after, rebate: { ...rebate, applies: false } })).toEqual(['NOW certificate']);
     // An approval nobody applied for is not forgotten because the job is done.
     expect(says({ ...after, job: { ...settled, caStatus: 'TODO' }, rebate })[0]).toBe('NOW ca');
     const applied = { ...rebate, applied: true };
-    expect(says({ ...after, rebate: applied, installationCost: true, balance: { certificateOnFile: true, asked: false, dueOn: null } })).toEqual(['NOW balance', 'WAITING rebate']);
+    expect(says({ ...after, rebate: applied, balance: { certificateOnFile: true, asked: false, dueOn: null } })).toEqual(['NOW balance', 'WAITING rebate']);
     const asked = { certificateOnFile: true, asked: true, dueOn: day('2027-01-20') };
-    expect(says({ ...after, rebate: { ...applied, received: true }, installationCost: true, balance: asked })).toEqual(['WAITING balance']);
-    expect(says({ ...after, rebate: { ...applied, received: true }, balance: asked, today: day('2027-01-20') })).toEqual(['URGENT balance', 'NOW cost']);
+    expect(says({ ...after, rebate: { ...applied, received: true }, balance: asked })).toEqual(['WAITING balance']);
+    expect(says({ ...after, rebate: { ...applied, received: true }, balance: asked, today: day('2027-01-20') })).toEqual(['URGENT balance']);
     // The balance closes the job. A rebate that is still to be applied for stays on the list.
-    expect(says({ ...after, stage: 'COMPLETED', rebate, installationCost: true })).toEqual(['NOW rebate']);
-    expect(says({ ...after, stage: 'COMPLETED', rebate: { ...applied, received: true }, installationCost: true })).toEqual([]);
-  });
-
-  it('asks for the invoice where the CRM cannot make it, and says so when it did not go out', () => {
-    const after = { stage: 'INSTALLED', job: settled, installationCost: true, rebate: { ...facts.rebate, applies: false }, balance: { certificateOnFile: true, asked: true, dueOn: day('2027-01-20') } } as const;
-    const invoice = { missing: 'The price is not on record.', held: '' };
-    expect(says({ ...after, invoice })).toEqual(['NOW invoice', 'WAITING balance']);
-    expect(opsTodo({ ...facts, ...after, invoice })[0]).toMatchObject({ key: 'invoice', title: 'Make the invoice', detail: 'The price is not on record.' });
-    // Before the installation there is no hurry, and once the job is closed only what was held back counts.
-    expect(says({ job: settled, datesToSend: false, invoice })).toEqual([]);
-    expect(says({ ...after, stage: 'COMPLETED', invoice })).toEqual([]);
-    expect(says({ ...after, stage: 'COMPLETED', invoice: { missing: '', held: 'The payments do not add up.' } })).toEqual(['URGENT invoice']);
+    expect(says({ ...after, stage: 'COMPLETED', rebate })).toEqual(['NOW rebate']);
+    expect(says({ ...after, stage: 'COMPLETED', rebate: { ...applied, received: true } })).toEqual([]);
   });
 
   it('puts an e-mail that did not go out first, while it still matters', () => {
@@ -347,7 +334,8 @@ describe('what operations has to do now', () => {
     expect(says({ ...done, notSent: ['WELCOME', 'SCHEDULE'] })).not.toContain('URGENT notice');
     expect(says({ ...done, notSent: ['JOB_DONE'] })[0]).toBe('URGENT notice');
     expect(says({ ...done, stage: 'COMPLETED', notSent: ['JOB_DONE'] })).not.toContain('URGENT notice');
-    expect(says({ ...done, stage: 'COMPLETED', notSent: ['INVOICE'] })[0]).toBe('URGENT notice');
+    // The invoice is for finance to send again.
+    expect(says({ ...done, notSent: ['INVOICE'] })).not.toContain('URGENT notice');
   });
 });
 

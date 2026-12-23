@@ -30,6 +30,8 @@ const nextConfig: NextConfig = {
       },
     },
   },
+  // Where the page was before finance took it over.
+  redirects: async () => [{ source: '/ops/costs', destination: '/costs', permanent: false }],
   async headers() {
     return [
       {

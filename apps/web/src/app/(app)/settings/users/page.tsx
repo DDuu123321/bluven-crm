@@ -12,8 +12,8 @@ export const generateMetadata = pageTitle('Users');
 const ROLE_HELP: Record<Role, string> = {
   SALES: 'Works their own leads and orders.',
   MANAGER: 'Sees every order, assigns leads, configures the checklist.',
-  FINANCE: 'Confirms or rejects deposits.',
-  OPS: 'Accepts or returns orders pushed by sales.',
+  FINANCE: 'Enters what each job costs, makes and sends the invoices, and sees the payments.',
+  OPS: 'Takes orders over from sales and arranges each job until it is closed.',
   ADMIN: 'Manages users, intake channels and system rules.',
 };
 

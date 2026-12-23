@@ -1,11 +1,11 @@
-// Invoices: operations makes one for an order, and the customer gets it by itself once the final
+// Invoices: finance makes one for an order, and the customer gets it by itself once the final
 // payment is confirmed. The company's details stand on every one of them; an administrator fills
 // them in. An invoice that was made is never changed. One that is wrong is voided and a new one
 // made in its place, with a number of its own.
 import { Readable } from 'node:stream';
 import { Prisma, type DbOrTx, type Invoice, type Tx } from '@bluven/db';
 import { getConfig } from '../config';
-import { actorId, inTx, nowOf, type Ctx, type UserActor } from '../context';
+import { actorId, inTx, nowOf, type Ctx } from '../context';
 import {
   NO_COMPANY_DETAILS,
   can,
@@ -36,8 +36,8 @@ import { writeInvoicePdf } from '../invoice-pdf';
 import { addActivity } from './activity';
 import { audit } from './audit';
 import { attachStaged, cleanupStaged, stageUpload, supersedeDocuments, type StagedFile } from './documents';
-import { NO_NOTICE_MAILBOX, getOperationsSettings, noticeMailbox, queueNotice, type QueueOutcome } from './notices';
-import { notifyRoles } from './notify';
+import { NO_INVOICE_MAILBOX, getOperationsSettings, noticeMailbox, queueNotice, type QueueOutcome } from './notices';
+import { notifyFinance } from './notify';
 import { loadOrderState, lockOrder, type OrderState } from './orders';
 import { DOC_TYPE } from './reference';
 
@@ -166,9 +166,8 @@ export async function invoiceOutlooks(db: DbOrTx, orderIds: readonly string[]): 
 /** The stages in which an order can have an invoice made: from the day operations accepts it. */
 const INVOICE_STAGES: readonly OrderStage[] = ['IN_PROGRESS', 'INSTALLED', 'COMPLETED'];
 
-function requireOps(ctx: Ctx): UserActor {
-  if (ctx.actor.kind !== 'user' || !can(ctx.actor, 'ops.handoffs')) throw new ForbiddenError('Only operations can do this.');
-  return ctx.actor;
+function requireFinance(ctx: Ctx): void {
+  if (ctx.actor.kind !== 'user' || !can(ctx.actor, 'finance.invoices')) throw new ForbiddenError('Only finance makes and sends the invoices.');
 }
 
 async function lockForInvoice(tx: Tx, orderId: string): Promise<OrderState> {
@@ -296,9 +295,9 @@ export interface MakeInvoiceInput {
   replaceReason?: string;
 }
 
-/** Operations makes the invoice for an order. One the order has already is voided for it, with the reason. */
+/** Finance makes the invoice for an order. One the order has already is voided for it, with the reason. */
 export async function makeInvoice(ctx: Ctx, input: MakeInvoiceInput): Promise<{ id: string; number: string }> {
-  requireOps(ctx);
+  requireFinance(ctx);
   const today = todayDateOnly(nowOf(ctx), getConfig().timeZone);
   const errors = new FieldErrors();
   const issuedOn = input.issuedOn ?? today;
@@ -339,7 +338,7 @@ export async function makeInvoice(ctx: Ctx, input: MakeInvoiceInput): Promise<{ 
 
 /** Takes an invoice back without a new one in its place. Its number and its file stay on record. */
 export async function voidInvoice(ctx: Ctx, input: { invoiceId: string; reason: string }): Promise<void> {
-  requireOps(ctx);
+  requireFinance(ctx);
   const reason = input.reason.trim().slice(0, 300);
   const errors = new FieldErrors();
   if (!reason) errors.add('reason', 'Say why the invoice is voided.');
@@ -375,9 +374,9 @@ function queueInvoice(tx: Tx, ctx: Ctx, invoice: Invoice, payments: InvoicePayme
   });
 }
 
-/** Operations sends the customer the invoice, with what has been paid by now. Works whether or not it goes out by itself. */
+/** Finance sends the customer the invoice, with what has been paid by now. Works whether or not it goes out by itself. */
 export async function sendInvoice(ctx: Ctx, input: { invoiceId: string }): Promise<QueueOutcome> {
-  const actor = requireOps(ctx);
+  requireFinance(ctx);
   return withFiles((written) =>
     inTx(ctx.db, async (tx) => {
       const found = await tx.invoice.findUnique({ where: { id: input.invoiceId }, select: { orderId: true } });
@@ -386,10 +385,11 @@ export async function sendInvoice(ctx: Ctx, input: { invoiceId: string }): Promi
       const facts = (await loadFacts(tx, [order.id])).get(order.id)!;
       if (facts.live?.id !== input.invoiceId) throw new ConflictError('This invoice has already been voided.');
       if (await tx.customerNotice.findFirst({ where: { orderId: order.id, kind: 'INVOICE', status: 'PENDING' }, select: { id: true } })) throw new ConflictError('This e-mail is already waiting to be sent.');
-      if (!(await noticeMailbox(tx, actor.id))) throw new ConflictError(NO_NOTICE_MAILBOX);
+      const senderId = await senderFor(tx, ctx, order.id);
+      if (!(await noticeMailbox(tx, senderId))) throw new ConflictError(NO_INVOICE_MAILBOX);
       const payments = paymentsOf(facts.live, facts);
       const invoice = await writeInvoiceFile(tx, ctx, order, facts.live, payments, written);
-      const outcome = await queueInvoice(tx, ctx, invoice, payments, actor.id, true);
+      const outcome = await queueInvoice(tx, ctx, invoice, payments, senderId, true);
       // When it cannot go out, the e-mail itself says why from here on.
       await tx.opsJob.updateMany({ where: { orderId: order.id }, data: { invoiceHeld: '' } });
       await audit(tx, ctx, { action: 'invoice.send', entityType: 'Invoice', entityId: invoice.id, orderId: order.id, customerId: order.customerId, summary: `${order.orderNo}: queued the invoice ${invoice.number} for the customer`, after: { outcome } });
@@ -402,7 +402,8 @@ export async function sendInvoice(ctx: Ctx, input: { invoiceId: string }): Promi
  * The part of the final payment that concerns the invoice, inside its transaction. The invoice is
  * written again with what has been paid, or made if it is not there and nothing about it is in
  * doubt, and goes to the customer. Where something is in doubt nothing goes out: the reason stays
- * on the order and operations is told. The payment is confirmed either way.
+ * on the order and finance is told, whoever of them confirmed the payment included. The payment is
+ * confirmed either way.
  */
 export async function settleInvoice(tx: Tx, ctx: Ctx, order: OrderState, written: StagedFile[]): Promise<void> {
   const settings = await getOperationsSettings(tx);
@@ -428,12 +429,18 @@ export async function settleInvoice(tx: Tx, ctx: Ctx, order: OrderState, written
     return;
   }
   await tx.opsJob.update({ where: { orderId: order.id }, data: { invoiceHeld: held } });
-  await notifyRoles(tx, ctx, ['OPS'], { type: 'ops.invoice_held', title: `${order.orderNo}: the invoice did not go out by itself`, body: held, href: `/ops/orders/${order.id}?tab=invoice`, orderId: order.id });
+  await notifyFinance(tx, ctx, { type: 'payment.invoice_held', title: `${order.orderNo}: the invoice did not go out by itself`, body: held, href: financeHref(order.id), orderId: order.id, includeActor: true });
+}
+
+/** Finance's page of an order: its invoice and what it costs. */
+export function financeHref(orderId: string): string {
+  return `/finance/orders/${orderId}`;
 }
 
 /**
  * Whose mailbox the invoice goes out from when no mailbox is chosen in the settings: that of
- * whoever confirms the payment if they are operations, otherwise of whoever took the order on.
+ * whoever takes the step if they are operations, otherwise of whoever took the order on. Finance
+ * has none here.
  */
 async function senderFor(tx: Tx, ctx: Ctx, orderId: string): Promise<string | null> {
   if (ctx.actor.kind === 'user' && can(ctx.actor, 'ops.handoffs')) return ctx.actor.id;
@@ -476,14 +483,21 @@ export interface InvoiceView {
   sentAt: Date | null;
   /** An e-mail with it is on its way. */
   sending: boolean;
+  /** Why it did not reach the customer when it last should have. Empty: nothing went wrong. */
+  problem: string;
 }
 
-const INVOICE_WITH_ORDER = { order: { select: { id: true, orderNo: true, stage: true, sideState: true, customer: { select: { firstName: true, lastName: true } } } } } satisfies Prisma.InvoiceInclude;
+const INVOICE_WITH_ORDER = { order: { select: { id: true, orderNo: true, stage: true, sideState: true, customer: { select: { firstName: true, lastName: true } }, opsJob: { select: { invoiceHeld: true } } } } } satisfies Prisma.InvoiceInclude;
+
+/** Why an invoice did not reach the customer: its last e-mail did not go out, or it was held back with the final payment. */
+function problemOf(last: { status: string; note: string } | undefined, held: string): string {
+  return last && (last.status === 'FAILED' || last.status === 'SKIPPED') ? last.note : held;
+}
 
 async function invoiceViews(db: DbOrTx, rows: Prisma.InvoiceGetPayload<{ include: typeof INVOICE_WITH_ORDER }>[]): Promise<InvoiceView[]> {
   const orderIds = [...new Set(rows.map((r) => r.orderId))];
   const facts = await loadFacts(db, orderIds);
-  const notices = orderIds.length === 0 ? [] : await db.customerNotice.findMany({ where: { orderId: { in: orderIds }, kind: 'INVOICE', status: { in: ['SENT', 'PENDING'] } }, select: { status: true, sentAt: true, payload: true } });
+  const notices = orderIds.length === 0 ? [] : await db.customerNotice.findMany({ where: { orderId: { in: orderIds }, kind: 'INVOICE' }, select: { status: true, sentAt: true, payload: true, note: true }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
   const users = await db.user.findMany({ where: { id: { in: [...new Set(rows.flatMap((r) => (r.createdById ? [r.createdById] : [])))] } }, select: { id: true, name: true } });
   return rows.map((r) => {
     const mine = notices.filter((n) => (n.payload as { invoiceId?: string } | null)?.invoiceId === r.id);
@@ -516,11 +530,15 @@ async function invoiceViews(db: DbOrTx, rows: Prisma.InvoiceGetPayload<{ include
       voidReason: r.voidReason,
       sentAt: mine.reduce<Date | null>((latest, n) => (n.sentAt && (!latest || n.sentAt > latest) ? n.sentAt : latest), null),
       sending: mine.some((n) => n.status === 'PENDING'),
+      problem: r.status !== 'ISSUED' ? '' : problemOf(mine[0], r.order.opsJob?.invoiceHeld ?? ''),
     };
   });
 }
 
 export interface OrderInvoices {
+  /** The deposit operations has confirmed, and the final payment once it is. */
+  deposit: OrderFacts['deposit'];
+  final: OrderFacts['final'];
   live: InvoiceView | null;
   /** Voided ones, newest first. */
   voided: InvoiceView[];
@@ -532,7 +550,7 @@ export interface OrderInvoices {
   prefill: { billToName: string; billToAddress: string; description: string; payableCents: number | null; rebateApplies: boolean; notedRebateCents: number | null };
 }
 
-/** The invoices of one order, for operations and the managers. Null before operations has accepted it. */
+/** The invoices of one order, for finance, operations and the managers. Null before operations has accepted it. */
 export async function getOrderInvoices(ctx: Ctx, orderId: string): Promise<OrderInvoices | null> {
   if (ctx.actor.kind !== 'user' || !seesInvoices(ctx.actor)) throw new ForbiddenError();
   const job = await ctx.db.opsJob.findUnique({ where: { orderId }, select: { invoiceHeld: true } });
@@ -541,6 +559,8 @@ export async function getOrderInvoices(ctx: Ctx, orderId: string): Promise<Order
   const rows = await ctx.db.invoice.findMany({ where: { orderId }, include: INVOICE_WITH_ORDER, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
   const views = await invoiceViews(ctx.db, rows);
   return {
+    deposit: facts.deposit,
+    final: facts.final,
     live: views.find((v) => !v.isVoid) ?? null,
     voided: views.filter((v) => v.isVoid),
     outlook: (await invoiceOutlooks(ctx.db, [orderId])).get(orderId)!,
@@ -553,7 +573,7 @@ export async function getOrderInvoices(ctx: Ctx, orderId: string): Promise<Order
 /** As many invoices as the list shows. */
 export const INVOICE_PAGE = 200;
 
-/** The invoices that were made, newest first, the voided ones included. For operations, the managers and finance. */
+/** The invoices that were made, newest first, the voided ones included. For finance, operations and the managers. */
 export async function listInvoices(ctx: Ctx): Promise<{ rows: InvoiceView[]; more: boolean }> {
   if (ctx.actor.kind !== 'user' || !seesInvoices(ctx.actor)) throw new ForbiddenError();
   const rows = await ctx.db.invoice.findMany({ include: INVOICE_WITH_ORDER, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: INVOICE_PAGE + 1 });
@@ -594,25 +614,45 @@ export async function listInvoicesToMake(ctx: Ctx): Promise<{ rows: InvoiceToMak
   };
 }
 
-/**
- * How many jobs that are done wait for somebody to make their invoice, for the menu. The ones the
- * CRM makes by itself with the final payment do not count.
- */
-export async function invoicesToMakeCount(db: DbOrTx): Promise<number> {
-  const settings = await getOperationsSettings(db);
-  const byItself = settings.notices.INVOICE.enabled && companyDetailsComplete(await getCompanyDetails(db));
-  return db.order.count({
-    where: byItself ? { ...WITHOUT_INVOICE, OR: [{ stage: 'COMPLETED' }, { hasRebate: true }, { hasRebate: null }, { quotes: { none: { isAccepted: true, totalCents: { gt: 0 } } } }] } : WITHOUT_INVOICE,
+/** An invoice that is made and should have reached the customer, and did not. */
+export interface UndeliveredInvoice {
+  orderId: string;
+  orderNo: string;
+  number: string;
+  reason: string;
+}
+
+async function loadUndelivered(db: DbOrTx): Promise<UndeliveredInvoice[]> {
+  const live = { status: 'ISSUED', order: { sideState: 'NONE' } } satisfies Prisma.InvoiceWhereInput;
+  const failed = await db.customerNotice.findMany({ where: { kind: 'INVOICE', status: { in: ['FAILED', 'SKIPPED'] }, order: { sideState: 'NONE' } }, select: { orderId: true } });
+  const invoices = await db.invoice.findMany({
+    where: { ...live, OR: [{ orderId: { in: [...new Set(failed.map((n) => n.orderId))] } }, { order: { ...live.order, opsJob: { invoiceHeld: { not: '' } } } }] },
+    select: { id: true, number: true, orderId: true, order: { select: { orderNo: true, opsJob: { select: { invoiceHeld: true } } } } },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+  });
+  const letters = invoices.length === 0 ? [] : await db.customerNotice.findMany({ where: { kind: 'INVOICE', orderId: { in: invoices.map((i) => i.orderId) } }, select: { status: true, note: true, payload: true }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
+  return invoices.flatMap((i) => {
+    const reason = problemOf(letters.find((n) => (n.payload as { invoiceId?: string } | null)?.invoiceId === i.id), i.order.opsJob?.invoiceHeld ?? '');
+    return reason ? [{ orderId: i.orderId, orderNo: i.order.orderNo, number: i.number, reason }] : [];
   });
 }
 
+/** The invoices the customer should have and does not: held back with the final payment, or their e-mail did not go out. */
+export async function listUndeliveredInvoices(ctx: Ctx): Promise<UndeliveredInvoice[]> {
+  if (ctx.actor.kind !== 'user' || !seesInvoices(ctx.actor)) throw new ForbiddenError();
+  return loadUndelivered(ctx.db);
+}
+
 /**
- * What the to-do list of an order needs to know: which invoice counts, and what keeps one from
- * going out by itself with the final payment.
+ * How many invoices wait for finance, for the menu: jobs that are done and need one made by hand,
+ * and invoices that did not reach the customer. The ones the CRM makes by itself with the final
+ * payment do not count.
  */
-export async function invoiceState(db: DbOrTx, orderId: string, stage: OrderStage): Promise<{ liveId: string | null; missing: string }> {
-  const live = await db.invoice.findFirst({ where: { orderId, status: 'ISSUED' }, select: { id: true } });
-  if (live || stage !== 'INSTALLED') return { liveId: live?.id ?? null, missing: '' };
-  const outlook = (await invoiceOutlooks(db, [orderId])).get(orderId);
-  return { liveId: null, missing: outlook?.automatic ? (outlook.missing ?? '') : '' };
+export async function invoicesToDoCount(db: DbOrTx): Promise<number> {
+  const settings = await getOperationsSettings(db);
+  const byItself = settings.notices.INVOICE.enabled && companyDetailsComplete(await getCompanyDetails(db));
+  const toMake = await db.order.count({
+    where: byItself ? { ...WITHOUT_INVOICE, OR: [{ stage: 'COMPLETED' }, { hasRebate: true }, { hasRebate: null }, { quotes: { none: { isAccepted: true, totalCents: { gt: 0 } } } }] } : WITHOUT_INVOICE,
+  });
+  return toMake + (await loadUndelivered(db)).length;
 }

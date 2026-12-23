@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { DEPOSIT_METHOD_LABEL, can, formatAddress, formatCents, fullName, invoiceOutlooks, listDeposits, listFinalPayments, listPendingRefunds } from '@bluven/core';
+import { DEPOSIT_METHOD_LABEL, can, financeHref, formatAddress, formatCents, fullName, invoiceOutlooks, listDeposits, listFinalPayments, listPendingRefunds } from '@bluven/core';
 import { t } from '#i18n';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
 import { InvoiceHint } from '@/components/invoices';
@@ -117,7 +117,11 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
             <Table head={[t('Order'), t('Customer'), t('Salesperson'), t('Balance'), t('Job done'), t('Asked for'), '']}>
               {due.map((p) => (
                 <tr key={p.orderId} className="hover:bg-slate-50/60">
-                  <Td className="font-medium text-slate-900">{p.orderNo}</Td>
+                  <Td>
+                    <Link href={financeHref(p.orderId)} className="font-medium text-brand-700 hover:underline">
+                      {p.orderNo}
+                    </Link>
+                  </Td>
                   <Td className="text-slate-900">{p.customerName}</Td>
                   <Td className="text-slate-600">{p.salesperson}</Td>
                   <Td className="tabular-nums text-slate-900">
@@ -189,7 +193,11 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
             <Table head={[t('Order'), t('Customer'), t('Salesperson'), t('Received'), t('On'), t('Note')]}>
               {closed.map((p) => (
                 <tr key={p.orderId}>
-                  <Td className="font-medium text-slate-900">{p.orderNo}</Td>
+                  <Td>
+                    <Link href={financeHref(p.orderId)} className="font-medium text-brand-700 hover:underline">
+                      {p.orderNo}
+                    </Link>
+                  </Td>
                   <Td className="text-slate-900">{p.customerName}</Td>
                   <Td className="text-slate-600">{p.salesperson}</Td>
                   <Td className="tabular-nums text-slate-900">{p.receivedCents !== null ? formatCents(p.receivedCents) : <span className="text-slate-400">{t('Amount not recorded')}</span>}</Td>

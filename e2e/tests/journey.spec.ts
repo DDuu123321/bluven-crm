@@ -524,7 +524,7 @@ test('operations accepts the order, arranges the job and marks it as done', asyn
   await page.getByRole('button', { name: 'Job done' }).click();
   await expectStage(page, 'Installed, balance due');
   // The list of things to do goes on with what follows the installation.
-  for (const next of ['Apply for the rebate', 'File the certificate of compliance', 'Enter what the installation cost']) await expect(todo.getByRole('link', { name: next })).toBeVisible();
+  for (const next of ['Apply for the rebate', 'File the certificate of compliance']) await expect(todo.getByRole('link', { name: next })).toBeVisible();
   await openTab(page, 'Email');
   await expect(notices.getByText('Thank you', { exact: true })).toBeVisible();
   await openTab(page, 'Overview');
@@ -618,8 +618,8 @@ test('the salesperson is asked for the balance, and does not follow what operati
   await manager.context.close();
 });
 
-test('operations read what every job costs in one place, and make the invoice', async ({ browser }) => {
-  const { context, page } = await signIn(browser, 'ops');
+test('finance enters what the jobs cost in one place, and makes the invoice', async ({ browser }) => {
+  const { context, page } = await signIn(browser, 'fin');
   const menu = page.getByRole('navigation', { name: 'Main' });
 
   // ---- the cost of every job, on a page of its own
@@ -657,7 +657,7 @@ test('operations read what every job costs in one place, and make the invoice', 
   await shot(admin.page, '31-company-details');
   await admin.context.close();
 
-  // ---- with a rebate, only operations knows what was taken off the price for it
+  // ---- with a rebate, somebody has to say what was taken off the price for it
   await page.reload();
   await expect(page.getByText('The company’s details are missing')).toHaveCount(0);
   await expect(waiting.getByText('The job comes with a rebate', { exact: false })).toBeVisible();
@@ -684,10 +684,32 @@ test('operations read what every job costs in one place, and make the invoice', 
   await again.getByLabel(/^What is wrong with INV-/).fill('The discount was 3,300');
   await again.getByLabel('STC discount already taken off that price ($)').fill('3300');
   await again.getByRole('button', { name: /^Void INV-\d{4}-00001 and make the new one$/ }).click();
-  await expect(invoice.getByRole('heading', { name: /^INV-\d{4}-00002/ })).toBeVisible();
+  await expect(invoice.getByRole('heading', { name: /INV-\d{4}-00002/ })).toBeVisible();
   await expect(page.getByText('The discount was 3,300', { exact: false })).toBeVisible();
+  // What the customer pays stands next to it, and what the job costs is one step away.
+  const payments = page.locator('section').filter({ has: page.getByRole('heading', { name: 'What the customer pays' }) });
+  await expect(payments.getByText('$18,500.00')).toBeVisible();
+  await expect(payments.getByRole('link', { name: 'Balances due' })).toBeVisible();
   await shot(page, '33-invoice');
+  await openTab(page, 'Cost');
+  await expect(page.getByText('$4,725.00')).toBeVisible();
+  await page.getByRole('button', { name: 'Enter a cost' }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await shot(page, '34-finance-cost');
   await context.close();
+
+  // ---- operations read both, and change neither
+  const ops = await signIn(browser, 'ops');
+  await expect(ops.page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Costs' })).toHaveCount(0);
+  await ops.page.goto(orderUrl.replace('/orders/', '/ops/orders/'));
+  await openTab(ops.page, 'Invoice');
+  await expect(ops.page.locator('#invoice').getByRole('heading', { name: /INV-\d{4}-00002/ })).toBeVisible();
+  await expect(ops.page.getByText('Finance makes, sends and replaces the invoice.')).toBeVisible();
+  await expect(ops.page.getByRole('button', { name: 'Replace it' })).toHaveCount(0);
+  await openTab(ops.page, 'Goods & cost');
+  await expect(ops.page.getByText('$4,725.00')).toBeVisible();
+  await expect(ops.page.getByRole('button', { name: 'Enter a cost' })).toHaveCount(0);
+  await ops.context.close();
 });
 
 test('finance confirms the final payment and the job is closed', async ({ browser }) => {
@@ -711,7 +733,7 @@ test('finance confirms the final payment and the job is closed', async ({ browse
   await expect(fin.page.getByRole('cell', { name: orderNo })).toBeVisible();
   await expect(fin.page.getByRole('cell', { name: 'NAB 20270115-7731' })).toBeVisible();
   await shot(fin.page, '12-finance-final-payments');
-  // The invoice is on its way to the customer, paid in full. Finance reads it, and makes none.
+  // The invoice is on its way to the customer, paid in full.
   await fin.page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Invoices' }).click();
   const paid = fin.page.getByRole('row').filter({ hasText: /INV-\d{4}-00002/ });
   await expect(paid.getByText('Paid in full')).toBeVisible();

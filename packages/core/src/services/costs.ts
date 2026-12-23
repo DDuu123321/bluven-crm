@@ -1,7 +1,8 @@
 // What a job costs us. Worked out when it is looked at, from the catalogue's prices and weights,
-// the purchase orders and the costs operations enters by hand; only the price of each item is
-// fixed, when the final payment is confirmed. Operations and the managers see it; sales never does.
-import type { DbOrTx, Tx } from '@bluven/db';
+// the purchase orders and the costs finance enters by hand; only the price of each item is
+// fixed, when the final payment is confirmed. Finance, operations and the managers see it; sales
+// never does.
+import type { DbOrTx, Prisma, Tx } from '@bluven/db';
 import { inTx, nowOf, type Ctx, type UserActor } from '../context';
 import { getConfig } from '../config';
 import {
@@ -13,7 +14,7 @@ import {
   fullName,
   jobCost,
   parseDateOnly,
-  seesOperations,
+  seesCosts,
   stockFreightOf,
   todayDateOnly,
   zonedTimeToUtc,
@@ -31,8 +32,8 @@ import { addActivity } from './activity';
 import { audit } from './audit';
 import { lockOrder } from './orders';
 
-function requireOps(ctx: Ctx): UserActor {
-  if (ctx.actor.kind !== 'user' || !can(ctx.actor, 'ops.handoffs')) throw new ForbiddenError('Only operations enters the costs of a job.');
+function requireFinance(ctx: Ctx): UserActor {
+  if (ctx.actor.kind !== 'user' || !can(ctx.actor, 'finance.costs')) throw new ForbiddenError('Only finance enters the costs of a job.');
   return ctx.actor;
 }
 
@@ -145,14 +146,17 @@ export async function loadJobCosts(db: DbOrTx, orderIds: readonly string[]): Pro
   return costs;
 }
 
-/** What a job costs, for operations and the managers. */
+/** What a job costs, for finance, operations and the managers. */
 export async function getJobCost(ctx: Ctx, orderId: string): Promise<JobCostView | null> {
-  if (ctx.actor.kind !== 'user' || !seesOperations(ctx.actor)) throw new ForbiddenError();
+  if (ctx.actor.kind !== 'user' || !seesCosts(ctx.actor)) throw new ForbiddenError();
   return loadJobCost(ctx.db, orderId);
 }
 
-/** Which jobs the list of costs is about: accepted and not closed yet, closed, or cancelled after operations had accepted them. */
-export const JOB_COST_LISTS = ['OPEN', 'CLOSED', 'CANCELLED'] as const;
+/**
+ * Which jobs the list of costs is about: accepted and not closed yet, done and without a word on
+ * what the installation cost, closed, or cancelled after operations had accepted them.
+ */
+export const JOB_COST_LISTS = ['OPEN', 'MISSING', 'CLOSED', 'CANCELLED'] as const;
 export type JobCostList = (typeof JOB_COST_LISTS)[number];
 
 export interface JobCostRow {
@@ -185,34 +189,42 @@ export interface JobCostFilter {
 /** As many jobs as one page shows. */
 export const JOB_COST_PAGE = 300;
 
+/** The jobs that are done, whether or not they are paid, and for which nobody has entered what the installation cost. */
+const INSTALLATION_COST_MISSING = { opsJob: { isNot: null }, sideState: 'NONE', stage: { in: ['INSTALLED', 'COMPLETED'] }, jobCosts: { none: { kind: 'INSTALLATION' } } } satisfies Prisma.OrderWhereInput;
+
+/** How many jobs wait for finance to enter what their installation cost, for the menu. */
+export async function installationCostMissingCount(db: DbOrTx): Promise<number> {
+  return db.order.count({ where: INSTALLATION_COST_MISSING });
+}
+
 /**
- * What every job costs, for operations and the managers: the open ones with the one accepted last
- * first, the closed and the cancelled ones with the one closed last first. `more` says that there
- * are more than the page shows.
+ * What every job costs, for finance, operations and the managers: the open ones with the one
+ * accepted last first, those without an installation cost with the one done longest ago first,
+ * the closed and the cancelled ones with the one closed last first. `more` says that there are
+ * more than the page shows.
  */
 export async function listJobCosts(ctx: Ctx, filter: JobCostFilter): Promise<{ rows: JobCostRow[]; more: boolean }> {
-  if (ctx.actor.kind !== 'user' || !seesOperations(ctx.actor)) throw new ForbiddenError();
+  if (ctx.actor.kind !== 'user' || !seesCosts(ctx.actor)) throw new ForbiddenError();
   const { list } = filter;
   const timeZone = getConfig().timeZone;
   const from = filter.from ? zonedTimeToUtc(`${filter.from}T00:00`, timeZone) : null;
   const dayAfter = filter.to ? parseDateOnly(filter.to) : null;
   const before = dayAfter ? zonedTimeToUtc(`${new Date(dayAfter.getTime() + 86_400_000).toISOString().slice(0, 10)}T00:00`, timeZone) : null;
+  const lists: Record<JobCostList, { where: Prisma.OrderWhereInput; orderBy: Prisma.OrderOrderByWithRelationInput[] }> = {
+    OPEN: { where: { opsJob: { isNot: null }, sideState: { in: ['NONE', 'ON_HOLD'] }, stage: { not: 'COMPLETED' } }, orderBy: [{ handedOverAt: 'desc' }, { id: 'desc' }] },
+    MISSING: { where: INSTALLATION_COST_MISSING, orderBy: [{ jobDoneAt: 'asc' }, { id: 'asc' }] },
+    CLOSED: { where: { opsJob: { isNot: null }, sideState: 'NONE', stage: 'COMPLETED', completedAt: { ...(from ? { gte: from } : {}), ...(before ? { lt: before } : {}) } }, orderBy: [{ completedAt: 'desc' }, { id: 'desc' }] },
+    CANCELLED: { where: { opsJob: { isNot: null }, sideState: 'CANCELLED' }, orderBy: [{ cancelledAt: 'desc' }, { id: 'desc' }] },
+  };
   const orders = await ctx.db.order.findMany({
-    where: {
-      opsJob: { isNot: null },
-      ...(list === 'CANCELLED'
-        ? { sideState: 'CANCELLED' }
-        : list === 'CLOSED'
-          ? { sideState: 'NONE', stage: 'COMPLETED', completedAt: { ...(from ? { gte: from } : {}), ...(before ? { lt: before } : {}) } }
-          : { sideState: { in: ['NONE', 'ON_HOLD'] }, stage: { not: 'COMPLETED' } }),
-    },
+    where: lists[list].where,
     select: {
       id: true, orderNo: true, stage: true, sideState: true, jobDoneAt: true, completedAt: true, cancelledAt: true,
       customer: { select: { firstName: true, lastName: true } },
       property: { select: { addressLine1: true, addressLine2: true, suburb: true, state: true, postcode: true } },
       opsJob: { select: { installDate: true } },
     },
-    orderBy: list === 'CLOSED' ? [{ completedAt: 'desc' }, { id: 'desc' }] : list === 'CANCELLED' ? [{ cancelledAt: 'desc' }, { id: 'desc' }] : [{ handedOverAt: 'desc' }, { id: 'desc' }],
+    orderBy: lists[list].orderBy,
     take: JOB_COST_PAGE + 1,
   });
   const shown = orders.slice(0, JOB_COST_PAGE);
@@ -231,7 +243,7 @@ export async function listJobCosts(ctx: Ctx, filter: JobCostFilter): Promise<{ r
         address: formatAddress(o.property),
         installDate: o.opsJob?.installDate ?? null,
         jobDoneAt: o.jobDoneAt,
-        closedAt: list === 'CANCELLED' ? o.cancelledAt : list === 'CLOSED' ? o.completedAt : null,
+        closedAt: o.sideState === 'CANCELLED' ? o.cancelledAt : o.completedAt,
         goodsCents: cost.goods.reduce((sum, g) => sum + (g.amountCents ?? 0), 0),
         freightCents: cost.freight.reduce((sum, f) => sum + f.amountCents, 0),
         manualCents: { DELIVERY: manualOf('DELIVERY'), INSTALLATION: manualOf('INSTALLATION'), OTHER: manualOf('OTHER') },
@@ -278,9 +290,9 @@ async function lockJobOrder(tx: Tx, orderId: string) {
 
 const costWords = (c: { kind: JobCostKind; amountCents: number; note: string }): string => `${JOB_COST_KIND_LABEL[c.kind]}: ${formatCents(c.amountCents)} ex GST${c.note ? ` (${c.note})` : ''}`;
 
-/** Operations enters a cost of the job that is not goods: the delivery to the customer, the installation, anything else. Late bills are entered the same way. */
+/** Finance enters a cost of the job that is not goods: the delivery to the customer, the installation, anything else. Late bills are entered the same way. */
 export async function addJobCost(ctx: Ctx, input: JobCostEntry & { orderId: string }): Promise<{ id: string }> {
-  const actor = requireOps(ctx);
+  const actor = requireFinance(ctx);
   const data = cleanCost(input);
   return inTx(ctx.db, async (tx) => {
     const order = await lockJobOrder(tx, input.orderId);
@@ -293,7 +305,7 @@ export async function addJobCost(ctx: Ctx, input: JobCostEntry & { orderId: stri
 }
 
 export async function updateJobCost(ctx: Ctx, input: JobCostEntry & { costId: string }): Promise<void> {
-  requireOps(ctx);
+  requireFinance(ctx);
   const data = cleanCost(input);
   const found = await ctx.db.jobCost.findUnique({ where: { id: input.costId }, select: { orderId: true } });
   if (!found) throw new NotFoundError('This cost is no longer there.');
@@ -310,7 +322,7 @@ export async function updateJobCost(ctx: Ctx, input: JobCostEntry & { costId: st
 }
 
 export async function removeJobCost(ctx: Ctx, input: { costId: string }): Promise<void> {
-  requireOps(ctx);
+  requireFinance(ctx);
   const found = await ctx.db.jobCost.findUnique({ where: { id: input.costId }, select: { orderId: true } });
   if (!found) return;
   await inTx(ctx.db, async (tx) => {

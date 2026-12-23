@@ -90,7 +90,7 @@ describe('after a job is done', () => {
     expect(view.balance).toMatchObject({ certificateOnFile: false, askedAt: null, dueOn: null, overdue: false });
     expect(view.rebate).toMatchObject({ dueOn: parseDateOnly('2026-11-23'), overdue: true });
     // The same stands on the list of things to do, what is late first.
-    expect(view.todo.map((i) => `${i.state} ${i.key}`)).toEqual(expect.arrayContaining(['URGENT rebate', 'NOW certificate', 'NOW cost']));
+    expect(view.todo.map((i) => `${i.state} ${i.key}`)).toEqual(expect.arrayContaining(['URGENT rebate', 'NOW certificate']));
     expect(view.todo.find((i) => i.key === 'rebate')).toMatchObject({ title: 'Apply for the rebate', detail: 'By 23 Nov 2026' });
     await expect(askForBalance(as(w.ops, w.clock), { orderId })).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('File the certificate of compliance first') });
     at('2026-11-24T23:00:00Z'); // Wednesday
