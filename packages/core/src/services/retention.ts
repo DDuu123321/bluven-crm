@@ -31,8 +31,8 @@ import { getSettings } from './settings';
 
 const DAY_MS = 86_400_000;
 
-/** Never under retention, whatever their type's settings say: the record of what was signed and paid. */
-const EXEMPT_TYPE_KEYS = [DOC_TYPE.signedContract, DOC_TYPE.depositProof];
+/** Never under retention, whatever their type's settings say: the record of what was signed, paid and invoiced. */
+const EXEMPT_TYPE_KEYS = [DOC_TYPE.signedContract, DOC_TYPE.depositProof, DOC_TYPE.invoice];
 
 /** A moment as a query parameter the database reads the same way whatever its session time zone is. */
 const at = (date: Date): Prisma.Sql => Prisma.sql`(${date.toISOString()}::timestamptz AT TIME ZONE 'UTC')`;

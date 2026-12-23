@@ -18,6 +18,7 @@
   "dependencies": {
     "@bluven/db": "workspace:*",
     "csv-parse": "^7.0.3",
+    "pdf-lib": "1.17.1",
     "sharp": "^0.35.5"
   },
   "devDependencies": {

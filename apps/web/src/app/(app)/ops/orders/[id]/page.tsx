@@ -1,5 +1,5 @@
 import { notFound } from 'next/navigation';
-import { NotFoundError, can, getOperationsSettings, getOperationsView, getOrderHandoff, getOrderHeader, getOrderTimeline, opsFolderBlockReason, type Ctx, type HandoffSnapshot, type OrderHeader } from '@bluven/core';
+import { NotFoundError, can, getOperationsSettings, getOperationsView, getOrderHandoff, getOrderHeader, getOrderInvoices, getOrderTimeline, opsFolderBlockReason, type Ctx, type HandoffSnapshot, type OrderHeader } from '@bluven/core';
 import { t } from '#i18n';
 import { Timeline } from '@/components/timeline';
 import { Alert, Card, CardHeader, PageHeader, StageBadge, Tabs } from '@/components/ui';
@@ -11,13 +11,14 @@ import { Decisions } from './decisions';
 import { DocumentsTab } from './documents';
 import { EmailTab } from './email';
 import { GoodsTab } from './goods';
+import { InvoiceTab } from './invoice';
 import { OldLinks } from './old-links';
 import type { OpsOrder } from './order';
 import { OverviewTab } from './overview';
 
 export const generateMetadata = pageTitle('Order with operations');
 
-const TABS = ['overview', 'goods', 'documents', 'email', 'customer', 'history'] as const;
+const TABS = ['overview', 'goods', 'invoice', 'documents', 'email', 'customer', 'history'] as const;
 type Tab = (typeof TABS)[number];
 
 export default async function OpsOrderPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }) {
@@ -32,7 +33,7 @@ export default async function OpsOrderPage({ params, searchParams }: { params: P
     throw e;
   }
   const { order } = header;
-  const [{ packages }, view, settings] = await Promise.all([getOrderHandoff(ctx, id), getOperationsView(ctx, id), getOperationsSettings(ctx.db)]);
+  const [{ packages }, view, settings, invoices] = await Promise.all([getOrderHandoff(ctx, id), getOperationsView(ctx, id), getOperationsSettings(ctx.db), getOrderInvoices(ctx, id)]);
   const latest = packages.find((p) => p.decision !== 'WITHDRAWN') ?? packages[0];
   if (!latest) notFound();
   const snap = latest.snapshot as unknown as HandoffSnapshot;
@@ -42,10 +43,10 @@ export default async function OpsOrderPage({ params, searchParams }: { params: P
   const arranging = active && order.stage === 'IN_PROGRESS';
   const installed = active && order.stage === 'INSTALLED';
   const deciding = pending || !view;
-  const o: OpsOrder = { ctx, user, header, order, latest, snap, view, settings, active, pending, deciding, arranging, installed, canAddFiles: opsFolderBlockReason(order) === null, today: inputDate(new Date()) };
+  const o: OpsOrder = { ctx, user, header, order, latest, snap, view, settings, invoices, active, pending, deciding, arranging, installed, canAddFiles: opsFolderBlockReason(order) === null, today: inputDate(new Date()) };
 
   const requested = one((await searchParams).tab) as Tab | undefined;
-  const tab: Tab = requested && TABS.includes(requested) && (requested !== 'goods' || view) ? requested : 'overview';
+  const tab: Tab = requested && TABS.includes(requested) && (requested !== 'goods' || view) && (requested !== 'invoice' || invoices) ? requested : 'overview';
   const base = `/ops/orders/${order.id}`;
   const earlierReturns = packages.filter((p) => p.decision === 'RETURNED' && p.id !== latest.id);
   const labelFor = new Map(snap.checklist.map((i) => [i.key, i.label]));
@@ -100,6 +101,7 @@ export default async function OpsOrderPage({ params, searchParams }: { params: P
         tabs={[
           { key: 'overview', label: t('Overview'), href: base, count: active ? view?.todo.filter((i) => i.state !== 'WAITING').length : undefined },
           ...(view ? [{ key: 'goods', label: t('Goods & cost'), href: `${base}?tab=goods` }] : []),
+          ...(invoices ? [{ key: 'invoice', label: t('Invoice'), href: `${base}?tab=invoice` }] : []),
           { key: 'documents', label: t('Documents'), href: `${base}?tab=documents` },
           { key: 'email', label: t('Email|letters'), href: `${base}?tab=email` },
           { key: 'customer', label: t('Customer & sale'), href: `${base}?tab=customer` },
@@ -114,6 +116,7 @@ export default async function OpsOrderPage({ params, searchParams }: { params: P
         </>
       )}
       {tab === 'goods' && view && <GoodsTab o={o} view={view} />}
+      {tab === 'invoice' && invoices && <InvoiceTab o={o} invoices={invoices} />}
       {tab === 'documents' && <DocumentsTab o={o} />}
       {tab === 'email' && <EmailTab o={o} />}
       {tab === 'customer' && <CustomerTab o={o} />}

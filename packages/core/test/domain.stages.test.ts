@@ -282,6 +282,7 @@ describe('what operations has to do now', () => {
     rebate: { applies: true, applied: false, received: false, dueOn: null },
     balance: { certificateOnFile: false, asked: false, dueOn: null },
     installationCost: false,
+    invoice: { missing: '', held: '' },
   };
   const says = (f: Partial<OpsTodoFacts>) => opsTodo({ ...facts, ...f }).map((i) => `${i.state} ${i.key}`);
 
@@ -329,12 +330,24 @@ describe('what operations has to do now', () => {
     expect(says({ ...after, stage: 'COMPLETED', rebate: { ...applied, received: true }, installationCost: true })).toEqual([]);
   });
 
+  it('asks for the invoice where the CRM cannot make it, and says so when it did not go out', () => {
+    const after = { stage: 'INSTALLED', job: settled, installationCost: true, rebate: { ...facts.rebate, applies: false }, balance: { certificateOnFile: true, asked: true, dueOn: day('2027-01-20') } } as const;
+    const invoice = { missing: 'The price is not on record.', held: '' };
+    expect(says({ ...after, invoice })).toEqual(['NOW invoice', 'WAITING balance']);
+    expect(opsTodo({ ...facts, ...after, invoice })[0]).toMatchObject({ key: 'invoice', title: 'Make the invoice', detail: 'The price is not on record.' });
+    // Before the installation there is no hurry, and once the job is closed only what was held back counts.
+    expect(says({ job: settled, datesToSend: false, invoice })).toEqual([]);
+    expect(says({ ...after, stage: 'COMPLETED', invoice })).toEqual([]);
+    expect(says({ ...after, stage: 'COMPLETED', invoice: { missing: '', held: 'The payments do not add up.' } })).toEqual(['URGENT invoice']);
+  });
+
   it('puts an e-mail that did not go out first, while it still matters', () => {
     expect(says({ notSent: ['WELCOME'] })[0]).toBe('URGENT notice');
     const done = { stage: 'INSTALLED', job: settled } as const;
     expect(says({ ...done, notSent: ['WELCOME', 'SCHEDULE'] })).not.toContain('URGENT notice');
     expect(says({ ...done, notSent: ['JOB_DONE'] })[0]).toBe('URGENT notice');
     expect(says({ ...done, stage: 'COMPLETED', notSent: ['JOB_DONE'] })).not.toContain('URGENT notice');
+    expect(says({ ...done, stage: 'COMPLETED', notSent: ['INVOICE'] })[0]).toBe('URGENT notice');
   });
 });
 

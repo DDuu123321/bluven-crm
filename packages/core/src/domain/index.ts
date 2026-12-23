@@ -4,6 +4,7 @@ export * from './stages';
 export * from './purchasing';
 export * from './stock';
 export * from './cost';
+export * from './invoice';
 export * from './quotelist';
 export * from './operations';
 export * from './permissions';

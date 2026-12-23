@@ -7,7 +7,7 @@ import { shot, signIn, state } from './helpers';
 // as they are. Runs last, on everything the other files left behind.
 const HAN = /\p{Script=Han}/u;
 /** What reads the same in both languages: names, addresses, abbreviations and the switch itself. */
-const SAME = /^(English|Pylon|API token|NMI|\{\{\w+\}\}|[A-Z]{2}|[^A-Za-z]*|\S+@\S+|Main warehouse|Mono 440W solar panels|Backup circuit for the fridge|Freight)$/;
+const SAME = /^(English|Pylon|API token|NMI|ABN|BSB|\{\{\w+\}\}|[A-Z]{2}|[^A-Za-z]*|\S+@\S+|Main warehouse|Mono 440W solar panels|Backup circuit for the fridge|Freight)$/;
 
 const useChinese = (page: Page) => page.context().addCookies([{ name: 'language', value: 'zh', url: E2E.baseURL }]);
 
@@ -51,11 +51,11 @@ test('Chinese is chosen on the sign-in page and goes along with the account', as
 });
 
 const PAGES = {
-  admin: ['/dashboard', '/settings/users', '/settings/rules', '/settings/assistant', '/settings/email', '/settings/pylon', '/settings/intake-channels', '/settings/lead-sources', '/settings/lost-reasons', '/settings/checklist', '/settings/email-templates', '/settings/operations', '/audit'],
-  manager: ['/dashboard', '/orders', '/orders/unassigned', '/orders/new', '/leads/import', '/team', '/tasks', '/notifications'],
+  admin: ['/dashboard', '/settings/users', '/settings/rules', '/settings/assistant', '/settings/email', '/settings/pylon', '/settings/intake-channels', '/settings/lead-sources', '/settings/lost-reasons', '/settings/checklist', '/settings/email-templates', '/settings/operations', '/settings/company', '/audit'],
+  manager: ['/dashboard', '/orders', '/orders/unassigned', '/orders/new', '/leads/import', '/team', '/tasks', '/ops/costs', '/ops/costs?tab=closed', '/invoices', '/notifications'],
   alex: ['/dashboard', '/orders', '/orders/new', '/tasks', '/notifications', '/account/email', '/account/password'],
-  fin: ['/finance', '/finance?tab=closed', '/notifications'],
-  ops: ['/ops', '/ops?tab=jobs', '/ops?tab=closed', '/ops/installers', '/ops/purchasing', '/ops/purchasing?tab=orders', '/ops/purchasing/equipment', '/ops/purchasing/suppliers', '/ops/purchasing/stock', '/notifications', '/account/email'],
+  fin: ['/finance', '/finance?tab=closed', '/invoices', '/invoices?tab=without', '/notifications'],
+  ops: ['/ops', '/ops?tab=jobs', '/ops?tab=closed', '/ops/installers', '/ops/purchasing', '/ops/purchasing?tab=orders', '/ops/purchasing/equipment', '/ops/purchasing/suppliers', '/ops/purchasing/stock', '/ops/costs', '/ops/costs?tab=closed', '/ops/costs?tab=cancelled', '/invoices', '/invoices?tab=without', '/notifications', '/account/email'],
 } as const;
 
 for (const [who, pages] of Object.entries(PAGES) as [keyof typeof PAGES, readonly string[]][]) {
@@ -92,6 +92,7 @@ test('an order tells its story in Chinese, and leaves the customer’s words and
     expect(await english(page), name).toEqual([]);
   };
   await section('货和成本');
+  await section('发票');
   await section('资料');
   // The timeline was written in English by the services.
   await section('时间线');

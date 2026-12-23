@@ -173,9 +173,14 @@ export interface OpsTodoFacts {
   balance: { certificateOnFile: boolean; asked: boolean; dueOn: Date | null };
   /** What the installation cost has been entered. */
   installationCost: boolean;
+  /**
+   * `missing`: the customer is to get an invoice by itself with the final payment, and this keeps
+   * the CRM from making it. `held`: why it did not go out when the job was closed. Empty: nothing.
+   */
+  invoice: { missing: string; held: string };
 }
 
-export const OPS_TODO_KEYS = ['notice', 'list', 'purchase', 'ca', 'stc', 'delivery', 'installer', 'installDate', 'confirmDate', 'tellDates', 'jobDone', 'rebate', 'certificate', 'balance', 'cost'] as const;
+export const OPS_TODO_KEYS = ['notice', 'list', 'purchase', 'ca', 'stc', 'delivery', 'installer', 'installDate', 'confirmDate', 'tellDates', 'jobDone', 'rebate', 'certificate', 'invoice', 'balance', 'cost'] as const;
 export type OpsTodoKey = (typeof OPS_TODO_KEYS)[number];
 
 export interface OpsTodo {
@@ -205,8 +210,8 @@ export function opsTodo(facts: OpsTodoFacts): OpsTodo[] {
   const now = (key: OpsTodoKey, words: Words, urgent = false) => add(urgent ? 'URGENT' : 'NOW', key, words);
   const waiting = (key: OpsTodoKey, words: Words) => add('WAITING', key, words);
 
-  // The welcome matters while the job is being arranged, the thank-you after it.
-  const unsent = facts.notSent.filter((k) => (stage === 'IN_PROGRESS' ? k !== 'JOB_DONE' : stage === 'INSTALLED' && k === 'JOB_DONE'));
+  // The welcome matters while the job is being arranged, the thank-you after it, the invoice at any time.
+  const unsent = facts.notSent.filter((k) => k === 'INVOICE' || (stage === 'IN_PROGRESS' ? k !== 'JOB_DONE' : stage === 'INSTALLED' && k === 'JOB_DONE'));
   if (unsent.length > 0) now('notice', { title: 'An e-mail to the customer was not sent', detail: 'See why, then send it again.' }, true);
 
   if (stage === 'IN_PROGRESS') {
@@ -233,6 +238,8 @@ export function opsTodo(facts: OpsTodoFacts): OpsTodo[] {
     }
     if (rebate.applies && !rebate.applied) now('rebate', { title: 'Apply for the rebate', detail: rebate.dueOn ? `By ${dateOnly(rebate.dueOn)}` : '' }, due(rebate.dueOn));
     if (rebate.applies && rebate.applied && !rebate.received) waiting('rebate', { title: 'The rebate', detail: 'Applied for' });
+    if (stage === 'INSTALLED' && facts.invoice.missing) now('invoice', { title: 'Make the invoice', detail: facts.invoice.missing });
+    if (stage === 'COMPLETED' && facts.invoice.held) now('invoice', { title: 'Send the customer the invoice', detail: facts.invoice.held }, true);
     if (stage === 'INSTALLED') {
       if (!balance.certificateOnFile) now('certificate', { title: 'File the certificate of compliance', detail: 'The balance is asked for once it is here.' });
       else if (!balance.asked) now('balance', { title: 'Ask for the balance' });
@@ -253,12 +260,13 @@ export function opsTodo(facts: OpsTodoFacts): OpsTodo[] {
 }
 
 /** The automatic e-mails to the customer, in the order they go out. */
-export const NOTICE_KINDS = ['WELCOME', 'SCHEDULE', 'JOB_DONE'] as const;
+export const NOTICE_KINDS = ['WELCOME', 'SCHEDULE', 'JOB_DONE', 'INVOICE'] as const;
 export type NoticeKind = (typeof NOTICE_KINDS)[number];
 export const NOTICE_KIND_LABEL: Record<NoticeKind, string> = {
   WELCOME: 'Welcome',
   SCHEDULE: 'Installation and delivery dates',
   JOB_DONE: 'Thank you',
+  INVOICE: 'Invoice',
 };
 
 // ---------------------------------------------------------------------------

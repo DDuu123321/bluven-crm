@@ -5,6 +5,24 @@ Where the project stands, and what is still to be done before it is used, is in
 `docs/project-status.md`. Keep that page, and the status paragraph in `README.md`, current when the
 state changes.
 
+## Finished work goes to `main`
+
+This is a standing instruction from the repository owner. `main` is what the live site runs: every
+push to it deploys.
+
+- **Work that is finished and has passed every check is merged into `main` without asking.** The
+  checks are the unit tests, the browser tests, `pnpm typecheck` and `pnpm lint`, all of them, on
+  the commit that is merged. Work happens on a branch; `main` only moves forward to it
+  (fast-forward, never a force push).
+- **What fails a check is not merged.** It stays on its branch, and the owner is told what fails.
+- **After a merge, see that the deployment succeeded** and that the site answers, and tell the owner
+  what changed. A deployment interrupts the site for some tens of seconds.
+- **Ask first when a change would delete or alter data that is already in the live database**, such
+  as a migration that drops or rewrites a column, or when it needs something set up on the server
+  before it works. A migration that only adds tables or columns does not need asking.
+- This holds for this repository only. The company website is another repository, and its `main` is
+  merged into only when the owner says so.
+
 ## Who a commit is attributed to
 
 This is a standing instruction from the repository owner. It applies to every commit on every

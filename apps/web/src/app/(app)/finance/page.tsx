@@ -1,8 +1,9 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { DEPOSIT_METHOD_LABEL, can, formatAddress, formatCents, fullName, listDeposits, listFinalPayments, listPendingRefunds } from '@bluven/core';
+import { DEPOSIT_METHOD_LABEL, can, formatAddress, formatCents, fullName, invoiceOutlooks, listDeposits, listFinalPayments, listPendingRefunds } from '@bluven/core';
 import { t } from '#i18n';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
+import { InvoiceHint } from '@/components/invoices';
 import { Badge, Card, CardHeader, EmptyState, Input, Label, PageHeader, Table, Tabs, Td, Textarea } from '@/components/ui';
 import { fmtDate, fmtDateTime, formatDateOnly, inputDate, relativeTime } from '@/lib/fmt';
 import { one } from '@/lib/params';
@@ -24,6 +25,8 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
   const [due, refunds] = await Promise.all([listFinalPayments(ctx, 'DUE'), listPendingRefunds(ctx)]);
   const [received, recorded] = tab === 'deposits' ? await Promise.all([listDeposits(ctx, 'RECEIVED'), listDeposits(ctx, 'PENDING')]) : [[], []];
   const closed = tab === 'closed' ? await listFinalPayments(ctx, 'RECEIVED') : [];
+  // What happens with each invoice when its final payment is confirmed here.
+  const outlooks = tab === 'final' ? await invoiceOutlooks(ctx.db, due.map((p) => p.orderId)) : null;
   const now = new Date();
   const today = inputDate(now);
 
@@ -162,6 +165,7 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
                           </Label>
                           <Textarea id={`note-${p.orderId}`} name="note" rows={2} placeholder={t('Bank reference, or anything unusual about the payment')} />
                         </div>
+                        <InvoiceHint outlook={outlooks?.get(p.orderId)} />
                         <FormMessage />
                         <div className="flex justify-end gap-2">
                           <CancelButton />

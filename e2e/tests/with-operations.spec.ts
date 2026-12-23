@@ -31,7 +31,7 @@ function runScript<T>(script: string): T {
 /** Reads the mailboxes once, as the worker does every minute. */
 const readMailboxes = () => runScript<{ mailboxes: number; stored: number; failed: number }>('sync-mail.ts');
 
-const sentByCrm = async () => (await (await fetch(`${E2E.zohoUrl}/__test/sent`)).json()) as { to: string[]; subject: string; content: string; replyTo: string | null }[];
+const sentByCrm = async () => (await (await fetch(`${E2E.zohoUrl}/__test/sent`)).json()) as { to: string[]; subject: string; content: string; attachments: string[]; replyTo: string | null }[];
 
 test('an administrator gives one state a welcome text of its own', async ({ browser }) => {
   const { context, page } = await signIn(browser, 'admin');
@@ -269,6 +269,8 @@ test('the welcome goes out by itself, and the order shows it without being reloa
   expect(run.sent).toBeGreaterThan(0);
   expect(run).toMatchObject({ waiting: 0, stopped: 0 });
   expect(await sentByCrm()).toContainEqual(expect.objectContaining({ to: [CUSTOMER], subject: NSW_SUBJECT }));
+  // The invoice of the job that was closed in journey.spec.ts has been waiting for a mailbox: it goes out with its file.
+  expect(await sentByCrm()).toContainEqual(expect.objectContaining({ to: ['jane.smith@example.com'], subject: expect.stringMatching(/^Your Bluven tax invoice INV-\d{4}-00002$/), attachments: [expect.stringMatching(/^INV-\d{4}-00002\.pdf$/)] }));
   // Nobody touches the page: it brings itself up to date.
   await expect(notices.getByText('Sent', { exact: true })).toBeVisible({ timeout: 25_000 });
   await expect(notices.getByText('On its way')).toHaveCount(0);

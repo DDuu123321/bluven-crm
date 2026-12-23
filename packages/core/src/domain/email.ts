@@ -338,8 +338,8 @@ export function unfilledTemplateFields(text: string, fields: Readonly<Record<str
 
 /**
  * What the e-mails the CRM sends to customers by itself can refer to: the welcome when
- * operations accepts an order, the dates of the installation, and the thank-you that asks for
- * the balance.
+ * operations accepts an order, the dates of the installation, the thank-you when it is done, and
+ * the invoice. The ones that start with "invoice" mean something in the invoice's e-mail only.
  */
 export const NOTICE_FIELDS = {
   first_name: 'The customer’s first name',
@@ -351,5 +351,8 @@ export const NOTICE_FIELDS = {
   delivery: 'A sentence on how and when the equipment arrives (dates e-mail)',
   installer: 'The installer, or “one of our accredited installers” while none is named (dates e-mail)',
   balance_days: 'The number of working days the customer has to pay the balance once it is asked for',
+  invoice_no: 'The number of the invoice (invoice e-mail only)',
+  invoice_total: 'What the customer pays in all, including GST (invoice e-mail only)',
+  invoice_balance: 'A sentence that says it is paid in full, or how much is still open (invoice e-mail only)',
 } as const;
 export type NoticeField = keyof typeof NOTICE_FIELDS;

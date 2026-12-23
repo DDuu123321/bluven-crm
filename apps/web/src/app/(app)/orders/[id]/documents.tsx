@@ -107,7 +107,7 @@ export async function DocumentsTab({ ctx, header, editable, staff }: { ctx: Ctx;
       {types.map((type) => {
         const docs = documents.filter((d) => d.typeId === type.id);
         const setAside = superseded.filter((d) => d.typeId === type.id);
-        const viaFlow = type.key === DOC_TYPE.signedContract || type.key === DOC_TYPE.depositProof || type.key === DOC_TYPE.quote;
+        const viaFlow = type.key === DOC_TYPE.signedContract || type.key === DOC_TYPE.depositProof || type.key === DOC_TYPE.quote || type.key === DOC_TYPE.invoice;
         if (viaFlow && docs.length === 0 && setAside.length === 0) return null;
         return (
           <Card key={type.id} id={`type-${type.key}`}>

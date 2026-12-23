@@ -127,5 +127,10 @@ export function canLogActivity(u: Principal, o: OrderAccessFacts): boolean {
   return isOrderStaff(u, o);
 }
 
+/** Who reads the invoices: operations, who make them, the managers, and finance. */
+export function seesInvoices(u: Principal): boolean {
+  return seesOperations(u) || hasRole(u, 'FINANCE');
+}
+
 /** Document type keys the finance view is limited to. */
-export const FINANCE_VISIBLE_DOC_TYPES: readonly string[] = ['deposit_proof', 'signed_contract', 'quote'];
+export const FINANCE_VISIBLE_DOC_TYPES: readonly string[] = ['deposit_proof', 'signed_contract', 'quote', 'invoice'];

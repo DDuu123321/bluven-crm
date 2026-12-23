@@ -4,7 +4,27 @@
 import type { DbOrTx, Tx } from '@bluven/db';
 import { inTx, nowOf, type Ctx, type UserActor } from '../context';
 import { getConfig } from '../config';
-import { JOB_COST_KINDS, JOB_COST_KIND_LABEL, can, formatCents, jobCost, seesOperations, stockFreightOf, todayDateOnly, type ArrivedFreightOrder, type JobClosed, type JobCostBreakdown, type JobCostKind, type ManualCost } from '../domain';
+import {
+  JOB_COST_KINDS,
+  JOB_COST_KIND_LABEL,
+  can,
+  formatAddress,
+  formatCents,
+  fullName,
+  jobCost,
+  parseDateOnly,
+  seesOperations,
+  stockFreightOf,
+  todayDateOnly,
+  zonedTimeToUtc,
+  type ArrivedFreightOrder,
+  type JobClosed,
+  type JobCostBreakdown,
+  type JobCostKind,
+  type ManualCost,
+  type OrderStage,
+  type SideState,
+} from '../domain';
 import { FieldErrors, ForbiddenError, NotFoundError } from '../errors';
 import { newId } from '../ids';
 import { addActivity } from './activity';
@@ -23,79 +43,203 @@ export interface JobCostView extends JobCostBreakdown {
 
 const FREIGHT_LINE = { orderId: true, equipmentId: true, quantity: true, arrivedOn: true, stockSince: true, equipment: { select: { name: true, weightGrams: true } } } as const;
 
+const COSTED_ORDER = { id: true, sideState: true, cancelledAt: true, jobDoneAt: true, completedAt: true } as const;
+
 /** Works out what a job costs. Null for an order operations has never accepted. */
 export async function loadJobCost(db: DbOrTx, orderId: string): Promise<JobCostView | null> {
-  const order = await db.order.findUnique({ where: { id: orderId }, select: { id: true, sideState: true, cancelledAt: true, jobDoneAt: true, completedAt: true, opsJob: { select: { orderId: true } } } });
-  if (!order?.opsJob) return null;
-  const cancelled = order.sideState === 'CANCELLED';
-  const lines = await db.jobEquipment.findMany({
-    where: { orderId, kind: 'GOODS' },
-    select: { equipmentId: true, text: true, quantity: true, fromStock: true, otherSupply: true, unitPriceCents: true, equipment: { select: { name: true, priceCents: true } } },
-    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+  return (await loadJobCosts(db, [orderId])).get(orderId) ?? null;
+}
+
+/**
+ * Works out what each of these jobs costs, reading what they need in one go. An order operations
+ * has never accepted is left out.
+ */
+export async function loadJobCosts(db: DbOrTx, orderIds: readonly string[]): Promise<Map<string, JobCostView>> {
+  const jobs = orderIds.length === 0 ? [] : await db.order.findMany({ where: { id: { in: [...orderIds] }, opsJob: { isNot: null } }, select: COSTED_ORDER });
+  if (jobs.length === 0) return new Map();
+  const ids = jobs.map((o) => o.id);
+  const oldestFirst = [{ createdAt: 'asc' as const }, { id: 'asc' as const }];
+  const allLines = await db.jobEquipment.findMany({
+    where: { orderId: { in: ids }, kind: 'GOODS' },
+    select: { orderId: true, equipmentId: true, text: true, quantity: true, fromStock: true, otherSupply: true, unitPriceCents: true, equipment: { select: { name: true, priceCents: true } } },
+    orderBy: oldestFirst,
   });
-  const mine = await db.purchaseOrderLine.findMany({ where: { orderId }, select: { purchaseOrderId: true, equipmentId: true, quantity: true, arrivedOn: true, arrivedPlace: true } });
-  // What left a warehouse for the job, per item: written off, and sent to its site or used.
-  const gone = await db.stockMovement.groupBy({ by: ['equipmentId', 'reason'], where: { orderId, reason: { in: ['SENT', 'USED', 'LOST'] } }, _sum: { quantity: true } });
-  const out = (equipmentId: string | null, reasons: string[]) => gone.filter((g) => g.equipmentId === equipmentId && reasons.includes(g.reason)).reduce((sum, g) => sum - (g._sum.quantity ?? 0), 0);
-  const onSite = (equipmentId: string | null) => mine.filter((l) => l.equipmentId === equipmentId && l.arrivedOn && l.arrivedPlace === 'SITE').reduce((sum, l) => sum + l.quantity, 0);
-  const ordered = (equipmentId: string | null) => mine.filter((l) => l.equipmentId === equipmentId).reduce((sum, l) => sum + l.quantity, 0);
-  // The items whose units carry the freight of their stock orders: those taken from stock, and
-  // for a cancelled order, those that had left a warehouse for it.
-  const fromStock = lines.filter((l) => l.equipmentId && (cancelled ? out(l.equipmentId, ['SENT', 'USED', 'LOST']) > 0 : l.fromStock > 0)).map((l) => l.equipmentId!);
-  const stockLines = fromStock.length === 0 ? [] : await db.purchaseOrderLine.findMany({ where: { equipmentId: { in: fromStock }, orderId: null, arrivedOn: { not: null } }, select: { purchaseOrderId: true } });
-  const poIds = [...new Set([...mine, ...stockLines].map((l) => l.purchaseOrderId))];
-  const orders = poIds.length === 0 ? [] : await db.purchaseOrder.findMany({ where: { id: { in: poIds } }, select: { id: true, poNumber: true, orderedOn: true, freightCents: true, lines: { select: FREIGHT_LINE, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] } } });
-  const asFreight = (po: (typeof orders)[number]): ArrivedFreightOrder => ({
-    poNumber: po.poNumber,
-    orderedOn: po.orderedOn,
-    freightCents: po.freightCents,
-    lines: po.lines.map((l) => ({ orderId: l.orderId, equipmentId: l.equipmentId, equipment: l.equipment.name, quantity: l.quantity, weightGrams: l.equipment.weightGrams, arrivedOn: l.arrivedOn, stockSince: l.stockSince })),
+  const allPurchased = await db.purchaseOrderLine.findMany({ where: { orderId: { in: ids } }, select: { orderId: true, purchaseOrderId: true, equipmentId: true, quantity: true, arrivedOn: true, arrivedPlace: true } });
+  // What left a warehouse for each job, per item: written off, and sent to its site or used.
+  const allGone = await db.stockMovement.groupBy({ by: ['orderId', 'equipmentId', 'reason'], where: { orderId: { in: ids }, reason: { in: ['SENT', 'USED', 'LOST'] } }, _sum: { quantity: true } });
+  const allManual = await db.jobCost.findMany({ where: { orderId: { in: ids } }, select: { id: true, orderId: true, kind: true, amountCents: true, note: true }, orderBy: oldestFirst });
+
+  const facts = jobs.map((order) => {
+    const lines = allLines.filter((l) => l.orderId === order.id);
+    const mine = allPurchased.filter((l) => l.orderId === order.id);
+    const gone = allGone.filter((g) => g.orderId === order.id);
+    const cancelled = order.sideState === 'CANCELLED';
+    const out = (equipmentId: string | null, reasons: string[]) => gone.filter((g) => g.equipmentId === equipmentId && reasons.includes(g.reason)).reduce((sum, g) => sum - (g._sum.quantity ?? 0), 0);
+    // The items whose units carry the freight of their stock orders: those taken from stock, and
+    // for a cancelled order, those that had left a warehouse for it.
+    const fromStock = new Set(lines.filter((l) => l.equipmentId && (cancelled ? out(l.equipmentId, ['SENT', 'USED', 'LOST']) > 0 : l.fromStock > 0)).map((l) => l.equipmentId!));
+    return { order, lines, mine, cancelled, out, fromStock };
   });
-  const mineIds = new Set(mine.map((l) => l.purchaseOrderId));
-  // A job that is done or cancelled keeps the freight of the stock as it stood when it was closed.
-  // A stock line counts for it when it arrived on or before the day the job was closed and, if it
-  // was ordered for a job, became stock before the moment it was closed: strictly before it for a
-  // job that is done, at that moment or before it for a cancelled order. Goods that become stock
-  // later are left out, even the same day: their job is done or cancelled after this one, or their
-  // line is taken off its list or turns out not to be that entry. The lines a job sends to stock
-  // itself as it is closed carry exactly that moment: a cancelled order counts them, as the units
-  // that left a warehouse for it were its goods; a job that is done does not, as they had not come
-  // in for it. Three things still change a closed job's figure later: an arrival or a freight from
-  // on or before that day, entered or corrected later; and, as the freight is shared out by the
-  // catalogue's weights whenever the cost is worked out, a change to an item's weight in the
-  // catalogue and a line added to or taken off a purchase order. A job that is done can no longer
-  // be cancelled.
-  const closed = order.jobDoneAt ? { at: order.jobDoneAt, cancelled: false } : cancelled && order.cancelledAt ? { at: order.cancelledAt, cancelled: true } : null;
-  const until: JobClosed | null = closed ? { day: todayDateOnly(closed.at, getConfig().timeZone), ...closed } : null;
-  const manual = await db.jobCost.findMany({ where: { orderId }, select: { id: true, kind: true, amountCents: true, note: true }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
-  const breakdown = jobCost({
-    orderId,
-    goods: lines.map((l) => ({
-      name: l.equipment?.name ?? l.text,
-      equipmentId: l.equipmentId,
-      quantity: l.quantity,
-      fromStock: l.fromStock,
-      otherSupply: l.otherSupply,
-      ordered: l.equipmentId ? ordered(l.equipmentId) : 0,
-      writtenOff: l.equipmentId ? out(l.equipmentId, ['LOST']) : 0,
-      onSite: l.equipmentId ? onSite(l.equipmentId) : 0,
-      sentOrUsed: l.equipmentId ? out(l.equipmentId, ['SENT', 'USED']) : 0,
-      priceCents: l.unitPriceCents ?? l.equipment?.priceCents ?? null,
-      priceFixed: l.unitPriceCents !== null,
-    })),
-    purchaseOrders: orders.filter((po) => mineIds.has(po.id)).map(asFreight),
-    stockFreight: stockFreightOf(orders.map(asFreight), until),
-    manual: manual.map((m) => ({ ...m, kind: m.kind as JobCostKind })),
-    done: !!order.jobDoneAt,
-    cancelled,
-  });
-  return { ...breakdown, pricesFixedAt: order.completedAt };
+
+  const stocked = [...new Set(facts.flatMap((f) => [...f.fromStock]))];
+  const stockLines = stocked.length === 0 ? [] : await db.purchaseOrderLine.findMany({ where: { equipmentId: { in: stocked }, orderId: null, arrivedOn: { not: null } }, select: { purchaseOrderId: true, equipmentId: true } });
+  const poIds = [...new Set([...allPurchased, ...stockLines].map((l) => l.purchaseOrderId))];
+  const purchaseOrders = poIds.length === 0 ? [] : await db.purchaseOrder.findMany({ where: { id: { in: poIds } }, select: { id: true, poNumber: true, orderedOn: true, freightCents: true, lines: { select: FREIGHT_LINE, orderBy: oldestFirst } } });
+  const freightOrders = new Map<string, ArrivedFreightOrder>(
+    purchaseOrders.map((po) => [
+      po.id,
+      {
+        poNumber: po.poNumber,
+        orderedOn: po.orderedOn,
+        freightCents: po.freightCents,
+        lines: po.lines.map((l) => ({ orderId: l.orderId, equipmentId: l.equipmentId, equipment: l.equipment.name, quantity: l.quantity, weightGrams: l.equipment.weightGrams, arrivedOn: l.arrivedOn, stockSince: l.stockSince })),
+      },
+    ]),
+  );
+
+  const costs = new Map<string, JobCostView>();
+  for (const { order, lines, mine, cancelled, out, fromStock } of facts) {
+    const onSite = (equipmentId: string | null) => mine.filter((l) => l.equipmentId === equipmentId && l.arrivedOn && l.arrivedPlace === 'SITE').reduce((sum, l) => sum + l.quantity, 0);
+    const ordered = (equipmentId: string | null) => mine.filter((l) => l.equipmentId === equipmentId).reduce((sum, l) => sum + l.quantity, 0);
+    const mineIds = new Set(mine.map((l) => l.purchaseOrderId));
+    const withStock = new Set([...mineIds, ...stockLines.filter((l) => fromStock.has(l.equipmentId)).map((l) => l.purchaseOrderId)]);
+    const among = (wanted: ReadonlySet<string>) => [...freightOrders].filter(([id]) => wanted.has(id)).map(([, po]) => po);
+    // A job that is done or cancelled keeps the freight of the stock as it stood when it was closed.
+    // A stock line counts for it when it arrived on or before the day the job was closed and, if it
+    // was ordered for a job, became stock before the moment it was closed: strictly before it for a
+    // job that is done, at that moment or before it for a cancelled order. Goods that become stock
+    // later are left out, even the same day: their job is done or cancelled after this one, or their
+    // line is taken off its list or turns out not to be that entry. The lines a job sends to stock
+    // itself as it is closed carry exactly that moment: a cancelled order counts them, as the units
+    // that left a warehouse for it were its goods; a job that is done does not, as they had not come
+    // in for it. Three things still change a closed job's figure later: an arrival or a freight from
+    // on or before that day, entered or corrected later; and, as the freight is shared out by the
+    // catalogue's weights whenever the cost is worked out, a change to an item's weight in the
+    // catalogue and a line added to or taken off a purchase order. A job that is done can no longer
+    // be cancelled.
+    const closed = order.jobDoneAt ? { at: order.jobDoneAt, cancelled: false } : cancelled && order.cancelledAt ? { at: order.cancelledAt, cancelled: true } : null;
+    const until: JobClosed | null = closed ? { day: todayDateOnly(closed.at, getConfig().timeZone), ...closed } : null;
+    const breakdown = jobCost({
+      orderId: order.id,
+      goods: lines.map((l) => ({
+        name: l.equipment?.name ?? l.text,
+        equipmentId: l.equipmentId,
+        quantity: l.quantity,
+        fromStock: l.fromStock,
+        otherSupply: l.otherSupply,
+        ordered: l.equipmentId ? ordered(l.equipmentId) : 0,
+        writtenOff: l.equipmentId ? out(l.equipmentId, ['LOST']) : 0,
+        onSite: l.equipmentId ? onSite(l.equipmentId) : 0,
+        sentOrUsed: l.equipmentId ? out(l.equipmentId, ['SENT', 'USED']) : 0,
+        priceCents: l.unitPriceCents ?? l.equipment?.priceCents ?? null,
+        priceFixed: l.unitPriceCents !== null,
+      })),
+      purchaseOrders: among(mineIds),
+      stockFreight: stockFreightOf(among(withStock), until),
+      manual: allManual.filter((m) => m.orderId === order.id).map((m) => ({ id: m.id, amountCents: m.amountCents, note: m.note, kind: m.kind as JobCostKind })),
+      done: !!order.jobDoneAt,
+      cancelled,
+    });
+    costs.set(order.id, { ...breakdown, pricesFixedAt: order.completedAt });
+  }
+  return costs;
 }
 
 /** What a job costs, for operations and the managers. */
 export async function getJobCost(ctx: Ctx, orderId: string): Promise<JobCostView | null> {
   if (ctx.actor.kind !== 'user' || !seesOperations(ctx.actor)) throw new ForbiddenError();
   return loadJobCost(ctx.db, orderId);
+}
+
+/** Which jobs the list of costs is about: accepted and not closed yet, closed, or cancelled after operations had accepted them. */
+export const JOB_COST_LISTS = ['OPEN', 'CLOSED', 'CANCELLED'] as const;
+export type JobCostList = (typeof JOB_COST_LISTS)[number];
+
+export interface JobCostRow {
+  orderId: string;
+  orderNo: string;
+  stage: OrderStage;
+  sideState: SideState;
+  customerName: string;
+  address: string;
+  installDate: Date | null;
+  jobDoneAt: Date | null;
+  /** When the final payment came in, or when the order was cancelled. Null while the job is open. */
+  closedAt: Date | null;
+  goodsCents: number;
+  freightCents: number;
+  /** Entered by hand, per kind. */
+  manualCents: Record<JobCostKind, number>;
+  totalCents: number;
+  /** Figures that are missing, and so not in the total. */
+  warnings: string[];
+}
+
+export interface JobCostFilter {
+  list: JobCostList;
+  /** Closed jobs: only those closed on or after this day, and on or before that one. Dates without a time, where the business is. */
+  from?: string | null;
+  to?: string | null;
+}
+
+/** As many jobs as one page shows. */
+export const JOB_COST_PAGE = 300;
+
+/**
+ * What every job costs, for operations and the managers: the open ones with the one accepted last
+ * first, the closed and the cancelled ones with the one closed last first. `more` says that there
+ * are more than the page shows.
+ */
+export async function listJobCosts(ctx: Ctx, filter: JobCostFilter): Promise<{ rows: JobCostRow[]; more: boolean }> {
+  if (ctx.actor.kind !== 'user' || !seesOperations(ctx.actor)) throw new ForbiddenError();
+  const { list } = filter;
+  const timeZone = getConfig().timeZone;
+  const from = filter.from ? zonedTimeToUtc(`${filter.from}T00:00`, timeZone) : null;
+  const dayAfter = filter.to ? parseDateOnly(filter.to) : null;
+  const before = dayAfter ? zonedTimeToUtc(`${new Date(dayAfter.getTime() + 86_400_000).toISOString().slice(0, 10)}T00:00`, timeZone) : null;
+  const orders = await ctx.db.order.findMany({
+    where: {
+      opsJob: { isNot: null },
+      ...(list === 'CANCELLED'
+        ? { sideState: 'CANCELLED' }
+        : list === 'CLOSED'
+          ? { sideState: 'NONE', stage: 'COMPLETED', completedAt: { ...(from ? { gte: from } : {}), ...(before ? { lt: before } : {}) } }
+          : { sideState: { in: ['NONE', 'ON_HOLD'] }, stage: { not: 'COMPLETED' } }),
+    },
+    select: {
+      id: true, orderNo: true, stage: true, sideState: true, jobDoneAt: true, completedAt: true, cancelledAt: true,
+      customer: { select: { firstName: true, lastName: true } },
+      property: { select: { addressLine1: true, addressLine2: true, suburb: true, state: true, postcode: true } },
+      opsJob: { select: { installDate: true } },
+    },
+    orderBy: list === 'CLOSED' ? [{ completedAt: 'desc' }, { id: 'desc' }] : list === 'CANCELLED' ? [{ cancelledAt: 'desc' }, { id: 'desc' }] : [{ handedOverAt: 'desc' }, { id: 'desc' }],
+    take: JOB_COST_PAGE + 1,
+  });
+  const shown = orders.slice(0, JOB_COST_PAGE);
+  const costs = await loadJobCosts(ctx.db, shown.map((o) => o.id));
+  return {
+    more: orders.length > shown.length,
+    rows: shown.map((o) => {
+      const cost = costs.get(o.id)!;
+      const manualOf = (kind: JobCostKind) => cost.manual.filter((m) => m.kind === kind).reduce((sum, m) => sum + m.amountCents, 0);
+      return {
+        orderId: o.id,
+        orderNo: o.orderNo,
+        stage: o.stage,
+        sideState: o.sideState,
+        customerName: fullName(o.customer),
+        address: formatAddress(o.property),
+        installDate: o.opsJob?.installDate ?? null,
+        jobDoneAt: o.jobDoneAt,
+        closedAt: list === 'CANCELLED' ? o.cancelledAt : list === 'CLOSED' ? o.completedAt : null,
+        goodsCents: cost.goods.reduce((sum, g) => sum + (g.amountCents ?? 0), 0),
+        freightCents: cost.freight.reduce((sum, f) => sum + f.amountCents, 0),
+        manualCents: { DELIVERY: manualOf('DELIVERY'), INSTALLATION: manualOf('INSTALLATION'), OTHER: manualOf('OTHER') },
+        totalCents: cost.totalCents,
+        warnings: cost.warnings,
+      };
+    }),
+  };
 }
 
 /**

@@ -1,4 +1,4 @@
-import type { Ctx, HandoffSnapshot, OperationsSettings, OperationsView, OrderHeader, SessionUser, getOrderHandoff } from '@bluven/core';
+import type { Ctx, HandoffSnapshot, OperationsSettings, OperationsView, OrderHeader, OrderInvoices, SessionUser, getOrderHandoff } from '@bluven/core';
 
 /** The order as operations see it: what the page works out once and its sections share. */
 export interface OpsOrder {
@@ -12,6 +12,8 @@ export interface OpsOrder {
   /** The job. Null until operations has accepted the order for the first time. */
   view: OperationsView | null;
   settings: OperationsSettings;
+  /** The order's invoices. Null until operations has accepted the order for the first time. */
+  invoices: OrderInvoices | null;
   /** Not cancelled or set aside. */
   active: boolean;
   /** Waiting to be accepted. */

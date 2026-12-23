@@ -1,5 +1,5 @@
 // The e-mails the CRM sends to a customer by itself: the welcome when operations accepts the
-// order, the dates of the installation, and the thank-you when it is done. Here they
+// order, the dates of the installation, the thank-you when it is done, and the invoice. Here they
 // are written out and queued; the background process sends them through the operations mailbox.
 import type { DbOrTx, EmailAccount, Prisma, Tx } from '@bluven/db';
 import { actorId, inTx, nowOf, type Ctx } from '../context';
@@ -110,9 +110,24 @@ We are now completing the paperwork for your installation. As soon as the certif
 Regards,
 Bluven Operations`,
     },
+    INVOICE: {
+      enabled: true,
+      subject: 'Your Bluven tax invoice {{invoice_no}}',
+      body: `Hi {{first_name}},
+
+Attached is the tax invoice {{invoice_no}} for your installation at {{address}}. The total is {{invoice_total}}, including GST. {{invoice_balance}}
+
+Please keep it with the papers of your system. If anything on it is not right, reply to this e-mail and we will put it right.
+
+Regards,
+Bluven Operations`,
+    },
   },
   welcomeByState: {},
 };
+
+/** What only the invoice's e-mail can say. */
+const INVOICE_FIELDS = { invoice_no: '', invoice_total: '', invoice_balance: '' } satisfies Partial<Record<NoticeField, string>>;
 
 const KEY = 'operations';
 
@@ -176,6 +191,12 @@ export async function updateOperationsSettings(ctx: Ctx, next: OperationsSetting
     // A field nobody fills in would reach the customer in its braces.
     if (unknownInSubject.length > 0) errors.add(`${kind}.subject`, `“{{${unknownInSubject[0]}}}” is not one of the fields. See the list below the texts.`);
     if (unknownInBody.length > 0) errors.add(`${kind}.body`, `“{{${unknownInBody[0]}}}” is not one of the fields. See the list below the texts.`);
+    if (kind !== 'INVOICE') {
+      const [inSubject] = unfilledTemplateFields(subject, INVOICE_FIELDS);
+      const [inBody] = unfilledTemplateFields(body, INVOICE_FIELDS);
+      if (inSubject) errors.add(`${kind}.subject`, `“{{${inSubject}}}” can only be used in the invoice e-mail.`);
+      if (inBody) errors.add(`${kind}.body`, `“{{${inBody}}}” can only be used in the invoice e-mail.`);
+    }
   }
   // A state's own welcome is left empty altogether, or has both a subject and a text.
   const byState: Partial<Record<AuState, StateText>> = {};
@@ -192,6 +213,10 @@ export async function updateOperationsSettings(ctx: Ctx, next: OperationsSetting
     const unknownInBody = unknownTemplateFields(body, NOTICE_FIELDS);
     if (unknownInSubject.length > 0) errors.add(`WELCOME.${state}.subject`, `“{{${unknownInSubject[0]}}}” is not one of the fields. See the list below the texts.`);
     if (unknownInBody.length > 0) errors.add(`WELCOME.${state}.body`, `“{{${unknownInBody[0]}}}” is not one of the fields. See the list below the texts.`);
+    const [invoiceInSubject] = unfilledTemplateFields(subject, INVOICE_FIELDS);
+    const [invoiceInBody] = unfilledTemplateFields(body, INVOICE_FIELDS);
+    if (invoiceInSubject) errors.add(`WELCOME.${state}.subject`, `“{{${invoiceInSubject}}}” can only be used in the invoice e-mail.`);
+    if (invoiceInBody) errors.add(`WELCOME.${state}.body`, `“{{${invoiceInBody}}}” can only be used in the invoice e-mail.`);
     byState[state] = { subject, body };
   }
   if (next.mailboxUserId) {
@@ -226,6 +251,17 @@ async function recipientOf(tx: Tx, customerId: string): Promise<{ to: string | n
 
 export type QueueOutcome = 'queued' | 'off' | 'no_address' | 'incomplete';
 
+export interface QueueOptions {
+  /** Somebody asked for this very e-mail: it goes out although its kind is switched off. */
+  byHand?: boolean;
+  /** Whose mailbox it goes out from when none is chosen in the settings, and who hears about it when it fails. Left out: whoever takes the step. */
+  senderId?: string | null;
+  /** What it is about, beyond the order. */
+  payload?: Record<string, string>;
+  /** Fields only this e-mail has. */
+  values?: Partial<Record<NoticeField, string>>;
+}
+
 /**
  * Writes one of the automatic e-mails for an order and queues it, inside the caller's
  * transaction. The text is fixed at this moment, so that what the customer receives is what
@@ -233,14 +269,14 @@ export type QueueOutcome = 'queued' | 'off' | 'no_address' | 'incomplete';
  * When it cannot be sent at all (no address, something the text needs is not on record), a row
  * says so, for operations to see on the order.
  */
-export async function queueNotice(tx: Tx, ctx: Ctx, orderId: string, kind: NoticeKind): Promise<QueueOutcome> {
+export async function queueNotice(tx: Tx, ctx: Ctx, orderId: string, kind: NoticeKind, options: QueueOptions = {}): Promise<QueueOutcome> {
   const settings = await getOperationsSettings(tx);
-  if (!settings.notices[kind].enabled) return 'off';
+  if (!settings.notices[kind].enabled && !options.byHand) return 'off';
   const order = await tx.order.findUniqueOrThrow({
     where: { id: orderId },
     select: { id: true, orderNo: true, customerId: true, customer: { select: { firstName: true, lastName: true } }, property: true, owner: { select: { name: true } }, opsJob: { include: { installer: { select: { name: true } } } } },
   });
-  // The welcome can differ from state to state; the other two read the same everywhere.
+  // The welcome can differ from state to state; the others read the same everywhere.
   const text = kind === 'WELCOME' ? welcomeTextFor(settings, order.property.state) : settings.notices[kind];
   const job = order.opsJob;
   const delivery =
@@ -259,6 +295,7 @@ export async function queueNotice(tx: Tx, ctx: Ctx, orderId: string, kind: Notic
     delivery,
     installer: job?.installer?.name.trim() || 'one of our accredited installers',
     balance_days: String(settings.balanceDays),
+    ...options.values,
   };
   const subject = fillTemplate(text.subject, values).slice(0, 250);
   const body = fillTemplate(text.body, values);
@@ -281,10 +318,10 @@ export async function queueNotice(tx: Tx, ctx: Ctx, orderId: string, kind: Notic
       toAddress: to ?? '',
       subject,
       body,
-      payload: (kind === 'SCHEDULE' ? { installDate: job?.installDate?.toISOString().slice(0, 10) ?? null, deliveryMode: job?.deliveryMode ?? null, deliveryEta: job?.deliveryEta?.toISOString().slice(0, 10) ?? null } : {}) as Prisma.InputJsonValue,
+      payload: (kind === 'SCHEDULE' ? { installDate: job?.installDate?.toISOString().slice(0, 10) ?? null, deliveryMode: job?.deliveryMode ?? null, deliveryEta: job?.deliveryEta?.toISOString().slice(0, 10) ?? null } : (options.payload ?? {})) as Prisma.InputJsonValue,
       nextAttemptAt: note ? null : now,
       note,
-      createdById: actorId(ctx),
+      createdById: options.senderId === undefined ? actorId(ctx) : options.senderId,
       createdAt: now,
     },
   });
@@ -304,8 +341,8 @@ export interface NoticeView {
   /** While it waits: when it is to go out, or to be tried again. */
   dueAt: Date | null;
   sentAt: Date | null;
-  /** For the dates e-mail: what it announced. */
-  payload: { installDate?: string | null; deliveryMode?: string | null; deliveryEta?: string | null };
+  /** For the dates e-mail: what it announced. For an invoice: which one. */
+  payload: { installDate?: string | null; deliveryMode?: string | null; deliveryEta?: string | null; invoiceId?: string };
 }
 
 /** The automatic e-mails of an order, newest first. */
@@ -354,6 +391,11 @@ export async function retryNotice(ctx: Ctx, input: { noticeId: string }): Promis
     if (!notice) throw new NotFoundError('E-mail not found.');
     if (notice.status !== 'FAILED' && notice.status !== 'SKIPPED') throw new ConflictError(notice.status === 'SENT' ? 'This e-mail has already been sent.' : 'This e-mail is already waiting to be sent.');
     if (notice.order.sideState === 'CANCELLED') throw new ConflictError('This order has been cancelled.');
+    if (notice.kind === 'INVOICE') {
+      const invoiceId = (notice.payload as { invoiceId?: string } | null)?.invoiceId;
+      const invoice = invoiceId ? await tx.invoice.findUnique({ where: { id: invoiceId }, select: { status: true } }) : null;
+      if (invoice?.status !== 'ISSUED') throw new ConflictError('The invoice this e-mail was about has been voided. Send the new one from the “Invoice” tab of the order.');
+    }
     const to = notice.toAddress || (await recipientOf(tx, notice.order.customerId)).to;
     if (!to) throw new ConflictError('The customer still has no confirmed e-mail address on record.');
     if (unfilledTemplateFields(`${notice.subject}\n${notice.body}`, NOTICE_FIELDS).length > 0) throw new ConflictError('This text was written while something it needs was missing. Send the e-mail afresh instead.');

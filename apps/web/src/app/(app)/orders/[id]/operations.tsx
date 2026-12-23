@@ -1,6 +1,7 @@
-import { STAGE_HINT, getJobCost, getOperationsView, supplyLabel, type Ctx } from '@bluven/core';
+import { STAGE_HINT, getJobCost, getOperationsView, getOrderInvoices, supplyLabel, type Ctx } from '@bluven/core';
 import { getMailPause } from '@bluven/integrations';
 import { t } from '#i18n';
+import { InvoiceBadge, InvoiceFacts, InvoiceFile } from '@/components/invoices';
 import { AfterInstallation, JobCostCard, NoticeList, OpsItemList, OpsNotes, SupplyBadge, SupplyLines } from '@/components/operations';
 import { Alert, Badge, Card, CardBody, CardHeader, EmptyState } from '@/components/ui';
 import { fmtDateTime } from '@/lib/fmt';
@@ -11,7 +12,7 @@ import { fmtDateTime } from '@/lib/fmt';
  */
 export async function OperationsTab({ ctx, orderId }: { ctx: Ctx; orderId: string }) {
   const [view, mailPause] = await Promise.all([getOperationsView(ctx, orderId), getMailPause(ctx.db)]);
-  const cost = view ? await getJobCost(ctx, orderId) : null;
+  const [cost, invoices] = view ? await Promise.all([getJobCost(ctx, orderId), getOrderInvoices(ctx, orderId)]) : [null, null];
   if (!view) {
     return (
       <Card>
@@ -54,6 +55,22 @@ export async function OperationsTab({ ctx, orderId }: { ctx: Ctx; orderId: strin
             </Card>
           )}
           {cost && <JobCostCard cost={cost} />}
+          {invoices?.live && (
+            <Card id="invoice">
+              <CardHeader
+                title={
+                  <span className="flex flex-wrap items-center gap-2">
+                    {t('Invoice {number}', { number: invoices.live.number })}
+                    <InvoiceBadge invoice={invoices.live} />
+                  </span>
+                }
+                actions={<InvoiceFile invoice={invoices.live} />}
+              />
+              <CardBody>
+                <InvoiceFacts invoice={invoices.live} />
+              </CardBody>
+            </Card>
+          )}
           {view.jobDoneAt && (
             <Card>
               <CardHeader title={t('After the installation')} description={t('Operations ask for the balance once the certificate of compliance is on file. The salesperson collects it; operations and finance see the account.')} />
@@ -71,7 +88,7 @@ export async function OperationsTab({ ctx, orderId }: { ctx: Ctx; orderId: strin
             </CardBody>
           </Card>
           <Card>
-            <CardHeader title={t('E-mails to the customer')} description={t('Sent by themselves at each step: the welcome, the dates, and the thank-you when the job is done.')} />
+            <CardHeader title={t('E-mails to the customer')} description={t('Sent by themselves at each step: the welcome, the dates, the thank-you when the job is done, and the invoice with the final payment.')} />
             <NoticeList notices={view.notices} pausedUntil={mailPause?.until ?? null} />
           </Card>
         </div>

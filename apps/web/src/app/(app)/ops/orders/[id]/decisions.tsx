@@ -17,7 +17,7 @@ export function Decisions({ o }: { o: OpsOrder }) {
       {arranging && <CancelModal o={o} />}
       {pending && <AcceptModal o={o} />}
       {arranging && view && <JobDoneButton o={o} view={view} />}
-      {installed && <FinalPaymentModal orderId={order.id} orderNo={order.orderNo} today={today} />}
+      {installed && <FinalPaymentModal orderId={order.id} orderNo={order.orderNo} today={today} outlook={o.invoices?.outlook} />}
     </>
   );
 }

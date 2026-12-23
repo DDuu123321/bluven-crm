@@ -4,7 +4,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { Plus, Search } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { ROLE_LABEL, can, isManager } from '@bluven/core';
+import { ROLE_LABEL, can, isManager, seesOperations } from '@bluven/core';
 import { pageLanguage, t } from '#i18n';
 import { AppNav, type NavSection } from '@/components/app-nav';
 import { LanguageCheck } from '@/components/language-switch';
@@ -45,8 +45,15 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
       ],
     });
   }
-  if (can(user, 'finance.deposits')) sections.push({ title: t('Finance'), items: [{ href: '/finance', label: t('Payments'), countKey: 'finance', urgent: true }] });
-  if (can(user, 'ops.handoffs')) {
+  const costs = { href: '/ops/costs', label: t('Costs') };
+  const invoices = { href: '/invoices', label: t('Invoices'), countKey: 'invoices' };
+  const withOperations = can(user, 'ops.handoffs');
+  if (can(user, 'finance.deposits')) {
+    sections.push({ title: t('Finance'), items: [{ href: '/finance', label: t('Payments'), countKey: 'finance', urgent: true }, ...(seesOperations(user) ? [] : [invoices])] });
+  }
+  // The managers read what a job costs and what was invoiced; the rest of it is for operations.
+  if (!withOperations && seesOperations(user)) sections.push({ title: t('Operations'), items: [costs, invoices] });
+  if (withOperations) {
     sections.push({
       title: t('Operations'),
       items: [
@@ -56,6 +63,8 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
         { href: '/ops/purchasing/equipment', label: t('Equipment') },
         { href: '/ops/purchasing/suppliers', label: t('Suppliers') },
         { href: '/ops/installers', label: t('Electricians') },
+        costs,
+        invoices,
       ],
     });
   }
@@ -71,7 +80,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
       : []),
     ...(can(user, 'admin.users') ? [{ href: '/settings/users', label: t('Users') }] : []),
     ...(can(user, 'admin.leadSources') ? [{ href: '/settings/intake-channels', label: t('Intake channels') }] : []),
-    ...(can(user, 'admin.settings') ? [{ href: '/settings/rules', label: t('Rules') }, { href: '/settings/operations', label: t('Operations and customer e-mails') }] : []),
+    ...(can(user, 'admin.settings') ? [{ href: '/settings/rules', label: t('Rules') }, { href: '/settings/operations', label: t('Operations and customer e-mails') }, { href: '/settings/company', label: t('Company details') }] : []),
     ...(can(user, 'admin.pylon') ? [{ href: '/settings/pylon', label: t('Pylon') }] : []),
     ...(isManager(user) ? [{ href: '/settings/email', label: t('Email') }, { href: '/settings/assistant', label: t('AI assistant') }] : []),
     ...(can(user, 'audit.view') ? [{ href: '/audit', label: t('Audit log') }] : []),
@@ -88,7 +97,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           {can(user, 'orders.create') && (
             <Link
               href="/orders/new"
-              className="mb-5 flex h-8 items-center justify-center gap-1.5 rounded-lg bg-brand-600 text-[13px] font-medium text-white shadow-button transition-colors hover:bg-brand-hover"
+              className="mb-5 flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-brand-600 text-[13px] font-medium text-white shadow-button transition-colors hover:bg-brand-hover"
             >
               <Plus aria-hidden className="size-4" strokeWidth={2} />
               {t('New lead')}

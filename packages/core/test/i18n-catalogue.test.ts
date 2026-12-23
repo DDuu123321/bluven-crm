@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { client } from '../../../apps/web/src/i18n/zh/client';
 import { pages } from '../../../apps/web/src/i18n/zh/pages';
+import { NO_COMPANY_DETAILS, NOTICE_FIELDS, whyNoInvoice } from '../src/domain';
 import { createTranslator } from '../src/i18n';
 import { records } from '../src/i18n/records';
 import { forPeople, pageTexts, serviceTexts, untranslatable, type TextInCode } from './texts-in-code';
@@ -40,5 +41,34 @@ describe('the Chinese texts', () => {
     const marks = (text: string) => (text.match(/\{\w+\}|<\/?\w+>/g) ?? []).sort();
     const wrong = Object.entries(everything).filter(([en, zh]) => JSON.stringify(marks(en)) !== JSON.stringify(marks(zh)));
     expect(wrong).toEqual([]);
+  });
+
+  it('have notes that are taken off before the English is shown', () => {
+    const { t } = createTranslator('en');
+    expect(Object.keys(everything).filter((text) => t(text).includes('|'))).toEqual([]);
+  });
+
+  it('are found for what is put together about an invoice while the CRM runs', () => {
+    const facts = { company: { ...NO_COMPANY_DETAILS, legalName: 'Sunny Example Pty Ltd', abn: '51824753556' }, payableCents: 900_000, rebateApplies: false, billToName: 'Jane Smith', billToAddress: '12 Sample St', description: 'Solar system' };
+    const written = [
+      ...[{ company: NO_COMPANY_DETAILS }, { payableCents: null }, { rebateApplies: true }, { billToName: '王伟' }].map((odd) => whyNoInvoice({ ...facts, ...odd })!),
+      'The payments on record come to $8,900.00, and the invoice is for $9,000.00. Check both, then send the invoice from the order.',
+      'Not made yet.',
+      'Invoice INV-2026-00001 is made.',
+      'Invoice INV-2026-00001 made: $9,000.00',
+      'Invoice INV-2026-00001 written again with what has been paid',
+      'Invoice INV-2026-00001 voided: The name was misspelt',
+      'This order already has the invoice INV-2026-00001. Say why it is replaced.',
+      'BLV-2026-00001: invoice INV-2026-00001 made, $9,000.00',
+      'BLV-2026-00001: invoice INV-2026-00001 voided (Wrong date)',
+      'BLV-2026-00001: queued the invoice INV-2026-00001 for the customer',
+      'BLV-2026-00001: the invoice did not go out by itself',
+      'BLV-2026-00001: the “Invoice” e-mail to the customer was not sent',
+      '“{{invoice_no}}” can only be used in the invoice e-mail.',
+      ...Object.values(NOTICE_FIELDS),
+    ];
+    const { retell } = createTranslator('zh', records);
+    expect(written.filter((text) => !/[一-龥]{2}/.test(retell(text).replace('王 伟', '')))).toEqual([]);
+    expect(retell(written[4]!)).toBe('登记的付款一共是 $8,900.00，而发票金额是 $9,000.00。请两边都核对一下，再从订单里把发票发出去。');
   });
 });

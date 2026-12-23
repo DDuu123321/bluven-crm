@@ -43,23 +43,28 @@ function CostFields({ id, cost }: { id: string; cost: JobCostView['manual'][numb
   );
 }
 
+/** The button that enters a cost of a job by hand. */
+export function EnterCost({ orderId, title, size }: { orderId: string; title: string; size?: 'sm' }) {
+  return (
+    <Modal trigger={t('Enter a cost')} title={title} size={size} description={t('For what is not goods: the delivery from our warehouse to the customer, the installation, anything else. Bills that come late are entered the same way.')}>
+      <ActionForm action={addJobCostAction.bind(null, orderId)} className="space-y-4">
+        <CostFields id={`cost-new-${orderId}`} cost={null} />
+        <FormMessage />
+        <div className="flex justify-end gap-2">
+          <CancelButton />
+          <SubmitButton pendingLabel={t('Saving…')}>{t('Enter the cost')}</SubmitButton>
+        </div>
+      </ActionForm>
+    </Modal>
+  );
+}
+
 /** What the job costs, with the costs operations enters by hand: the delivery to the customer, the installation, anything else. */
 export function OpsJobCost({ orderId, cost }: { orderId: string; cost: JobCostView }) {
   return (
     <JobCostCard
       cost={cost}
-      entry={
-        <Modal trigger={t('Enter a cost')} title={t('Enter a cost of this job')} size="sm" description={t('For what is not goods: the delivery from our warehouse to the customer, the installation, anything else. Bills that come late are entered the same way.')}>
-          <ActionForm action={addJobCostAction.bind(null, orderId)} className="space-y-4">
-            <CostFields id="cost-new" cost={null} />
-            <FormMessage />
-            <div className="flex justify-end gap-2">
-              <CancelButton />
-              <SubmitButton pendingLabel={t('Saving…')}>{t('Enter the cost')}</SubmitButton>
-            </div>
-          </ActionForm>
-        </Modal>
-      }
+      entry={<EnterCost orderId={orderId} title={t('Enter a cost of this job')} size="sm" />}
       actions={(m) => (
         <span className="flex items-center gap-2 whitespace-nowrap">
           <Modal trigger={t('Change')} title={t(JOB_COST_KIND_LABEL[m.kind])} size="sm" variant="link">

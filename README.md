@@ -10,7 +10,7 @@ deposit has arrived) or refuse it, check the list of what the customer bought (r
 by the assistant), order the goods or take them from a warehouse, book the electrician and the date
 once the goods are in, and mark the job as done → the
 certificate of compliance goes on file and sales is asked to collect the balance → final payment,
-job closed. The customer is written to automatically at three points. From the push onwards the
+job closed, tax invoice sent. The customer is written to automatically at four points. From the push onwards the
 salesperson sees the order's stage and its turning points, not what operations arrange.
 
 **Status (23 December 2026):** the flow is built, and it was deployed on Railway on 20 December; the
@@ -19,7 +19,7 @@ deployment step still lacks the backups of the database and the disk, a restore 
 spending alert.
 
 - **Built and covered by tests:** the whole flow from lead to closed job: sales, operations
-  (with ordering, deliveries, stock and what each job costs), payments, customer e-mail through
+  (with ordering, deliveries, stock, what each job costs and tax invoices), payments, customer e-mail through
   Zoho Mail, the AI assistant, document retention, the report and e-mail templates. Everything the
   meeting of 1 December asked for is in. The defaults the business has still to confirm are listed
   in [docs/meeting-2026-12-01.md](docs/meeting-2026-12-01.md).
@@ -61,7 +61,7 @@ spending alert.
   delete a user and operations a link to their mailbox in the menu, merged into `main` as well. The first
   welcome letter to a customer stayed "On its way" there; the cause on the server is not confirmed, but once the
   fixes for what could be reproduced were merged into `main` on 23 December, the letter went out and reached the
-  customer's mailbox. The other two automatic e-mails have not been tried there yet. The website's lead feed and the notification mail relay have only been run
+  customer's mailbox. The other automatic e-mails have not been tried there yet. The website's lead feed and the notification mail relay have only been run
   against local stand-ins, never against the real services. On 21 December the CRM was given the website back end's
   address and key, on Railway's default domain until `cms.bluven.com.au` takes effect; leads
   from before that day stay on the website. Since the same day the website sends the CRM every detail of
@@ -73,13 +73,22 @@ spending alert.
   job's page of operations is split into sections, with what there is to do now at the top; both were
   merged into `main` on 23 December, and so was the side menu with stock, equipment, suppliers and
   electricians in it.
+- **Costs and invoices:** since 23 December a page of its own lists what every job costs, and operations make
+  the customer's tax invoice in the CRM. When the final payment is confirmed the invoice is written with the
+  payments on it and e-mailed to the customer by itself; a job without a rebate, with nothing in doubt, gets
+  its invoice made as well. An administrator has to enter the company's name and ABN first. Merged into
+  `main` the same day.
+- **Decided, not built:** having Xero make the same invoice (23 December); how, and what is needed for it, is
+  in [docs/xero-invoices.md](docs/xero-invoices.md).
+- **Next (asked for on 23 December):** a page of all customers, and an account for after-sales that is told
+  when a customer writes to the support mailbox, finds the customer and their earlier orders, and answers.
 - **Decided, not built:** connecting the company hotline to the CRM (18 December), with three
   lines (sales, operations, after-sales), no call recording, and a summary of each call on the
   timeline. The phone provider has not been chosen. RingCentral was met on 21 December: a
   demonstration is to be booked for the week of 11 January, and the provider is to be chosen in
   January. The answers heard and the follow-up e-mail are in
   [docs/ringcentral-questions.md](docs/ringcentral-questions.md).
-- **Not built:** a connection to accounting software, a time zone per customer or salesperson,
+- **Not built:** a time zone per customer or salesperson,
   public holidays in working-day counts, a self-service page for customers, creating Pylon projects
   through the API, converting HEIC photos, a layout for phones, and following which units a job
   takes from stock (each unit taken carries the stock's average freight, and a job that is done is
@@ -101,6 +110,7 @@ What comes before go-live, who does it, and what to have at hand on the day of t
 | [docs/sales-crm-design.md](docs/sales-crm-design.md) | Developers: design, data model, rules, phases | 中文 |
 | [docs/hotline-research.md](docs/hotline-research.md) | Everyone: connecting the company hotline to the CRM: the research, what was decided on 18 December and what is still open; not built | 中文 |
 | [docs/ringcentral-questions.md](docs/ringcentral-questions.md) | Whoever meets RingCentral: how to introduce the business, every question to ask with the answer hoped for, the answers heard on 21 December and the follow-up e-mail | 中文 |
+| [docs/xero-invoices.md](docs/xero-invoices.md) | Everyone, the accountant included: how invoices work now, how Xero is to make them later, what to prepare and what to ask; not built | 中文 |
 
 ## Repository layout
 
@@ -138,6 +148,14 @@ Things worth knowing before changing the code:
   what partners are paid by.
 - **E-mails that go to customers by themselves** are rows in `CustomerNotice`, written from
   templates an admin keeps and fixed at the moment they are queued. The worker sends them.
+- **A tax invoice is never edited.** `packages/core/src/services/invoices.ts` keeps one live invoice
+  per order (a partial unique index says so in the database too); a wrong one is voided with its
+  number, file and reason, and replaced under a new number. What it states is fixed on the row, the
+  seller's details included. The payments are not: they are read from the order each time the PDF is
+  written, so that the final payment shows on it. `settleInvoice` runs inside the transaction that
+  confirms the final payment and never holds that up: whatever keeps the invoice from being made by
+  itself is kept in `OpsJob.invoiceHeld`. The sums are in `packages/core/src/domain/invoice.ts`: the
+  GST is worked out on the price before the discount for the STCs.
 - **Permissions live in the services.** Every function in `packages/core/src/services` checks who is
   acting. Pages and Server Actions only establish the signed-in user and call a service.
 - **Operations' side of an order is hidden from its salesperson.** Timeline entries, files and
@@ -342,7 +360,7 @@ files. Before anything is started the script checks the settings that would othe
 (`DATABASE_URL`, `APP_URL`, `APP_TIMEZONE`, `MAX_UPLOAD_MB`), says in the log which one is wrong,
 and waits up to a minute for the database to take connections. Railway deploys the `main` branch,
 which is the repository's default branch; work is done on another branch and merged into `main`
-when it is to go live.
+when it is to go live. Work that has passed every check is merged without asking; `AGENTS.md` has the rule.
 
 The procedure, the DNS records, working on Railway day to day (variables, logs, rolling back,
 restoring a backup), connecting the website's leads, the first-time set-up inside the CRM, backups

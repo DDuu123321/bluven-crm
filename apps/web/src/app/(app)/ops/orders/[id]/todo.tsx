@@ -19,6 +19,7 @@ const PLACE: Record<OpsTodoKey, string | null> = {
   jobDone: null,
   rebate: '#after',
   certificate: '?tab=documents#folder-compliance_certificate',
+  invoice: '?tab=invoice',
   balance: '#after',
   cost: '?tab=goods#cost',
 };

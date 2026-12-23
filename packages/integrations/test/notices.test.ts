@@ -1,19 +1,25 @@
 // The e-mails the CRM sends to customers by itself, on their way out: through which mailbox,
 // what is left behind on the order, and what happens when they cannot be sent.
+import type { Readable } from 'node:stream';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   acceptHandoff,
   addOpsNote,
   cancelOrder,
+  confirmFinalPayment,
   createInstaller,
   getOperationsSettings,
+  getOrderInvoices,
   listNotices,
+  makeInvoice,
   markJobDone,
   parseDateOnly,
   retryNotice,
+  sendInvoice,
   sendScheduleNotice,
   setRebateApplied,
   systemCtx,
+  updateCompanyDetails,
   updateOperationsSettings,
   updateOpsJob,
   uploadDocument,
@@ -30,9 +36,16 @@ let ctx: Ctx;
 /** Just enough of a mail service to send with. */
 class Outbox {
   sent: (OutgoingMail & { account: string })[] = [];
+  uploads: { name: string; body: Buffer }[] = [];
   fail: MailApiError | null = null;
   api = (account: { providerAccountId: string }): MailApi =>
     ({
+      uploadAttachment: async (_accountId: string, name: string, body: Readable) => {
+        const chunks: Buffer[] = [];
+        for await (const c of body) chunks.push(c as Buffer);
+        this.uploads.push({ name, body: Buffer.concat(chunks) });
+        return { storeName: 'store', attachmentName: name, attachmentPath: `/up/${this.uploads.length}` };
+      },
       send: async (_accountId: string, mail: OutgoingMail) => {
         if (this.fail) throw this.fail;
         this.sent.push({ ...mail, account: account.providerAccountId });
@@ -234,6 +247,80 @@ describe('sending the e-mails to customers', () => {
     expect(await setAsideCustomerNotices(ctx)).toBe(1);
     expect((await listNotices(db, orderId))[0]).toMatchObject({ status: 'SKIPPED', note: expect.stringContaining('Customer e-mail is not set up on this server') });
     expect(await setAsideCustomerNotices(ctx)).toBe(0);
+  });
+});
+
+describe('sending an invoice', () => {
+  const ops = () => as(w.ops, w.clock);
+  /** An installed job with its invoice made. */
+  async function invoiced(over: Record<string, unknown> = {}) {
+    await updateCompanyDetails(as(await makeUser(['ADMIN']), w.clock), { legalName: 'Sunny Example Pty Ltd', abn: '51824753556', address: '1 Example St, Sydney NSW 2000', email: '', phone: '', accountName: '', bsb: '', accountNumber: '', footer: '' });
+    const { orderId } = await orderAt(w, 'INSTALLED', over);
+    const { id } = await makeInvoice(ops(), { orderId, issuedOn: null, billToName: 'Jane Smith', billToAddress: '12 Sample St', description: 'Solar system', payableCents: 900_000, rebateCents: 0 });
+    return { orderId, invoiceId: id };
+  }
+  const notice = async (orderId: string) => (await listNotices(db, orderId)).find((n) => n.kind === 'INVOICE')!;
+
+  it('goes out with its file once the final payment is confirmed, and stays on the order with it', async () => {
+    await mailbox(w.ops.id, 'olly@bluven.example');
+    const { orderId } = await invoiced();
+    await send();
+    const before = outbox.sent.length;
+    expect(outbox.uploads).toEqual([]);
+    // Finance has confirmed it, who has no mailbox in the CRM.
+    await confirmFinalPayment(as(w.fin, w.clock), { orderId, amountCents: 810_000 });
+    expect(await send()).toEqual({ sent: 1, waiting: 0, stopped: 0 });
+    const mail = outbox.sent[before]!;
+    expect(mail).toMatchObject({ from: 'olly@bluven.example', to: ['jane@example.com'], subject: 'Your Bluven tax invoice INV-2026-00001', attachments: [{ attachmentName: 'INV-2026-00001.pdf', attachmentPath: '/up/1' }] });
+    expect(mail.html).toContain('It is paid in full.');
+    expect(outbox.uploads).toEqual([{ name: 'INV-2026-00001.pdf', body: expect.any(Buffer) }]);
+    expect(outbox.uploads[0]!.body.subarray(0, 5).toString()).toBe('%PDF-');
+
+    const { live } = (await getOrderInvoices(ops(), orderId))!;
+    expect(live).toMatchObject({ sentAt: w.clock.current, sending: false });
+    const email = (await getOrderMail(ops(), orderId)).emails.find((e) => e.subject.includes('INV-'))!;
+    expect(email).toMatchObject({ direction: 'OUT', fromOperations: true, attachments: [{ fileName: 'INV-2026-00001.pdf', documentId: live!.documentId }] });
+    // The salesperson sees nothing of it.
+    expect((await getOrderMail(as(w.sam, w.clock), orderId)).emails).toEqual([]);
+  });
+
+  it('is sent as it stands when it goes, and not at all once it is voided', async () => {
+    await mailbox(w.ops.id, 'olly@bluven.example');
+    const { orderId, invoiceId } = await invoiced();
+    await send();
+    const before = outbox.sent.length;
+    await sendInvoice(ops(), { invoiceId });
+    // Voided behind the CRM's back, as if in the very moment it goes out.
+    await db.invoice.update({ where: { id: invoiceId }, data: { status: 'VOID' } });
+    expect(await send()).toEqual({ sent: 0, waiting: 0, stopped: 1 });
+    expect(await notice(orderId)).toMatchObject({ status: 'SKIPPED', note: 'The invoice was voided before this went out.' });
+    expect(outbox.sent).toHaveLength(before);
+    expect(outbox.uploads).toEqual([]);
+  });
+
+  it('is tried again when its file cannot be handed over', async () => {
+    await mailbox(w.ops.id, 'olly@bluven.example');
+    const { orderId, invoiceId } = await invoiced();
+    await send();
+    await sendInvoice(ops(), { invoiceId });
+    const works = outbox.api({ providerAccountId: 'acc' });
+    const refuses = { ...works, uploadAttachment: async () => Promise.reject(new MailApiError('Zoho Mail answered 503', 503, true)) } as unknown as MailApi;
+    expect(await sendCustomerNotices(ctx, { apiFor: () => refuses })).toEqual({ sent: 0, waiting: 1, stopped: 0 });
+    expect(await notice(orderId)).toMatchObject({ status: 'PENDING', note: expect.stringContaining('Trying again in 5 minutes') });
+    w.clock.advanceMinutes(6);
+    expect(await send()).toEqual({ sent: 1, waiting: 0, stopped: 0 });
+    expect(await notice(orderId)).toMatchObject({ status: 'SENT' });
+  });
+
+  it('tells operations when it could not go out, also after finance confirmed the payment', async () => {
+    const { orderId } = await invoiced();
+    await confirmFinalPayment(as(w.fin, w.clock), { orderId, amountCents: 810_000 });
+    // Nobody in operations has a mailbox.
+    await send();
+    expect(await notice(orderId)).toMatchObject({ status: 'SKIPPED', note: expect.stringContaining('no mailbox to send it from') });
+    const told = await db.notification.findMany({ where: { type: 'mail.notice_failed', title: { contains: '“Invoice”' } } });
+    expect(told.map((n) => n.userId)).toEqual([w.ops.id]);
+    expect(told[0]).toMatchObject({ href: `/ops/orders/${orderId}?tab=email#notices` });
   });
 });
 

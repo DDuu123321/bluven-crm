@@ -12,6 +12,7 @@ const WHEN: Record<NoticeKind, string> = {
   WELCOME: 'Goes out when operations accepts an order for the first time.',
   SCHEDULE: 'Goes out when operations presses “Send the dates to the customer”, once the installation date and the delivery are settled, and again whenever they send changed dates.',
   JOB_DONE: 'Goes out when operations marks the job as done.',
+  INVOICE: 'Goes out with the invoice as a PDF when the final payment is confirmed. Unticked, it never goes out by itself; operations can still send an invoice by hand, with this text.',
 };
 
 export default async function OperationsSettingsPage() {

@@ -1,11 +1,12 @@
 import type { Db, DocScope, LeadSourceKind } from '@bluven/db';
 import { newId } from '../ids';
 
-/** Keys of the built-in document types that back quotes, contracts and deposits. */
+/** Keys of the built-in document types that back quotes, contracts, deposits and invoices. */
 export const DOC_TYPE = {
   signedContract: 'signed_contract',
   depositProof: 'deposit_proof',
   quote: 'quote',
+  invoice: 'invoice',
 } as const;
 
 /** Key of the folder electricity bills are filed in. Files there are read for the meter number and usage. */
@@ -46,6 +47,7 @@ const DOC_TYPES: DocTypeSeed[] = [
   // What operations collects once the order is theirs.
   { key: 'approvals', label: 'Approvals and certificates', description: 'Connection approval and other paperwork for the job.', scope: 'ORDER', isRequiredForHandoff: false, isSystem: false, neverAutoDelete: true, sortOrder: 75 },
   { key: CERTIFICATE_DOC_TYPE, label: 'Certificate of compliance', description: 'The certificate for the finished installation. The salesperson is told when it is filed, so they can pass it on to the customer.', scope: 'ORDER', isRequiredForHandoff: false, isSystem: false, neverAutoDelete: true, sortOrder: 77 },
+  { key: DOC_TYPE.invoice, label: 'Invoice', description: 'The tax invoice for the customer, as the CRM wrote it.', scope: 'ORDER', isRequiredForHandoff: false, isSystem: true, neverAutoDelete: true, sortOrder: 78 },
   { key: 'installation_photos', label: 'Photos of the finished installation', description: 'Taken by the installer when the job is done.', scope: 'PROPERTY', isRequiredForHandoff: false, isSystem: false, neverAutoDelete: false, sortOrder: 80 },
   { key: 'other', label: 'Other documents', description: '', scope: 'ORDER', isRequiredForHandoff: false, isSystem: false, neverAutoDelete: false, sortOrder: 90 },
 ];

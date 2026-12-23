@@ -474,6 +474,7 @@ model Order {
   stockMovements StockMovement[]
   jobCosts       JobCost[]
   quoteReadings  QuoteReading[]
+  invoices       Invoice[]
 
   // ---- document retention (counted from the day the order ended)
   /// Set by "Keep for another year": none of this order's documents expires before this moment.
@@ -646,6 +647,7 @@ model Document {
   /// The e-mail attachment this document was filed from, if any.
   emailAttachments EmailAttachment[]
   billReading      BillReading?
+  invoice          Invoice?
 
   /// Set when the file left storage, 30 days after the document was deleted. The row stays as the
   /// record. The bytes themselves stay for as long as another document that is not purged uses the
@@ -845,6 +847,9 @@ model OpsJob {
   finalAmountCents      Int?
   finalReceivedOn       DateTime? @db.Date
   finalNote             String    @default("")
+  /// Why the invoice did not go to the customer by itself when the final payment was confirmed.
+  /// Empty when it did, and once operations has sent it.
+  invoiceHeld           String    @default("")
 
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
@@ -1093,6 +1098,45 @@ model PurchaseOrderLine {
   @@index([arrivedWarehouseId])
 }
 
+/// The invoice for an order: the whole price in one, with what has been paid of it. Its facts are
+/// fixed when it is made. One that is wrong is voided and a new one made, with a number of its own.
+/// What has been paid is not kept here: it is read from the deposit and the final payment whenever
+/// the file is written.
+model Invoice {
+  id            String    @id
+  orderId       String
+  order         Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  /// INV-2026-00001. Numbers are never used twice, voided ones included.
+  number        String    @unique
+  /// "ISSUED" or "VOID". An order has at most one that is not void.
+  status        String    @default("ISSUED")
+  issuedOn      DateTime  @db.Date
+  /// The company's details as they stood when the invoice was made.
+  seller        Json
+  billToName    String
+  billToAddress String
+  description   String
+  /// What the customer pays, including GST: the price less the discount for the certificates.
+  payableCents  Int
+  /// The discount given for the certificates (STCs) the customer assigned to us. 0 without one.
+  rebateCents   Int       @default(0)
+  /// The GST in the price before that discount.
+  gstCents      Int
+  /// The file as it was last written.
+  documentId    String?   @unique
+  document      Document? @relation(fields: [documentId], references: [id], onDelete: SetNull)
+  /// Made by the CRM itself when the final payment was confirmed.
+  automatic     Boolean   @default(false)
+  createdById   String?
+  createdAt     DateTime  @default(now())
+  voidedAt      DateTime?
+  voidedById    String?
+  voidReason    String    @default("")
+
+  @@index([orderId])
+  @@index([status, createdAt])
+}
+
 /// An e-mail the CRM sends to the customer by itself at a fixed point: the welcome when operations
 /// accepts, the dates of the installation, the thank-you when the job is done. Written out
 /// when it is queued, sent by the background process through the operations mailbox.
@@ -1100,14 +1144,15 @@ model CustomerNotice {
   id             String    @id
   orderId        String
   order          Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  /// "WELCOME", "SCHEDULE" or "JOB_DONE".
+  /// "WELCOME", "SCHEDULE", "JOB_DONE" or "INVOICE".
   kind           String
   /// "PENDING", "SENT", "FAILED" (given up) or "SKIPPED" (could not be sent at all, see `note`).
   status         String    @default("PENDING")
   toAddress      String    @default("")
   subject        String
   body           String
-  /// What the text was written from, for example the dates it announced.
+  /// What the text was written from, for example the dates it announced. For an invoice: which one
+  /// it is, and the file that goes with it.
   payload        Json      @default("{}")
   attempts       Int       @default(0)
   nextAttemptAt  DateTime?

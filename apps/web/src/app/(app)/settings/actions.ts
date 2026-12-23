@@ -12,6 +12,7 @@ import {
   resetUserPassword,
   revokePreviousIntakeToken,
   rotateIntakeToken,
+  updateCompanyDetails,
   updateDocumentType,
   updateLeadOrigin,
   updateLeadSource,
@@ -160,6 +161,26 @@ export async function updateOperationsAction(formData: FormData): Promise<Action
       mailboxUserId: str(formData, 'mailboxUserId') || null,
       notices,
       welcomeByState,
+    });
+    return { message: 'Saved.' };
+  });
+}
+
+// ---- the company's details for invoices
+
+export async function updateCompanyAction(formData: FormData): Promise<ActionResult> {
+  if (!validArgs(formData)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await updateCompanyDetails(ctx, {
+      legalName: str(formData, 'legalName'),
+      abn: str(formData, 'abn'),
+      address: str(formData, 'address'),
+      email: str(formData, 'email'),
+      phone: str(formData, 'phone'),
+      accountName: str(formData, 'accountName'),
+      bsb: str(formData, 'bsb'),
+      accountNumber: str(formData, 'accountNumber'),
+      footer: str(formData, 'footer'),
     });
     return { message: 'Saved.' };
   });

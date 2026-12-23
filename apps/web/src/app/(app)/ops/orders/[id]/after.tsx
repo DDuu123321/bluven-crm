@@ -1,7 +1,8 @@
 import Link from 'next/link';
-import { REBATE_METHODS, REBATE_METHOD_LABEL, rebateApplies, type OperationsView } from '@bluven/core';
+import { REBATE_METHODS, REBATE_METHOD_LABEL, rebateApplies, type InvoiceOutlook, type OperationsView } from '@bluven/core';
 import { t } from '#i18n';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
+import { InvoiceHint } from '@/components/invoices';
 import { AfterInstallation } from '@/components/operations';
 import { Card, CardBody, CardHeader, Input, Label, Select, Textarea, buttonClass } from '@/components/ui';
 import { askForBalanceAction, finalPaymentAction, rebateAppliedAction, rebateNotAppliedAction, rebateReceivedAction } from '../../actions';
@@ -119,7 +120,7 @@ export function AfterCard({ o, view }: { o: OpsOrder; view: OperationsView }) {
 }
 
 /** The balance is in the account: closing the job, with what arrived if that is known. */
-export function FinalPaymentModal({ orderId, orderNo, today }: { orderId: string; orderNo: string; today: string }) {
+export function FinalPaymentModal({ orderId, orderNo, today, outlook }: { orderId: string; orderNo: string; today: string; outlook: InvoiceOutlook | undefined }) {
   return (
     <Modal
       trigger={t('Final payment received')}
@@ -149,6 +150,7 @@ export function FinalPaymentModal({ orderId, orderNo, today }: { orderId: string
           </Label>
           <Textarea id="final-note" name="note" rows={2} placeholder={t('Bank reference, or anything unusual about the payment')} />
         </div>
+        <InvoiceHint outlook={outlook} />
         <FormMessage />
         <div className="flex justify-end gap-2">
           <CancelButton />

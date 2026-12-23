@@ -1,0 +1,126 @@
+import Link from 'next/link';
+import { notFound } from 'next/navigation';
+import { INVOICE_PAGE, can, companyDetailsComplete, formatCents, getCompanyDetails, isManager, listInvoices, listInvoicesToMake, seesInvoices } from '@bluven/core';
+import { retell, rich, t } from '#i18n';
+import { InvoiceBadge, InvoiceBalance, InvoiceFile } from '@/components/invoices';
+import { Alert, Card, CardHeader, EmptyState, LinkButton, PageHeader, StageBadge, Table, Tabs, Td } from '@/components/ui';
+import { fmtDate, formatDateOnly } from '@/lib/fmt';
+import { one } from '@/lib/params';
+import { pageTitle, requireSession } from '@/lib/session';
+
+export const generateMetadata = pageTitle('Invoices');
+
+/** Every invoice, and the jobs that are done and have none. Operations makes them; the managers and finance read them. */
+export default async function InvoicesPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const { user, ctx } = await requireSession();
+  if (!seesInvoices(user)) notFound();
+  const makes = can(user, 'ops.handoffs');
+  const missing = await listInvoicesToMake(ctx);
+  const requested = one((await searchParams).tab);
+  const tab = requested === 'without' || requested === 'made' ? requested : makes && missing.rows.some((r) => r.missing) ? 'without' : 'made';
+  const [made, company] = await Promise.all([tab === 'made' ? listInvoices(ctx) : { rows: [], more: false }, getCompanyDetails(ctx.db)]);
+  /** Where this person reads the order. Finance has no page of it. */
+  const orderLink = (id: string, no: string) => {
+    const href = makes ? `/ops/orders/${id}?tab=invoice` : isManager(user) ? `/orders/${id}?tab=operations` : null;
+    return href ? (
+      <Link href={href} className="font-medium text-brand-700 hover:underline">
+        {no}
+      </Link>
+    ) : (
+      <span className="font-medium text-slate-900">{no}</span>
+    );
+  };
+
+  return (
+    <>
+      <PageHeader title={t('Invoices')} description={t('The tax invoices for the customers. Operations makes one on the “Invoice” tab of the order. Once the final payment is confirmed, the customer gets it by e-mail by itself.')} />
+      {!companyDetailsComplete(company) && (
+        <div className="mb-4">
+          <Alert tone="amber" title={t('The company’s details are missing')}>
+            {can(user, 'admin.settings')
+              ? rich(t('An invoice needs the company’s name and ABN. Fill them in under <a>Company details</a>.'), { a: (c) => <Link href="/settings/company" className="font-medium underline">{c}</Link> })
+              : t('An invoice needs the company’s name and ABN. An administrator fills them in under Administration, “Company details”.')}
+          </Alert>
+        </div>
+      )}
+      <Tabs
+        current={tab}
+        tabs={[
+          { key: 'without', label: t('Jobs without an invoice'), href: '/invoices?tab=without', count: missing.rows.length },
+          { key: 'made', label: t('Invoices made'), href: '/invoices?tab=made' },
+        ]}
+      />
+      {tab === 'without' && (
+        <Card>
+          <CardHeader title={t('Jobs without an invoice')} description={t('The installation is done and the order has no invoice. The longest ago first.')} />
+          {missing.rows.length === 0 ? (
+            <EmptyState title={t('Every finished job has its invoice')} />
+          ) : (
+            <Table head={[t('Order'), t('Customer'), t('Installed'), t('Accepted proposal'), t('What is to be done'), ...(makes ? [''] : [])]}>
+              {missing.rows.map((r) => (
+                <tr key={r.orderId}>
+                  <Td>
+                    {orderLink(r.orderId, r.orderNo)}
+                    <div className="mt-1">
+                      <StageBadge stage={r.stage} />
+                    </div>
+                  </Td>
+                  <Td className="text-slate-900">{r.customerName}</Td>
+                  <Td className="text-slate-600">{fmtDate(r.jobDoneAt)}</Td>
+                  <Td className="tabular-nums text-slate-900">{r.payableCents !== null ? formatCents(r.payableCents) : <span className="text-slate-400">{t('Not known')}</span>}</Td>
+                  <Td className="max-w-sm whitespace-normal text-slate-600">{r.missing ? retell(r.missing) : t('Nothing: the CRM makes and sends it with the final payment.')}</Td>
+                  {makes && (
+                    <Td className="text-right">
+                      <LinkButton href={`/ops/orders/${r.orderId}?tab=invoice`} size="sm" variant={r.missing ? 'primary' : 'secondary'}>
+                        {r.missing ? t('Make the invoice') : t('Open')}
+                      </LinkButton>
+                    </Td>
+                  )}
+                </tr>
+              ))}
+            </Table>
+          )}
+        </Card>
+      )}
+      {tab === 'made' && (
+        <Card>
+          <CardHeader title={t('Invoices made')} description={t('Newest first. One that was wrong is voided and stays in the list with its number.')} />
+          {made.rows.length === 0 ? (
+            <EmptyState title={t('No invoice has been made yet')} />
+          ) : (
+            <Table head={[t('Number'), t('Order'), t('Invoice to'), t('Date of issue'), t('Amount'), t('Still open|money'), t('Customer has it'), '']}>
+              {made.rows.map((i) => (
+                <tr key={i.id} className={i.isVoid ? 'opacity-60' : ''}>
+                  <Td className="font-medium text-slate-900">{i.number}</Td>
+                  <Td>
+                    {orderLink(i.orderId, i.orderNo)}
+                    {!i.isVoid && i.sideState !== 'NONE' && (
+                      <div className="mt-1">
+                        <StageBadge stage={i.stage} sideState={i.sideState} />
+                      </div>
+                    )}
+                  </Td>
+                  <Td className="text-slate-900">{i.billToName}</Td>
+                  <Td className="text-slate-600">{formatDateOnly(i.issuedOn)}</Td>
+                  <Td className="tabular-nums text-slate-900">
+                    {formatCents(i.payableCents)}
+                    <div className="text-xs text-slate-500">{t('GST {amount}', { amount: formatCents(i.gstCents) })}</div>
+                  </Td>
+                  <Td className="tabular-nums text-slate-700">{i.isVoid ? <span className="text-slate-300">—</span> : <InvoiceBalance cents={i.balanceCents} />}</Td>
+                  <Td>
+                    <InvoiceBadge invoice={i} />
+                    <div className="max-w-48 text-xs whitespace-normal text-slate-500">{i.isVoid ? i.voidReason : fmtDate(i.sentAt)}</div>
+                  </Td>
+                  <Td className="text-right">
+                    <InvoiceFile invoice={i} />
+                  </Td>
+                </tr>
+              ))}
+            </Table>
+          )}
+        </Card>
+      )}
+      {(tab === 'made' ? made.more : missing.more) && <p className="mt-3 text-sm text-slate-500">{t('Only {n} are shown.', { n: INVOICE_PAGE })}</p>}
+    </>
+  );
+}

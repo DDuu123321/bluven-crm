@@ -618,6 +618,78 @@ test('the salesperson is asked for the balance, and does not follow what operati
   await manager.context.close();
 });
 
+test('operations read what every job costs in one place, and make the invoice', async ({ browser }) => {
+  const { context, page } = await signIn(browser, 'ops');
+  const menu = page.getByRole('navigation', { name: 'Main' });
+
+  // ---- the cost of every job, on a page of its own
+  await menu.getByRole('link', { name: 'Costs' }).click();
+  await expect(page.getByRole('heading', { name: 'Costs', exact: true })).toBeVisible();
+  const job = page.getByRole('row').filter({ hasText: orderNo });
+  await expect(job.getByText('$3,275.00', { exact: true })).toBeVisible();
+  await expect(job.getByText('No installation cost entered.')).toBeVisible();
+  await job.getByRole('button', { name: 'Enter a cost' }).click();
+  const cost = page.getByRole('dialog', { name: `Enter a cost of ${orderNo}` });
+  await cost.getByLabel('For', { exact: true }).selectOption({ label: 'Installation' });
+  await cost.getByLabel('Amount, without GST').fill('1450');
+  await cost.getByRole('button', { name: 'Enter the cost' }).click();
+  await expect(job.getByText('$4,725.00', { exact: true })).toBeVisible();
+  await expect(job.getByText('No installation cost entered.')).toHaveCount(0);
+  await shot(page, '30-costs');
+
+  // ---- the invoice waits for the company's details
+  await menu.getByRole('link', { name: /^Invoices\s*1$/ }).click();
+  await expect(page.getByText('The company’s details are missing')).toBeVisible();
+  const waiting = page.getByRole('row').filter({ hasText: orderNo });
+  await expect(waiting.getByText('The company’s details for invoices are not filled in yet.', { exact: false })).toBeVisible();
+
+  const admin = await signIn(browser, 'admin');
+  await admin.page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Company details' }).click();
+  await admin.page.getByLabel('Registered name of the company').fill('Sunny Example Pty Ltd');
+  await admin.page.getByLabel('ABN').fill('51 824 753 557');
+  await admin.page.getByLabel('BSB').fill('062-000');
+  await admin.page.getByLabel('Account number').fill('1234 5678');
+  await admin.page.getByRole('button', { name: 'Save' }).click();
+  await expect(admin.page.getByText('This number is not a valid one.', { exact: false })).toBeVisible();
+  await admin.page.getByLabel('ABN').fill('51 824 753 556');
+  await admin.page.getByRole('button', { name: 'Save' }).click();
+  await expect(admin.page.getByText('Saved.')).toBeVisible();
+  await shot(admin.page, '31-company-details');
+  await admin.context.close();
+
+  // ---- with a rebate, only operations knows what was taken off the price for it
+  await page.reload();
+  await expect(page.getByText('The company’s details are missing')).toHaveCount(0);
+  await expect(waiting.getByText('The job comes with a rebate', { exact: false })).toBeVisible();
+  await shot(page, '32-invoices-to-make');
+  await waiting.getByRole('link', { name: 'Make the invoice' }).click();
+  await expect(page.getByLabel('What the customer pays in all, including GST ($)')).toHaveValue('18500.00');
+  await expect(page.getByText('Noted for the rebate of this job: $3,200.00.', { exact: false })).toBeVisible();
+  await expect(page.getByLabel('Invoice to')).toHaveValue('Jane Smith');
+  await page.getByLabel('STC discount already taken off that price ($)').fill('3200');
+  await page.getByRole('button', { name: 'Make the invoice' }).click();
+  const invoice = page.locator('#invoice');
+  await expect(invoice.getByText('Not sent yet')).toBeVisible();
+  await expect(invoice.getByText('$21,700.00')).toBeVisible();
+  // The GST is in the price before the discount: 21,700 ÷ 11.
+  await expect(invoice.getByText('$1,972.73')).toBeVisible();
+  await expect(invoice.getByText('$16,650.00')).toBeVisible();
+  const pdfFile = await context.request.get((await invoice.getByRole('link', { name: 'Open the PDF' }).getAttribute('href'))!);
+  expect(pdfFile.headers()['content-type']).toContain('application/pdf');
+  expect((await pdfFile.body()).subarray(0, 5).toString()).toBe('%PDF-');
+
+  // ---- one that is wrong is not changed: it is voided, and the new one has a number of its own
+  await page.getByRole('button', { name: 'Replace it' }).click();
+  const again = page.getByRole('dialog');
+  await again.getByLabel(/^What is wrong with INV-/).fill('The discount was 3,300');
+  await again.getByLabel('STC discount already taken off that price ($)').fill('3300');
+  await again.getByRole('button', { name: /^Void INV-\d{4}-00001 and make the new one$/ }).click();
+  await expect(invoice.getByRole('heading', { name: /^INV-\d{4}-00002/ })).toBeVisible();
+  await expect(page.getByText('The discount was 3,300', { exact: false })).toBeVisible();
+  await shot(page, '33-invoice');
+  await context.close();
+});
+
 test('finance confirms the final payment and the job is closed', async ({ browser }) => {
   const fin = await signIn(browser, 'fin');
   // The deposit was confirmed by operations; finance was told.
@@ -630,6 +702,7 @@ test('finance confirms the final payment and the job is closed', async ({ browse
   await expect(fin.page.getByText('$16,650.00').first()).toBeVisible();
   await fin.page.getByRole('button', { name: 'Final payment received' }).click();
   const dialog = fin.page.getByRole('dialog');
+  await expect(dialog.getByText(/^The customer gets the invoice INV-\d{4}-00002 by e-mail, with this payment on it\.$/)).toBeVisible();
   await dialog.getByLabel(/^Amount received/).fill('16650');
   await dialog.getByLabel(/^Note/).fill('NAB 20270115-7731');
   await dialog.getByRole('button', { name: 'Close the job' }).click();
@@ -638,6 +711,16 @@ test('finance confirms the final payment and the job is closed', async ({ browse
   await expect(fin.page.getByRole('cell', { name: orderNo })).toBeVisible();
   await expect(fin.page.getByRole('cell', { name: 'NAB 20270115-7731' })).toBeVisible();
   await shot(fin.page, '12-finance-final-payments');
+  // The invoice is on its way to the customer, paid in full. Finance reads it, and makes none.
+  await fin.page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Invoices' }).click();
+  const paid = fin.page.getByRole('row').filter({ hasText: /INV-\d{4}-00002/ });
+  await expect(paid.getByText('Paid in full')).toBeVisible();
+  await expect(paid.getByText('On its way')).toBeVisible();
+  await expect(fin.page.getByRole('row').filter({ hasText: /INV-\d{4}-00001/ }).getByText('Void', { exact: true })).toBeVisible();
+  const opened = await fin.context.request.get((await paid.getByRole('link', { name: 'Open the PDF' }).getAttribute('href'))!);
+  expect(opened.status()).toBe(200);
+  await fin.page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name: 'Jobs without an invoice' }).click();
+  await expect(fin.page.getByText('Every finished job has its invoice')).toBeVisible();
   await fin.context.close();
 
   const sam = await signIn(browser, 'sam');

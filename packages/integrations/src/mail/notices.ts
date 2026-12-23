@@ -1,13 +1,15 @@
 // Sending the e-mails the CRM writes to customers by itself: the welcome, the dates of the
-// installation, the thank-you that asks for the balance. They are queued by the steps
+// installation, the thank-you, the invoice with its file. They are queued by the steps
 // operations takes; this sends them through the operations mailbox and files what was sent on
 // the order, like any other e-mail.
-import type { CustomerNotice } from '@bluven/db';
+import type { CustomerNotice, Document } from '@bluven/db';
 import {
   NOTICE_KIND_LABEL,
   NO_NOTICE_MAILBOX,
   addActivity,
+  can,
   fullName,
+  getStorage,
   inTx,
   newId,
   noticeMailbox,
@@ -41,9 +43,20 @@ async function stop(ctx: Ctx, notice: CustomerNotice & { order: { orderNo: strin
   await ctx.db.customerNotice.update({ where: { id: notice.id }, data: { status, nextAttemptAt: null, note: note.slice(0, 500) } });
   const what = NOTICE_KIND_LABEL[notice.kind as NoticeKind] ?? notice.kind;
   const news = { type: 'mail.notice_failed', title: `${notice.order.orderNo}: the “${what}” e-mail to the customer was not sent`, body: note, href: `/ops/orders/${notice.orderId}?tab=email#notices`, orderId: notice.orderId };
-  // Whoever took the step, and failing that everyone in operations.
-  if (notice.createdById) await notifyUsers(ctx.db, ctx, [notice.createdById], news);
+  // Whoever took the step, and failing that everyone in operations. Finance can take one of them (the
+  // final payment), but cannot open the order to send the e-mail again: then it is for operations.
+  const sender = notice.createdById ? await ctx.db.user.findUnique({ where: { id: notice.createdById }, select: { id: true, roles: true, isActive: true } }) : null;
+  if (notice.createdById && sender?.isActive && can(sender, 'ops.handoffs')) await notifyUsers(ctx.db, ctx, [notice.createdById], news);
   else await notifyRoles(ctx.db, ctx, ['OPS'], news);
+}
+
+/** The file that goes with an e-mail: the invoice as it is now. `gone`: it was voided, or its file is not there. */
+async function fileOf(ctx: Ctx, notice: CustomerNotice): Promise<{ file: Document | null; gone: boolean }> {
+  if (notice.kind !== 'INVOICE') return { file: null, gone: false };
+  const invoiceId = (notice.payload as { invoiceId?: string } | null)?.invoiceId;
+  const invoice = invoiceId ? await ctx.db.invoice.findUnique({ where: { id: invoiceId }, include: { document: true } }) : null;
+  const file = invoice?.status === 'ISSUED' && invoice.document && !invoice.document.deletedAt ? invoice.document : null;
+  return { file, gone: !file };
 }
 
 /**
@@ -77,11 +90,18 @@ export async function sendCustomerNotices(base: Ctx, deps: MailDeps = {}, limit 
         run.stopped++;
         continue;
       }
+      const { file, gone } = await fileOf(ctx, notice);
+      if (gone) {
+        await stop(ctx, notice, 'SKIPPED', 'The invoice was voided before this went out.');
+        run.stopped++;
+        continue;
+      }
       const html = textToHtml(notice.body);
       let sent: { messageId: string | null; messageIdHeader?: string | null };
       try {
         const api: MailApi = deps.apiFor ? deps.apiFor(mailbox) : mailApiFor(ctx.db, mailbox, deps);
-        sent = await api.send(mailbox.providerAccountId, { from: mailbox.address, to: [notice.toAddress], cc: [], subject: notice.subject, html, attachments: [] });
+        const attachments = file ? [await api.uploadAttachment(mailbox.providerAccountId, file.fileName, getStorage().createReadStream(file.storageKey))] : [];
+        sent = await api.send(mailbox.providerAccountId, { from: mailbox.address, to: [notice.toAddress], cc: [], subject: notice.subject, html, attachments });
       } catch (e) {
         // Anything else than the mail service's own answers is unforeseen. It is tried again and given up on
         // like them: thrown on, it would leave the e-mail waiting for ever without a word on the order.
@@ -145,6 +165,7 @@ export async function sendCustomerNotices(base: Ctx, deps: MailDeps = {}, limit 
             createdAt: now,
           },
         });
+        if (file) await tx.emailAttachment.create({ data: { id: newId('ema'), messageId: emailId, fileName: file.fileName, mimeType: file.mimeType, sizeBytes: file.sizeBytes, documentId: file.id, createdAt: now } });
         await tx.customerNotice.update({ where: { id: notice.id }, data: { status: 'SENT', sentAt: now, nextAttemptAt: null, note: '', emailMessageId: emailId, attempts: { increment: 1 } } });
       }).catch(async (e: unknown) => {
         console.error(`[mail] the ${notice.kind} e-mail of ${notice.order.orderNo} went out but could not be filed`, e);

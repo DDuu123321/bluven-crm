@@ -35,6 +35,8 @@ export * from './services/purchasing';
 export * from './services/stock';
 export * from './services/quotelist';
 export * from './services/costs';
+export * from './services/invoices';
+export * from './invoice-pdf';
 export * from './services/installers';
 export * from './services/customers';
 export * from './services/admin';

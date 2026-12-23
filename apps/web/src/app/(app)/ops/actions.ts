@@ -20,6 +20,7 @@ import {
   deletePurchaseOrder,
   linkJobLine,
   linkJobLineToNew,
+  makeInvoice,
   markJobDone,
   markListChecked,
   markPurchaseArrived,
@@ -31,6 +32,7 @@ import {
   removePurchaseLine,
   retryNotice,
   returnHandoff,
+  sendInvoice,
   sendScheduleNotice,
   setHasRebate,
   setJobEquipment,
@@ -44,6 +46,7 @@ import {
   updatePurchaseOrder,
   updateSupplier,
   updateWarehouse,
+  voidInvoice,
   ValidationError,
 } from '@bluven/core';
 import { readQuoteNow, sendOrderEmail } from '@bluven/integrations';
@@ -220,6 +223,43 @@ export async function finalPaymentAction(orderId: string, formData: FormData): P
   return runAction(async (ctx) => {
     await confirmFinalPayment(ctx, { orderId, amountCents: money(formData, 'amount'), receivedOn: dateOnly(formData, 'receivedOn'), note: str(formData, 'note') });
     return { message: 'The job is closed.' };
+  });
+}
+
+// ---- the invoice
+
+/** Makes the invoice of an order, in place of the one it has when a reason is given. */
+export async function makeInvoiceAction(orderId: string, formData: FormData): Promise<ActionResult> {
+  if (!validArgs(orderId, formData)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    const { number } = await makeInvoice(ctx, {
+      orderId,
+      issuedOn: dateOnly(formData, 'issuedOn'),
+      billToName: str(formData, 'billToName'),
+      billToAddress: str(formData, 'billToAddress'),
+      description: str(formData, 'description'),
+      payableCents: money(formData, 'payable'),
+      rebateCents: money(formData, 'rebate'),
+      replaceReason: str(formData, 'reason'),
+    });
+    return { message: `Invoice ${number} is made.` };
+  });
+}
+
+export async function voidInvoiceAction(invoiceId: string, formData: FormData): Promise<ActionResult> {
+  if (!validArgs(invoiceId, formData)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await voidInvoice(ctx, { invoiceId, reason: str(formData, 'reason') });
+    return { message: 'Voided.' };
+  });
+}
+
+export async function sendInvoiceAction(invoiceId: string): Promise<ActionResult> {
+  if (!validArgs(invoiceId)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    const outcome = await sendInvoice(ctx, { invoiceId });
+    if (outcome !== 'queued') throw new ValidationError('It could not be sent. The “Email” tab says why.');
+    return { message: 'On its way.' };
   });
 }
 

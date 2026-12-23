@@ -11,6 +11,12 @@ export const JOB_COST_KIND_LABEL: Record<JobCostKind, string> = {
   INSTALLATION: 'Installation',
   OTHER: 'Other',
 };
+/** The same in a word, for the head of a column. */
+export const JOB_COST_KIND_SHORT: Record<JobCostKind, string> = {
+  DELIVERY: 'Delivery|cost',
+  INSTALLATION: 'Installation',
+  OTHER: 'Other',
+};
 
 /** A purchase order as the freight is shared out over it. */
 export interface FreightOrder {

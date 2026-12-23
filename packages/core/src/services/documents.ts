@@ -49,6 +49,8 @@ export interface AttachOptions {
   replaces?: Document | null;
   /** Added by operations while the order is with them: it stays on their side of the order. */
   opsSide?: boolean;
+  /** What the timeline says, for a file the CRM wrote itself. */
+  summary?: string;
 }
 
 /**
@@ -111,7 +113,7 @@ export async function attachStaged(tx: Tx, ctx: Ctx, order: OrderState, file: St
     customerId: order.customerId,
     orderId: order.id,
     type: 'DOCUMENT',
-    summary: opts.replaces ? `Replaced ${opts.type.label}: ${file.fileName}` : `Uploaded ${opts.type.label}: ${file.fileName}`,
+    summary: opts.summary ?? (opts.replaces ? `Replaced ${opts.type.label}: ${file.fileName}` : `Uploaded ${opts.type.label}: ${file.fileName}`),
     payload: { documentId: id, typeKey: opts.type.key, fileName: file.fileName },
     opsSide: onOpsSide(doc, opts.type.key),
   });
@@ -189,6 +191,7 @@ export async function uploadDocument(ctx: Ctx, input: UploadDocumentInput): Prom
   const type = await ctx.db.documentType.findUnique({ where: { id: input.typeId } });
   if (!type || !type.isActive) throw new ValidationError('Choose a document type.');
   // Quote, contract and deposit files come in through their own flows, which create the matching record.
+  if (type.key === DOC_TYPE.invoice) throw new ValidationError('Invoices are made on the “Invoice” tab of the order.');
   if (type.isSystem) throw new ValidationError(`${type.label} files are added from the “Proposal & deposit” tab of the order.`);
 
   const staged = await stageUpload(input.body, input.fileName);
@@ -243,6 +246,7 @@ export async function deleteDocument(ctx: Ctx, input: { documentId: string }): P
     if (role === 'OPS' && doc.uploadedById !== actorId(ctx)) throw new ForbiddenError('This file was added by sales. Only the salesperson or a manager can remove it.');
     if (doc.type.key === DOC_TYPE.signedContract) throw new ConflictError('Contract files are kept as a record. To take a contract off the order, remove the contract.');
     if (doc.type.key === DOC_TYPE.depositProof) throw new ConflictError('Deposit files are kept as a record. To take a submission back, withdraw the deposit.');
+    if (doc.type.key === DOC_TYPE.invoice) throw new ConflictError('Invoice files are kept as a record. To take an invoice back, void it.');
     if (doc.quote?.sentAt) throw new ConflictError('This file belongs to a quote that was sent to the customer.');
     await tx.document.update({
       where: { id: doc.id },
@@ -279,7 +283,7 @@ export async function changeDocumentType(ctx: Ctx, input: { documentId: string; 
     if (!doc || doc.deletedAt || (!readsOpsSide(ctx) && onOpsSide(doc, doc.type.key))) throw new NotFoundError('Document not found.');
     const type = await tx.documentType.findUnique({ where: { id: input.typeId } });
     if (!type || !type.isActive) throw new ValidationError('Choose a document type.');
-    if (doc.type.isSystem || type.isSystem) throw new ConflictError('Contract, deposit and quote files cannot be moved between types.');
+    if (doc.type.isSystem || type.isSystem) throw new ConflictError('Contract, deposit, quote and invoice files cannot be moved between types.');
     if (type.id === doc.typeId) return;
     const twin = await tx.document.findFirst({ where: { orderId: order.id, typeId: type.id, sha256: doc.sha256, id: { not: doc.id }, ...CURRENT_DOCUMENT }, select: { fileName: true } });
     if (twin) throw new ConflictError(`${type.label} already holds this file as “${twin.fileName}”.`);
@@ -445,7 +449,9 @@ export async function openDocument(ctx: Ctx, input: { documentId: string; purpos
     throw new NotFoundError('Document not found.');
   });
   if (view === 'FINANCE' && !FINANCE_VISIBLE_DOC_TYPES.includes(doc.type.key)) throw new NotFoundError('Document not found.');
-  if (!readsOpsSide(ctx) && onOpsSide(doc, doc.type.key)) throw new NotFoundError('Document not found.');
+  // Finance reads the invoices, which are on operations' side of the order like the rest of what they add.
+  const financeInvoice = view === 'FINANCE' && doc.type.key === DOC_TYPE.invoice;
+  if (!financeInvoice && !readsOpsSide(ctx) && onOpsSide(doc, doc.type.key)) throw new NotFoundError('Document not found.');
   if (doc.purgedAt) throw new GoneError(`“${doc.fileName}” was deleted and its file has since been removed from storage. Only the record of it remains.`);
   if (input.purpose === 'download' || input.purpose === 'view') {
     // A browser fetches one file several times while showing it (byte ranges, re-renders), so the
