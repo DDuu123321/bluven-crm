@@ -61,7 +61,7 @@ spending alert.
   address being added. All of that was merged into `main` on 22 December. The same day administrators got a way to
   delete a user and operations a link to their mailbox in the menu, merged into `main` as well. The first
   welcome letter to a customer stayed "On its way" there; the cause on the server is not confirmed, and the fixes
-  for what could be reproduced are not in `main` yet. The website's lead feed and the notification mail relay have only been run
+  for what could be reproduced were merged into `main` on 23 December. The website's lead feed and the notification mail relay have only been run
   against local stand-ins, never against the real services. On 21 December the CRM was given the website back end's
   address and key, on Railway's default domain until `cms.bluven.com.au` takes effect; leads
   from before that day stay on the website. Since the same day the website sends the CRM every detail of
