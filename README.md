@@ -67,8 +67,8 @@ spending alert.
   from before that day stay on the website. Since the same day the website sends the CRM every detail of
   a lead: what the customer asked for, their bill, timeline and notes, and the assessment's answers.
 - **English and Chinese:** since 23 December every page can be read in either, and each person chooses their
-  own; what the assistant writes for colleagues is written in both. E-mails to customers stay in English. Not
-  merged into `main` yet.
+  own; what the assistant writes for colleagues is written in both. E-mails to customers stay in English.
+  Merged into `main` the same day; the assistant's Chinese has not been tried with the real service yet.
 - **Decided, not built:** connecting the company hotline to the CRM (18 December), with three
   lines (sales, operations, after-sales), no call recording, and a summary of each call on the
   timeline. The phone provider has not been chosen. RingCentral was met on 21 December: a
