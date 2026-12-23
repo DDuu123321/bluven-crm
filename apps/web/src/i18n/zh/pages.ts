@@ -550,7 +550,6 @@ export const pages: Catalogue = {
   'Not applied for': '未申请',
   'Apply now': '该申请了',
   'Orders arrive here when sales pushes them. Accepting one confirms that the deposit is in the account, welcomes the customer and makes the job yours until the final payment has arrived.': '销售推送的订单会到这里。接受订单就是确认定金已到账，同时会给客户发欢迎信，之后工单由你负责，直到尾款到账。',
-  'Purchasing ({jobsToOrder} to order)': '订货（{jobsToOrder} 张待订）',
   'To accept': '待接收',
   'Being arranged': '安排中',
   'Back with sales': '退回销售的',

@@ -17,7 +17,6 @@ export default async function EquipmentPage() {
   return (
     <>
       <PageHeader
-        back={{ href: '/ops/purchasing', label: t('Purchasing') }}
         title={t('Equipment')}
         description={t('The goods you order and install, each by its exact make and model, with what one costs without GST and what it weighs. What a job needs, and what goes on a purchase order, is chosen from this catalogue. The price goes into what a job costs; the weight shares out the freight of a purchase order.')}
         actions={

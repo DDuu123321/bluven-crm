@@ -19,7 +19,6 @@ export default async function SuppliersPage() {
   return (
     <>
       <PageHeader
-        back={{ href: '/ops/purchasing', label: t('Purchasing') }}
         title={t('Suppliers')}
         description={t('The suppliers you order equipment from, each with the days it gives you to pay. A purchase order’s supplier is chosen from this list.')}
         actions={

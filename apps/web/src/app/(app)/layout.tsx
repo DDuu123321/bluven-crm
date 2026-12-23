@@ -46,7 +46,19 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
     });
   }
   if (can(user, 'finance.deposits')) sections.push({ title: t('Finance'), items: [{ href: '/finance', label: t('Payments'), countKey: 'finance', urgent: true }] });
-  if (can(user, 'ops.handoffs')) sections.push({ title: t('Operations'), items: [{ href: '/ops', label: t('Orders and jobs'), countKey: 'handoffs', urgent: true }, { href: '/ops/purchasing', label: t('Purchasing') }] });
+  if (can(user, 'ops.handoffs')) {
+    sections.push({
+      title: t('Operations'),
+      items: [
+        { href: '/ops', label: t('Orders and jobs'), countKey: 'handoffs', urgent: true },
+        { href: '/ops/purchasing', label: t('Purchasing'), countKey: 'purchasing' },
+        { href: '/ops/purchasing/stock', label: t('Stock') },
+        { href: '/ops/purchasing/equipment', label: t('Equipment') },
+        { href: '/ops/purchasing/suppliers', label: t('Suppliers') },
+        { href: '/ops/installers', label: t('Electricians') },
+      ],
+    });
+  }
   sections.push({ items: [{ href: '/notifications', label: t('Notifications'), countKey: 'notifications' }] });
   const admin = [
     ...(can(user, 'config.manage')

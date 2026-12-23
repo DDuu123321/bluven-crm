@@ -17,7 +17,6 @@ export default async function StockPage() {
   return (
     <>
       <PageHeader
-        back={{ href: '/ops/purchasing', label: t('Purchasing') }}
         title={t('Stock')}
         description={t('What is on the shelves of each warehouse, worked out from the counts, the goods that came in and the goods that went out for jobs. Part of it is held for jobs: what they take from stock there, and what came in for them. The rest is free to take.')}
         actions={

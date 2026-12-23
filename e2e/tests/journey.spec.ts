@@ -368,7 +368,7 @@ test('operations accepts the order, arranges the job and marks it as done', asyn
 
   // ---- the lists for ordering are set up once: what is ordered, and from whom
   const jobUrl = page.url();
-  await page.goto('/ops/purchasing/equipment');
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Equipment' }).click();
   // With what one costs without GST, and what it weighs: the price goes into what a job costs, the weight shares out the freight.
   for (const [kind, name, price, weight] of [
     ['Panels', 'Helio 440 W panel', '145', '22'],
@@ -385,7 +385,7 @@ test('operations accepts the order, arranges the job and marks it as done', asyn
   }
   await expect(page.getByRole('row').filter({ hasText: 'Corona 6 kW inverter' }).getByText('15.5 kg')).toBeVisible();
   // The warehouse is added once, and its shelves counted: the first count is the opening stock.
-  await page.goto('/ops/purchasing/stock');
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Stock' }).click();
   await page.getByRole('button', { name: 'Add a warehouse' }).click();
   await page.getByRole('dialog').getByLabel('Name').fill('Main warehouse');
   await page.getByRole('dialog').getByRole('button', { name: 'Add', exact: true }).click();
@@ -396,7 +396,7 @@ test('operations accepts the order, arranges the job and marks it as done', asyn
   await page.getByRole('button', { name: 'Save the count' }).click();
   await expect(page.getByText('1 item counted. 1 differed from the record, which now reads as counted.')).toBeVisible();
   await expect(page.getByRole('row').filter({ hasText: 'Corona 6 kW inverter' }).getByRole('cell').nth(3)).toHaveText('3');
-  await page.goto('/ops/purchasing/suppliers');
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Suppliers' }).click();
   await page.getByRole('button', { name: 'Add supplier' }).click();
   const supplier = page.getByRole('dialog');
   await supplier.getByLabel('Name').fill('Southern Supply');
@@ -440,6 +440,8 @@ test('operations accepts the order, arranges the job and marks it as done', asyn
   await equipment.getByRole('link', { name: 'Enter a purchase order for this job' }).click();
   await expect(page.getByRole('heading', { name: 'Enter a purchase order' })).toBeVisible();
   await expect(page.getByRole('checkbox', { name: `${orderNo}: 15 × Helio 440 W panel` })).toBeChecked();
+  // The menu says how many jobs still need something ordered.
+  await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Purchasing\s*1$/ })).toBeVisible();
   await page.getByLabel('Purchase order number').fill('PO-1001');
   await page.getByLabel('Supplier’s quote number').fill('SQ-4471');
   await page.getByRole('button', { name: 'Enter the purchase order' }).click();
@@ -556,7 +558,7 @@ test('operations accepts the order, arranges the job and marks it as done', asyn
   await expect(page.getByRole('cell', { name: orderNo })).toBeVisible();
   await expect(page.getByText('Received', { exact: true })).toBeVisible();
   // The list of electricians has the one who was added from the job.
-  await page.getByRole('link', { name: 'Electricians' }).click();
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Electricians' }).click();
   await expect(page.getByRole('row').filter({ hasText: 'Joe Volt' }).getByText('0400 111 222')).toBeVisible();
   await context.close();
 });

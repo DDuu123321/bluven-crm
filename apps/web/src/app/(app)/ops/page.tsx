@@ -1,5 +1,5 @@
 import { notFound } from 'next/navigation';
-import { can, formatAddress, fullName, listHandoffs, listOpsJobs, opsJobCounts, purchasingCounts, type OpsJobRow } from '@bluven/core';
+import { can, formatAddress, fullName, listHandoffs, listOpsJobs, opsJobCounts, type OpsJobRow } from '@bluven/core';
 import { t } from '#i18n';
 import { SupplyBadge } from '@/components/operations';
 import { Badge, Card, EmptyState, LinkButton, PageHeader, Table, Tabs, Td } from '@/components/ui';
@@ -27,7 +27,7 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
   const sp = await searchParams;
   const requested = one(sp.tab) as Tab | undefined;
   const tab: Tab = requested && TABS.includes(requested) ? requested : 'incoming';
-  const [incoming, returned, counts, purchasing] = await Promise.all([listHandoffs(ctx, 'PENDING'), listHandoffs(ctx, 'RETURNED'), opsJobCounts(ctx.db), purchasingCounts(ctx)]);
+  const [incoming, returned, counts] = await Promise.all([listHandoffs(ctx, 'PENDING'), listHandoffs(ctx, 'RETURNED'), opsJobCounts(ctx.db)]);
   const jobs = tab === 'jobs' ? await listOpsJobs(ctx, 'IN_PROGRESS') : tab === 'installed' ? await listOpsJobs(ctx, 'INSTALLED') : tab === 'closed' ? await listOpsJobs(ctx, 'COMPLETED') : [];
   const handoffs = tab === 'incoming' ? incoming : tab === 'returned' ? returned : [];
   const now = new Date();
@@ -37,16 +37,6 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
       <PageHeader
         title={t('Operations')}
         description={t('Orders arrive here when sales pushes them. Accepting one confirms that the deposit is in the account, welcomes the customer and makes the job yours until the final payment has arrived.')}
-        actions={
-          <>
-            <LinkButton href="/ops/purchasing" variant="secondary" size="sm">
-              {purchasing.jobsToOrder > 0 ? t('Purchasing ({jobsToOrder} to order)', { jobsToOrder: purchasing.jobsToOrder }) : t('Purchasing')}
-            </LinkButton>
-            <LinkButton href="/ops/installers" variant="secondary" size="sm">
-              {t('Electricians')}
-            </LinkButton>
-          </>
-        }
       />
       <Tabs
         current={tab}

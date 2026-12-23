@@ -16,7 +16,6 @@ export default async function InstallersPage() {
   return (
     <>
       <PageHeader
-        back={{ href: '/ops', label: t('Operations') }}
         title={t('Electricians')}
         description={t('The electricians you book for installations. A job’s electrician is chosen from this list. One who is not on it yet can be added here, or straight from the job.')}
         actions={

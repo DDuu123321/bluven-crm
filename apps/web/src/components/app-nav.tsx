@@ -4,8 +4,8 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import {
-  Bell, Circle, ClipboardList, FileClock, FileText, LayoutDashboard, ListChecks, ListTodo, Mail, Package, Plug, ScrollText, Settings2, Signpost,
-  SlidersHorizontal, Sparkles, Sun, Upload, UserCog, UserPlus, Users, Wallet, Wrench, CircleX, type LucideIcon,
+  Bell, Circle, ClipboardList, FileClock, FileText, HardHat, LayoutDashboard, ListChecks, ListTodo, Mail, Package, Plug, ScrollText, Settings2, Signpost,
+  SlidersHorizontal, SolarPanel, Sparkles, Sun, Truck, Upload, UserCog, UserPlus, Users, Wallet, Warehouse, Wrench, CircleX, type LucideIcon,
 } from 'lucide-react';
 import { t } from '#i18n';
 import { cx } from './ui';
@@ -22,6 +22,10 @@ const ICONS: Record<string, LucideIcon> = {
   '/finance': Wallet,
   '/ops': Wrench,
   '/ops/purchasing': Package,
+  '/ops/purchasing/stock': Warehouse,
+  '/ops/purchasing/equipment': SolarPanel,
+  '/ops/purchasing/suppliers': Truck,
+  '/ops/installers': HardHat,
   '/notifications': Bell,
   '/settings/lead-sources': Signpost,
   '/settings/checklist': ListChecks,
@@ -110,7 +114,8 @@ export function AppNav({ sections, initialCounts }: { sections: NavSection[]; in
       {sections.map((section, i) => (
         <div key={i}>
           {section.title && <p className="mb-1.5 px-2.5 text-[11px] font-medium tracking-wider text-slate-400 uppercase">{section.title}</p>}
-          <ul className="flex flex-col gap-px">
+          {/* On a small screen the menu stands above the page: two columns keep it short. */}
+          <ul className="grid grid-cols-2 gap-px sm:grid-cols-3 md:grid-cols-1">
             {section.items.map((item) => {
               const active = isActive(pathname, item.href, hrefs);
               const count = item.countKey ? (counts[item.countKey] ?? 0) : 0;
@@ -126,7 +131,7 @@ export function AppNav({ sections, initialCounts }: { sections: NavSection[]; in
                     )}
                   >
                     <Icon aria-hidden strokeWidth={1.75} className={cx('size-4 shrink-0', active ? 'text-brand-600' : 'text-slate-400 group-hover:text-slate-600')} />
-                    <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                    <span className="min-w-0 flex-1 md:truncate">{item.label}</span>
                     {count > 0 && (
                       <span
                         className={cx(

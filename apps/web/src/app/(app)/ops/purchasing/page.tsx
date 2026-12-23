@@ -67,24 +67,12 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
   return (
     <>
       <PageHeader
-        back={{ href: '/ops', label: t('Operations') }}
         title={t('Purchasing')}
         description={t('What the jobs still need ordered, and the orders placed with suppliers. A purchase order is entered once it has been placed; goods are marked here when they arrive. A job’s electrician and installation date can be booked once everything it needs is here.')}
         actions={
-          <>
-            <LinkButton href="/ops/purchasing/suppliers" variant="secondary" size="sm">
-              {t('Suppliers')}
-            </LinkButton>
-            <LinkButton href="/ops/purchasing/equipment" variant="secondary" size="sm">
-              {t('Equipment')}
-            </LinkButton>
-            <LinkButton href="/ops/purchasing/stock" variant="secondary" size="sm">
-              {t('Stock')}
-            </LinkButton>
-            <LinkButton href="/ops/purchasing/new" variant="primary" size="sm">
-              {t('Enter a purchase order')}
-            </LinkButton>
-          </>
+          <LinkButton href="/ops/purchasing/new" variant="primary" size="sm">
+            {t('Enter a purchase order')}
+          </LinkButton>
         }
       />
       <Tabs
