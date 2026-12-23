@@ -1,5 +1,5 @@
 import 'server-only';
-import { ValidationError, getConfig, parseDateOnly, parseKiloToUnits, parseMoneyToCents, zonedTimeToUtc } from '@bluven/core';
+import { ValidationError, getConfig, parseDateOnly, parseKiloToUnits, parseMoneyToCents, readFigure, zonedTimeToUtc } from '@bluven/core';
 
 /** Trimmed string value of a form field ('' when absent). */
 export function str(fd: FormData, name: string): string {
@@ -45,6 +45,12 @@ export function int(fd: FormData, name: string): number | null {
   const s = str(fd, name);
   if (!s) return null;
   return /^-?\d+$/.test(s) ? Number(s) : unreadable(name, 'Enter a whole number.');
+}
+
+/** A plain number such as "1,850.50" or "0.35". Null when left empty; an error on the field when it is anything else. */
+export function figure(fd: FormData, name: string): number | null {
+  const n = readFigure(str(fd, name));
+  return Number.isNaN(n) ? unreadable(name, 'Enter a number such as 1850 or 0.35.') : n;
 }
 
 /** <input type="date"> value as a date-only value. */

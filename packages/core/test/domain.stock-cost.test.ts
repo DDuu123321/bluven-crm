@@ -251,9 +251,9 @@ describe("sharing out a purchase order's freight", () => {
   });
 });
 
-const goodsLine = (over: Partial<CostLine> = {}): CostLine => ({ name: 'Panel 440 W', equipmentId: PANEL, quantity: 10, fromStock: 0, otherSupply: 0, ordered: 0, writtenOff: 0, onSite: 0, sentOrUsed: 0, priceCents: 15_000, priceFixed: false, ...over });
-const batteryLine = (over: Partial<CostLine> = {}) => goodsLine({ name: 'Battery 13.5 kWh', equipmentId: BATTERY, quantity: 1, priceCents: 900_000, ...over });
-const diverterLine = (over: Partial<CostLine> = {}) => goodsLine({ name: 'Surge diverter', equipmentId: null, quantity: 2, priceCents: null, ...over });
+const goodsLine = (over: Partial<CostLine> = {}): CostLine => ({ name: 'Panel 440 W', equipmentId: PANEL, category: 'PANEL', quantity: 10, fromStock: 0, otherSupply: 0, ordered: 0, writtenOff: 0, onSite: 0, sentOrUsed: 0, priceCents: 15_000, priceFixed: false, ...over });
+const batteryLine = (over: Partial<CostLine> = {}) => goodsLine({ name: 'Battery 13.5 kWh', equipmentId: BATTERY, category: 'BATTERY', quantity: 1, priceCents: 900_000, ...over });
+const diverterLine = (over: Partial<CostLine> = {}) => goodsLine({ name: 'Surge diverter', equipmentId: null, category: 'OTHER', quantity: 2, priceCents: null, ...over });
 const costOf = (input: Partial<JobCostInput>) => jobCost({ orderId: JOB, goods: [], purchaseOrders: [], stockFreight: new Map(), manual: [], done: false, cancelled: false, ...input });
 const po = (poNumber: string, orderedOn: string, freightCents: number | null, lines: PoLine[]): FreightOrder => ({ poNumber, orderedOn: day(orderedOn), freightCents, lines });
 const cost = (id: string, kind: ManualCost['kind'], amountCents: number, note = ''): ManualCost => ({ id, kind, amountCents, note });
@@ -266,8 +266,8 @@ describe("the cost of a job's goods", () => {
   it('prices each line at what one costs, for every unit', () => {
     const r = costOf({ goods: [goodsLine(), batteryLine({ priceFixed: true })] });
     expect(r.goods).toEqual([
-      { name: 'Panel 440 W', units: 10, writtenOff: 0, extra: 0, priceCents: 15_000, amountCents: 150_000, priceFixed: false },
-      { name: 'Battery 13.5 kWh', units: 1, writtenOff: 0, extra: 0, priceCents: 900_000, amountCents: 900_000, priceFixed: true },
+      { name: 'Panel 440 W', category: 'PANEL', units: 10, writtenOff: 0, extra: 0, priceCents: 15_000, amountCents: 150_000, priceFixed: false },
+      { name: 'Battery 13.5 kWh', category: 'BATTERY', units: 1, writtenOff: 0, extra: 0, priceCents: 900_000, amountCents: 900_000, priceFixed: true },
     ]);
     expect(r.totalCents).toBe(1_050_000);
     expect(r.warnings).toEqual([]);
@@ -288,7 +288,7 @@ describe("the cost of a job's goods", () => {
 
   it('counts the units written off for the job on top of what it needed: they were bought for it all the same', () => {
     // One of the ten panels was found broken at the warehouse and replaced.
-    expect(costOf({ goods: [goodsLine({ writtenOff: 1 })] }).goods[0]).toEqual({ name: 'Panel 440 W', units: 11, writtenOff: 1, extra: 0, priceCents: 15_000, amountCents: 165_000, priceFixed: false });
+    expect(costOf({ goods: [goodsLine({ writtenOff: 1 })] }).goods[0]).toEqual({ name: 'Panel 440 W', category: 'PANEL', units: 11, writtenOff: 1, extra: 0, priceCents: 15_000, amountCents: 165_000, priceFixed: false });
     // Whether the replacement came from stock or was ordered, and whatever came another way.
     expect(costOf({ goods: [goodsLine({ fromStock: 11, writtenOff: 1 })] }).goods[0]).toMatchObject({ units: 11, amountCents: 165_000 });
     expect(costOf({ goods: [goodsLine({ otherSupply: 2, writtenOff: 3 })] }).goods[0]).toMatchObject({ units: 11, writtenOff: 3, amountCents: 165_000 });
@@ -298,7 +298,7 @@ describe("the cost of a job's goods", () => {
     // Twelve were ordered for a list of ten. All of them came in on the site, or were sent there from a warehouse.
     for (const went of [{ onSite: 12 }, { sentOrUsed: 12 }]) {
       const r = costOf({ goods: [goodsLine({ ordered: 12, ...went })], purchaseOrders: [po('1047', '2026-11-04', 12_000, [panels(JOB, 12)])] });
-      expect(r.goods).toEqual([{ name: 'Panel 440 W', units: 12, writtenOff: 0, extra: 2, priceCents: 15_000, amountCents: 180_000, priceFixed: false }]);
+      expect(r.goods).toEqual([{ name: 'Panel 440 W', category: 'PANEL', units: 12, writtenOff: 0, extra: 2, priceCents: 15_000, amountCents: 180_000, priceFixed: false }]);
       expect(r.freight).toEqual([{ label: 'PO 1047', amountCents: 12_000 }]);
     }
     // The line was lowered to eight once ten had gone to the site, and one more was written off at the warehouse.
@@ -322,14 +322,14 @@ describe("the cost of a job's goods", () => {
 
   it('knows no price for a line that is not in the catalogue, even when one is given', () => {
     const r = costOf({ goods: [diverterLine({ priceCents: 4_500, priceFixed: true })] });
-    expect(r.goods).toEqual([{ name: 'Surge diverter', units: 2, writtenOff: 0, extra: 0, priceCents: null, amountCents: null, priceFixed: true }]);
+    expect(r.goods).toEqual([{ name: 'Surge diverter', category: 'OTHER', units: 2, writtenOff: 0, extra: 0, priceCents: null, amountCents: null, priceFixed: true }]);
     expect(r.totalCents).toBe(0);
     expect(r.warnings).toEqual(['Surge diverter is not in the catalogue, so it has no price.']);
   });
 
   it('does not ask for the price of a line that came wholly another way', () => {
     const r = costOf({ goods: [diverterLine({ otherSupply: 2 })] });
-    expect(r.goods).toEqual([{ name: 'Surge diverter', units: 0, writtenOff: 0, extra: 0, priceCents: null, amountCents: null, priceFixed: false }]);
+    expect(r.goods).toEqual([{ name: 'Surge diverter', category: 'OTHER', units: 0, writtenOff: 0, extra: 0, priceCents: null, amountCents: null, priceFixed: false }]);
     expect(r.warnings).toEqual([]);
   });
 });
@@ -347,7 +347,7 @@ describe('the freight a job carries', () => {
     // Three lines of 20 kg: 333.33 cents each. The cent left over goes to the first line, so the
     // job's two lines carry 667, and the line for stock 333.
     const r = costOf({
-      goods: [goodsLine({ quantity: 1 }), goodsLine({ name: 'Hybrid inverter 8 kW', equipmentId: INVERTER, quantity: 1, priceCents: 200_000 })],
+      goods: [goodsLine({ quantity: 1 }), goodsLine({ name: 'Hybrid inverter 8 kW', equipmentId: INVERTER, category: 'INVERTER', quantity: 1, priceCents: 200_000 })],
       purchaseOrders: [po('1042', '2026-11-03', 1_000, [panels(JOB, 1), inverter(JOB), railKits(null, 4)])],
     });
     expect(r.freight).toEqual([{ label: 'PO 1042', amountCents: 667 }]);
@@ -535,8 +535,8 @@ describe('the cost of a cancelled order', () => {
       manual: [cost('jc_1', 'DELIVERY', 12_000)],
     });
     expect(r.goods).toEqual([
-      { name: 'Panel 440 W', units: 6, writtenOff: 1, extra: 0, priceCents: 15_000, amountCents: 90_000, priceFixed: false },
-      { name: 'Battery 13.5 kWh', units: 0, writtenOff: 0, extra: 0, priceCents: 900_000, amountCents: 0, priceFixed: false },
+      { name: 'Panel 440 W', category: 'PANEL', units: 6, writtenOff: 1, extra: 0, priceCents: 15_000, amountCents: 90_000, priceFixed: false },
+      { name: 'Battery 13.5 kWh', category: 'BATTERY', units: 0, writtenOff: 0, extra: 0, priceCents: 900_000, amountCents: 0, priceFixed: false },
     ]);
     // The line still with it carries its share; the units that left a warehouse for it carry the stock's freight.
     expect(freightOf(r)).toEqual([

@@ -195,6 +195,7 @@ model User {
   emailAccount      EmailAccount?
   sentEmails        EmailMessage[]   @relation("EmailSender")
   openedOrders      Order[]          @relation("OrderOpener")
+  savedPricings     OrderPricing[]
 
   /// The language the person reads the CRM in: "en" or "zh". Null until they choose, which reads as English.
   language String?
@@ -475,6 +476,7 @@ model Order {
   jobCosts       JobCost[]
   quoteReadings  QuoteReading[]
   invoices       Invoice[]
+  pricing        OrderPricing?
 
   // ---- document retention (counted from the day the order ended)
   /// Set by "Keep for another year": none of this order's documents expires before this moment.
@@ -990,7 +992,8 @@ model StockMovement {
 }
 
 /// A cost of a job that is not goods from the catalogue: the delivery from our warehouse to the
-/// customer, the installation, anything else. Without GST. Operations and the managers see it.
+/// customer, the installation, anything else. Without GST. Finance enters it; operations and the
+/// managers see it.
 model JobCost {
   id          String   @id
   orderId     String
@@ -1004,6 +1007,18 @@ model JobCost {
   updatedAt   DateTime @updatedAt
 
   @@index([orderId])
+}
+
+/// The pricing calculation somebody saved for an order. Managers and finance only.
+model OrderPricing {
+  orderId   String   @id
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  /// Every figure it was made from (PricingInputs in domain/pricing.ts). What follows from them is
+  /// worked out whenever it is looked at.
+  inputs    Json
+  savedAt   DateTime
+  savedById String?
+  savedBy   User?    @relation(fields: [savedById], references: [id])
 }
 
 /// What the assistant read from the quote the customer accepted, for one submission to operations.

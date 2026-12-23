@@ -1,9 +1,10 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { NotFoundError, can, formatAddress, formatCents, fullName, getJobCost, getOrderDeal, getOrderHeader, getOrderInvoices, isManager, type OrderHeader, type OrderInvoices } from '@bluven/core';
+import { NotFoundError, can, formatAddress, formatCents, fullName, getJobCost, getOrderDeal, getOrderHeader, getOrderInvoices, isManager, seesPricing, type OrderHeader, type OrderInvoices } from '@bluven/core';
 import { t } from '#i18n';
 import { InvoiceReading } from '@/components/invoices';
 import { JobCostCard } from '@/components/operations';
+import { OrderPricing } from '@/components/order-pricing';
 import { Card, CardBody, CardHeader, Dl, EmptyState, PageHeader, StageBadge, Tabs } from '@/components/ui';
 import { formatDateOnly, inputDate } from '@/lib/fmt';
 import { one } from '@/lib/params';
@@ -11,9 +12,11 @@ import { pageTitle, requireSession } from '@/lib/session';
 import { FinanceJobCost } from '../../job-cost';
 import { FinanceInvoice } from './invoice';
 
-export const generateMetadata = pageTitle('Invoice and cost');
+export const generateMetadata = pageTitle('Invoice, cost and pricing');
 
-/** One order as finance has it: its invoice, and what it costs us. The managers can read it. */
+const BACK = { invoice: { href: '/invoices', label: 'Invoices' }, cost: { href: '/costs', label: 'Costs' }, pricing: { href: '/pricing?tab=orders', label: 'Pricing' } };
+
+/** One order as finance has it: its invoice, what it costs us, and what is left of its price. The managers can read it. */
 export default async function FinanceOrderPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const { user, ctx } = await requireSession();
   if (!can(user, 'finance.deposits') && !isManager(user)) notFound();
@@ -27,7 +30,8 @@ export default async function FinanceOrderPage({ params, searchParams }: { param
   }
   const { order } = header;
   const [invoices, cost, { deposits, quotes }] = await Promise.all([getOrderInvoices(ctx, id), getJobCost(ctx, id), getOrderDeal(ctx, id)]);
-  const tab = one((await searchParams).tab) === 'cost' ? 'cost' : 'invoice';
+  const asked = one((await searchParams).tab);
+  const tab = asked === 'cost' || (asked === 'pricing' && seesPricing(user)) ? asked : 'invoice';
   const base = `/finance/orders/${order.id}`;
   const closed = order.stage === 'COMPLETED';
   // The one that counts, otherwise the last one there was.
@@ -36,7 +40,7 @@ export default async function FinanceOrderPage({ params, searchParams }: { param
   return (
     <>
       <PageHeader
-        back={tab === 'cost' ? { href: '/costs', label: t('Costs') } : { href: '/invoices', label: t('Invoices') }}
+        back={{ href: BACK[tab].href, label: t(BACK[tab].label) }}
         title={
           <span className="flex flex-wrap items-center gap-3">
             {fullName(order.customer)}
@@ -51,9 +55,12 @@ export default async function FinanceOrderPage({ params, searchParams }: { param
         tabs={[
           { key: 'invoice', label: t('Invoice'), href: base },
           { key: 'cost', label: t('Cost'), href: `${base}?tab=cost` },
+          ...(seesPricing(user) ? [{ key: 'pricing', label: t('Pricing'), href: `${base}?tab=pricing` }] : []),
         ]}
       />
-      {!invoices || !cost ? (
+      {tab === 'pricing' ? (
+        <OrderPricing ctx={ctx} orderId={order.id} />
+      ) : !invoices || !cost ? (
         <Card>
           <EmptyState title={t('Nothing here yet')}>{t('An order has its invoice and its costs from the day operations accepts it.')}</EmptyState>
         </Card>

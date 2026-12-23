@@ -19,6 +19,7 @@ import {
   todayDateOnly,
   zonedTimeToUtc,
   type ArrivedFreightOrder,
+  type EquipmentCategory,
   type JobClosed,
   type JobCostBreakdown,
   type JobCostKind,
@@ -62,7 +63,7 @@ export async function loadJobCosts(db: DbOrTx, orderIds: readonly string[]): Pro
   const oldestFirst = [{ createdAt: 'asc' as const }, { id: 'asc' as const }];
   const allLines = await db.jobEquipment.findMany({
     where: { orderId: { in: ids }, kind: 'GOODS' },
-    select: { orderId: true, equipmentId: true, text: true, quantity: true, fromStock: true, otherSupply: true, unitPriceCents: true, equipment: { select: { name: true, priceCents: true } } },
+    select: { orderId: true, equipmentId: true, text: true, quantity: true, fromStock: true, otherSupply: true, unitPriceCents: true, equipment: { select: { name: true, category: true, priceCents: true } } },
     orderBy: oldestFirst,
   });
   const allPurchased = await db.purchaseOrderLine.findMany({ where: { orderId: { in: ids } }, select: { orderId: true, purchaseOrderId: true, equipmentId: true, quantity: true, arrivedOn: true, arrivedPlace: true } });
@@ -125,6 +126,7 @@ export async function loadJobCosts(db: DbOrTx, orderIds: readonly string[]): Pro
       goods: lines.map((l) => ({
         name: l.equipment?.name ?? l.text,
         equipmentId: l.equipmentId,
+        category: (l.equipment?.category ?? 'OTHER') as EquipmentCategory,
         quantity: l.quantity,
         fromStock: l.fromStock,
         otherSupply: l.otherSupply,

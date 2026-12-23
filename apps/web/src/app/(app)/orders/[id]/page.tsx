@@ -22,10 +22,12 @@ import {
   isWithOperations,
   listSalespeople,
   seesOperations,
+  seesPricing,
   type OrderHeader,
 } from '@bluven/core';
 import { rich, t } from '#i18n';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
+import { OrderPricing } from '@/components/order-pricing';
 import { Alert, Badge, Card, Input, Label, LinkButton, PageHeader, Select, StageBadge, StageTracker, Tabs, Textarea } from '@/components/ui';
 import { fmtDate, fmtDateTime, inputDate, sentenceGap } from '@/lib/fmt';
 import { one } from '@/lib/params';
@@ -41,7 +43,7 @@ import { OverviewTab } from './overview';
 
 export const generateMetadata = pageTitle('Order');
 
-const TABS = ['overview', 'email', 'documents', 'deal', 'handoff', 'operations', 'history'] as const;
+const TABS = ['overview', 'email', 'documents', 'deal', 'pricing', 'handoff', 'operations', 'history'] as const;
 type Tab = (typeof TABS)[number];
 
 export default async function OrderPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }) {
@@ -73,8 +75,10 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
   const showOperations = !!order.handedOverAt && seesOperations(user);
   const manager = isManager(user);
   const showHistory = can(user, 'audit.view');
+  // Whoever has only sold the job does not see what it costs, or what is left of it.
+  const showPricing = seesPricing(user);
   const requested = one(sp.tab) as Tab | undefined;
-  const tab: Tab = requested && TABS.includes(requested) && (requested !== 'history' || showHistory) && (requested !== 'operations' || showOperations) ? requested : 'overview';
+  const tab: Tab = requested && TABS.includes(requested) && (requested !== 'history' || showHistory) && (requested !== 'pricing' || showPricing) && (requested !== 'operations' || showOperations) ? requested : 'overview';
   const base = `/orders/${order.id}`;
   const stateInput = { stage: order.stage, sideState: order.sideState, deposit: header.deposit };
   const now = new Date();
@@ -421,6 +425,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
           { key: 'email', label: t('Email|letters'), href: `${base}?tab=email` },
           { key: 'documents', label: t('Documents'), href: `${base}?tab=documents` },
           { key: 'deal', label: t('Proposal & deposit'), href: `${base}?tab=deal` },
+          ...(showPricing ? [{ key: 'pricing', label: t('Pricing'), href: `${base}?tab=pricing` }] : []),
           { key: 'handoff', label: t('Handoff'), href: `${base}?tab=handoff` },
           ...(showOperations ? [{ key: 'operations', label: t('Operations'), href: `${base}?tab=operations` }] : []),
           ...(showHistory ? [{ key: 'history', label: t('History'), href: `${base}?tab=history` }] : []),
@@ -431,6 +436,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
       {tab === 'email' && <EmailTab ctx={ctx} header={header} staff={staff && opened} editable={workable} />}
       {tab === 'documents' && <DocumentsTab ctx={ctx} header={header} editable={workable} staff={staff} />}
       {tab === 'deal' && <DealTab ctx={ctx} header={header} editable={workable} staff={staff} manager={manager} />}
+      {tab === 'pricing' && showPricing && <OrderPricing ctx={ctx} orderId={order.id} />}
       {tab === 'handoff' && <HandoffTab ctx={ctx} header={header} editable={workable} staff={staff} />}
       {tab === 'operations' && showOperations && <OperationsTab ctx={ctx} orderId={order.id} />}
       {tab === 'history' && showHistory && <HistoryTab ctx={ctx} orderId={order.id} />}

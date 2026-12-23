@@ -19,7 +19,7 @@ deployment step still lacks the backups of the database and the disk, a restore 
 spending alert.
 
 - **Built and covered by tests:** the whole flow from lead to closed job: sales, operations
-  (with ordering, deliveries and stock), finance (payments, what each job costs, tax invoices), customer e-mail through
+  (with ordering, deliveries and stock), finance (payments, what each job costs, tax invoices, pricing), customer e-mail through
   Zoho Mail, the AI assistant, document retention, the report and e-mail templates. Everything the
   meeting of 1 December asked for is in. The defaults the business has still to confirm are listed
   in [docs/meeting-2026-12-01.md](docs/meeting-2026-12-01.md).
@@ -79,6 +79,12 @@ spending alert.
   payments on it and e-mailed to the customer by itself; a job without a rebate, with nothing in doubt, gets
   its invoice made as well. An administrator has to enter the company's name and ABN first. Merged into
   `main` the same day.
+- **Pricing:** since 23 December the company's retail pricing calculator is part of the CRM, for managers and
+  finance: worked out freely, or for every order, where size, price, zone and period are filled in and the
+  calculation can be kept. A battery added to a system has a commission of its own. The company's figures
+  (purchase prices, commissions, targets) are entered in the CRM and are not in this public repository. How it
+  works, and the rules still to be gone through with the business, are in
+  [docs/pricing-rules.md](docs/pricing-rules.md).
 - **Decided, not built:** having Xero make the same invoice (23 December); how, and what is needed for it, is
   in [docs/xero-invoices.md](docs/xero-invoices.md).
 - **Next (asked for on 23 December):** a page of all customers, and an account for after-sales that is told
@@ -111,6 +117,7 @@ What comes before go-live, who does it, and what to have at hand on the day of t
 | [docs/sales-crm-design.md](docs/sales-crm-design.md) | Developers: design, data model, rules, phases | 中文 |
 | [docs/hotline-research.md](docs/hotline-research.md) | Everyone: connecting the company hotline to the CRM: the research, what was decided on 18 December and what is still open; not built | 中文 |
 | [docs/ringcentral-questions.md](docs/ringcentral-questions.md) | Whoever meets RingCentral: how to introduce the business, every question to ask with the answer hoped for, the answers heard on 21 December and the follow-up e-mail | 中文 |
+| [docs/pricing-rules.md](docs/pricing-rules.md) | Managers and finance: how the pricing calculator works, what the calculation of an order starts from, and what is still to be settled | 中文 |
 | [docs/xero-invoices.md](docs/xero-invoices.md) | Everyone, the accountant included: how invoices work now, how Xero is to make them later, what to prepare and what to ask; not built | 中文 |
 
 ## Repository layout
@@ -157,6 +164,11 @@ Things worth knowing before changing the code:
   confirms the final payment and never holds that up: whatever keeps the invoice from being made by
   itself is kept in `OpsJob.invoiceHeld`. The sums are in `packages/core/src/domain/invoice.ts`: the
   GST is worked out on the price before the discount for the STCs.
+- **The company's own prices are not in the code.** This repository is public. The sums of the pricing
+  calculator are in `packages/core/src/domain/pricing.ts`, for the browser and the services alike; the
+  figures it starts from are a row in `Setting` that managers and finance fill in. Tests, documents and
+  demo data use made-up figures. `packages/core/test/fixtures/pricing-cases.json` holds answers of the
+  calculator it was copied from: a change that breaks them changes what the business agreed on.
 - **Permissions live in the services.** Every function in `packages/core/src/services` checks who is
   acting. Pages and Server Actions only establish the signed-in user and call a service.
 - **Operations' side of an order is hidden from its salesperson.** Timeline entries, files and

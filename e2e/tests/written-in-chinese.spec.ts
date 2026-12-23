@@ -52,9 +52,9 @@ test('Chinese is chosen on the sign-in page and goes along with the account', as
 
 const PAGES = {
   admin: ['/dashboard', '/settings/users', '/settings/rules', '/settings/assistant', '/settings/email', '/settings/pylon', '/settings/intake-channels', '/settings/lead-sources', '/settings/lost-reasons', '/settings/checklist', '/settings/email-templates', '/settings/operations', '/settings/company', '/audit'],
-  manager: ['/dashboard', '/orders', '/orders/unassigned', '/orders/new', '/leads/import', '/team', '/tasks', '/costs', '/costs?tab=closed', '/invoices', '/notifications'],
+  manager: ['/dashboard', '/orders', '/orders/unassigned', '/orders/new', '/leads/import', '/team', '/tasks', '/costs', '/costs?tab=closed', '/invoices', '/pricing', '/pricing?tab=orders', '/pricing?tab=standard', '/notifications'],
   alex: ['/dashboard', '/orders', '/orders/new', '/tasks', '/notifications', '/account/email', '/account/password'],
-  fin: ['/finance', '/finance?tab=closed', '/costs', '/costs?tab=missing', '/costs?tab=closed', '/costs?tab=cancelled', '/invoices', '/invoices?tab=without', '/notifications'],
+  fin: ['/finance', '/finance?tab=closed', '/costs', '/costs?tab=missing', '/costs?tab=closed', '/costs?tab=cancelled', '/invoices', '/invoices?tab=without', '/pricing', '/pricing?tab=orders', '/pricing?tab=standard', '/notifications'],
   ops: ['/ops', '/ops?tab=jobs', '/ops?tab=closed', '/ops/installers', '/ops/purchasing', '/ops/purchasing?tab=orders', '/ops/purchasing/equipment', '/ops/purchasing/suppliers', '/ops/purchasing/stock', '/notifications', '/account/email'],
 } as const;
 
@@ -75,14 +75,17 @@ for (const [who, pages] of Object.entries(PAGES) as [keyof typeof PAGES, readonl
   });
 }
 
-test('finance reads the invoice and the cost of one order in Chinese', async ({ browser }) => {
+test('finance reads the invoice, the cost and the pricing of one order in Chinese', async ({ browser }) => {
   const { context, page } = await signIn(browser, 'fin');
   await useChinese(page);
   await page.goto('/costs?tab=closed');
   await page.getByRole('row').filter({ hasText: 'Jane Smith' }).getByRole('link').first().click();
-  for (const name of ['成本', '发票']) {
-    await page.getByRole('navigation', { name: '分栏' }).getByRole('link', { name }).click();
-    await expect(page.getByRole('navigation', { name: '分栏' }).getByRole('link', { name })).toHaveAttribute('aria-current', 'page');
+  // The list has sections with “成本” in their names as well: they have to be gone first.
+  await expect(page.getByRole('heading', { name: 'Jane Smith' })).toBeVisible();
+  for (const name of ['成本', '发票', '定价']) {
+    const section = page.getByRole('navigation', { name: '分栏' }).getByRole('link', { name, exact: true });
+    await section.click();
+    await expect(section).toHaveAttribute('aria-current', 'page');
     expect(await english(page), name).toEqual([]);
   }
   await context.close();

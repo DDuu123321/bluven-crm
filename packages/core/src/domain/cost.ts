@@ -2,6 +2,7 @@
 // them in, and the costs finance enters by hand. Pure functions, safe for browser code. All
 // amounts are without GST. Nothing is guessed: a figure that is missing is named in a warning
 // and left out of the total.
+import type { EquipmentCategory } from './purchasing';
 
 /** Costs finance enters by hand on a job. */
 export const JOB_COST_KINDS = ['DELIVERY', 'INSTALLATION', 'OTHER'] as const;
@@ -64,6 +65,8 @@ export interface CostLine {
   name: string;
   /** Null: not in the catalogue yet. */
   equipmentId: string | null;
+  /** What it is in the catalogue. OTHER while it is not in there. */
+  category: EquipmentCategory;
   quantity: number;
   fromStock: number;
   otherSupply: number;
@@ -111,7 +114,7 @@ export interface JobCostBreakdown {
    * what the job needs (what its list asks for, less what comes another way), because more than
    * that went to the site.
    */
-  goods: { name: string; units: number; writtenOff: number; extra: number; priceCents: number | null; amountCents: number | null; priceFixed: boolean }[];
+  goods: { name: string; category: EquipmentCategory; units: number; writtenOff: number; extra: number; priceCents: number | null; amountCents: number | null; priceFixed: boolean }[];
   /** The freight the job carries: per purchase order, and for units from stock. */
   freight: { label: string; amountCents: number }[];
   manual: ManualCost[];
@@ -160,7 +163,7 @@ export function jobCost(input: JobCostInput): JobCostBreakdown {
     if (units > 0 && !g.equipmentId) warnings.push(`${g.name} is not in the catalogue, so it has no price.`);
     else if (units > 0 && g.priceCents === null) warnings.push(`No price for ${g.name} in the catalogue.`);
     const amountCents = g.equipmentId && g.priceCents !== null ? units * g.priceCents : null;
-    return { name: g.name, units, writtenOff: g.writtenOff, extra, priceCents: g.equipmentId ? g.priceCents : null, amountCents, priceFixed: g.priceFixed };
+    return { name: g.name, category: g.category, units, writtenOff: g.writtenOff, extra, priceCents: g.equipmentId ? g.priceCents : null, amountCents, priceFixed: g.priceFixed };
   });
 
   // The job carries the whole share of every line ordered for it: spares, and replacements for

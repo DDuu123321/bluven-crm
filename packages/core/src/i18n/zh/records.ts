@@ -1621,4 +1621,12 @@ export const records: Catalogue = {
   'Invoice files are kept as a record. To take an invoice back, finance voids it.': '发票文件要留作记录。要收回一张发票，由财务把它作废。',
   'It could not be sent. The reason is on the invoice.': '没有发出去。原因写在发票上。',
   'There is no mailbox to send it from. An administrator chooses one under Administration, “Operations and customer e-mails”; otherwise it goes out from the mailbox of whoever in operations took the order on, once they have connected it. Then send the invoice again.': '没有可以用来发送的邮箱。请管理员在“管理”的“运营和客户邮件”里选一个；没有选的话，就从接下这一单的运营同事的邮箱发出，要等对方先连接邮箱。然后再发送一次发票。',
+  'New installation': '新安装',
+  'Battery added to an existing system': '加装电池',
+  'The size on the battery’s label cannot be smaller than what it can give.': '电池标称容量不得小于可用容量。',
+  'Fill in every figure: none below zero, a margin under 100%, and a size for the panels or the battery.': '请填入每一项数值：不能小于零，毛利率小于 100%，光伏和电池的容量不能同时为零。',
+  'Enter a figure from 0 to {most}.': '请填 0 到 {most} 之间的数。',
+  'Updated the standard figures for pricing': '修改了定价的标准数字',
+  '{orderNo}: saved the pricing, the customer pays {amount}': '{orderNo}：保存了定价，客户实付 {amount}',
+  'Enter a number such as 1850 or 0.35.': '请填数字，例如 1850 或 0.35。',
 };

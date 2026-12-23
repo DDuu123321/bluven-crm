@@ -42,4 +42,5 @@ export * from './services/customers';
 export * from './services/admin';
 export * from './services/jobs';
 export * from './services/queries';
+export * from './services/pricing';
 export * from './services/retention';

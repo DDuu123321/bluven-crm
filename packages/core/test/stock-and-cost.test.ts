@@ -438,7 +438,7 @@ describe('the stock', () => {
     expect((await listOpsJobs(ops(), 'IN_PROGRESS')).find((r) => r.orderId === orderId)).toMatchObject({ supply: 'ARRIVED', supplyLabel: 'In stock' });
     expect(await stockAt(store, panel)).toEqual({ onShelf: 9, held: 4, free: 5 });
     // It costs the job five panels: the four it needed, and the one written off.
-    expect((await getJobCost(ops(), orderId))!.goods).toEqual([{ name: 'Helio 440 W panel', units: 5, writtenOff: 1, extra: 0, priceCents: 10_000, amountCents: 50_000, priceFixed: false }]);
+    expect((await getJobCost(ops(), orderId))!.goods).toEqual([{ name: 'Helio 440 W panel', category: 'PANEL', units: 5, writtenOff: 1, extra: 0, priceCents: 10_000, amountCents: 50_000, priceFixed: false }]);
 
     // Done: the four it needed are used, and the rest of the stock is free.
     await markJobDone(ops(), { orderId });
@@ -491,9 +491,9 @@ describe('what a job costs', () => {
     for (const who of [w.manager, w.fin]) expect(await getJobCost(as(who, w.clock), a.orderId)).not.toBeNull();
     let cost = (await getJobCost(ops(), a.orderId))!;
     expect(cost.goods).toEqual([
-      { name: 'Helio 440 W panel', units: 10, writtenOff: 0, extra: 0, priceCents: 10_000, amountCents: 100_000, priceFixed: false },
-      { name: 'Corona 6 kW inverter', units: 1, writtenOff: 0, extra: 0, priceCents: 100_000, amountCents: 100_000, priceFixed: false },
-      { name: 'Bollard', units: 1, writtenOff: 0, extra: 0, priceCents: null, amountCents: null, priceFixed: false },
+      { name: 'Helio 440 W panel', category: 'PANEL', units: 10, writtenOff: 0, extra: 0, priceCents: 10_000, amountCents: 100_000, priceFixed: false },
+      { name: 'Corona 6 kW inverter', category: 'INVERTER', units: 1, writtenOff: 0, extra: 0, priceCents: 100_000, amountCents: 100_000, priceFixed: false },
+      { name: 'Bollard', category: 'OTHER', units: 1, writtenOff: 0, extra: 0, priceCents: null, amountCents: null, priceFixed: false },
     ]);
     // 21,500 × 200 kg ÷ 315 kg for the panels, 21,500 × 15 kg ÷ 315 kg for the inverter: 13,650.79 and
     // 1,023.81, rounded to 13,651 and 1,024 so that, with the 6,825 of the panels for stock, the shares make 21,500.
@@ -544,8 +544,8 @@ describe('what a job costs', () => {
 
     const cost = (await getJobCost(ops(), a.orderId))!;
     expect(cost.goods).toEqual([
-      { name: 'Helio 440 W panel', units: 4, writtenOff: 1, extra: 0, priceCents: 10_000, amountCents: 40_000, priceFixed: false },
-      { name: 'Corona 6 kW inverter', units: 1, writtenOff: 0, extra: 0, priceCents: 100_000, amountCents: 100_000, priceFixed: false },
+      { name: 'Helio 440 W panel', category: 'PANEL', units: 4, writtenOff: 1, extra: 0, priceCents: 10_000, amountCents: 40_000, priceFixed: false },
+      { name: 'Corona 6 kW inverter', category: 'INVERTER', units: 1, writtenOff: 0, extra: 0, priceCents: 100_000, amountCents: 100_000, priceFixed: false },
     ]);
     // The inverter's line stays with the order, with its 1,024 of the freight. The panels' line went
     // to stock with the cancellation, with its 13,651, and the order's stock freight counts it: the
@@ -873,7 +873,7 @@ describe('what a job costs', () => {
     // B is cancelled on 10 November, with the ten still on order: they become stock.
     await cancelOrder(as(w.manager, w.clock), { orderId: b, note: 'Customer moved away.', refundStatus: 'PENDING' });
     const cost = {
-      goods: [{ name: 'Helio 440 W panel', units: 3, writtenOff: 0, extra: 0, priceCents: 10_000, amountCents: 30_000, priceFixed: false }],
+      goods: [{ name: 'Helio 440 W panel', category: 'PANEL', units: 3, writtenOff: 0, extra: 0, priceCents: 10_000, amountCents: 30_000, priceFixed: false }],
       freight: [],
       notes: [
         'The order was cancelled: only the goods that went to the site or were written off are counted. The rest went back to stock.',
@@ -928,7 +928,7 @@ describe('what a job costs', () => {
     ]);
     // It turns out to need six: its own six cover them, and the four from stock carry nothing.
     await need(j.orderId, panel, 6, 4);
-    const cost = { goods: [{ name: 'Helio 440 W panel', units: 6, writtenOff: 0, extra: 0, priceCents: 10_000, amountCents: 60_000, priceFixed: false }], freight: [{ label: 'PO PO-2', amountCents: 6_000 }], totalCents: 66_000 };
+    const cost = { goods: [{ name: 'Helio 440 W panel', category: 'PANEL', units: 6, writtenOff: 0, extra: 0, priceCents: 10_000, amountCents: 60_000, priceFixed: false }], freight: [{ label: 'PO PO-2', amountCents: 6_000 }], totalCents: 66_000 };
     expect(await getJobCost(ops(), j.orderId)).toMatchObject(cost);
     // Done: the four go back to free stock, and the cost stays as it was.
     await markJobDone(ops(), { orderId: j.orderId });
@@ -955,7 +955,7 @@ describe('what a job costs', () => {
     await recordHeldGoodsOut(ops(), { orderId: sent.orderId, equipmentId: panel, warehouseId: store, quantity: 12, reason: 'SENT' });
     for (const job of [onSite, sent]) {
       const cost = {
-        goods: [{ name: 'Helio 440 W panel', units: 12, writtenOff: 0, extra: 2, priceCents: 10_000, amountCents: 120_000, priceFixed: false }],
+        goods: [{ name: 'Helio 440 W panel', category: 'PANEL', units: 12, writtenOff: 0, extra: 2, priceCents: 10_000, amountCents: 120_000, priceFixed: false }],
         freight: [{ label: `PO ${job.poNumber}`, amountCents: 12_000 }],
         totalCents: 132_000,
       };

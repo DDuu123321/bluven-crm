@@ -141,5 +141,13 @@ export function seesCosts(u: Principal): boolean {
   return seesOperations(u) || hasRole(u, 'FINANCE');
 }
 
+/**
+ * Who works with the pricing calculator: the managers and finance. It shows purchase prices, the
+ * commission and what is left of a job, which neither sales nor operations see.
+ */
+export function seesPricing(u: Principal): boolean {
+  return isManager(u) || hasRole(u, 'FINANCE');
+}
+
 /** Document type keys the finance view is limited to. */
 export const FINANCE_VISIBLE_DOC_TYPES: readonly string[] = ['deposit_proof', 'signed_contract', 'quote', 'invoice'];
