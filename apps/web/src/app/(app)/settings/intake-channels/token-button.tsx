@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useTransition } from 'react';
+import { t } from '#i18n';
 import type { ActionResult } from '@/lib/action-types';
 import { buttonClass } from '@/components/ui';
 
@@ -13,8 +14,8 @@ export function TokenButton({ action, hasToken, sourceName }: { action: () => Pr
 
   function run() {
     const question = hasToken
-      ? `Issue a new token for ${sourceName}? The current token keeps working for 7 days so the sending system can switch over.`
-      : `Issue a token for ${sourceName}?`;
+      ? t('Issue a new token for {sourceName}? The current token keeps working for 7 days so the sending system can switch over.', { sourceName })
+      : t('Issue a token for {sourceName}?', { sourceName });
     if (!window.confirm(question)) return;
     setError(null);
     startTransition(async () => {
@@ -27,16 +28,16 @@ export function TokenButton({ action, hasToken, sourceName }: { action: () => Pr
   return (
     <div>
       <button type="button" className={buttonClass('secondary', 'sm')} disabled={pending} onClick={run}>
-        {pending ? 'Working…' : hasToken ? 'Rotate token' : 'Issue token'}
+        {pending ? t('Working…') : hasToken ? t('Rotate token') : t('Issue token')}
       </button>
       {error && (
         <p role="alert" className="mt-1 text-xs text-red-600">
-          {error}
+          {t(error)}
         </p>
       )}
       {token && (
         <div role="status" className="mt-2 max-w-md rounded-md bg-amber-50 p-3 text-left text-xs text-amber-900 ring-1 ring-amber-200 ring-inset">
-          <p className="font-medium">Copy this token now. It will not be shown again.</p>
+          <p className="font-medium">{t('Copy this token now. It will not be shown again.')}</p>
           <code className="mt-1.5 block rounded bg-surface px-2 py-1.5 font-mono text-[11px] break-all text-slate-900 ring-1 ring-amber-200 ring-inset">{token}</code>
           <div className="mt-2 flex gap-2">
             <button
@@ -47,10 +48,10 @@ export function TokenButton({ action, hasToken, sourceName }: { action: () => Pr
                 setCopied(true);
               }}
             >
-              {copied ? 'Copied' : 'Copy'}
+              {copied ? t('Copied') : t('Copy')}
             </button>
             <button type="button" className={buttonClass('ghost', 'sm')} onClick={() => setToken(null)}>
-              I have stored it
+              {t('I have stored it')}
             </button>
           </div>
         </div>

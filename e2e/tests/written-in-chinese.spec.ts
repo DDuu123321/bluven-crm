@@ -1,0 +1,107 @@
+import { expect, test, type Page } from '@playwright/test';
+import { E2E } from '../env';
+import { shot, signIn, state } from './helpers';
+
+// The CRM in Chinese: chosen on the sign-in page, kept with the account, on every page, for what
+// the services wrote down in English and for what the assistant writes. Letters to customers stay
+// as they are. Runs last, on everything the other files left behind.
+const HAN = /\p{Script=Han}/u;
+/** What reads the same in both languages: names, addresses, abbreviations and the switch itself. */
+const SAME = /^(English|Pylon|API token|NMI|\{\{\w+\}\}|[A-Z]{2}|[^A-Za-z]*|\S+@\S+|Main warehouse|Mono 440W solar panels|Backup circuit for the fridge|Freight)$/;
+
+const useChinese = (page: Page) => page.context().addCookies([{ name: 'language', value: 'zh', url: E2E.baseURL }]);
+
+/** The headings, buttons, labels, column heads and menu entries of a page that have no Chinese in them. */
+async function english(page: Page): Promise<string[]> {
+  const said = await page.locator('h1, h2, h3, legend, label, th, dt, nav a, main button').evaluateAll((all) => all.map((e) => (e.textContent ?? '').replace(/\s+/g, ' ').trim()));
+  return [...new Set(said)].filter((text) => text && !HAN.test(text) && !SAME.test(text));
+}
+
+test('Chinese is chosen on the sign-in page and goes along with the account', async ({ browser }) => {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await page.goto('/login');
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en-AU');
+  await page.getByRole('button', { name: '中文' }).click();
+  await expect(page.getByRole('heading', { name: '欢迎回来' })).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN');
+  expect(await english(page)).toEqual([]);
+  await shot(page, '27-chinese-sign-in');
+
+  // What goes wrong is said in Chinese too.
+  await page.getByLabel('邮箱').fill(state().users.alex.email);
+  await page.getByLabel('密码').fill('not the password');
+  await page.getByRole('button', { name: '登录' }).click();
+  await expect(page.getByRole('alert').filter({ hasText: HAN })).toBeVisible();
+
+  await page.getByLabel('密码').fill(E2E.password);
+  await page.getByRole('button', { name: '登录' }).click();
+  await expect(page.getByRole('heading', { name: '我的订单' })).toBeVisible();
+  await expect(page).toHaveTitle('订单 · Bluven CRM');
+
+  // Another computer, where nobody has chosen anything: the account knows.
+  const session = (await context.cookies()).filter((c) => c.name !== 'language');
+  const elsewhere = await browser.newContext();
+  await elsewhere.addCookies(session);
+  const there = await elsewhere.newPage();
+  await there.goto('/orders');
+  await expect(there.getByRole('heading', { name: '我的订单' })).toBeVisible();
+  await elsewhere.close();
+  await context.close();
+});
+
+const PAGES = {
+  admin: ['/dashboard', '/settings/users', '/settings/rules', '/settings/assistant', '/settings/email', '/settings/pylon', '/settings/intake-channels', '/settings/lead-sources', '/settings/lost-reasons', '/settings/checklist', '/settings/email-templates', '/settings/operations', '/audit'],
+  manager: ['/dashboard', '/orders', '/orders/unassigned', '/orders/new', '/leads/import', '/team', '/tasks', '/notifications'],
+  alex: ['/dashboard', '/orders', '/orders/new', '/tasks', '/notifications', '/account/email', '/account/password'],
+  fin: ['/finance', '/finance?tab=closed', '/notifications'],
+  ops: ['/ops', '/ops?tab=jobs', '/ops?tab=closed', '/ops/installers', '/ops/purchasing', '/ops/purchasing?tab=orders', '/ops/purchasing/equipment', '/ops/purchasing/suppliers', '/ops/purchasing/stock', '/notifications', '/account/email'],
+} as const;
+
+for (const [who, pages] of Object.entries(PAGES) as [keyof typeof PAGES, readonly string[]][]) {
+  test(`every page of ${who} is in Chinese`, async ({ browser }) => {
+    const { context, page } = await signIn(browser, who);
+    await useChinese(page);
+    const left: Record<string, string[]> = {};
+    for (const path of pages) {
+      const response = await page.goto(path);
+      expect(response?.status(), path).toBe(200);
+      expect(await page.locator('main h1').first().textContent(), path).toMatch(path === '/settings/pylon' ? /^Pylon$/ : HAN);
+      const texts = await english(page);
+      if (texts.length > 0) left[path] = texts;
+    }
+    expect(left).toEqual({});
+    await context.close();
+  });
+}
+
+test('an order tells its story in Chinese, and leaves the customer’s words and letters alone', async ({ browser }) => {
+  const { context, page } = await signIn(browser, 'ops');
+  await useChinese(page);
+  await page.goto('/ops?tab=jobs');
+  await page.getByRole('row').filter({ hasText: 'Ava Assist' }).getByRole('link', { name: '打开' }).click();
+  await expect(page.getByRole('heading', { name: 'Ava Assist' })).toBeVisible();
+  expect(await english(page)).toEqual([]);
+
+  // The timeline was written in English by the services.
+  await expect(page.getByText('阶段从“已推送运营”改为“运营处理中”')).toBeVisible();
+  await expect(page.getByText('Stage changed', { exact: false })).toHaveCount(0);
+  // The assistant wrote its brief in both languages.
+  await expect(page.getByText('Ava Assist 为 Epping 的家买了一套 6.6 kW 的光伏系统。')).toBeVisible();
+  // Letters are for the customer, who reads English.
+  await expect(page.getByText('In New South Wales the next step is the application to your network.', { exact: false }).filter({ visible: true }).first()).toBeVisible();
+  await shot(page, '28-chinese-order');
+  await context.close();
+});
+
+test('and back to English from the menu, for the account as well', async ({ browser }) => {
+  const { context, page } = await signIn(browser, 'alex');
+  await expect(page.getByRole('heading', { name: '我的订单' })).toBeVisible();
+  await page.locator('summary').filter({ hasText: 'Alex Sales' }).click();
+  await page.getByRole('button', { name: 'English' }).click();
+  await expect(page.getByRole('heading', { name: 'My orders' })).toBeVisible();
+  await context.clearCookies({ name: 'language' });
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'My orders' })).toBeVisible();
+  await context.close();
+});

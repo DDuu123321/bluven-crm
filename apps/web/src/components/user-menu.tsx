@@ -2,9 +2,11 @@
 
 import Link from 'next/link';
 import { ChevronsUpDown, KeyRound, LogOut, Mail } from 'lucide-react';
+import { t } from '#i18n';
 import { logoutAction } from '@/app/login/actions';
 import type { ThemePref } from '@/lib/theme';
 import { ActionButton } from './client';
+import { LanguageSwitch } from './language-switch';
 import { ThemeSwitch } from './theme-switch';
 
 const item = 'flex items-center gap-2.5 rounded-md px-2 py-1.5 text-sm text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900';
@@ -26,19 +28,20 @@ export function UserMenu({ name, roles, mailbox, theme }: { name: string; roles:
         {mailbox && (
           <Link href="/account/email" className={item}>
             <Mail aria-hidden className="size-4 text-slate-400" strokeWidth={1.75} />
-            Mailbox
+            {t('Mailbox')}
           </Link>
         )}
         <Link href="/account/password" className={item}>
           <KeyRound aria-hidden className="size-4 text-slate-400" strokeWidth={1.75} />
-          Change password
+          {t('Change password')}
         </Link>
         <div className="my-1.5 border-t border-slate-100" />
+        <LanguageSwitch />
         <ThemeSwitch initial={theme} />
         <div className="my-1.5 border-t border-slate-100" />
         <ActionButton action={logoutAction} variant="ghost" className="w-full justify-start gap-2.5 px-2 font-normal text-slate-700">
           <LogOut aria-hidden className="size-4 text-slate-400" strokeWidth={1.75} />
-          Sign out
+          {t('Sign out')}
         </ActionButton>
       </div>
     </details>

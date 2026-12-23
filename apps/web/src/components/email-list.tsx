@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import type { EmailView } from '@bluven/integrations';
+import { t } from '#i18n';
 import { fmtDateTime } from '@/lib/fmt';
 import { Badge } from './ui';
 
@@ -21,20 +22,20 @@ export function EmailList({ emails, reply }: { emails: EmailView[]; reply?: (ema
             <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
               <div className="min-w-0">
                 <Badge tone={!incoming ? 'slate' : email.unknownSender ? 'amber' : 'blue'}>
-                  {!incoming ? (email.fromOperations ? 'From operations' : 'From sales') : email.unknownSender ? 'From an address not confirmed as the customer’s' : 'From the customer'}
+                  {!incoming ? (email.fromOperations ? t('From operations') : t('From sales')) : email.unknownSender ? t('From an address not confirmed as the customer’s') : t('From the customer')}
                 </Badge>
-                <span className="ml-2 font-medium text-slate-900">{email.subject || '(no subject)'}</span>
+                <span className="ml-2 font-medium text-slate-900">{email.subject || t('(no subject)')}</span>
               </div>
               <span className="text-xs whitespace-nowrap text-slate-500">{fmtDateTime(email.sentAt)}</span>
             </div>
             <p className="mt-1 text-xs text-slate-500">
-              {incoming ? (email.fromName ? `${email.fromName} <${email.fromAddress}>` : email.fromAddress) : `${email.sentByName ?? (email.fromName || email.fromAddress)} to ${email.to.join(', ')}`}
+              {incoming ? (email.fromName ? `${email.fromName} <${email.fromAddress}>` : email.fromAddress) : t('{sender} to {recipients}', { sender: email.sentByName ?? (email.fromName || email.fromAddress), recipients: email.to.join(', ') })}
             </p>
             {long ? (
               <details className="mt-2">
                 <summary className="cursor-pointer text-sm text-slate-800">
                   <span className="whitespace-pre-wrap">{email.bodyText.split('\n').slice(0, 5).join('\n').slice(0, 500)}</span>
-                  <span className="ml-1 text-brand-700">… show the whole message</span>
+                  <span className="ml-1 text-brand-700">{t('… show the whole message')}</span>
                 </summary>
                 <p className="mt-2 text-sm whitespace-pre-wrap text-slate-800">{email.bodyText}</p>
               </details>

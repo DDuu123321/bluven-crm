@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { LINE_KIND_LABEL, lineKey, partsWords, type AcceptedReading } from '@bluven/core';
+import { t } from '#i18n';
 import { ActionButton } from '@/components/client';
 import { Badge, Card, CardBody, CardHeader } from '@/components/ui';
 import { readQuoteAction } from '../../actions';
@@ -9,9 +10,9 @@ import { AssistantNotes, readingNotes, readingWords } from './equipment';
 export function QuoteReader({ orderId, read, waiting }: { orderId: string; read: boolean; waiting: boolean }) {
   return (
     <>
-      {waiting && <span>The assistant reads it within a few minutes of the push.</span>}
+      {waiting && <span>{t('The assistant reads it within a few minutes of the push.')}</span>}
       <ActionButton action={readQuoteAction.bind(null, orderId)} variant="link" size="sm">
-        {read ? 'Read it again' : 'Read the quote'}
+        {read ? t('Read it again') : t('Read the quote')}
       </ActionButton>
     </>
   );
@@ -35,17 +36,17 @@ export function QuoteToAccept({
 }) {
   const notes = readingNotes(reading);
   const onAccept = hasList
-    ? 'This job already has a list: accepting the order keeps it, and marks it to be checked against this quote before anything more is ordered.'
-    : 'When you accept the order, the job’s list is taken from it, and you check it before anything is ordered.';
+    ? t('This job already has a list: accepting the order keeps it, and marks it to be checked against this quote before anything more is ordered.')
+    : t('When you accept the order, the job’s list is taken from it, and you check it before anything is ordered.');
   return (
     <Card id="quote-lists">
       <CardHeader
         title={
           <span className="flex items-center gap-2">
-            What the quote lists <Badge tone="violet">Read by AI</Badge>
+            {t('What the quote lists')}{' '}<Badge tone="violet">{t('Read by AI')}</Badge>
           </span>
         }
-        description={`As the assistant read it from the quote of this submission. It can be wrong: the quote is the record. ${onAccept}`}
+        description={t('As the assistant read it from the quote of this submission. It can be wrong: the quote is the record. {onAccept}', { onAccept })}
       />
       {reading?.status === 'READ' && reading.items.length > 0 ? (
         <ul className="divide-y divide-slate-100">
@@ -58,15 +59,15 @@ export function QuoteToAccept({
                 {item.parts ? (
                   <p className="text-xs text-slate-500">{partsWords(item)}</p>
                 ) : (
-                  item.equipmentId && lineKey(item.text) !== lineKey(item.name) && <p className="text-xs text-slate-500">On the quote: {item.text}</p>
+                  item.equipmentId && lineKey(item.text) !== lineKey(item.name) && <p className="text-xs text-slate-500">{t('On the quote: {text}', { text: item.text })}</p>
                 )}
               </div>
-              {item.kind !== 'GOODS' ? <Badge>{LINE_KIND_LABEL[item.kind]}</Badge> : !item.equipmentId && <Badge tone="amber">Not in the catalogue</Badge>}
+              {item.kind !== 'GOODS' ? <Badge>{t(LINE_KIND_LABEL[item.kind])}</Badge> : !item.equipmentId && <Badge tone="amber">{t('Not in the catalogue')}</Badge>}
             </li>
           ))}
         </ul>
       ) : (
-        <CardBody className="text-sm text-slate-600">{reading?.status === 'READ' ? 'The quote was read, but nothing on it could be listed.' : readingWords(reading)}</CardBody>
+        <CardBody className="text-sm text-slate-600">{reading?.status === 'READ' ? t('The quote was read, but nothing on it could be listed.') : readingWords(reading)}</CardBody>
       )}
       {notes && (
         <CardBody className="border-t border-slate-100 text-sm text-slate-700">
@@ -77,7 +78,7 @@ export function QuoteToAccept({
         <CardBody className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-slate-100 text-sm">
           {(reading?.documentIds ?? []).map((documentId, i) => (
             <a key={documentId} href={`/api/documents/${documentId}`} target="_blank" rel="noreferrer" className="font-medium text-brand-700 hover:underline">
-              Open the quote{i > 0 ? ` (${i + 1})` : ''}
+              {i > 0 ? t('Open the quote ({n})', { n: i + 1 }) : t('Open the quote')}
             </a>
           ))}
           {reader && <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">{reader}</span>}

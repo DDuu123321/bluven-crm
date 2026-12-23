@@ -2,13 +2,14 @@
 
 import { Monitor, Moon, Sun, type LucideIcon } from 'lucide-react';
 import { useState } from 'react';
+import { t } from '#i18n';
 import { THEME_COOKIE, type ThemePref } from '@/lib/theme';
 import { cx } from './ui';
 
 const OPTIONS: { value: ThemePref; label: string; icon: LucideIcon }[] = [
   { value: 'light', label: 'Light', icon: Sun },
   { value: 'dark', label: 'Dark', icon: Moon },
-  { value: 'system', label: 'System', icon: Monitor },
+  { value: 'system', label: 'System|theme', icon: Monitor },
 ];
 
 /** Remembers the choice for a year and repaints the page now, without a reload. */
@@ -31,8 +32,8 @@ export function ThemeSwitch({ initial }: { initial: ThemePref }) {
 
   return (
     <div className="px-2 py-1.5">
-      <p className="mb-1.5 text-xs font-medium text-slate-500">Theme</p>
-      <div role="group" aria-label="Theme" className="grid grid-cols-3 gap-0.5 rounded-lg bg-slate-100 p-0.5 ring-1 ring-slate-200/60 ring-inset">
+      <p className="mb-1.5 text-xs font-medium text-slate-500">{t('Theme')}</p>
+      <div role="group" aria-label={t('Theme')} className="grid grid-cols-3 gap-0.5 rounded-lg bg-slate-100 p-0.5 ring-1 ring-slate-200/60 ring-inset">
         {OPTIONS.map(({ value, label, icon: Icon }) => (
           <button
             key={value}
@@ -45,7 +46,7 @@ export function ThemeSwitch({ initial }: { initial: ThemePref }) {
             )}
           >
             <Icon aria-hidden className="size-3.5" strokeWidth={1.75} />
-            {label}
+            {t(label)}
           </button>
         ))}
       </div>

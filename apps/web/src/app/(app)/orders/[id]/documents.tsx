@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { DOC_TYPE, formatBytes, getHandoffChecklist, getOrderDocuments, getOrderRetention, listReusableDocuments, type Ctx, type OrderHeader } from '@bluven/core';
+import { rich, t } from '#i18n';
 import { ActionButton, ActionForm, CancelButton, FormMessage, Modal, SubmitButton } from '@/components/client';
 import { DocTile } from '@/components/doc-tile';
 import { Uploader } from '@/components/uploader';
@@ -24,7 +25,7 @@ export async function DocumentsTab({ ctx, header, editable, staff }: { ctx: Ctx;
   return (
     <div className="space-y-4">
       <p className="text-sm text-slate-500">
-        Files can be added at any stage. Items marked <Badge tone="amber">Required</Badge> must be here before the order can go to operations. Photos of the site belong to the property, so a later order at the same address can reuse them.
+        {t('Files can be added at any stage. Items marked')}{' '}<Badge tone="amber">{t('Required')}</Badge>{' '}{t('must be here before the order can go to operations. Photos of the site belong to the property, so a later order at the same address can reuse them.')}
       </p>
 
       {due && (
@@ -32,11 +33,11 @@ export async function DocumentsTab({ ctx, header, editable, staff }: { ctx: Ctx;
           <CardHeader
             title={
               due.status === 'PAST'
-                ? `The retention period of ${due.expiring.length} document${many ? 's' : ''} ended on ${fmtDate(due.deadline)}`
-                : `${due.expiring.length} document${many ? 's reach' : ' reaches'} the end of ${many ? 'their' : 'its'} retention period on ${fmtDate(due.deadline)}`
+                ? (many ? t('The retention period of {n} documents ended on {date}', { n: due.expiring.length, date: fmtDate(due.deadline) }) : t('The retention period of {n} document ended on {date}', { n: due.expiring.length, date: fmtDate(due.deadline) }))
+                : (many ? t('{n} documents reach the end of their retention period on {date}', { n: due.expiring.length, date: fmtDate(due.deadline) }) : t('{n} document reaches the end of its retention period on {date}', { n: due.expiring.length, date: fmtDate(due.deadline) }))
             }
-            description={`This order ended on ${fmtDate(due.endedAt)}. ${due.autoDeleteAt ? `If nobody decides, ${many ? 'they are' : 'it is'} deleted automatically on ${fmtDate(due.autoDeleteAt)}.` : 'Nothing is deleted until someone decides.'}`}
-            actions={due.status === 'PAST' ? <Badge tone="red">Past</Badge> : <Badge tone="amber">Soon</Badge>}
+            description={due.autoDeleteAt ? many ? t('This order ended on {date}. If nobody decides, they are deleted automatically on {date2}.', { date: fmtDate(due.endedAt), date2: fmtDate(due.autoDeleteAt) }) : t('This order ended on {date}. If nobody decides, it is deleted automatically on {date2}.', { date: fmtDate(due.endedAt), date2: fmtDate(due.autoDeleteAt) }) : t('This order ended on {date}. Nothing is deleted until someone decides.', { date: fmtDate(due.endedAt) })}
+            actions={due.status === 'PAST' ? <Badge tone="red">{t('Past')}</Badge> : <Badge tone="amber">{t('Soon')}</Badge>}
           />
           <CardBody className="space-y-3">
             <ul className="divide-y divide-slate-100 rounded-md border border-slate-200 text-sm">
@@ -44,7 +45,7 @@ export async function DocumentsTab({ ctx, header, editable, staff }: { ctx: Ctx;
                 <li key={d.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
                   <span className="min-w-0 truncate text-slate-900">{d.fileName}</span>
                   <span className="text-xs text-slate-500">
-                    {d.typeLabel} · {formatBytes(d.sizeBytes)} · period ends {fmtDate(d.deadline)}
+                    {t('{typeLabel} · {size} · period ends {date}', { typeLabel: t(d.typeLabel), size: formatBytes(d.sizeBytes), date: fmtDate(d.deadline) })}
                   </span>
                 </li>
               ))}
@@ -52,30 +53,30 @@ export async function DocumentsTab({ ctx, header, editable, staff }: { ctx: Ctx;
             {staff ? (
               <div className="flex flex-wrap items-start gap-3">
                 <ActionButton action={keepDocumentsAction.bind(null, order.id)} variant="primary">
-                  Keep for another year
+                  {t('Keep for another year')}
                 </ActionButton>
                 <ActionButton
                   action={deleteExpiringAction.bind(null, order.id)}
                   variant="danger"
-                  confirm={`Delete ${due.expiring.length} document${many ? 's' : ''} of ${order.orderNo}? ${many ? 'They disappear' : 'It disappears'} from the order now and the file${many ? 's are' : ' is'} removed from the server in 30 days.`}
+                  confirm={many ? t('Delete {n} documents of {orderNo}? They disappear from the order now and the files are removed from the server in 30 days.', { n: due.expiring.length, orderNo: order.orderNo }) : t('Delete {n} document of {orderNo}? It disappears from the order now and the file is removed from the server in 30 days.', { n: due.expiring.length, orderNo: order.orderNo })}
                 >
-                  Delete now
+                  {t('Delete now')}
                 </ActionButton>
               </div>
             ) : null}
-            <p className="text-xs text-slate-500">The signed contract and the deposit proof are never part of this: they are kept for good.</p>
+            <p className="text-xs text-slate-500">{t('The signed contract and the deposit proof are never part of this: they are kept for good.')}</p>
           </CardBody>
         </Card>
       )}
       {retention?.status === 'KEPT' && retention.deadline && (
         <p className="text-sm text-slate-500">
-          This order ended on {fmtDate(retention.endedAt)}. Its documents are kept until at least {fmtDate(retention.deadline)}; you will be reminded {retention.reminderDays} days before.
+          {t('This order ended on {date}. Its documents are kept until at least {date2}; you will be reminded {reminderDays} days before.', { date: fmtDate(retention.endedAt), date2: fmtDate(retention.deadline), reminderDays: retention.reminderDays })}
         </p>
       )}
 
       {reusable.length > 0 && (
         <Card>
-          <CardHeader title="Site photos from an earlier order at this address" description="Check the dates: reuse only what still shows the site as it is today." />
+          <CardHeader title={t('Site photos from an earlier order at this address')} description={t('Check the dates: reuse only what still shows the site as it is today.')} />
           <CardBody>
             <ActionForm action={reuseDocumentsAction.bind(null, order.id)} className="space-y-3">
               <ul className="grid gap-2 sm:grid-cols-2">
@@ -88,7 +89,7 @@ export async function DocumentsTab({ ctx, header, editable, staff }: { ctx: Ctx;
                         <>
                           <span className="font-medium text-slate-900">{d.fileName}</span>
                           <span className="block text-xs text-slate-500">
-                            {d.typeLabel} · from {d.fromOrderNo} · {d.takenAt ? `taken ${fmtDate(d.takenAt)}` : `uploaded ${fmtDate(d.createdAt)}`} · {formatBytes(d.sizeBytes)}
+                            {d.takenAt ? t('{typeLabel} · from {fromOrderNo} · taken {date} · {size}', { typeLabel: t(d.typeLabel), fromOrderNo: d.fromOrderNo, date: fmtDate(d.takenAt), size: formatBytes(d.sizeBytes) }) : t('{typeLabel} · from {fromOrderNo} · uploaded {date} · {size}', { typeLabel: t(d.typeLabel), fromOrderNo: d.fromOrderNo, date: fmtDate(d.createdAt), size: formatBytes(d.sizeBytes) })}
                           </span>
                         </>
                       }
@@ -97,7 +98,7 @@ export async function DocumentsTab({ ctx, header, editable, staff }: { ctx: Ctx;
                 ))}
               </ul>
               <FormMessage />
-              <SubmitButton variant="secondary">Reuse selected</SubmitButton>
+              <SubmitButton variant="secondary">{t('Reuse selected')}</SubmitButton>
             </ActionForm>
           </CardBody>
         </Card>
@@ -113,12 +114,12 @@ export async function DocumentsTab({ ctx, header, editable, staff }: { ctx: Ctx;
             <CardHeader
               title={
                 <span className="flex flex-wrap items-center gap-2">
-                  {type.label}
-                  {type.isRequiredForHandoff && (missing.has(type.id) ? <Badge tone="amber">Required · missing</Badge> : <Badge tone="green">Required · done</Badge>)}
-                  <span className="text-xs font-normal text-slate-400">{type.scope === 'PROPERTY' ? 'belongs to the property' : 'belongs to this order'}</span>
+                  {t(type.label)}
+                  {type.isRequiredForHandoff && (missing.has(type.id) ? <Badge tone="amber">{t('Required · missing')}</Badge> : <Badge tone="green">{t('Required · done')}</Badge>)}
+                  <span className="text-xs font-normal text-slate-400">{type.scope === 'PROPERTY' ? t('belongs to the property') : t('belongs to this order')}</span>
                 </span>
               }
-              description={type.description}
+              description={t(type.description)}
             />
             <CardBody className="space-y-3">
               {docs.length > 0 && (
@@ -130,23 +131,23 @@ export async function DocumentsTab({ ctx, header, editable, staff }: { ctx: Ctx;
                       actions={
                         <>
                           {d.replaces && (
-                            <a href={`/api/documents/${d.replaces.id}`} target="_blank" rel="noreferrer" className="font-medium text-slate-500 hover:underline" title={`${d.replaces.fileName}, added ${fmtDate(d.replaces.createdAt)}`}>
-                              Previous version
+                            <a href={`/api/documents/${d.replaces.id}`} target="_blank" rel="noreferrer" className="font-medium text-slate-500 hover:underline" title={t('{fileName}, added {date}', { fileName: d.replaces.fileName, date: fmtDate(d.replaces.createdAt) })}>
+                              {t('Previous version')}
                             </a>
                           )}
                           {editable && !viaFlow && (
                           <>
-                            <Modal trigger="Replace" title={`Replace ${d.fileName}`} description="The new file becomes the current version. The old one is kept in the history." variant="link">
-                              <Uploader endpoint={`/api${base}/documents?typeId=${type.id}&replaces=${d.id}`} multiple={false} label="Choose the new file" />
+                            <Modal trigger={t('Replace')} title={t('Replace {fileName}', { fileName: d.fileName })} description={t('The new file becomes the current version. The old one is kept in the history.')} variant="link">
+                              <Uploader endpoint={`/api${base}/documents?typeId=${type.id}&replaces=${d.id}`} multiple={false} label={t('Choose the new file')} />
                             </Modal>
-                            <Modal trigger="Move" title={`Move ${d.fileName}`} variant="link">
+                            <Modal trigger={t('Move')} title={t('Move {fileName}', { fileName: d.fileName })} variant="link">
                               <ActionForm action={changeDocumentTypeAction.bind(null, d.id)} className="space-y-4">
                                 <div>
-                                  <Label htmlFor={`move-${d.id}`}>Move to</Label>
+                                  <Label htmlFor={`move-${d.id}`}>{t('Move to')}</Label>
                                   <Select id={`move-${d.id}`} name="typeId" defaultValue={type.id}>
-                                    {movable.map((t) => (
-                                      <option key={t.id} value={t.id}>
-                                        {t.label}
+                                    {movable.map((to) => (
+                                      <option key={to.id} value={to.id}>
+                                        {t(to.label)}
                                       </option>
                                     ))}
                                   </Select>
@@ -154,12 +155,12 @@ export async function DocumentsTab({ ctx, header, editable, staff }: { ctx: Ctx;
                                 <FormMessage />
                                 <div className="flex justify-end gap-2">
                                   <CancelButton />
-                                  <SubmitButton>Move</SubmitButton>
+                                  <SubmitButton>{t('Move')}</SubmitButton>
                                 </div>
                               </ActionForm>
                             </Modal>
-                            <ActionButton action={deleteDocumentAction.bind(null, d.id)} confirm={`Delete ${d.fileName}?`} variant="link-danger">
-                              Delete
+                            <ActionButton action={deleteDocumentAction.bind(null, d.id)} confirm={t('Delete {fileName}?', { fileName: d.fileName })} variant="link-danger">
+                              {t('Delete')}
                             </ActionButton>
                           </>
                           )}
@@ -172,7 +173,7 @@ export async function DocumentsTab({ ctx, header, editable, staff }: { ctx: Ctx;
               {setAside.length > 0 && (
                 <details className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
                   <summary className="cursor-pointer text-xs font-medium text-slate-600">
-                    No longer current ({setAside.length}): kept as a record of {type.key === DOC_TYPE.signedContract ? 'a signed copy that was removed or replaced' : type.key === DOC_TYPE.quote ? 'a proposal file that was replaced' : 'a deposit record that was withdrawn'}
+                    {type.key === DOC_TYPE.signedContract ? t('No longer current ({n}): kept as a record of a signed copy that was removed or replaced', { n: setAside.length }) : type.key === DOC_TYPE.quote ? t('No longer current ({n}): kept as a record of a proposal file that was replaced', { n: setAside.length }) : t('No longer current ({n}): kept as a record of a deposit record that was withdrawn', { n: setAside.length })}
                   </summary>
                   <ul className="mt-2 space-y-1">
                     {setAside.map((d) => (
@@ -181,8 +182,7 @@ export async function DocumentsTab({ ctx, header, editable, staff }: { ctx: Ctx;
                           {d.fileName}
                         </a>
                         <span>
-                          {formatBytes(d.sizeBytes)} · added {fmtDate(d.createdAt)}
-                          {d.supersededAt ? ` · set aside ${fmtDate(d.supersededAt)}` : ''}
+                          {d.supersededAt ? t('{size} · added {date} · set aside {date2}', { size: formatBytes(d.sizeBytes), date: fmtDate(d.createdAt), date2: fmtDate(d.supersededAt) }) : t('{size} · added {date}', { size: formatBytes(d.sizeBytes), date: fmtDate(d.createdAt) })}
                         </span>
                       </li>
                     ))}
@@ -191,22 +191,24 @@ export async function DocumentsTab({ ctx, header, editable, staff }: { ctx: Ctx;
               )}
               {viaFlow ? (
                 <p className="text-xs text-slate-500">
-                  Managed from the{' '}
-                  <Link href={`${base}?tab=deal`} className="font-medium text-brand-700 hover:underline">
-                    Proposal &amp; deposit
-                  </Link>{' '}
-                  tab.
+                  {rich(t('Managed from the <a>Proposal & deposit</a> tab.'), {
+                  a: (text) => (
+                <Link href={`${base}?tab=deal`} className="font-medium text-brand-700 hover:underline">
+                  {text}
+                </Link>
+              ),
+                })}
                 </p>
               ) : editable ? (
                 <Uploader endpoint={`/api${base}/documents?typeId=${type.id}`} compact={docs.length > 0} />
               ) : (
-                docs.length === 0 && <p className="text-sm text-slate-400">No files.</p>
+                docs.length === 0 && <p className="text-sm text-slate-400">{t('No files.')}</p>
               )}
             </CardBody>
           </Card>
         );
       })}
-      {!editable && documents.length === 0 && <Alert tone="slate">No files have been added to this order.</Alert>}
+      {!editable && documents.length === 0 && <Alert tone="slate">{t('No files have been added to this order.')}</Alert>}
     </div>
   );
 }

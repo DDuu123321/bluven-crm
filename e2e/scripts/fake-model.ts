@@ -50,10 +50,19 @@ function answer(kind: string, text: string): unknown {
         promises: [],
         nextStep: 'Call the customer and ask for a recent electricity bill.',
         facts: [{ label: 'Roof', value: 'Tiled, north-facing', source: 'enquiry form' }],
-        hints: [{ field: 'roofType', value: 'Tile', source: 'enquiry form' }],
+        hints: [{ field: 'roofType', value: 'Tile', source: 'enquiry form', sourceZh: '询价表' }],
+        zh: {
+          headline: '新的询价，想装光伏和电池，还没有人联系过客户。',
+          situation: '询价来自网站。客户想要光伏加电池，并提到屋顶是瓦的。',
+          wants: ['光伏加电池', '夏天之前装好'],
+          concerns: ['瓦屋顶是否适合'],
+          promises: [],
+          nextStep: '打电话给客户，要一张最近的电费账单。',
+          facts: [{ label: '屋顶', value: '瓦屋顶，朝北', source: '询价表' }],
+        },
       };
     case 'attachment':
-      return { folder: 'electricity_bill', confidence: 'high', description: 'AGL electricity bill for August to October 2026' };
+      return { folder: 'electricity_bill', confidence: 'high', description: 'AGL electricity bill for August to October 2026', zh: { description: 'AGL 2026 年 8 月到 10 月的电费账单' } };
     case 'bill':
       return {
         isBill: true,
@@ -69,6 +78,7 @@ function answer(kind: string, text: string): unknown {
         tariff: 'Single rate',
         solarExportKwh: null,
         notes: '',
+        zh: { tariff: '单一费率', notes: '' },
       };
     case 'reply': {
       const wants = /## What the salesperson wants to say\n(.+)/.exec(text)?.[1] ?? '';
@@ -82,6 +92,14 @@ function answer(kind: string, text: string): unknown {
         customer: ['Prefers e-mail'],
         promises: ['Installation before summer'],
         open: ['Supply phase is not recorded'],
+        zh: {
+          overview: 'Ava Assist 为 Epping 的家买了一套 6.6 kW 的光伏系统。',
+          system: ['6.6 kW 光伏', '总价 $9,000.00，已收定金 $900.00'],
+          site: ['瓦屋顶', '按 AGL 的账单，每天约用 18 kWh'],
+          customer: ['希望用邮件联系'],
+          promises: ['夏天之前装好'],
+          open: ['没有记录供电是几相'],
+        },
       };
     case 'quote':
       // Read as a quote for panels, a backup circuit and freight. The panels are worded unlike
@@ -94,6 +112,7 @@ function answer(kind: string, text: string): unknown {
           { text: 'Freight', quantity: 1, kind: 'FEE', catalogueId: null },
         ],
         notes: '',
+        zh: { notes: '' },
       };
     default:
       return {};

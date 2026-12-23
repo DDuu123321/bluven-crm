@@ -21,7 +21,7 @@ import {
   updateUser,
   type OperationsSettings,
 } from '@bluven/core';
-import { createEmailTemplate, deleteEmailTemplate, updateAssistantSettings, updateEmailTemplate } from '@bluven/integrations';
+import { createEmailTemplate, deleteEmailTemplate, parseWritesIn, updateAssistantSettings, updateEmailTemplate } from '@bluven/integrations';
 import { INVALID_REQUEST, runAction, validArgs } from '@/lib/action';
 import type { ActionResult } from '@/lib/action-types';
 import { bool, int, list, str } from '@/lib/form';
@@ -55,7 +55,7 @@ export async function updateAssistantAction(formData: FormData): Promise<ActionR
       readAttachments: bool(formData, 'readAttachments'),
       readBills: bool(formData, 'readBills'),
       autoSummary: bool(formData, 'autoSummary'),
-      language: str(formData, 'language') === 'zh' ? 'zh' : 'en',
+      writesIn: parseWritesIn(str(formData, 'writesIn')),
       // An empty field is not a number: it reaches the service as one it refuses, with the message on the field.
       dailyAutomaticLimit: int(formData, 'dailyAutomaticLimit') ?? -1,
     });

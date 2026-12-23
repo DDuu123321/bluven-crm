@@ -1,12 +1,29 @@
 import 'server-only';
-import { formatDate, formatDateTime, getConfig, localDateString, localDateTimeInput } from '@bluven/core';
+import * as core from '@bluven/core';
+import { chineseDate } from '@bluven/core/i18n';
+import { pageLanguage, retell } from '#i18n';
+
+const { getConfig, localDateString, localDateTimeInput } = core;
 
 const tz = () => getConfig().timeZone;
 
+/** A date the way the reader writes it: "9 Nov 2026" stays, or becomes 2026年11月9日. */
+const inPageLanguage = (text: string) => (pageLanguage() === 'zh' ? (chineseDate(text) ?? text) : text);
+
 /** "9 Nov 2026" in the business time zone. */
-export const fmtDate = (d: Date | null | undefined) => formatDate(d, tz());
+export const fmtDate = (d: Date | null | undefined) => inPageLanguage(core.formatDate(d, tz()));
 /** "9 Nov 2026, 2:05 pm" in the business time zone. */
-export const fmtDateTime = (d: Date | null | undefined) => formatDateTime(d, tz());
+export const fmtDateTime = (d: Date | null | undefined) => inPageLanguage(core.formatDateTime(d, tz()));
+/** A calendar date as entered, such as an installation date: the same day in every time zone. */
+export const formatDateOnly = (d: Date | null | undefined) => inPageLanguage(core.formatDateOnly(d));
+/** "3 hours ago" */
+export const relativeTime = (d: Date, now?: Date) => retell(core.relativeTime(d, now));
+/** What stands between two sentences: a space, and nothing in Chinese. */
+export const sentenceGap = (): string => (pageLanguage() === 'zh' ? '' : ' ');
+/** Sentences one after another. */
+export const sentences = (...parts: string[]): string => parts.filter(Boolean).join(sentenceGap());
+/** The words of a task. One that somebody made says what they wrote; one the CRM made is told in the language of the page. */
+export const taskWords = (task: { kind: string; title: string; notes: string }) => (task.kind === 'MANUAL' ? task : { title: retell(task.title), notes: retell(task.notes) });
 /** Value for <input type="datetime-local">. */
 export const inputDateTime = (d: Date) => localDateTimeInput(d, tz());
 /** Value for <input type="date"> of an instant. */

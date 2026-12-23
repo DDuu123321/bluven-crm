@@ -1,15 +1,15 @@
-import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { can, getConfig } from '@bluven/core';
 import { HANDLED_EVENTS, getPylonSyncState } from '@bluven/integrations';
+import { retell, rich, t } from '#i18n';
 import { ActionButton } from '@/components/client';
 import { Alert, Badge, Card, CardBody, CardHeader, Dl, EmptyState, PageHeader, Table, Td, type Tone } from '@/components/ui';
 import { fmtDateTime } from '@/lib/fmt';
-import { requireSession } from '@/lib/session';
+import { pageTitle, requireSession } from '@/lib/session';
 import { retryPylonEventAction } from './actions';
 
-export const metadata: Metadata = { title: 'Pylon' };
+export const generateMetadata = pageTitle('Pylon');
 
 const STATUS: Record<string, { label: string; tone: Tone }> = {
   PENDING: { label: 'Waiting', tone: 'amber' },
@@ -42,58 +42,60 @@ export default async function PylonPage({ searchParams }: { searchParams: Promis
 
   return (
     <>
-      <PageHeader title="Pylon" description="Designs are made in Pylon. Pylon tells the CRM when a design changes, when a customer signs a web proposal and when a deposit is paid through its payment gateway." />
+      <PageHeader title={t('Pylon')} description={t('Designs are made in Pylon. Pylon tells the CRM when a design changes, when a customer signs a web proposal and when a deposit is paid through its payment gateway.')} />
       <div className="mb-4 space-y-2">
         {!ready && (
-          <Alert tone="amber" title="The CRM is not connected to Pylon">
-            Set PYLON_API_TOKEN in the server environment and restart the web and worker processes. Until then, quotes and contracts are entered by hand, which always works.
+          <Alert tone="amber" title={t('The CRM is not connected to Pylon')}>
+            {t('Set PYLON_API_TOKEN in the server environment and restart the web and worker processes. Until then, quotes and contracts are entered by hand, which always works.')}
           </Alert>
         )}
         {ready && sync?.lastError && (
-          <Alert tone="red" title="The CRM cannot read from Pylon">
-            {sync.lastError} Quotes, signatures and payments from Pylon are not arriving{reading ? ` (last successful read ${fmtDateTime(reading)})` : ''}. The usual cause is an API token that was deleted or replaced in Pylon.
+          <Alert tone="red" title={t('The CRM cannot read from Pylon')}>
+            {reading ? t('{lastError} Quotes, signatures and payments from Pylon are not arriving (last successful read {date}). The usual cause is an API token that was deleted or replaced in Pylon.', { lastError: retell(sync.lastError), date: fmtDateTime(reading) }) : t('{lastError} Quotes, signatures and payments from Pylon are not arriving. The usual cause is an API token that was deleted or replaced in Pylon.', { lastError: retell(sync.lastError) })}
           </Alert>
         )}
-        {count('FAILED') > 0 && <Alert tone="red">{count('FAILED')} event{count('FAILED') === 1 ? '' : 's'} could not be processed. Check the reason below, fix the cause, then retry.</Alert>}
+        {count('FAILED') > 0 && <Alert tone="red">{count('FAILED') === 1 ? t('{value} event could not be processed. Check the reason below, fix the cause, then retry.', { value: count('FAILED') }) : t('{value} events could not be processed. Check the reason below, fix the cause, then retry.', { value: count('FAILED') })}</Alert>}
       </div>
 
       <div className="mb-4 grid gap-4 lg:grid-cols-2">
         <Card>
-          <CardHeader title="Connection" />
+          <CardHeader title={t('Connection')} />
           <CardBody>
             <Dl
               rows={[
-                ['API token', config.pylon.apiToken ? <Badge key="t" tone="green">Configured</Badge> : <Badge key="t" tone="amber">Missing</Badge>],
+                [t('API token'), config.pylon.apiToken ? <Badge key="t" tone="green">{t('Configured')}</Badge> : <Badge key="t" tone="amber">{t('Missing')}</Badge>],
                 [
-                  'Reading Pylon’s events',
-                  !ready ? 'off' : sync?.lastError ? <Badge key="r" tone="red">Failing</Badge> : reading ? `every minute, last read ${fmtDateTime(reading)}` : 'starts within a minute of the worker starting',
+                  t('Reading Pylon’s events'),
+                  !ready ? t('off') : sync?.lastError ? <Badge key="r" tone="red">{t('Failing')}</Badge> : reading ? t('every minute, last read {date}', { date: fmtDateTime(reading) }) : t('starts within a minute of the worker starting'),
                 ],
-                ['Webhook (optional)', config.pylon.webhookSecret ? <Badge key="s" tone="green">Configured</Badge> : <span key="s" className="text-slate-500">Not set up. Events still arrive, within a minute.</span>],
-                ['API address', config.pylon.apiBase],
-                ['Last event received', lastReceived ? fmtDateTime(lastReceived.receivedAt) : 'never'],
-                ['Waiting / failed', `${count('PENDING')} / ${count('FAILED')}`],
+                [t('Webhook (optional)'), config.pylon.webhookSecret ? <Badge key="s" tone="green">{t('Configured')}</Badge> : <span key="s" className="text-slate-500">{t('Not set up. Events still arrive, within a minute.')}</span>],
+                [t('API address'), config.pylon.apiBase],
+                [t('Last event received'), lastReceived ? fmtDateTime(lastReceived.receivedAt) : t('never')],
+                [t('Waiting / failed'), `${count('PENDING')} / ${count('FAILED')}`],
               ]}
             />
           </CardBody>
         </Card>
         <Card>
-          <CardHeader title="Setting it up in Pylon" />
+          <CardHeader title={t('Setting it up in Pylon')} />
           <CardBody className="space-y-2 text-sm text-slate-600">
-            <p>In Pylon, open Settings, then Integrations &amp; API, then API settings.</p>
+            <p>{t('In Pylon, open Settings, then Integrations & API, then API settings.')}</p>
             <ol className="list-decimal space-y-1.5 pl-5">
               <li>
-                Create an API token with the “Read” permission and put it in PYLON_API_TOKEN. Pylon shows the token only once, when it is created. <strong className="font-medium text-slate-900">This is all that is needed</strong>: the CRM
-                reads Pylon’s events every minute.
+                {rich(t('Create an API token with the “Read” permission and put it in PYLON_API_TOKEN. Pylon shows the token only once, when it is created. <b>This is all that is needed</b>: the CRM reads Pylon’s events every minute.'), {
+                  b: (text) => <strong className="font-medium text-slate-900">{text}</strong>,
+                })}
               </li>
               <li>
-                Optional, for events to arrive within seconds: add a webhook destination with this URL
+                {t('Optional, for events to arrive within seconds: add a webhook destination with this URL')}
                 <code className="mt-1 block rounded bg-slate-100 px-2 py-1 font-mono text-xs break-all text-slate-900">{config.appUrl}/api/webhooks/pylon</code>
-                for the event types <span className="font-mono text-xs text-slate-900">{HANDLED_EVENTS.join(', ')}</span>, and put the secret Pylon shows once in PYLON_WEBHOOK_SECRET.
+                {rich(t('for the event types <code>{events}</code>, and put the secret Pylon shows once in PYLON_WEBHOOK_SECRET.', { events: HANDLED_EVENTS.join(', ') }), {
+                  code: (text) => <span className="font-mono text-xs text-slate-900">{text}</span>,
+                })}
               </li>
             </ol>
             <p>
-              An order finds its Pylon project in one of two ways: the salesperson starts the project with “Design in Pylon”, which passes the CRM order number as the project’s reference number; or, for a project that already exists, they
-              paste its address under “Link Pylon project” on the order.
+              {t('An order finds its Pylon project in one of two ways: the salesperson starts the project with “Design in Pylon”, which passes the CRM order number as the project’s reference number; or, for a project that already exists, they paste its address under “Link Pylon project” on the order.')}
             </p>
           </CardBody>
         </Card>
@@ -101,18 +103,18 @@ export default async function PylonPage({ searchParams }: { searchParams: Promis
 
       <Card>
         <CardHeader
-          title="Recent events"
-          description={showAll ? 'The latest 100 events received from Pylon, whatever they concern.' : 'The latest 100 events that concern a CRM order, are waiting, or failed.'}
+          title={t('Recent events')}
+          description={showAll ? t('The latest 100 events received from Pylon, whatever they concern.') : t('The latest 100 events that concern a CRM order, are waiting, or failed.')}
           actions={
             <Link href={showAll ? '/settings/pylon' : '/settings/pylon?show=all'} className="text-sm text-brand-700 hover:underline">
-              {showAll ? 'Only events that concern an order' : `Show all (${unrelated} about projects that are not CRM orders)`}
+              {showAll ? t('Only events that concern an order') : t('Show all ({unrelated} about projects that are not CRM orders)', { unrelated })}
             </Link>
           }
         />
         {events.length === 0 ? (
-          <EmptyState title="No events yet">{ready ? 'Events appear here once a project in Pylon is linked to an order.' : 'Events appear here once the CRM is connected to Pylon.'}</EmptyState>
+          <EmptyState title={t('No events yet')}>{ready ? t('Events appear here once a project in Pylon is linked to an order.') : t('Events appear here once the CRM is connected to Pylon.')}</EmptyState>
         ) : (
-          <Table head={['Received', 'Event', 'Order', 'Status', 'Result', '']}>
+          <Table head={[t('Received|date'), t('Event'), t('Order'), t('Status'), t('Result'), '']}>
             {events.map((e) => {
               const status = STATUS[e.status] ?? STATUS.PENDING!;
               return (
@@ -129,14 +131,14 @@ export default async function PylonPage({ searchParams }: { searchParams: Promis
                     )}
                   </Td>
                   <Td>
-                    <Badge tone={status.tone}>{status.label}</Badge>
-                    {e.status === 'PENDING' && e.attempts > 0 && <div className="mt-1 text-xs text-slate-500">attempt {e.attempts}, next {fmtDateTime(e.nextAttemptAt)}</div>}
+                    <Badge tone={status.tone}>{t(status.label)}</Badge>
+                    {e.status === 'PENDING' && e.attempts > 0 && <div className="mt-1 text-xs text-slate-500">{t('attempt {attempts}, next {date}', { attempts: e.attempts, date: fmtDateTime(e.nextAttemptAt) })}</div>}
                   </Td>
-                  <Td className="max-w-md text-slate-600">{e.lastError ? <span className="text-red-700">{e.lastError}</span> : e.resultNote}</Td>
+                  <Td className="max-w-md text-slate-600">{e.lastError ? <span className="text-red-700">{retell(e.lastError)}</span> : e.resultNote && retell(e.resultNote)}</Td>
                   <Td className="text-right">
                     {(e.status === 'FAILED' || e.status === 'IGNORED') && (
                       <ActionButton action={retryPylonEventAction.bind(null, e.id)} size="sm">
-                        Try again
+                        {t('Try again')}
                       </ActionButton>
                     )}
                   </Td>

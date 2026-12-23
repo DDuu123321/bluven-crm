@@ -42,6 +42,7 @@ import {
   type OrderState,
   type UserActor,
 } from '@bluven/core';
+import type { Language } from '@bluven/core/i18n';
 import { MailApiError, type MailApi, type UploadedAttachment } from '../zoho/client';
 import { mailApiFor, type MailDeps } from './accounts';
 import { MAX_MESSAGE_HTML_CHARS, messageFromEditor } from './html';
@@ -300,7 +301,7 @@ type EmailRow = Prisma.EmailMessageGetPayload<{ include: typeof emailInclude }>;
 /** Somebody who is in operations and does not sell: what they send is operations' mail. */
 const isOperationsOnly = (roles: readonly string[]): boolean => roles.includes('OPS') && !roles.includes('SALES') && !roles.includes('MANAGER') && !roles.includes('ADMIN');
 
-const toView = (m: EmailRow, unconfirmed: ReadonlySet<string> = new Set()): EmailView => ({
+const toView = (m: EmailRow, unconfirmed: ReadonlySet<string> = new Set(), language: Language = 'en'): EmailView => ({
   id: m.id,
   direction: m.direction,
   subject: m.subject,
@@ -327,7 +328,7 @@ const toView = (m: EmailRow, unconfirmed: ReadonlySet<string> = new Set()): Emai
     documentLabel: a.document && !a.document.deletedAt ? a.document.type.label : null,
     suggestedKind: a.aiKind,
     suggestedConfidence: a.aiConfidence,
-    suggestedNote: a.aiNote,
+    suggestedNote: (language === 'zh' && a.aiNoteZh) || a.aiNote,
   })),
 });
 
@@ -367,7 +368,7 @@ export interface OrderMail {
   colleagues: { address: string; name: string }[];
 }
 
-export async function getOrderMail(ctx: Ctx, orderId: string): Promise<OrderMail> {
+export async function getOrderMail(ctx: Ctx, orderId: string, language: Language = 'en'): Promise<OrderMail> {
   const { staff, customerId } = await requireMailView(ctx, orderId);
   const [emails, unplaced, addresses] = await Promise.all([
     ctx.db.emailMessage.findMany({ where: { orderId, ...mailVisibleTo(ctx) }, orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], include: emailInclude, take: 200 }),
@@ -376,7 +377,7 @@ export async function getOrderMail(ctx: Ctx, orderId: string): Promise<OrderMail
   ]);
   const unconfirmed = new Set(addresses.filter((e) => e.unconfirmed).map((e) => e.email));
   const colleagues = staff ? await staffAddresses(ctx.db, addresses.map((a) => a.email)) : new Map<string, string>();
-  return { emails: emails.map((m) => toView(m, unconfirmed)), unplaced: unplaced.map((m) => toView(m, unconfirmed)), colleagues: [...colleagues].map(([address, name]) => ({ address, name })) };
+  return { emails: emails.map((m) => toView(m, unconfirmed, language)), unplaced: unplaced.map((m) => toView(m, unconfirmed, language)), colleagues: [...colleagues].map(([address, name]) => ({ address, name })) };
 }
 
 async function loadVisibleEmail(ctx: Ctx, emailId: string): Promise<EmailRow & { bodyHtml: string | null }> {

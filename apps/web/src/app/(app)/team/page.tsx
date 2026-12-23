@@ -1,12 +1,12 @@
-import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { can, listFormerOwners, listSalespeople } from '@bluven/core';
+import { t } from '#i18n';
 import { ActionForm, FormMessage, SubmitButton } from '@/components/client';
 import { Card, CardBody, CardHeader, Checkbox, Label, LinkButton, PageHeader, Select, Table, Td } from '@/components/ui';
-import { requireSession } from '@/lib/session';
+import { pageTitle, requireSession } from '@/lib/session';
 import { transferAction } from '../orders/actions';
 
-export const metadata: Metadata = { title: 'Team' };
+export const generateMetadata = pageTitle('Team');
 
 export default async function TeamPage() {
   const { user, ctx } = await requireSession();
@@ -15,23 +15,23 @@ export default async function TeamPage() {
 
   return (
     <>
-      <PageHeader title="Team" description="Who is carrying what, and a way to move a person's orders to a colleague when they leave or go on holiday." />
+      <PageHeader title={t('Team')} description={t("Who is carrying what, and a way to move a person's orders to a colleague when they leave or go on holiday.")} />
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>
-          <CardHeader title="Salespeople" />
+          <CardHeader title={t('Salespeople')} />
           {salespeople.length === 0 ? (
             <CardBody>
-              <p className="text-sm text-slate-500">No active salespeople yet. An administrator can add users under Users.</p>
+              <p className="text-sm text-slate-500">{t('No active salespeople yet. An administrator can add users under Users.')}</p>
             </CardBody>
           ) : (
-            <Table head={['Name', 'Orders in progress', '']}>
+            <Table head={[t('Name|person'), t('Orders in progress'), '']}>
               {salespeople.map((s) => (
                 <tr key={s.id}>
                   <Td className="font-medium text-slate-900">{s.name}</Td>
                   <Td className="tabular-nums text-slate-600">{s.openOrders}</Td>
                   <Td className="text-right">
                     <LinkButton href={`/orders?owner=${s.id}`} size="sm" variant="ghost">
-                      View orders
+                      {t('View orders')}
                     </LinkButton>
                   </Td>
                 </tr>
@@ -39,12 +39,12 @@ export default async function TeamPage() {
               {former.map((f) => (
                 <tr key={f.id}>
                   <Td className="text-slate-500">
-                    {f.name} <span className="text-xs">({f.isDeleted ? 'deleted' : f.isActive ? 'no longer in sales' : 'deactivated'})</span>
+                    {f.name} <span className="text-xs">({f.isDeleted ? t('deleted') : f.isActive ? t('no longer in sales') : t('deactivated')})</span>
                   </Td>
-                  <Td className="tabular-nums text-slate-600">{f.orders} in total</Td>
+                  <Td className="tabular-nums text-slate-600">{t('{orders} in total', { orders: f.orders })}</Td>
                   <Td className="text-right">
                     <LinkButton href={`/orders?owner=${f.id}&view=all`} size="sm" variant="ghost">
-                      View orders
+                      {t('View orders')}
                     </LinkButton>
                   </Td>
                 </tr>
@@ -54,16 +54,16 @@ export default async function TeamPage() {
         </Card>
 
         <Card>
-          <CardHeader title="Transfer orders" description="Open tasks move with the orders, and both people are notified." />
+          <CardHeader title={t('Transfer orders')} description={t('Open tasks move with the orders, and both people are notified.')} />
           <CardBody>
-            <ActionForm action={transferAction} className="space-y-4" confirm="Transfer these orders now?">
+            <ActionForm action={transferAction} className="space-y-4" confirm={t('Transfer these orders now?')}>
               <div>
-                <Label htmlFor="fromUserId">From</Label>
+                <Label htmlFor="fromUserId">{t('From')}</Label>
                 <Select id="fromUserId" name="fromUserId" required defaultValue="">
                   <option value="" disabled>
-                    Choose a person
+                    {t('Choose a person')}
                   </option>
-                  {[...salespeople.map((s) => ({ id: s.id, label: `${s.name} (${s.openOrders} in progress)` })), ...former.map((f) => ({ id: f.id, label: `${f.name} (${f.orders} in total)` }))].map((p) => (
+                  {[...salespeople.map((s) => ({ id: s.id, label: t('{name} ({openOrders} in progress)', { name: s.name, openOrders: s.openOrders }) })), ...former.map((f) => ({ id: f.id, label: t('{name} ({orders} in total)', { name: f.name, orders: f.orders }) }))].map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.label}
                     </option>
@@ -71,10 +71,10 @@ export default async function TeamPage() {
                 </Select>
               </div>
               <div>
-                <Label htmlFor="toUserId">To</Label>
+                <Label htmlFor="toUserId">{t('To')}</Label>
                 <Select id="toUserId" name="toUserId" required defaultValue="">
                   <option value="" disabled>
-                    Choose a salesperson
+                    {t('Choose a salesperson')}
                   </option>
                   {salespeople.map((s) => (
                     <option key={s.id} value={s.id}>
@@ -83,9 +83,9 @@ export default async function TeamPage() {
                   ))}
                 </Select>
               </div>
-              <Checkbox name="onlyOpen" defaultChecked label="Only orders in progress. Leave lost, cancelled and handed-over orders where they are." />
+              <Checkbox name="onlyOpen" defaultChecked label={t('Only orders in progress. Leave lost, cancelled and handed-over orders where they are.')} />
               <FormMessage />
-              <SubmitButton pendingLabel="Transferring…">Transfer</SubmitButton>
+              <SubmitButton pendingLabel={t('Transferring…')}>{t('Transfer')}</SubmitButton>
             </ActionForm>
           </CardBody>
         </Card>

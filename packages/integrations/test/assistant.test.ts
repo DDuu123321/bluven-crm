@@ -35,6 +35,7 @@ import {
   mayAttempt,
   ordersNeedingSummary,
   parseBill,
+  writtenForOthers,
   pendingAttachments,
   pendingBills,
   quoted,
@@ -319,7 +320,7 @@ describe('the summary of an order', () => {
     expect(model.of('summary')[0]).toMatchObject({ effort: 'medium', interactive: true });
 
     const view = (await getOrderSummary(sam(), orderId))!;
-    expect(view).toMatchObject({ outOfDate: false, generatedByName: 'Sam Sales', model: 'claude-opus-5-5', languageName: 'English' });
+    expect(view).toMatchObject({ outOfDate: false, generatedByName: 'Sam Sales', model: 'claude-opus-5-5' });
     expect(view.content.facts).toEqual([{ label: 'Decides with', value: 'her husband Tom', source: 'call on 10 Nov' }]);
 
     w.clock.advanceMinutes(5);
@@ -422,15 +423,37 @@ describe('the summary of an order', () => {
     expect((await getOrderSummary(sam(), orderId))!.hints).toEqual([{ field: 'roofType', value: 'Tile', source: 'e-mail of 9 Nov' }]);
   });
 
-  it('is written in the language the administrator chose', async () => {
+  it('is written in English and Chinese in one go, and everyone reads their own', async () => {
+    const zh = { ...SUMMARY, headline: '报价已发，等 Jane 决定。', nextStep: '打电话给 Jane 说电池的价格。', facts: [{ label: '一起决定的人', value: '她的丈夫 Tom', source: '11 月 10 日的电话' }] };
+    const { orderId } = await orderAt(w, 'OPENED');
+    // Written before the assistant wrote both languages.
+    await summariseOrder(sam(), { orderId }, model);
+    expect(await getOrderSummary(sam(), orderId, 'en')).toMatchObject({ content: { headline: SUMMARY.headline }, otherLanguage: false });
+    expect(await getOrderSummary(sam(), orderId, 'zh')).toMatchObject({ content: { headline: SUMMARY.headline }, otherLanguage: true });
+
+    model.answers.summary = { ...SUMMARY, hints: [{ field: 'roofType', value: 'Tile', source: 'e-mail of 9 Nov', sourceZh: '11 月 9 日的邮件' }], zh };
+    await summariseOrder(sam(), { orderId }, model);
+    expect(model.requests).toHaveLength(2);
+    expect(model.requests[1]!.system).toContain('Write in English, and give the same again in Simplified Chinese (简体中文) under "zh"');
+    expect(model.requests[1]!.schema).toHaveProperty('properties.zh.properties.headline');
+    expect((await db.orderSummary.findUniqueOrThrow({ where: { orderId } })).language).toBe('both');
+    expect(await getOrderSummary(sam(), orderId, 'en')).toMatchObject({ content: { headline: SUMMARY.headline, facts: SUMMARY.facts }, otherLanguage: false, hints: [{ field: 'roofType', value: 'Tile', source: 'e-mail of 9 Nov' }] });
+    expect(await getOrderSummary(sam(), orderId, 'zh')).toMatchObject({ content: { headline: zh.headline, nextStep: zh.nextStep, facts: zh.facts }, otherLanguage: false, hints: [{ field: 'roofType', value: 'Tile', source: '11 月 9 日的邮件' }] });
+    // The suggestion is the same one whichever language it was read in.
+    await applySummaryHint(sam(), { orderId, field: 'roofType', value: 'Tile' });
+    expect((await getOrderSummary(sam(), orderId, 'zh'))!.hints).toEqual([]);
+  });
+
+  it('is written in one language when the administrator chose one', async () => {
     const admin = await makeUser(['ADMIN'], 'Ada Admin');
-    await expect(updateAssistantSettings(as(w.manager, w.clock), { ...(await getAssistantSettings(db)), language: 'zh' })).rejects.toThrow('not allowed');
+    await expect(updateAssistantSettings(as(w.manager, w.clock), { ...(await getAssistantSettings(db)), writesIn: 'zh' })).rejects.toThrow('not allowed');
     await expect(updateAssistantSettings(as(admin, w.clock), { ...(await getAssistantSettings(db)), dailyAutomaticLimit: -1 })).rejects.toMatchObject({ fieldErrors: { dailyAutomaticLimit: expect.any(String) } });
-    await updateAssistantSettings(as(admin, w.clock), { ...(await getAssistantSettings(db)), language: 'zh' });
+    await updateAssistantSettings(as(admin, w.clock), { ...(await getAssistantSettings(db)), writesIn: 'zh' });
     const { orderId } = await orderAt(w, 'OPENED');
     await summariseOrder(sam(), { orderId }, model);
     expect(model.of('summary')[0]!.system).toContain('Write in Simplified Chinese (简体中文)');
-    expect((await getOrderSummary(sam(), orderId))!.languageName).toBe('Chinese (简体中文)');
+    expect(model.of('summary')[0]!.system).not.toContain('Write in English');
+    expect(model.of('summary')[0]!.schema).not.toHaveProperty('properties.zh');
     expect((await db.auditLog.findFirst({ where: { action: 'settings.update', entityId: 'assistant' } }))!.actorId).toBe(admin.id);
   });
 });
@@ -603,6 +626,15 @@ describe('what a customer attached', () => {
     expect(await readAttachment(system(), attachmentIds[0]!, model)).toBe('skipped');
     expect(model.requests).toHaveLength(1);
     expect(await db.aiRun.findFirstOrThrow({ where: { kind: 'attachment' } })).toMatchObject({ userId: null, orderId, subjectId: attachmentIds[0] });
+  });
+
+  it('is described in English and in Chinese', async () => {
+    const { orderId } = await orderAt(w, 'OPENED');
+    const { attachmentIds } = await customerMail(orderId, { attachments: [{ name: 'scan.pdf', data: pdf('scan'), mimeType: 'application/pdf' }] });
+    model.answers.attachment = { folder: 'electricity_bill', confidence: 'high', description: 'AGL electricity bill', zh: { description: 'AGL 的电费账单' } };
+    expect(await readAttachment(system(), attachmentIds[0]!, model)).toBe('read');
+    expect((await getOrderMail(sam(), orderId)).emails[0]!.attachments[0]!.suggestedNote).toBe('AGL electricity bill');
+    expect((await getOrderMail(sam(), orderId, 'zh')).emails[0]!.attachments[0]!.suggestedNote).toBe('AGL 的电费账单');
   });
 
   it('does not spend a request on logos, on files it cannot open, or on mail that is on no order', async () => {
@@ -819,6 +851,18 @@ describe('an electricity bill', () => {
     expect(model.of('bill')[1]!.interactive).toBe(true);
   });
 
+  it('has its tariff and notes in both languages, also when the same file is found again', async () => {
+    const { orderId } = await orderAt(w, 'OPENED');
+    model.answers.bill = { ...BILL, notes: 'Three-phase supply.', zh: { tariff: '单一费率', notes: '三相供电。' } };
+    await readBill(system(), { documentId: await uploadBill(orderId) }, model);
+    expect((await getOrderBills(sam(), orderId)).readings[0]).toMatchObject({ retailer: 'AGL', tariff: 'Single rate', notes: 'Three-phase supply.' });
+    expect((await getOrderBills(sam(), orderId, 'zh')).readings[0]).toMatchObject({ retailer: 'AGL', tariff: '单一费率', notes: '三相供电。' });
+    // The record the model is given for other work holds the English once.
+    await summariseOrder(sam(), { orderId }, model);
+    expect(model.textOf(model.of('summary')[0]!)).toContain('Single rate');
+    expect(model.textOf(model.of('summary')[0]!)).not.toContain('单一费率');
+  });
+
   it('that is not a bill, or is misread, leaves no wrong numbers behind', async () => {
     const { orderId } = await orderAt(w, 'OPENED');
     model.answers.bill = { isBill: false, retailer: null, nmi: null, accountHolder: null, supplyAddress: null, periodFrom: null, periodTo: null, usageKwh: null, averageDailyKwh: null, amountDue: null, tariff: null, solarExportKwh: null, notes: 'This is a water bill.' };
@@ -929,6 +973,15 @@ describe('the brief for operations', () => {
     expect(storedBrief(pkg.brief)).toEqual(BRIEF);
     expect(pkg).toMatchObject({ briefAt: w.clock.now(), briefModel: 'claude-opus-5-5' });
     expect(await db.aiRun.findFirstOrThrow({ where: { kind: 'brief' } })).toMatchObject({ userId: w.ops.id, subjectId: pkg.id });
+    // Written in both languages, each reader gets their own; what is there in one language only is shown to both.
+    const zh = { ...BRIEF, overview: 'Jane Smith 买了一套 6.6 kW 的系统。' };
+    expect(storedBrief({ ...BRIEF, zh }, 'zh')).toEqual(zh);
+    expect(storedBrief({ ...BRIEF, zh }, 'en')).toEqual(BRIEF);
+    expect(storedBrief(BRIEF, 'zh')).toEqual(BRIEF);
+    expect(writtenForOthers(BRIEF.overview, 'zh', 'both')).toBe(true);
+    expect(writtenForOthers(BRIEF.overview, 'zh', 'en')).toBe(false);
+    expect(writtenForOthers(zh.overview, 'zh', 'both')).toBe(false);
+    expect(writtenForOthers(zh.overview, 'en', 'both')).toBe(true);
     expect(storedBrief({ overview: '' })).toBeNull();
     expect(storedBrief(null)).toBeNull();
   });

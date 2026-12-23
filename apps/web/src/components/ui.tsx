@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { Check, Inbox } from 'lucide-react';
 import type { ComponentProps, ReactNode } from 'react';
 import { SIDE_STATE_LABEL, STAGE_LABEL, STAGE_STEPS, stageStepIndex, type OrderStage, type SideState } from '@bluven/core/domain';
+import { t } from '#i18n';
 
 export function cx(...parts: (string | false | null | undefined)[]): string {
   return parts.filter(Boolean).join(' ');
@@ -83,7 +84,7 @@ export function Label({ children, htmlFor, optional }: { children: ReactNode; ht
   return (
     <label htmlFor={htmlFor} className="mb-1.5 block text-xs font-medium text-slate-600">
       {children}
-      {optional && <span className="ml-1 font-normal text-slate-400">optional</span>}
+      {optional && <span className="ml-1 font-normal text-slate-400">{t('optional')}</span>}
     </label>
   );
 }
@@ -193,9 +194,9 @@ export function StageBadge({ stage, sideState }: { stage: OrderStage; sideState?
   return (
     <span className="inline-flex flex-wrap items-center gap-1">
       <Badge tone={STAGE_TONE[stage]} dot>
-        {STAGE_LABEL[stage]}
+        {t(STAGE_LABEL[stage])}
       </Badge>
-      {sideState && sideState !== 'NONE' && <Badge tone={sideState === 'ON_HOLD' ? 'amber' : 'red'}>{SIDE_STATE_LABEL[sideState]}</Badge>}
+      {sideState && sideState !== 'NONE' && <Badge tone={sideState === 'ON_HOLD' ? 'amber' : 'red'}>{t(SIDE_STATE_LABEL[sideState])}</Badge>}
     </span>
   );
 }
@@ -204,11 +205,11 @@ export function StageBadge({ stage, sideState }: { stage: OrderStage; sideState?
 export function StageTracker({ stage }: { stage: OrderStage }) {
   const current = stageStepIndex(stage);
   return (
-    <ol className="flex flex-wrap items-center gap-y-2 text-xs" aria-label="Order progress">
+    <ol className="flex flex-wrap items-center gap-y-2 text-xs" aria-label={t('Order progress')}>
       {STAGE_STEPS.map((step, i) => {
         const done = i < current;
         const here = i === current;
-        const label = here && stage === 'RETURNED' ? 'Returned by Ops' : step.label;
+        const label = here && stage === 'RETURNED' ? t('Returned by Ops') : t(step.label);
         return (
           <li key={step.key} className="flex items-center" aria-current={here ? 'step' : undefined}>
             <span
@@ -272,7 +273,7 @@ export function Stat({ label, value, hint, href, tone }: { label: string; value:
 
 export function Tabs({ tabs, current }: { tabs: { key: string; label: ReactNode; href: string; count?: number }[]; current: string }) {
   return (
-    <nav className="mb-5 flex flex-wrap gap-1 border-b border-slate-200" aria-label="Sections">
+    <nav className="mb-5 flex flex-wrap gap-1 border-b border-slate-200" aria-label={t('Sections')}>
       {tabs.map((t) => (
         <Link
           key={t.key}
@@ -293,21 +294,21 @@ export function Tabs({ tabs, current }: { tabs: { key: string; label: ReactNode;
 }
 
 export function Pagination({ page, pageCount, total, hrefFor }: { page: number; pageCount: number; total: number; hrefFor: (page: number) => string }) {
-  if (pageCount <= 1) return <p className="px-5 py-3 text-xs text-slate-500">{total} {total === 1 ? 'result' : 'results'}</p>;
+  if (pageCount <= 1) return <p className="px-5 py-3 text-xs text-slate-500">{total === 1 ? t('{total} result', { total }) : t('{total} results', { total })}</p>;
   return (
     <div className="flex items-center justify-between px-5 py-3 text-xs text-slate-500">
       <span>
-        {total} results · page {page} of {pageCount}
+        {t('{total} results · page {page} of {pageCount}', { total, page, pageCount })}
       </span>
       <span className="flex gap-2">
         {page > 1 && (
           <LinkButton href={hrefFor(page - 1)} size="sm">
-            Previous
+            {t('Previous')}
           </LinkButton>
         )}
         {page < pageCount && (
           <LinkButton href={hrefFor(page + 1)} size="sm">
-            Next
+            {t('Next')}
           </LinkButton>
         )}
       </span>

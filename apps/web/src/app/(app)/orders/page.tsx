@@ -1,32 +1,15 @@
-import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 import Form from 'next/form';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import {
-  ORDER_STAGES,
-  ORDER_VIEWS,
-  STAGE_LABEL,
-  can,
-  formatAddress,
-  fullName,
-  getSettings,
-  idleTier,
-  isManager,
-  isWithOperations,
-  listPipelineOrders,
-  listSalespeople,
-  pipelineStageCounts,
-  relativeTime,
-  type OrderListView,
-  type OrderStage,
-} from '@bluven/core';
+import { ORDER_STAGES, ORDER_VIEWS, STAGE_LABEL, can, formatAddress, fullName, getSettings, idleTier, isManager, isWithOperations, listPipelineOrders, listSalespeople, pipelineStageCounts, type OrderListView, type OrderStage } from '@bluven/core';
+import { t } from '#i18n';
 import { Badge, Card, EmptyState, Input, LinkButton, PageHeader, Pagination, Select, StageBadge, Table, Td, buttonClass, cx } from '@/components/ui';
-import { fmtDate, fmtDateTime } from '@/lib/fmt';
+import { fmtDate, fmtDateTime, relativeTime, taskWords } from '@/lib/fmt';
 import { one, withParams } from '@/lib/params';
-import { requireSession } from '@/lib/session';
+import { pageTitle, requireSession } from '@/lib/session';
 
-export const metadata: Metadata = { title: 'Orders' };
+export const generateMetadata = pageTitle('Orders');
 
 const VIEW_LABEL: Record<OrderListView, string> = {
   active: 'With sales',
@@ -78,11 +61,11 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   return (
     <>
       <PageHeader
-        title={manager ? 'All orders' : 'My orders'}
-        description={manager ? 'Every order that has a salesperson, from the lead to the closed job. New leads waiting for a salesperson are under Unassigned leads.' : 'The leads and orders assigned to you, from the lead to the closed job.'}
+        title={manager ? t('All orders') : t('My orders')}
+        description={manager ? t('Every order that has a salesperson, from the lead to the closed job. New leads waiting for a salesperson are under Unassigned leads.') : t('The leads and orders assigned to you, from the lead to the closed job.')}
         actions={
           <LinkButton href="/orders/new" variant="primary">
-            New lead
+            {t('New lead')}
           </LinkButton>
         }
       />
@@ -91,18 +74,18 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
         <Form action="/orders" className="flex flex-wrap items-end gap-3 px-4 py-3">
           <div className="min-w-56 flex-1">
             <label htmlFor="q" className="mb-1 block text-xs font-medium text-slate-600">
-              Search
+              {t('Search')}
             </label>
-            <Input id="q" name="q" type="search" defaultValue={q} placeholder="Name, phone, email, address or order number" />
+            <Input id="q" name="q" type="search" defaultValue={q} placeholder={t('Name, phone, email, address or order number')} />
           </div>
           <div>
             <label htmlFor="view" className="mb-1 block text-xs font-medium text-slate-600">
-              Show
+              {t('Show')}
             </label>
             <Select id="view" name="view" defaultValue={view}>
               {ORDER_VIEWS.map((v) => (
                 <option key={v} value={v}>
-                  {VIEW_LABEL[v]}
+                  {t(VIEW_LABEL[v])}
                 </option>
               ))}
             </Select>
@@ -110,10 +93,10 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
           {manager && (
             <div>
               <label htmlFor="owner" className="mb-1 block text-xs font-medium text-slate-600">
-                Salesperson
+                {t('Salesperson')}
               </label>
               <Select id="owner" name="owner" defaultValue={owner ?? ''}>
-                <option value="">Everyone</option>
+                <option value="">{t('Everyone')}</option>
                 {salespeople.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.name} ({s.openOrders})
@@ -124,58 +107,57 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
           )}
           <div>
             <label htmlFor="origin" className="mb-1 block text-xs font-medium text-slate-600">
-              Lead source
+              {t('Lead source')}
             </label>
             <Select id="origin" name="origin" defaultValue={originId ?? ''}>
-              <option value="">Any</option>
+              <option value="">{t('Any')}</option>
               {origins.map((o) => (
                 <option key={o.id} value={o.id}>
-                  {o.label}
-                  {o.isActive ? '' : ' (no longer offered)'}
+                  {o.isActive ? t(o.label) : t('{label} (no longer offered)', { label: t(o.label) })}
                 </option>
               ))}
-              <option value="none">Not recorded</option>
+              <option value="none">{t('Not recorded')}</option>
             </Select>
           </div>
           <div>
             <label htmlFor="source" className="mb-1 block text-xs font-medium text-slate-600">
-              Came in through
+              {t('Came in through')}
             </label>
             <Select id="source" name="source" defaultValue={sourceId ?? ''}>
-              <option value="">Any channel</option>
+              <option value="">{t('Any channel')}</option>
               {sources.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.name}
+                  {t(s.name)}
                 </option>
               ))}
             </Select>
           </div>
           {stage && <input type="hidden" name="stage" value={stage} />}
           <button type="submit" className={buttonClass('secondary')}>
-            Apply
+            {t('Apply')}
           </button>
           {(q || owner || sourceId || originId || stage || idleOnly || view !== 'active') && (
             <Link href="/orders" className="pb-2 text-xs text-slate-500 hover:text-slate-800">
-              Clear filters
+              {t('Clear filters')}
             </Link>
           )}
         </Form>
         {view === 'active' && (
           <div className="flex flex-wrap gap-1.5 border-t border-slate-100 px-4 py-2.5">
             <Chip href={withParams('/orders', { ...base, stage: undefined, page: undefined })} active={!stage && !idleOnly}>
-              All stages
+              {t('All stages')}
             </Chip>
             {ORDER_STAGES.filter((s) => !isWithOperations(s)).map((s) => (
               <Chip key={s} href={withParams('/orders', { ...base, stage: s, idle: undefined, page: undefined })} active={stage === s} count={counts[s]}>
-                {STAGE_LABEL[s]}
+                {t(STAGE_LABEL[s])}
               </Chip>
             ))}
             <Chip href={withParams('/orders', { ...base, stage: undefined, idle: '1', page: undefined })} active={idle === 1} warn>
-              Idle {idleFrom[0]}+ days
+              {t('Idle {label}+ days', { label: idleFrom[0] })}
             </Chip>
             {idle !== null && idle > 1 && (
               <Chip href={withParams('/orders', { ...base, stage: undefined, idle: String(idle), page: undefined })} active warn>
-                Idle {idleFrom[idle - 1]}+ days
+                {t('Idle {label}+ days', { label: idleFrom[idle - 1] })}
               </Chip>
             )}
           </div>
@@ -184,12 +166,12 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
 
       <Card>
         {result.rows.length === 0 ? (
-          <EmptyState title={q ? 'No orders match your search' : 'No orders here'}>
-            {q ? 'Try fewer words, or search by phone number or order number.' : manager ? 'Assign leads from the Unassigned leads page to get started.' : 'Leads your manager assigns to you will appear here.'}
+          <EmptyState title={q ? t('No orders match your search') : t('No orders here')}>
+            {q ? t('Try fewer words, or search by phone number or order number.') : manager ? t('Assign leads from the Unassigned leads page to get started.') : t('Leads your manager assigns to you will appear here.')}
           </EmptyState>
         ) : (
           <>
-            <Table head={['Order', 'Contact', 'Address', 'Stage', ...(manager ? ['Salesperson'] : []), 'Lead source', 'Last activity', 'Next task']}>
+            <Table head={[t('Order'), t('Contact'), t('Address'), t('Stage'), ...(manager ? [t('Salesperson')] : []), t('Lead source'), t('Last activity'), t('Next task')]}>
               {result.rows.map((o) => (
                 <tr key={o.id} className="hover:bg-slate-50/60">
                   <Td>
@@ -205,28 +187,28 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
                   <Td className="max-w-48 text-slate-600">{formatAddress(o.property) || <span className="text-slate-300">—</span>}</Td>
                   <Td>
                     <StageBadge stage={o.stage} sideState={o.sideState} />
-                    {o.returnCount > 0 && !isWithOperations(o.stage) && <div className="mt-1 text-xs text-slate-500">Returned {o.returnCount}×</div>}
-                    {o.sideState === 'ON_HOLD' && o.onHoldUntil && <div className="mt-1 text-xs text-slate-500">until {fmtDate(o.onHoldUntil)}</div>}
+                    {o.returnCount > 0 && !isWithOperations(o.stage) && <div className="mt-1 text-xs text-slate-500">{t('Returned {returnCount}×', { returnCount: o.returnCount })}</div>}
+                    {o.sideState === 'ON_HOLD' && o.onHoldUntil && <div className="mt-1 text-xs text-slate-500">{t('until {date}', { date: fmtDate(o.onHoldUntil) })}</div>}
                   </Td>
-                  {manager && <Td className="text-slate-600">{o.owner?.name ?? <Badge tone="amber">Unassigned</Badge>}</Td>}
+                  {manager && <Td className="text-slate-600">{o.owner?.name ?? <Badge tone="amber">{t('Unassigned')}</Badge>}</Td>}
                   <Td className="max-w-36 text-slate-600">
-                    {o.leadOrigin?.label ?? <span className="text-slate-400">Not recorded</span>}
-                    <div className="text-xs text-slate-500">via {o.source.name}</div>
+                    {o.leadOrigin ? t(o.leadOrigin.label) : <span className="text-slate-400">{t('Not recorded')}</span>}
+                    <div className="text-xs text-slate-500">{t('via {name}', { name: t(o.source.name) })}</div>
                   </Td>
                   <Td className="text-slate-600">
                     <span title={fmtDateTime(o.lastStaffActivityAt)}>{relativeTime(o.lastStaffActivityAt, now)}</span>
                     {idleTier(o, now, settings.idle) > 0 && (
                       <div className="mt-1">
-                        <Badge tone={idleTier(o, now, settings.idle) > 1 ? 'red' : 'amber'}>Idle</Badge>
+                        <Badge tone={idleTier(o, now, settings.idle) > 1 ? 'red' : 'amber'}>{t('Idle')}</Badge>
                       </div>
                     )}
                   </Td>
                   <Td className="max-w-48 text-slate-600">
                     {o.tasks[0] ? (
                       <>
-                        <div className="truncate">{o.tasks[0].title}</div>
+                        <div className="truncate">{taskWords(o.tasks[0]).title}</div>
                         <div className={cx('text-xs', o.tasks[0].dueAt <= now ? 'font-medium text-red-600' : 'text-slate-500')}>
-                          {o.tasks[0].dueAt <= now ? 'Overdue' : 'Due'} {fmtDate(o.tasks[0].dueAt)}
+                          {o.tasks[0].dueAt <= now ? t('Overdue') : t('Due')} {fmtDate(o.tasks[0].dueAt)}
                         </div>
                       </>
                     ) : (

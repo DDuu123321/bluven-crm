@@ -38,7 +38,7 @@ export async function archiveContractInTx(tx: Tx, ctx: Ctx, order: OrderState, i
   const live = await tx.contract.findFirst({ where: { orderId: order.id, voidedAt: null } });
   const now = nowOf(ctx);
   if (live) {
-    if (!input.replaceExisting) throw new ConflictError('A signed contract is already archived for this order. Use “Replace contract” to swap it.');
+    if (!input.replaceExisting) throw new ConflictError('A signed contract is already archived for this order. Use “Replace the signed copy” to swap it.');
     await tx.contract.update({
       where: { id: live.id },
       data: { voidedAt: now, voidedById: ctx.actor.kind === 'user' ? ctx.actor.id : null, voidReason: 'Replaced by a new contract' },

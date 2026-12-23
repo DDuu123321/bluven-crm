@@ -1,4 +1,5 @@
 import type { FilledTemplate } from '@bluven/integrations';
+import { t } from '#i18n';
 import type { ActionFn } from '@/lib/action-types';
 import { AiDraft } from './ai-draft';
 import { ActionForm, CancelButton, FieldError, FormMessage, SubmitButton } from './client';
@@ -28,10 +29,10 @@ export interface ComposeData {
  * of document a person may add by hand, "Other documents" unless they choose another.
  */
 export function composeUpload(orderId: string, types: { id: string; key: string; label: string; isSystem: boolean; isActive?: boolean }[]): AttachmentUpload | null {
-  const open = types.filter((t) => !t.isSystem && t.isActive !== false);
-  const first = open.find((t) => t.key === 'other') ?? open[0];
+  const open = types.filter((type) => !type.isSystem && type.isActive !== false);
+  const first = open.find((type) => type.key === 'other') ?? open[0];
   if (!first) return null;
-  return { url: `/api/orders/${orderId}/documents`, types: open.map((t) => ({ id: t.id, label: t.label })), defaultTypeId: first.id };
+  return { url: `/api/orders/${orderId}/documents`, types: open.map((type) => ({ id: type.id, label: t(type.label) })), defaultTypeId: first.id };
 }
 
 /** The form for writing to the customer. Used for a new message and, with a subject and a message to answer, for a reply. */
@@ -41,24 +42,24 @@ export function Compose({ data, idPrefix, subject = '', replyTo }: { data: Compo
       {replyTo && <input type="hidden" name="replyTo" value={replyTo} />}
       <div className="grid gap-4 sm:grid-cols-2">
         <div>
-          <Label htmlFor={`${idPrefix}-to`}>To</Label>
+          <Label htmlFor={`${idPrefix}-to`}>{t('To|letter')}</Label>
           <Input id={`${idPrefix}-to`} name="to" defaultValue={data.to} autoComplete="off" />
           <FieldError name="to" />
         </div>
         <div>
           <Label htmlFor={`${idPrefix}-cc`} optional>
-            Copy to
+            {t('Copy to')}
           </Label>
           <Input id={`${idPrefix}-cc`} name="cc" autoComplete="off" />
           <FieldError name="cc" />
         </div>
       </div>
       <div>
-        <Label htmlFor={`${idPrefix}-subject`}>Subject</Label>
+        <Label htmlFor={`${idPrefix}-subject`}>{t('Subject')}</Label>
         <Input id={`${idPrefix}-subject`} name="subject" defaultValue={subject} maxLength={300} />
         <FieldError name="subject" />
       </div>
-      <TemplatePicker templates={data.templates} subjectId={`${idPrefix}-subject`} bodyId={`${idPrefix}-body`} keepSubject={!!replyTo} />
+      <TemplatePicker templates={data.templates.map((template) => ({ ...template, name: t(template.name) }))} subjectId={`${idPrefix}-subject`} bodyId={`${idPrefix}-body`} keepSubject={!!replyTo} />
       {data.draft && <AiDraft action={data.draft} replyTo={replyTo} subjectId={`${idPrefix}-subject`} bodyId={`${idPrefix}-body`} needsWords={!replyTo} />}
       <div>
         <MessageEditor id={`${idPrefix}-body`} />
@@ -71,7 +72,7 @@ export function Compose({ data, idPrefix, subject = '', replyTo }: { data: Compo
       <FormMessage />
       <div className="flex justify-end gap-2">
         <CancelButton />
-        <SubmitButton pendingLabel="Sending…">Send</SubmitButton>
+        <SubmitButton pendingLabel={t('Sending…')}>{t('Send')}</SubmitButton>
       </div>
     </ActionForm>
   );

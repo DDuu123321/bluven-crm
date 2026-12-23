@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { retell, t } from '#i18n';
 import { fmtDateTime } from '@/lib/fmt';
 import { EmptyState, Table, Td } from './ui';
 
@@ -29,20 +30,20 @@ function Json({ label, value }: { label: string; value: unknown }) {
 
 /** Audit entries with the recorded before / after values behind a disclosure. */
 export function AuditTable({ rows, showOrder = true }: { rows: AuditRow[]; showOrder?: boolean }) {
-  if (rows.length === 0) return <EmptyState title="No entries" />;
+  if (rows.length === 0) return <EmptyState title={t('No entries')} />;
   return (
-    <Table head={['When', 'Who', 'What', ...(showOrder ? ['Order'] : []), 'Details']}>
+    <Table head={[t('When'), t('Who'), t('What'), ...(showOrder ? [t('Order')] : []), t('Details')]}>
       {rows.map((r) => {
         const hasDetails = r.before != null || r.after != null || r.meta != null;
         return (
           <tr key={r.id}>
             <Td className="whitespace-nowrap text-slate-600">{fmtDateTime(r.at)}</Td>
             <Td className="text-slate-900">
-              {r.actorLabel}
+              {t(r.actorLabel)}
               {r.ip && <div className="text-xs text-slate-400">{r.ip}</div>}
             </Td>
             <Td className="max-w-md">
-              <div className="text-slate-900">{r.summary || r.action}</div>
+              <div className="text-slate-900">{retell(r.summary) || r.action}</div>
               <div className="font-mono text-xs text-slate-400">{r.action}</div>
             </Td>
             {showOrder && (
@@ -59,11 +60,11 @@ export function AuditTable({ rows, showOrder = true }: { rows: AuditRow[]; showO
             <Td className="min-w-64">
               {hasDetails ? (
                 <details>
-                  <summary className="cursor-pointer text-xs font-medium text-brand-700 hover:underline">Show values</summary>
+                  <summary className="cursor-pointer text-xs font-medium text-brand-700 hover:underline">{t('Show values')}</summary>
                   <div className="mt-1.5 space-y-1.5">
-                    <Json label="Before" value={r.before} />
-                    <Json label="After" value={r.after} />
-                    <Json label="Context" value={r.meta} />
+                    <Json label={t('Before')} value={r.before} />
+                    <Json label={t('After')} value={r.after} />
+                    <Json label={t('Context')} value={r.meta} />
                   </div>
                 </details>
               ) : (

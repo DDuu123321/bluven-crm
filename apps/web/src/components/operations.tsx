@@ -2,11 +2,12 @@
 // salesperson and the managers (who read it).
 import type { ReactNode } from 'react';
 import Link from 'next/link';
-import { JOB_COST_KIND_LABEL, LINE_KIND_LABEL, REBATE_METHOD_LABEL, SUPPLY_STATE_LABEL, formatCents, formatDateOnly, lineKey, type JobCostView, type JobLine, type JobSupplyView, type NoticeView, type OperationsView, type OpsItem, type PaymentState, type SupplyState } from '@bluven/core';
+import { JOB_COST_KIND_LABEL, LINE_KIND_LABEL, REBATE_METHOD_LABEL, SUPPLY_STATE_LABEL, formatCents, lineKey, type JobCostView, type JobLine, type JobSupplyView, type NoticeView, type OperationsView, type OpsItem, type PaymentState, type SupplyState } from '@bluven/core';
+import { retell, t } from '#i18n';
 import { ActionButton } from '@/components/client';
 import { RefreshSoon } from '@/components/refresh-soon';
 import { Alert, Badge, Card, CardBody, CardHeader, Dl, cx, type Tone } from '@/components/ui';
-import { fmtDate, fmtDateTime } from '@/lib/fmt';
+import { fmtDate, fmtDateTime, formatDateOnly } from '@/lib/fmt';
 import type { ActionResult } from '@/lib/action-types';
 
 /** The things operations arranges, each with what is on record. */
@@ -23,10 +24,10 @@ export function OpsItemList({ items }: { items: OpsItem[] }) {
           </span>
           <div className="min-w-0 flex-1">
             <p className="text-sm font-medium text-slate-900">
-              {item.label}
-              <span className="sr-only">{item.done ? ': settled' : ': open'}</span>
+              {t(item.label)}
+              <span className="sr-only">{item.done ? t(': settled') : t(': open')}</span>
             </p>
-            <p className="text-sm text-slate-500">{item.detail}</p>
+            <p className="text-sm text-slate-500">{retell(item.detail)}</p>
           </div>
         </li>
       ))}
@@ -38,30 +39,30 @@ const SUPPLY_TONE: Record<SupplyState, Tone> = { UNLISTED: 'slate', TO_CHECK: 'v
 
 /** How a job stands for its goods. Nothing for a job that does not follow its list. `label` says more for a job that is ready. */
 export function SupplyBadge({ state, label }: { state: SupplyState | null; label?: string }) {
-  if (!state) return <span className="text-xs text-slate-400">Not listed here</span>;
-  return <Badge tone={SUPPLY_TONE[state]}>{label ?? SUPPLY_STATE_LABEL[state]}</Badge>;
+  if (!state) return <span className="text-xs text-slate-400">{t('Not listed here')}</span>;
+  return <Badge tone={SUPPLY_TONE[state]}>{t(label ?? SUPPLY_STATE_LABEL[state])}</Badge>;
 }
 
 /** Where one line of a job's list stands: work or a fee, goods still to order, on their way, or here. */
 export function LineBadge({ line }: { line: JobLine }) {
-  if (line.kind !== 'GOODS') return <Badge>{LINE_KIND_LABEL[line.kind]}</Badge>;
-  if (line.missing > 0) return <Badge tone="amber">{line.missing} to order</Badge>;
-  if (line.awaited > 0) return <Badge tone="blue">Waiting for {line.awaited}</Badge>;
-  if (line.fromStock === 0 && line.ordered === 0) return <Badge>Comes another way</Badge>;
-  return <Badge tone="green">Here</Badge>;
+  if (line.kind !== 'GOODS') return <Badge>{t(LINE_KIND_LABEL[line.kind])}</Badge>;
+  if (line.missing > 0) return <Badge tone="amber">{t('{missing} to order', { missing: line.missing })}</Badge>;
+  if (line.awaited > 0) return <Badge tone="blue">{t('Waiting for {awaited}', { awaited: line.awaited })}</Badge>;
+  if (line.fromStock === 0 && line.ordered === 0) return <Badge>{t('Comes another way')}</Badge>;
+  return <Badge tone="green">{t('Here')}</Badge>;
 }
 
 /** Where the units of a goods line come from, in words: "5 from stock at Main warehouse, 10 ordered, 10 arrived". */
 export function lineSources(line: JobLine): string {
   if (line.kind !== 'GOODS') return '';
   const parts = [
-    line.fromStock > 0 ? `${line.fromStock} from stock${line.stockWarehouse ? ` at ${line.stockWarehouse}` : ''}` : '',
-    line.otherSupply > 0 ? `${line.otherSupply} come${line.otherSupply === 1 ? 's' : ''} another way` : '',
-    line.ordered > 0 ? `${line.ordered} ordered` : '',
-    line.arrived > 0 ? `${line.arrived} arrived` : '',
-    line.lost > 0 ? `${line.lost} damaged or lost` : '',
+    line.fromStock > 0 ? (line.stockWarehouse ? t('{fromStock} from stock at {warehouse}', { fromStock: line.fromStock, warehouse: line.stockWarehouse }) : t('{fromStock} from stock', { fromStock: line.fromStock })) : '',
+    line.otherSupply > 0 ? (line.otherSupply === 1 ? t('{n} comes another way', { n: line.otherSupply }) : t('{n} come another way', { n: line.otherSupply })) : '',
+    line.ordered > 0 ? t('{n} ordered', { n: line.ordered }) : '',
+    line.arrived > 0 ? t('{n} arrived', { n: line.arrived }) : '',
+    line.lost > 0 ? t('{n} damaged or lost', { n: line.lost }) : '',
   ].filter(Boolean);
-  return parts.join(', ') || 'Nothing ordered yet';
+  return parts.join(t(', ')) || t('Nothing ordered yet');
 }
 
 /** The lines of a job's list: how many of what, where goods come from, and how each stands. */
@@ -71,7 +72,7 @@ export function JobLineList({ lines, actions }: { lines: JobLine[]; /** For oper
       {lines.map((l) => {
         const sources = lineSources(l);
         // The line's own words, where the catalogue calls it something else: the quote's, or those operations listed it as.
-        const own = l.equipmentId && l.text && lineKey(l.text) !== lineKey(l.name) ? `${l.source === 'QUOTE' ? 'On the quote' : 'Listed as'}: ${l.text}` : '';
+        const own = l.equipmentId && l.text && lineKey(l.text) !== lineKey(l.name) ? (l.source === 'QUOTE' ? t('On the quote: {text}', { text: l.text }) : t('Listed as: {text}', { text: l.text })) : '';
         return (
           <li key={l.id} className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 px-4 py-2.5">
             <div className="min-w-0">
@@ -79,7 +80,7 @@ export function JobLineList({ lines, actions }: { lines: JobLine[]; /** For oper
                 {l.quantity} × {l.name}
               </p>
               {own && <p className="text-xs text-slate-500">{own}</p>}
-              {l.kind === 'GOODS' && !l.equipmentId && <p className="text-xs text-amber-700">Not matched to the catalogue yet</p>}
+              {l.kind === 'GOODS' && !l.equipmentId && <p className="text-xs text-amber-700">{t('Not matched to the catalogue yet')}</p>}
               {sources && <p className="text-sm text-slate-500">{sources}</p>}
             </div>
             <div className="flex shrink-0 items-center gap-3">
@@ -96,8 +97,8 @@ export function JobLineList({ lines, actions }: { lines: JobLine[]; /** For oper
 /** Where a line of a purchase order came in, in words. */
 function arrivedWords(l: JobSupplyView['purchaseOrders'][number]['lines'][number]): string {
   if (!l.arrivedOn) return '';
-  const where = l.arrivedPlace === 'SITE' ? ', on site' : l.warehouse ? `, at ${l.warehouse}` : '';
-  return ` (arrived ${formatDateOnly(l.arrivedOn)}${where})`;
+  const where = l.arrivedPlace === 'SITE' ? t('on site') : l.warehouse ? t('at {warehouse}', { warehouse: l.warehouse }) : '';
+  return ` ${where ? t('(arrived {date}, {where})', { date: formatDateOnly(l.arrivedOn), where }) : t('(arrived {date})', { date: formatDateOnly(l.arrivedOn) })}`;
 }
 
 /** The purchase orders that have something for a job, one line each. */
@@ -109,12 +110,12 @@ export function JobPurchaseOrders({ purchaseOrders, linked, className }: { purch
         <li key={po.id}>
           {linked ? (
             <Link href={`/ops/purchasing/${po.id}`} className="font-medium text-brand-700 hover:underline">
-              PO {po.poNumber}
+              {t('PO {poNumber}', { poNumber: po.poNumber })}
             </Link>
           ) : (
-            <span className="font-medium text-slate-900">PO {po.poNumber}</span>
+            <span className="font-medium text-slate-900">{t('PO {poNumber}', { poNumber: po.poNumber })}</span>
           )}
-          , {po.supplier}, ordered {formatDateOnly(po.orderedOn)}: {po.lines.map((l) => `${l.quantity} × ${l.equipment}${arrivedWords(l)}`).join(', ')}
+          {t(', {supplier}, ordered {date}: {lines}', { supplier: po.supplier, date: formatDateOnly(po.orderedOn), lines: po.lines.map((l) => `${l.quantity} × ${l.equipment}${arrivedWords(l)}`).join(t(', ')) })}
         </li>
       ))}
     </ul>
@@ -123,7 +124,7 @@ export function JobPurchaseOrders({ purchaseOrders, linked, className }: { purch
 
 /** A job's list and the purchase orders that have something for it, to read. */
 export function SupplyLines({ supply, linked }: { supply: JobSupplyView; /** For operations, who can open a purchase order. */ linked?: boolean }) {
-  if (supply.lines.length === 0) return <p className="px-4 py-3 text-sm text-slate-500">{supply.tracked ? 'Nothing is listed yet.' : 'This job was accepted before its goods were listed here.'}</p>;
+  if (supply.lines.length === 0) return <p className="px-4 py-3 text-sm text-slate-500">{supply.tracked ? t('Nothing is listed yet.') : t('This job was accepted before its goods were listed here.')}</p>;
   return (
     <>
       <JobLineList lines={supply.lines} />
@@ -158,17 +159,17 @@ export function JobCostCard({
     </li>
   );
   // Why a line costs more units than the job needs: what its list asks for, less what comes another way.
-  const beyond = (g: JobCostView['goods'][number]) => [g.writtenOff > 0 ? `${g.writtenOff} written off` : '', g.extra > 0 ? `${g.extra} more than needed went to the site` : ''].filter(Boolean).join(', ');
+  const beyond = (g: JobCostView['goods'][number]) => [g.writtenOff > 0 ? t('{n} written off', { n: g.writtenOff }) : '', g.extra > 0 ? t('{n} more than needed went to the site', { n: g.extra }) : ''].filter(Boolean).join(t(', '));
   const empty = cost.goods.length === 0 && cost.freight.length === 0 && cost.manual.length === 0;
   return (
     <Card id="cost">
       <CardHeader
-        title="What this job costs us"
-        description="Without GST. The goods at their purchase price, the freight that brought them in shared out by weight, and the costs entered by hand. Only operations and the managers see this."
+        title={t('What this job costs us')}
+        description={t('Without GST. The goods at their purchase price, the freight that brought them in shared out by weight, and the costs entered by hand. Only operations and the managers see this.')}
         actions={entry}
       />
       {empty ? (
-        <p className="px-4 py-3 text-sm text-slate-500">Nothing to cost yet: no goods are listed and no cost has been entered.</p>
+        <p className="px-4 py-3 text-sm text-slate-500">{t('Nothing to cost yet: no goods are listed and no cost has been entered.')}</p>
       ) : (
         <ul className="divide-y divide-slate-100">
           {cost.goods.map((g, i) =>
@@ -176,19 +177,19 @@ export function JobCostCard({
               `g${i}`,
               <>
                 {g.units} × {g.name}
-                {beyond(g) && <span className="text-slate-500"> ({beyond(g)})</span>}
-                {g.priceCents !== null && <span className="text-slate-500"> at {formatCents(g.priceCents)}</span>}
-                {g.priceFixed && <span className="text-xs text-slate-500"> · price fixed at the final payment</span>}
+                {beyond(g) && <span className="text-slate-500"> {t('({items})', { items: beyond(g) })}</span>}
+                {g.priceCents !== null && <span className="text-slate-500">{' '}{t('at {amount}', { amount: formatCents(g.priceCents) })}</span>}
+                {g.priceFixed && <span className="text-xs text-slate-500">{' '}{t('· price fixed at the final payment')}</span>}
               </>,
-              g.amountCents !== null ? formatCents(g.amountCents) : <span className="text-amber-700">No price</span>,
+              g.amountCents !== null ? formatCents(g.amountCents) : <span className="text-amber-700">{t('No price')}</span>,
             ),
           )}
-          {cost.freight.map((f, i) => row(`f${i}`, <>Freight in: {f.label}</>, formatCents(f.amountCents)))}
+          {cost.freight.map((f, i) => row(`f${i}`, <>{t('Freight in: {label}', { label: retell(f.label) })}</>, formatCents(f.amountCents)))}
           {cost.manual.map((m) =>
             row(
               m.id,
               <>
-                {JOB_COST_KIND_LABEL[m.kind]}
+                {t(JOB_COST_KIND_LABEL[m.kind])}
                 {m.note && <span className="text-slate-500"> · {m.note}</span>}
               </>,
               formatCents(m.amountCents),
@@ -196,7 +197,7 @@ export function JobCostCard({
             ),
           )}
           <li className="flex items-center justify-between gap-3 bg-slate-50/60 px-4 py-2.5 text-sm font-semibold text-slate-900">
-            <span>Total{cost.warnings.length > 0 ? ' so far' : ''}</span>
+            <span>{cost.warnings.length > 0 ? t('Total so far') : t('Total')}</span>
             <span className="tabular-nums">{formatCents(cost.totalCents)}</span>
           </li>
         </ul>
@@ -204,20 +205,20 @@ export function JobCostCard({
       {(cost.warnings.length > 0 || cost.notes.length > 0 || (cost.pricesFixedAt && cost.goods.some((g) => g.priceFixed))) && (
         <CardBody className="space-y-2 border-t border-slate-100">
           {cost.warnings.length > 0 && (
-            <Alert tone="amber" title="Not in the total yet">
+            <Alert tone="amber" title={t('Not in the total yet')}>
               <ul className="list-disc space-y-0.5 pl-4">
                 {cost.warnings.map((w) => (
-                  <li key={w}>{w}</li>
+                  <li key={w}>{retell(w)}</li>
                 ))}
               </ul>
             </Alert>
           )}
           {cost.notes.map((n) => (
             <p key={n} className="text-xs text-slate-500">
-              {n}
+              {retell(n)}
             </p>
           ))}
-          {cost.pricesFixedAt && cost.goods.some((g) => g.priceFixed) && <p className="text-xs text-slate-500">The prices of the goods were fixed when the final payment came in, {fmtDate(cost.pricesFixedAt)}. Until then they follow the catalogue.</p>}
+          {cost.pricesFixedAt && cost.goods.some((g) => g.priceFixed) && <p className="text-xs text-slate-500">{t('The prices of the goods were fixed when the final payment came in, {date}. Until then they follow the catalogue.', { date: fmtDate(cost.pricesFixedAt) })}</p>}
         </CardBody>
       )}
     </Card>
@@ -226,10 +227,10 @@ export function JobCostCard({
 
 /** How the payment of a purchase order stands. */
 export function PaymentBadge({ po }: { po: { payment: PaymentState; payBy: Date; paidOn: Date | null } }) {
-  if (po.payment === 'PAID') return <Badge tone="green">Paid {formatDateOnly(po.paidOn)}</Badge>;
-  if (po.payment === 'OVERDUE') return <Badge tone="red">Overdue since {formatDateOnly(po.payBy)}</Badge>;
-  if (po.payment === 'DUE_SOON') return <Badge tone="amber">Pay by {formatDateOnly(po.payBy)}</Badge>;
-  return <span className="text-slate-700">Pay by {formatDateOnly(po.payBy)}</span>;
+  if (po.payment === 'PAID') return <Badge tone="green">{t('Paid {date}', { date: formatDateOnly(po.paidOn) })}</Badge>;
+  if (po.payment === 'OVERDUE') return <Badge tone="red">{t('Overdue since {date}', { date: formatDateOnly(po.payBy) })}</Badge>;
+  if (po.payment === 'DUE_SOON') return <Badge tone="amber">{t('Pay by {date}', { date: formatDateOnly(po.payBy) })}</Badge>;
+  return <span className="text-slate-700">{t('Pay by {date}', { date: formatDateOnly(po.payBy) })}</span>;
 }
 
 const NOTICE_TONE: Record<NoticeView['status'], Tone> = { PENDING: 'amber', SENT: 'green', FAILED: 'red', SKIPPED: 'slate' };
@@ -237,11 +238,11 @@ const NOTICE_STATUS: Record<NoticeView['status'], string> = { PENDING: 'On its w
 
 /** What an e-mail that has not gone out yet is waiting for. The background process sends what is due every minute. */
 function waitingFor(n: NoticeView, pausedUntil: Date | null): string {
-  if (n.note) return n.note;
+  if (n.note) return retell(n.note);
   const now = Date.now();
-  if (pausedUntil && pausedUntil.getTime() > now) return `On hold until ${fmtDateTime(pausedUntil)}, because the CRM is not getting through to the mail service. It goes out by itself once that works again.`;
-  if (n.dueAt && now - n.dueAt.getTime() > 10 * 60_000) return 'This should have gone out by now. Ask an administrator to look under Administration, “Email”, and at the server’s log.';
-  return 'Goes out within a minute or two. This page shows it by itself.';
+  if (pausedUntil && pausedUntil.getTime() > now) return t('On hold until {date}, because the CRM is not getting through to the mail service. It goes out by itself once that works again.', { date: fmtDateTime(pausedUntil) });
+  if (n.dueAt && now - n.dueAt.getTime() > 10 * 60_000) return t('This should have gone out by now. Ask an administrator to look under Administration, “Email”, and at the server’s log.');
+  return t('Goes out within a minute or two. This page shows it by itself.');
 }
 
 /**
@@ -250,7 +251,7 @@ function waitingFor(n: NoticeView, pausedUntil: Date | null): string {
  * it is holding back.
  */
 export function NoticeList({ notices, pausedUntil, retry }: { notices: NoticeView[]; pausedUntil: Date | null; retry?: (noticeId: string) => () => Promise<ActionResult> }) {
-  if (notices.length === 0) return <p className="px-4 py-3 text-sm text-slate-500">Nothing has gone to the customer from here yet.</p>;
+  if (notices.length === 0) return <p className="px-4 py-3 text-sm text-slate-500">{t('Nothing has gone to the customer from here yet.')}</p>;
   return (
     <>
       {notices.some((n) => n.status === 'PENDING') && <RefreshSoon />}
@@ -258,19 +259,19 @@ export function NoticeList({ notices, pausedUntil, retry }: { notices: NoticeVie
         {notices.map((n) => (
           <li key={n.id} className="px-4 py-3 text-sm">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-medium text-slate-900">{n.kindLabel}</span>
-              <Badge tone={NOTICE_TONE[n.status]}>{NOTICE_STATUS[n.status]}</Badge>
+              <span className="font-medium text-slate-900">{t(n.kindLabel)}</span>
+              <Badge tone={NOTICE_TONE[n.status]}>{t(NOTICE_STATUS[n.status])}</Badge>
             </div>
             <p className="mt-0.5 text-xs text-slate-500">
-              {n.status === 'SENT' ? `Sent ${fmtDateTime(n.sentAt)}` : `Written ${fmtDateTime(n.createdAt)}`}
-              {n.toAddress ? ` · to ${n.toAddress}` : ''}
+              {n.status === 'SENT' ? t('Sent {date}', { date: fmtDateTime(n.sentAt) }) : t('Written {date}', { date: fmtDateTime(n.createdAt) })}
+              {n.toAddress ? t(' · to {toAddress}', { toAddress: n.toAddress }) : ''}
             </p>
             {(n.status === 'PENDING' || (n.note && n.status !== 'SENT')) && (
-              <p className={cx('mt-1.5 rounded-md px-3 py-2', n.status === 'FAILED' ? 'bg-red-50 text-red-800' : 'bg-slate-50 text-slate-600')}>{n.status === 'PENDING' ? waitingFor(n, pausedUntil) : n.note}</p>
+              <p className={cx('mt-1.5 rounded-md px-3 py-2', n.status === 'FAILED' ? 'bg-red-50 text-red-800' : 'bg-slate-50 text-slate-600')}>{n.status === 'PENDING' ? waitingFor(n, pausedUntil) : retell(n.note)}</p>
             )}
             {n.subject && (
               <details className="mt-1.5">
-                <summary className="cursor-pointer text-xs font-medium text-brand-700 hover:underline">Read it</summary>
+                <summary className="cursor-pointer text-xs font-medium text-brand-700 hover:underline">{t('Read it')}</summary>
                 <div className="mt-1.5 rounded-md bg-slate-50 px-3 py-2">
                   <p className="font-medium text-slate-900">{n.subject}</p>
                   <p className="mt-1 whitespace-pre-wrap text-slate-700">{n.body}</p>
@@ -280,7 +281,7 @@ export function NoticeList({ notices, pausedUntil, retry }: { notices: NoticeVie
             {retry && (n.status === 'FAILED' || n.status === 'SKIPPED') && (
               <div className="mt-2">
                 <ActionButton action={retry(n.id)} size="sm">
-                  Send again
+                  {t('Send again')}
                 </ActionButton>
               </div>
             )}
@@ -297,46 +298,45 @@ export function AfterInstallation({ view, extra }: { view: OperationsView; extra
   return (
     <Dl
       rows={[
-        ['Job done', fmtDate(view.jobDoneAt)],
+        [t('Job done'), fmtDate(view.jobDoneAt)],
         [
-          'Balance',
+          t('Balance'),
           view.completedAt ? (
             <span key="b">
-              Received{balance.amountCents !== null ? `: ${formatCents(balance.amountCents)}` : ''}
-              {balance.receivedOn ? ` on ${formatDateOnly(balance.receivedOn)}` : ''}
+              {balance.amountCents !== null ? balance.receivedOn ? t('Received: {amount} on {date}', { amount: formatCents(balance.amountCents), date: formatDateOnly(balance.receivedOn) }) : t('Received: {amount}', { amount: formatCents(balance.amountCents) }) : balance.receivedOn ? t('Received on {date}', { date: formatDateOnly(balance.receivedOn) }) : t('Received')}
             </span>
           ) : balance.askedAt ? (
             <span key="b" className="flex flex-wrap items-center gap-2">
-              Asked for on {fmtDate(balance.askedAt)}, due by {formatDateOnly(balance.dueOn)}
-              {balance.overdue && <Badge tone="red">Overdue</Badge>}
+              {t('Asked for on {date}, due by {date2}', { date: fmtDate(balance.askedAt), date2: formatDateOnly(balance.dueOn) })}
+              {balance.overdue && <Badge tone="red">{t('Overdue')}</Badge>}
             </span>
           ) : balance.certificateOnFile ? (
             <span key="b" className="flex flex-wrap items-center gap-2">
-              Not asked for yet
-              <Badge tone="amber">Ask now</Badge>
+              {t('Not asked for yet')}
+              <Badge tone="amber">{t('Ask now')}</Badge>
             </span>
           ) : (
-            'Not asked for yet: it waits for the certificate of compliance'
+            t('Not asked for yet: it waits for the certificate of compliance')
           ),
         ],
-        ...(balance.note ? ([['Note on the payment', <span key="n" className="whitespace-pre-wrap">{balance.note}</span>]] as [ReactNode, ReactNode][]) : []),
+        ...(balance.note ? ([[t('Note on the payment'), <span key="n" className="whitespace-pre-wrap">{balance.note}</span>]] as [ReactNode, ReactNode][]) : []),
         [
-          'Rebate',
+          t('Rebate'),
           !rebate.applies ? (
-            'No rebate on this job'
+            t('No rebate on this job')
           ) : rebate.appliedAt ? (
             <span key="r" className="flex flex-wrap items-center gap-2">
-              {[`Applied for on ${fmtDate(rebate.appliedAt)}`, rebate.amountCents !== null ? formatCents(rebate.amountCents) : null, rebate.method ? REBATE_METHOD_LABEL[rebate.method].toLowerCase() : null].filter(Boolean).join(' · ')}
-              {rebate.receivedAt ? <Badge tone="green">Received {fmtDate(rebate.receivedAt)}</Badge> : <Badge>Not received yet</Badge>}
+              {[t('Applied for on {date}', { date: fmtDate(rebate.appliedAt) }), rebate.amountCents !== null ? formatCents(rebate.amountCents) : null, rebate.method ? t(REBATE_METHOD_LABEL[rebate.method].toLowerCase()) : null].filter(Boolean).join(' · ')}
+              {rebate.receivedAt ? <Badge tone="green">{t('Received {date}', { date: fmtDate(rebate.receivedAt) })}</Badge> : <Badge>{t('Not received yet')}</Badge>}
             </span>
           ) : (
             <span key="r" className="flex flex-wrap items-center gap-2">
-              Not applied for yet
-              {rebate.overdue && <Badge tone="amber">Due</Badge>}
+              {t('Not applied for yet')}
+              {rebate.overdue && <Badge tone="amber">{t('Due|rebate')}</Badge>}
             </span>
           ),
         ],
-        ...(view.completedAt ? ([['Job closed', fmtDateTime(view.completedAt)]] as [ReactNode, ReactNode][]) : []),
+        ...(view.completedAt ? ([[t('Job closed'), fmtDateTime(view.completedAt)]] as [ReactNode, ReactNode][]) : []),
         ...(extra ?? []),
       ]}
     />
@@ -345,7 +345,7 @@ export function AfterInstallation({ view, extra }: { view: OperationsView; extra
 
 /** What operations wrote about the job, newest first. */
 export function OpsNotes({ notes }: { notes: OperationsView['notes'] }) {
-  if (notes.length === 0) return <p className="text-sm text-slate-500">No notes yet.</p>;
+  if (notes.length === 0) return <p className="text-sm text-slate-500">{t('No notes yet.')}</p>;
   return (
     <ul className="space-y-2">
       {notes.map((n) => (

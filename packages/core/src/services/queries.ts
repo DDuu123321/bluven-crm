@@ -114,7 +114,7 @@ const listSelect = {
     },
   },
   property: { select: { addressLine1: true, suburb: true, state: true, postcode: true } },
-  tasks: { where: { status: 'OPEN' as const }, orderBy: { dueAt: 'asc' as const }, take: 1, select: { id: true, title: true, dueAt: true } },
+  tasks: { where: { status: 'OPEN' as const }, orderBy: { dueAt: 'asc' as const }, take: 1, select: { id: true, kind: true, title: true, notes: true, dueAt: true } },
 } satisfies Prisma.OrderSelect;
 
 export type OrderListRow = Prisma.OrderGetPayload<{ select: typeof listSelect }>;

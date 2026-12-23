@@ -1,28 +1,13 @@
-import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 import { notFound } from 'next/navigation';
-import {
-  DEPOSIT_METHOD_LABEL,
-  NotFoundError,
-  STAGE_LABEL,
-  can,
-  formatAddress,
-  formatCents,
-  formatDateOnly,
-  formatKw,
-  formatKwh,
-  fullName,
-  getDeposit,
-  getOrderDeal,
-  getOrderDocuments,
-  type DepositRow,
-} from '@bluven/core';
+import { DEPOSIT_METHOD_LABEL, NotFoundError, STAGE_LABEL, can, formatAddress, formatCents, formatKw, formatKwh, fullName, getDeposit, getOrderDeal, getOrderDocuments, type DepositRow } from '@bluven/core';
+import { t } from '#i18n';
 import { DocTile } from '@/components/doc-tile';
 import { Alert, Badge, Card, CardBody, CardHeader, Dl, PageHeader } from '@/components/ui';
-import { fmtDateTime } from '@/lib/fmt';
-import { requireSession } from '@/lib/session';
+import { fmtDateTime, formatDateOnly } from '@/lib/fmt';
+import { pageTitle, requireSession } from '@/lib/session';
 
-export const metadata: Metadata = { title: 'Deposit' };
+export const generateMetadata = pageTitle('Deposit');
 
 export default async function DepositPage({ params }: { params: Promise<{ id: string }> }) {
   const { user, ctx } = await requireSession();
@@ -43,41 +28,41 @@ export default async function DepositPage({ params }: { params: Promise<{ id: st
   return (
     <>
       <PageHeader
-        back={{ href: '/finance', label: 'Payments' }}
+        back={{ href: '/finance', label: t('Payments') }}
         title={
           <span className="flex flex-wrap items-center gap-3">
-            Deposit for {deposit.order.orderNo}
-            {deposit.status === 'PENDING' && <Badge tone="amber">Recorded, not confirmed yet</Badge>}
-            {deposit.status === 'CONFIRMED' && <Badge tone="green">Received</Badge>}
-            {deposit.status === 'REJECTED' && <Badge tone="red">Not accepted</Badge>}
-            {deposit.status === 'WITHDRAWN' && <Badge>Withdrawn by sales</Badge>}
+            {t('Deposit for {orderNo}', { orderNo: deposit.order.orderNo })}
+            {deposit.status === 'PENDING' && <Badge tone="amber">{t('Recorded, not confirmed yet')}</Badge>}
+            {deposit.status === 'CONFIRMED' && <Badge tone="green">{t('Received')}</Badge>}
+            {deposit.status === 'REJECTED' && <Badge tone="red">{t('Not accepted')}</Badge>}
+            {deposit.status === 'WITHDRAWN' && <Badge>{t('Withdrawn by sales')}</Badge>}
           </span>
         }
-        description={`${fullName(deposit.order.customer)} · ${formatAddress(deposit.order.property) || 'no address'} · Salesperson: ${deposit.order.owner?.name ?? 'unassigned'}`}
+        description={t('{name} · {value} · Salesperson: {name2}', { name: fullName(deposit.order.customer), value: formatAddress(deposit.order.property) || t('no address'), name2: deposit.order.owner?.name ?? t('unassigned') })}
       />
       {cancelled && (
         <Alert tone="red">
-          This order has been cancelled.{deposit.status === 'PENDING' && ' Nobody confirmed that this deposit arrived: check the account before any refund is paid.'}
+          {deposit.status === 'PENDING' ? t('This order has been cancelled. Nobody confirmed that this deposit arrived: check the account before any refund is paid.') : t('This order has been cancelled.')}
         </Alert>
       )}
 
       <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <div className="space-y-4">
           <Card>
-            <CardHeader title="What sales recorded" />
+            <CardHeader title={t('What sales recorded')} />
             <CardBody className="space-y-4">
               <Dl
                 rows={[
-                  ['Amount', <span key="a" className="text-base font-semibold tabular-nums">{formatCents(deposit.amountCents, deposit.currency)}</span>],
-                  ['Paid by', DEPOSIT_METHOD_LABEL[deposit.method]],
-                  ['Recorded', `${fmtDateTime(deposit.submittedAt)}${deposit.submittedBy ? ` by ${deposit.submittedBy.name}` : ''}`],
-                  ['Note', deposit.note ? <span key="n" className="whitespace-pre-wrap">{deposit.note}</span> : null],
+                  [t('Amount'), <span key="a" className="text-base font-semibold tabular-nums">{formatCents(deposit.amountCents, deposit.currency)}</span>],
+                  [t('Paid by'), t(DEPOSIT_METHOD_LABEL[deposit.method])],
+                  [t('Recorded'), (deposit.submittedBy ? t('{date} by {name}', { date: fmtDateTime(deposit.submittedAt), name: deposit.submittedBy.name }) : `${fmtDateTime(deposit.submittedAt)}`)],
+                  [t('Note'), deposit.note ? <span key="n" className="whitespace-pre-wrap">{deposit.note}</span> : null],
                   ...(deposit.receiptUrl
                     ? [
                         [
-                          'Gateway receipt',
+                          t('Gateway receipt'),
                           <a key="r" href={deposit.receiptUrl} target="_blank" rel="noreferrer" className="text-brand-700 hover:underline">
-                            Open receipt
+                            {t('Open receipt')}
                           </a>,
                         ] as [string, ReactNode],
                       ]
@@ -86,7 +71,7 @@ export default async function DepositPage({ params }: { params: Promise<{ id: st
               />
               {proofs.length > 0 && (
                 <div>
-                  <p className="mb-1.5 text-xs font-medium text-slate-500">Proof of payment</p>
+                  <p className="mb-1.5 text-xs font-medium text-slate-500">{t('Proof of payment')}</p>
                   <ul className="space-y-2">
                     {proofs.map((d) => (
                       <DocTile key={d.id} doc={{ id: d.id, fileName: d.fileName, mimeType: d.mimeType, sizeBytes: d.sizeBytes, hasThumb: !!d.thumbKey, createdAt: d.createdAt, takenAt: null, uploadedBy: d.uploadedBy?.name }} />
@@ -98,20 +83,20 @@ export default async function DepositPage({ params }: { params: Promise<{ id: st
           </Card>
 
           <Card>
-            <CardHeader title="The sale" />
+            <CardHeader title={t('The sale')} />
             <CardBody>
               <Dl
                 rows={[
-                  ['Order stage', STAGE_LABEL[deposit.order.stage]],
-                  ['System', quote ? [formatKw(quote.dcWatts), quote.storageWh ? `${formatKwh(quote.storageWh)} battery` : ''].filter(Boolean).join(' + ') : null],
-                  ['Total price', quote ? formatCents(quote.totalCents, quote.currency) : null],
-                  ['Deposit on the proposal', quote ? formatCents(quote.depositCents, quote.currency) : null],
+                  [t('Order stage'), t(STAGE_LABEL[deposit.order.stage])],
+                  [t('System|solar'), quote ? [formatKw(quote.dcWatts), quote.storageWh ? t('{power} battery', { power: formatKwh(quote.storageWh) }) : ''].filter(Boolean).join(' + ') : null],
+                  [t('Total price'), quote ? formatCents(quote.totalCents, quote.currency) : null],
+                  [t('Deposit on the proposal'), quote ? formatCents(quote.depositCents, quote.currency) : null],
                   ...(contract
                     ? [
                         [
-                          'Signed copy',
+                          t('Signed copy'),
                           <a key="c" href={`/api/documents/${contract.document.id}`} target="_blank" rel="noreferrer" className="text-brand-700 hover:underline">
-                            {contract.document.fileName} (signed {formatDateOnly(contract.signedOn)})
+                            {t('{fileName} (signed {date})', { fileName: contract.document.fileName, date: formatDateOnly(contract.signedOn) })}
                           </a>,
                         ] as [string, ReactNode],
                       ]
@@ -124,27 +109,27 @@ export default async function DepositPage({ params }: { params: Promise<{ id: st
 
         <div className="space-y-4">
           <Card>
-            <CardHeader title="Where it stands" />
+            <CardHeader title={t('Where it stands')} />
             <CardBody className="space-y-3">
               {deposit.status === 'PENDING' && (
                 <p className="text-sm text-slate-700">
-                  Sales has recorded this deposit. Operations confirms that the money has arrived when they accept the order, and you are told when they do. There is nothing to decide here.
+                  {t('Sales has recorded this deposit. Operations confirms that the money has arrived when they accept the order, and you are told when they do. There is nothing to decide here.')}
                 </p>
               )}
               <Dl
                 rows={[
-                  ['Status', deposit.status === 'CONFIRMED' ? 'Received' : deposit.status === 'PENDING' ? 'Recorded, not confirmed yet' : deposit.status === 'REJECTED' ? 'Not accepted' : 'Withdrawn by sales'],
+                  [t('Status'), deposit.status === 'CONFIRMED' ? t('Received') : deposit.status === 'PENDING' ? t('Recorded, not confirmed yet') : deposit.status === 'REJECTED' ? t('Not accepted') : t('Withdrawn by sales')],
                   ...(deposit.status === 'CONFIRMED'
                     ? ([
-                        ['Received', `${formatCents(deposit.receivedAmountCents ?? deposit.amountCents, deposit.currency)} on ${formatDateOnly(deposit.receivedOn)}`],
-                        ...(deposit.bankReference ? [['Bank reference', deposit.bankReference]] : []),
-                        ['Confirmed', `${fmtDateTime(deposit.decidedAt)}${deposit.decidedBy ? ` by ${deposit.decidedBy.name}` : ''}`],
+                        [t('Received'), t('{amount} on {date}', { amount: formatCents(deposit.receivedAmountCents ?? deposit.amountCents, deposit.currency), date: formatDateOnly(deposit.receivedOn) })],
+                        ...(deposit.bankReference ? [[t('Bank reference'), deposit.bankReference]] : []),
+                        [t('Confirmed'), (deposit.decidedBy ? t('{date} by {name}', { date: fmtDateTime(deposit.decidedAt), name: deposit.decidedBy.name }) : `${fmtDateTime(deposit.decidedAt)}`)],
                       ] as [string, string][])
                     : []),
                   ...(deposit.status === 'REJECTED' || deposit.status === 'WITHDRAWN'
                     ? ([
-                        ...(deposit.decisionNote ? [['Reason', <span key="n" className="whitespace-pre-wrap">{deposit.decisionNote}</span>]] : []),
-                        ['When', `${fmtDateTime(deposit.decidedAt)}${deposit.decidedBy ? ` by ${deposit.decidedBy.name}` : ''}`],
+                        ...(deposit.decisionNote ? [[t('Reason'), <span key="n" className="whitespace-pre-wrap">{deposit.decisionNote}</span>]] : []),
+                        [t('When'), (deposit.decidedBy ? t('{date} by {name}', { date: fmtDateTime(deposit.decidedAt), name: deposit.decidedBy.name }) : `${fmtDateTime(deposit.decidedAt)}`)],
                       ] as [string, ReactNode][])
                     : []),
                 ]}

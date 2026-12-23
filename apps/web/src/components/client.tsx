@@ -3,6 +3,7 @@
 // Interactive pieces: forms that call Server Actions or form endpoints, dialogs and one-click actions.
 import { useRouter } from 'next/navigation';
 import { createContext, useContext, useId, useRef, useState, useTransition, type FormEvent, type ReactNode } from 'react';
+import { t } from '#i18n';
 import type { ActionFn, ActionResult } from '@/lib/action-types';
 import { buttonClass, cx, type ButtonSize, type ButtonVariant } from './ui';
 
@@ -20,7 +21,7 @@ async function postForm(endpoint: string, body: FormData): Promise<ActionResult>
   try {
     return (await res.json()) as ActionResult;
   } catch {
-    return { ok: false, error: `The server answered with an error (${res.status}).` };
+    return { ok: false, error: t('The server answered with an error ({status}).', { status: res.status }) };
   }
 }
 
@@ -105,10 +106,10 @@ export function FormMessage({ className }: { className?: string }) {
     const orderId = typeof result.data?.orderId === 'string' ? result.data.orderId : null;
     return (
       <div role="alert" className={cx('rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-red-200 ring-inset', className)}>
-        {result.error}
+        {t(result.error)}
         {orderId && (
           <a href={`/orders/${orderId}`} className="ml-1 font-medium underline">
-            Open it
+            {t('Open it')}
           </a>
         )}
       </div>
@@ -151,18 +152,18 @@ export function SubmitButton({
   const { pending } = useContext(FormContext);
   return (
     <button type="submit" name={name} value={value} title={title} disabled={pending || disabled} className={cx(buttonClass(variant, size), className)}>
-      {pending ? (pendingLabel ?? 'Saving…') : children}
+      {pending ? (pendingLabel ?? t('Saving…')) : children}
     </button>
   );
 }
 
 /** Closes the enclosing dialog and puts the form back to the saved values, so a later reopen starts clean. */
-export function CancelButton({ children = 'Cancel' }: { children?: ReactNode }) {
+export function CancelButton({ children }: { children?: ReactNode }) {
   const dialog = useContext(DialogContext);
   if (!dialog) return null;
   return (
     <button type="reset" className={buttonClass('ghost')} onClick={dialog.close}>
-      {children}
+      {children ?? t('Cancel')}
     </button>
   );
 }
@@ -208,7 +209,7 @@ export function Modal({
               </h2>
               {description && <p className="mt-0.5 text-sm text-slate-500">{description}</p>}
             </div>
-            <button type="button" aria-label="Close" className="-mr-1 rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700" onClick={() => ref.current?.close()}>
+            <button type="button" aria-label={t('Close')} className="-mr-1 rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700" onClick={() => ref.current?.close()}>
               <svg aria-hidden viewBox="0 0 20 20" className="size-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
                 <path d="M5 5l10 10M15 5L5 15" />
               </svg>
@@ -267,11 +268,11 @@ export function ActionButton({
           });
         }}
       >
-        {pending ? 'Working…' : children}
+        {pending ? t('Working…') : children}
       </button>
       {error && (
         <span role="alert" className="max-w-xs text-xs text-red-600">
-          {error}
+          {t(error)}
         </span>
       )}
       {done && !error && (

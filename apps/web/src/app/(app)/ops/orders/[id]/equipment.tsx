@@ -18,10 +18,11 @@ import {
   type QuoteDifference,
   type WarehouseRow,
 } from '@bluven/core';
+import { retell, rich, t } from '#i18n';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
 import { JobLineList, JobPurchaseOrders, SupplyBadge, SupplyLines } from '@/components/operations';
 import { Alert, Card, CardBody, CardHeader, Input, Label, LinkButton, Select, Textarea } from '@/components/ui';
-import { fmtDate } from '@/lib/fmt';
+import { fmtDate, sentences } from '@/lib/fmt';
 import {
   addJobLineAction,
   applyQuoteDifferenceAction,
@@ -46,11 +47,11 @@ export type FreeStock = Map<string, FreeAt[]>;
 
 /** What the assistant made of the quote, in a sentence. */
 export function readingWords(reading: AcceptedReading | null): string {
-  if (!reading) return 'The quote has not been read.';
-  if (reading.status === 'READ') return `The assistant read the quote ${fmtDate(reading.readAt)}. It can be wrong: the quote is the record.`;
-  if (reading.status === 'NO_FILE') return 'There was no quote on file to read.';
-  if (reading.status === 'NOT_A_QUOTE') return 'The file on record as the quote did not look like one, so nothing was taken from it.';
-  return `The quote could not be read${reading.notes ? `: ${reading.notes}` : '.'}`;
+  if (!reading) return t('The quote has not been read.');
+  if (reading.status === 'READ') return t('The assistant read the quote {date}. It can be wrong: the quote is the record.', { date: fmtDate(reading.readAt) });
+  if (reading.status === 'NO_FILE') return t('There was no quote on file to read.');
+  if (reading.status === 'NOT_A_QUOTE') return t('The file on record as the quote did not look like one, so nothing was taken from it.');
+  return reading.notes ? t('The quote could not be read: {reason}', { reason: retell(reading.notes) }) : t('The quote could not be read.');
 }
 
 /**
@@ -66,7 +67,7 @@ export function AssistantNotes({ notes, className }: { notes: string; className?
   if (!notes) return null;
   return (
     <div className={className}>
-      <p className="text-xs font-medium opacity-75">From the assistant</p>
+      <p className="text-xs font-medium opacity-75">{t('From the assistant')}</p>
       <p className="whitespace-pre-wrap">{notes}</p>
     </div>
   );
@@ -87,34 +88,36 @@ function SupplyFields({
 }) {
   const options = [...warehouses];
   // A warehouse that was switched off stays a choice on the line that takes from it.
-  if (line?.stockWarehouseId && !options.some((w) => w.id === line.stockWarehouseId)) options.push({ id: line.stockWarehouseId, name: `${line.stockWarehouse ?? 'Warehouse'} (switched off)`, isActive: false });
+  if (line?.stockWarehouseId && !options.some((w) => w.id === line.stockWarehouseId)) options.push({ id: line.stockWarehouseId, name: t('{stockWarehouse} (switched off)', { stockWarehouse: line.stockWarehouse ?? t('Warehouse') }), isActive: false });
   const freeAt = (warehouseId: string): string => {
     if (!free) return '';
     const n = free.find((f) => f.warehouseId === warehouseId)?.free ?? 0;
     const mine = line && line.stockWarehouseId === warehouseId ? line.fromStock : 0;
-    return mine > 0 ? ` (${n} free, besides the ${mine} this job takes)` : ` (${n} free)`;
+    return mine > 0 ? ` ${t('({n} free, besides the {mine} this job takes)', { n, mine })}` : ` ${t('({n} free)', { n })}`;
   };
   return (
     <div className="grid gap-3 sm:grid-cols-2">
       <div>
-        <Label htmlFor={`${id}-stock`}>Of them from stock</Label>
+        <Label htmlFor={`${id}-stock`}>{t('Of them from stock')}</Label>
         <Input id={`${id}-stock`} name="fromStock" defaultValue={line?.fromStock ?? 0} required inputMode="numeric" />
-        {line && line.lost > 0 && <p className="mt-1 text-xs text-slate-500">{line.lost} written off: that many more can come from stock, to replace them.</p>}
+        {line && line.lost > 0 && <p className="mt-1 text-xs text-slate-500">{t('{lost} written off: that many more can come from stock, to replace them.', { lost: line.lost })}</p>}
         <FieldError name="fromStock" />
       </div>
       <div>
-        <Label htmlFor={`${id}-warehouse`}>Taken at</Label>
+        <Label htmlFor={`${id}-warehouse`}>{t('Taken at')}</Label>
         {options.length === 0 ? (
           <p className="mt-2 text-sm text-slate-600">
-            No warehouse is on the list yet.{' '}
-            <Link href="/ops/purchasing/stock" className="font-medium text-brand-700 hover:underline">
-              Add one
-            </Link>{' '}
-            to take goods from stock.
+            {rich(t('No warehouse is on the list yet. <a>Add one</a> to take goods from stock.'), {
+              a: (text) => (
+                <Link href="/ops/purchasing/stock" className="font-medium text-brand-700 hover:underline">
+                  {text}
+                </Link>
+              ),
+            })}
           </p>
         ) : (
           <Select id={`${id}-warehouse`} name="stockWarehouseId" defaultValue={line?.stockWarehouseId ?? ''}>
-            <option value="">Only when some come from stock</option>
+            <option value="">{t('Only when some come from stock')}</option>
             {options.map((w) => (
               <option key={w.id} value={w.id}>
                 {w.name}
@@ -126,9 +129,9 @@ function SupplyFields({
         <FieldError name="stockWarehouseId" />
       </div>
       <div className="sm:col-span-2">
-        <Label htmlFor={`${id}-other`}>Of them supplied another way</Label>
+        <Label htmlFor={`${id}-other`}>{t('Of them supplied another way')}</Label>
         <Input id={`${id}-other`} name="otherSupply" defaultValue={line?.otherSupply ?? 0} required inputMode="numeric" />
-        <p className="mt-1 text-xs text-slate-500">The electrician brings them, the customer has them, or they come with another item. Nothing is ordered for them.</p>
+        <p className="mt-1 text-xs text-slate-500">{t('The electrician brings them, the customer has them, or they come with another item. Nothing is ordered for them.')}</p>
         <FieldError name="otherSupply" />
       </div>
     </div>
@@ -142,15 +145,15 @@ function SupplyFields({
  */
 function checkWords(reason: ListCheckReason | null, fromQuote: boolean, below: { differences: boolean; doubts: boolean }): string {
   const any = below.differences || below.doubts;
-  const points = any ? ' Go through the points below.' : '';
-  if (reason === 'WRITTEN') return `It was taken from the quote the customer accepted. Make sure every item is right, matched to the catalogue where it is goods, and says where it comes from.${points}`;
+  const points = any ? t('Go through the points below.') : '';
+  if (reason === 'WRITTEN') return sentences(t('It was taken from the quote the customer accepted. Make sure every item is right, matched to the catalogue where it is goods, and says where it comes from.'), points);
   if (reason === 'DIFFERS') {
-    return `The quote reads differently from this list. ${below.differences ? 'Go through the differences below.' : below.doubts ? 'Go through the points below.' : 'Make sure it says what the quote says.'}`;
+    return sentences(t('The quote reads differently from this list.'), below.differences ? t('Go through the differences below.') : below.doubts ? t('Go through the points below.') : t('Make sure it says what the quote says.'));
   }
-  if (reason === 'ACCEPTED_AGAIN') return `The order was accepted again with a later submission, and this list was made for an earlier one. Make sure it says what the new submission’s quote says.${below.differences ? ' The differences are below.' : points}`;
+  if (reason === 'ACCEPTED_AGAIN') return sentences(t('The order was accepted again with a later submission, and this list was made for an earlier one. Make sure it says what the new submission’s quote says.'), below.differences ? t('The differences are below.') : points);
   // A list marked before the reason was kept.
-  if (fromQuote) return `It was taken from the quote the customer accepted, or the quote reads differently from it. Make sure every item is right, matched to the catalogue where it is goods, and says where it comes from.${points}`;
-  return any ? 'The quote reads differently from this list. Go through the differences below.' : 'Make sure it says what the quote the customer accepted says.';
+  if (fromQuote) return sentences(t('It was taken from the quote the customer accepted, or the quote reads differently from it. Make sure every item is right, matched to the catalogue where it is goods, and says where it comes from.'), points);
+  return any ? t('The quote reads differently from this list. Go through the differences below.') : t('Make sure it says what the quote the customer accepted says.');
 }
 
 /**
@@ -163,14 +166,12 @@ function notThisEntryWords(l: JobLine, supply: JobSupplyView): string | undefine
   const onSite = supply.purchaseOrders.some((po) => po.lines.some((pl) => pl.equipmentId === l.equipmentId && pl.arrivedPlace === 'SITE'));
   const goneOut = supply.goneOut.some((g) => g.equipmentId === l.equipmentId);
   if (onSite || goneOut) return undefined;
-  return [
-    `Not ${l.name} after all?`,
-    l.ordered > 0 ? `What was ordered for this job as ${l.name} stays on its purchase order and comes in for stock.` : '',
-    l.fromStock > 0 ? 'What it took from stock is free again.' : '',
-    l.source === 'QUOTE' ? 'The line stays with the quote’s words, to be matched again.' : 'The line stays on the list, to be matched again.',
-  ]
-    .filter(Boolean)
-    .join(' ');
+  return sentences(
+    t('Not {name} after all?', { name: l.name }),
+    l.ordered > 0 ? t('What was ordered for this job as {name} stays on its purchase order and comes in for stock.', { name: l.name }) : '',
+    l.fromStock > 0 ? t('What it took from stock is free again.') : '',
+    l.source === 'QUOTE' ? t('The line stays with the quote’s words, to be matched again.') : t('The line stays on the list, to be matched again.'),
+  );
 }
 
 /**
@@ -179,7 +180,7 @@ function notThisEntryWords(l: JobLine, supply: JobSupplyView): string | undefine
  */
 function ownWords(l: JobLine): string {
   if (!l.text || lineKey(l.text) === lineKey(l.name)) return '';
-  return l.source === 'QUOTE' ? `, from “${l.text}” on the quote` : `, listed as “${l.text}”`;
+  return l.source === 'QUOTE' ? t(', from “{text}” on the quote', { text: l.text }) : t(', listed as “{text}”', { text: l.text });
 }
 
 function FormButtons({ label, pending }: { label: string; pending?: string }) {
@@ -239,11 +240,11 @@ export function JobListCard({
   const checking = canChange && supply.checkDue;
   const freeWords = (equipmentId: string): string => {
     const at = (freeStock.get(equipmentId) ?? []).filter((f) => f.free > 0);
-    return at.length === 0 ? '' : ` (free: ${at.map((f) => `${f.free} at ${f.warehouse}`).join(', ')})`;
+    return at.length === 0 ? '' : ` ${t('(free: {places})', { places: at.map((f) => t('{free} at {warehouse}', { free: f.free, warehouse: f.warehouse })).join(t(', ')) })}`;
   };
   const catalogueOptions = (entries: EquipmentRow[]) =>
     EQUIPMENT_CATEGORIES.filter((c) => entries.some((e) => e.category === c)).map((c) => (
-      <optgroup key={c} label={EQUIPMENT_CATEGORY_LABEL[c]}>
+      <optgroup key={c} label={t(EQUIPMENT_CATEGORY_LABEL[c])}>
         {entries
           .filter((e) => e.category === c)
           .map((e) => (
@@ -257,16 +258,16 @@ export function JobListCard({
 
   const lineActions = (l: JobLine) => (
     <span className="flex items-center gap-2 whitespace-nowrap">
-      <Modal trigger="Change" title={l.name} size="sm" variant="link">
+      <Modal trigger={t('Change')} title={l.name} size="sm" variant="link">
         <ActionForm action={changeJobLineAction.bind(null, orderId, l.id)} keepValues className="space-y-4">
           {!l.equipmentId && (
             <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
               <div>
-                <Label htmlFor={`line-kind-${l.id}`}>What it is</Label>
+                <Label htmlFor={`line-kind-${l.id}`}>{t('What it is')}</Label>
                 <Select id={`line-kind-${l.id}`} name="kind" defaultValue={l.kind}>
                   {LINE_KINDS.map((k) => (
                     <option key={k} value={k}>
-                      {LINE_KIND_LABEL[k]}
+                      {t(LINE_KIND_LABEL[k])}
                     </option>
                   ))}
                 </Select>
@@ -275,13 +276,13 @@ export function JobListCard({
               {l.source === 'QUOTE' ? (
                 // The quote's words pair the line with the quote, so they stay as they are.
                 <div>
-                  <p className="mb-1 text-xs font-medium text-slate-600">Description</p>
+                  <p className="mb-1 text-xs font-medium text-slate-600">{t('Description')}</p>
                   <p className="break-words text-sm text-slate-900">{l.text}</p>
-                  <p className="mt-1 text-xs text-slate-500">A line from the quote keeps the quote’s words.</p>
+                  <p className="mt-1 text-xs text-slate-500">{t('A line from the quote keeps the quote’s words.')}</p>
                 </div>
               ) : (
                 <div>
-                  <Label htmlFor={`line-text-${l.id}`}>Description</Label>
+                  <Label htmlFor={`line-text-${l.id}`}>{t('Description')}</Label>
                   <Input id={`line-text-${l.id}`} name="text" defaultValue={l.text} required />
                   <FieldError name="text" />
                 </div>
@@ -289,7 +290,7 @@ export function JobListCard({
             </div>
           )}
           <div>
-            <Label htmlFor={`line-quantity-${l.id}`}>How many</Label>
+            <Label htmlFor={`line-quantity-${l.id}`}>{t('How many')}</Label>
             <Input id={`line-quantity-${l.id}`} name="quantity" defaultValue={l.quantity} required inputMode="numeric" />
             <FieldError name="quantity" />
           </div>
@@ -298,54 +299,58 @@ export function JobListCard({
               <SupplyFields id={`line-${l.id}`} warehouses={warehouses} free={freeStock.get(l.equipmentId) ?? []} line={l} />
             ) : (
               <div>
-                <Label htmlFor={`line-other-${l.id}`}>Of them supplied another way</Label>
+                <Label htmlFor={`line-other-${l.id}`}>{t('Of them supplied another way')}</Label>
                 <Input id={`line-other-${l.id}`} name="otherSupply" defaultValue={l.otherSupply} required inputMode="numeric" />
-                <p className="mt-1 text-xs text-slate-500">To order it or take it from stock, match it to the catalogue first.</p>
+                <p className="mt-1 text-xs text-slate-500">{t('To order it or take it from stock, match it to the catalogue first.')}</p>
                 <FieldError name="otherSupply" />
               </div>
             ))}
-          <FormButtons label="Save" />
+          <FormButtons label={t('Save')} />
           {l.equipmentId && (
             <div className="flex flex-wrap items-center gap-x-2 border-t border-slate-100 pt-3 text-xs text-slate-500">
               <span>
-                Matched to {l.name} in the catalogue{ownWords(l)}.
+                {t('Matched to {name} in the catalogue{value}.', { name: l.name, value: ownWords(l) })}
               </span>
               <ActionButton action={unlinkJobLineAction.bind(null, orderId, l.id)} variant="link" size="sm" confirm={notThisEntryWords(l, supply)}>
-                Not this entry
+                {t('Not this entry')}
               </ActionButton>
             </div>
           )}
         </ActionForm>
       </Modal>
       {l.kind === 'GOODS' && !l.equipmentId && (
-        <Modal trigger="Match" title={`Match “${l.text}” to the catalogue`} size="sm" variant="link" description="Goods in the catalogue can be ordered and taken from stock, and have a price and a weight.">
+        <Modal trigger={t('Match')} title={t('Match “{text}” to the catalogue', { text: l.text })} size="sm" variant="link" description={t('Goods in the catalogue can be ordered and taken from stock, and have a price and a weight.')}>
           <ActionForm action={linkJobLineAction.bind(null, orderId, l.id)} className="space-y-4">
             {toAdd.length === 0 ? (
               <p className="text-sm text-slate-600">
-                Nothing in the catalogue is left to match it to.{' '}
+                {rich(t('Nothing in the catalogue is left to match it to. <a>Add it to the catalogue</a> first.'), {
+              a: (text) => (
                 <Link href="/ops/purchasing/equipment" className="font-medium text-brand-700 hover:underline">
-                  Add it to the catalogue
-                </Link>{' '}
-                first.
+                  {text}
+                </Link>
+              ),
+            })}
               </p>
             ) : (
               <div>
-                <Label htmlFor={`line-link-${l.id}`}>Catalogue entry</Label>
+                <Label htmlFor={`line-link-${l.id}`}>{t('Catalogue entry')}</Label>
                 <Select id={`line-link-${l.id}`} name="equipmentId" defaultValue="" required>
-                  <option value="">Choose from the catalogue</option>
+                  <option value="">{t('Choose from the catalogue')}</option>
                   {catalogueOptions(toAdd)}
                 </Select>
                 <FieldError name="equipmentId" />
                 <p className="mt-1 text-xs text-slate-500">
-                  Not in the catalogue yet?{' '}
-                  <Link href="/ops/purchasing/equipment" className="font-medium text-brand-700 hover:underline">
-                    Add it there
-                  </Link>
-                  , then come back.
+                  {rich(t('Not in the catalogue yet? <a>Add it there</a>, then come back.'), {
+              a: (text) => (
+                <Link href="/ops/purchasing/equipment" className="font-medium text-brand-700 hover:underline">
+                  {text}
+                </Link>
+              ),
+            })}
                 </p>
               </div>
             )}
-            <FormButtons label="Match" />
+            <FormButtons label={t('Match')} />
           </ActionForm>
         </Modal>
       )}
@@ -353,9 +358,9 @@ export function JobListCard({
         action={removeJobLineAction.bind(null, orderId, l.id)}
         variant="link-danger"
         size="sm"
-        confirm={`Take ${l.name} off this job’s list?${l.ordered > 0 ? ' What was ordered for this job stays on its purchase order and comes in for stock.' : ''}`}
+        confirm={l.ordered > 0 ? t('Take {name} off this job’s list? What was ordered for this job stays on its purchase order and comes in for stock.', { name: l.name }) : t('Take {name} off this job’s list?', { name: l.name })}
       >
-        Remove
+        {t('Remove')}
       </ActionButton>
     </span>
   );
@@ -363,35 +368,35 @@ export function JobListCard({
   return (
     <Card id="equipment">
       <CardHeader
-        title="What the customer bought"
+        title={t('What the customer bought')}
         description={
           canChange
-            ? 'Everything on the quote the customer accepted: goods, work on site and fees. Goods are ordered, taken from stock or come another way. The electrician and the installation date are booked once all of them are here.'
-            : 'Everything on the quote the customer accepted, and how the goods came.'
+            ? t('Everything on the quote the customer accepted: goods, work on site and fees. Goods are ordered, taken from stock or come another way. The electrician and the installation date are booked once all of them are here.')
+            : t('Everything on the quote the customer accepted, and how the goods came.')
         }
         actions={supply.tracked ? <SupplyBadge state={supply.state} label={supplyLabel(supply.supply)} /> : undefined}
       />
       {!supply.tracked && (
         <CardBody className="text-sm text-slate-600">
-          This job was accepted before its goods were listed here. Its stock was noted as: <span className="font-medium text-slate-900">{legacyStock}</span>.
-          {canChange && ' List what it needs to follow its orders and arrivals here; from then on its electrician and date wait for the goods like any other job.'}
+          {rich(t('This job was accepted before its goods were listed here. Its stock was noted as: <b>{legacyStock}</b>.', { legacyStock }), { b: (text) => <span className="font-medium text-slate-900">{text}</span> })}{' '}
+          {canChange && t('List what it needs to follow its orders and arrivals here; from then on its electrician and date wait for the goods like any other job.')}
         </CardBody>
       )}
 
       {checking && (
         <div className="border-b border-slate-100 px-4 py-3">
-          <Alert tone="violet" title="Check this list against the quote">
+          <Alert tone="violet" title={t('Check this list against the quote')}>
             <p>
-              {checkWords(supply.checkReason, fromQuote, { differences: differences.length > 0, doubts: unsure.length > 0 })} Nothing is ordered for this job, and nobody is booked, until it is checked.
+              {sentences(checkWords(supply.checkReason, fromQuote, { differences: differences.length > 0, doubts: unsure.length > 0 }), t('Nothing is ordered for this job, and nobody is booked, until it is checked.'))}
             </p>
             <AssistantNotes notes={notes} className="mt-2" />
             <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
               <ActionButton action={markListCheckedAction.bind(null, orderId)} variant="primary" size="sm">
-                Mark the list as checked
+                {t('Mark the list as checked')}
               </ActionButton>
               {(quote.reading?.documentIds ?? []).map((documentId, i) => (
                 <a key={documentId} href={`/api/documents/${documentId}`} target="_blank" rel="noreferrer" className="text-sm font-medium text-brand-700 hover:underline">
-                  Open the quote{i > 0 ? ` (${i + 1})` : ''}
+                  {i > 0 ? t('Open the quote ({n})', { n: i + 1 }) : t('Open the quote')}
                 </a>
               ))}
             </div>
@@ -401,35 +406,35 @@ export function JobListCard({
 
       {canChange && differences.length > 0 && (
         <div className="border-b border-slate-100 px-4 py-3">
-          <p className="text-sm font-medium text-slate-900">Where the quote and the list differ</p>
+          <p className="text-sm font-medium text-slate-900">{t('Where the quote and the list differ')}</p>
           <ul className="mt-2 space-y-2">
             {differences.map((d) => (
               <li key={d.key} className="flex flex-wrap items-center justify-between gap-2 text-sm text-slate-700">
                 <span className="min-w-0">{differenceWords(d)}</span>
-                <ActionButton action={applyQuoteDifferenceAction.bind(null, orderId, d.key)} size="sm" confirm={d.type === 'TAKE_OFF' ? `Take ${d.name} off this job’s list?` : undefined}>
-                  {d.type === 'ADD' ? 'Add to the list' : d.type === 'SET' ? `Set to ${d.to}` : 'Take off'}
+                <ActionButton action={applyQuoteDifferenceAction.bind(null, orderId, d.key)} size="sm" confirm={d.type === 'TAKE_OFF' ? t('Take {name} off this job’s list?', { name: d.name }) : undefined}>
+                  {d.type === 'ADD' ? t('Add to the list') : d.type === 'SET' ? t('Set to {to}', { to: d.to }) : t('Take off')}
                 </ActionButton>
               </li>
             ))}
           </ul>
-          <p className="mt-2 text-xs text-slate-500">Leave a difference as it is where the list is right, for example goods the electrician brings. Marking the list as checked settles it.</p>
+          <p className="mt-2 text-xs text-slate-500">{t('Leave a difference as it is where the list is right, for example goods the electrician brings. Marking the list as checked settles it.')}</p>
         </div>
       )}
 
       {canChange && unsure.length > 0 && (
         <div className="border-b border-slate-100 px-4 py-3">
-          <p className="text-sm font-medium text-slate-900">Where the quote is not clear</p>
+          <p className="text-sm font-medium text-slate-900">{t('Where the quote is not clear')}</p>
           <ul className="mt-2 space-y-2">
             {unsure.map((d) => (
               <li key={d.key} className="flex flex-wrap items-center justify-between gap-2 text-sm text-slate-700">
                 <span className="min-w-0">{differenceWords(d)}</span>
                 <ActionButton action={applyQuoteDifferenceAction.bind(null, orderId, d.key)} size="sm">
-                  {`Set to ${d.to}`}
+                  {t('Set to {to}', { to: d.to })}
                 </ActionButton>
               </li>
             ))}
           </ul>
-          <p className="mt-2 text-xs text-slate-500">Leave it as it is where one line covers the others. Marking the list as checked settles it.</p>
+          <p className="mt-2 text-xs text-slate-500">{t('Leave it as it is where one line covers the others. Marking the list as checked settles it.')}</p>
         </div>
       )}
 
@@ -440,73 +445,75 @@ export function JobListCard({
           {supply.lines.length > 0 && <JobLineList lines={supply.lines} actions={lineActions} />}
           <CardBody className="space-y-3">
             {supply.tracked && supply.lines.length === 0 && (
-              <p className="text-sm text-slate-600">Nothing is listed yet. Put everything on the quote here: the goods, work such as a backup circuit, and fees such as freight.</p>
+              <p className="text-sm text-slate-600">{t('Nothing is listed yet. Put everything on the quote here: the goods, work such as a backup circuit, and fees such as freight.')}</p>
             )}
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
               {catalogue.length === 0 ? (
                 <p className="text-sm text-slate-600">
-                  The catalogue is empty.{' '}
-                  <Link href="/ops/purchasing/equipment" className="font-medium text-brand-700 hover:underline">
-                    Add what you order first
-                  </Link>
-                  .
+                  {rich(t('The catalogue is empty. <a>Add what you order first</a>.'), {
+              a: (text) => (
+                <Link href="/ops/purchasing/equipment" className="font-medium text-brand-700 hover:underline">
+                  {text}
+                </Link>
+              ),
+            })}
                 </p>
               ) : (
                 toAdd.length > 0 && (
-                  <Modal trigger="Add goods" title="Add goods from the catalogue" variant={supply.lines.length === 0 ? 'primary' : 'secondary'}>
+                  <Modal trigger={t('Add goods')} title={t('Add goods from the catalogue')} variant={supply.lines.length === 0 ? 'primary' : 'secondary'}>
                     <ActionForm action={setJobEquipmentAction.bind(null, orderId)} className="space-y-4">
                       <div>
-                        <Label htmlFor="line-equipment">Goods</Label>
+                        <Label htmlFor="line-equipment">{t('Goods')}</Label>
                         <Select id="line-equipment" name="equipmentId" defaultValue="" required>
-                          <option value="">Choose from the catalogue</option>
+                          <option value="">{t('Choose from the catalogue')}</option>
                           {catalogueOptions(toAdd)}
                         </Select>
                         <FieldError name="equipmentId" />
                       </div>
                       <div>
-                        <Label htmlFor="line-quantity">How many</Label>
+                        <Label htmlFor="line-quantity">{t('How many')}</Label>
                         <Input id="line-quantity" name="quantity" required inputMode="numeric" />
                         <FieldError name="quantity" />
                       </div>
                       <SupplyFields id="line-new" warehouses={warehouses} free={null} line={null} />
-                      <FormButtons label="Add to this job" pending="Adding…" />
+                      <FormButtons label={t('Add to this job')} pending={t('Adding…')} />
                     </ActionForm>
                   </Modal>
                 )
               )}
-              <Modal trigger="Add work, a fee or other goods" title="Add to this job’s list" description="For what is on the quote and is not in the catalogue: work on site, a fee, or goods to be matched to the catalogue later.">
+              <Modal trigger={t('Add work, a fee or other goods')} title={t('Add to this job’s list')} description={t('For what is on the quote and is not in the catalogue: work on site, a fee, or goods to be matched to the catalogue later.')}>
                 <ActionForm action={addJobLineAction.bind(null, orderId)} className="space-y-4">
                   <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
                     <div>
-                      <Label htmlFor="line-kind">What it is</Label>
+                      <Label htmlFor="line-kind">{t('What it is')}</Label>
                       <Select id="line-kind" name="kind" defaultValue="WORK">
-                        <option value="WORK">{LINE_KIND_LABEL.WORK}</option>
-                        <option value="FEE">{LINE_KIND_LABEL.FEE}</option>
-                        <option value="GOODS">Goods not in the catalogue</option>
+                        <option value="WORK">{t(LINE_KIND_LABEL.WORK)}</option>
+                        <option value="FEE">{t(LINE_KIND_LABEL.FEE)}</option>
+                        <option value="GOODS">{t('Goods not in the catalogue')}</option>
                       </Select>
                       <FieldError name="kind" />
                     </div>
                     <div>
-                      <Label htmlFor="line-text">Description</Label>
-                      <Input id="line-text" name="text" required placeholder="As on the quote, for example: Backup circuit" />
+                      <Label htmlFor="line-text">{t('Description')}</Label>
+                      <Input id="line-text" name="text" required placeholder={t('As on the quote, for example: Backup circuit')} />
                       <FieldError name="text" />
                     </div>
                   </div>
                   <div>
-                    <Label htmlFor="line-count">How many</Label>
+                    <Label htmlFor="line-count">{t('How many')}</Label>
                     <Input id="line-count" name="quantity" defaultValue={1} required inputMode="numeric" />
                     <FieldError name="quantity" />
                   </div>
-                  <FormButtons label="Add to this job" pending="Adding…" />
+                  <FormButtons label={t('Add to this job')} pending={t('Adding…')} />
                 </ActionForm>
               </Modal>
               {missing && !supply.checkDue && (
                 <LinkButton href={`/ops/purchasing/new?order=${orderId}`} variant="primary" size="sm">
-                  Enter a purchase order for this job
+                  {t('Enter a purchase order for this job')}
                 </LinkButton>
               )}
               <Link href="/ops/purchasing" className="text-sm font-medium text-brand-700 hover:underline">
-                Purchasing
+                {t('Purchasing')}
               </Link>
             </div>
             <JobPurchaseOrders purchaseOrders={supply.purchaseOrders} linked className="border-t border-slate-100 pt-3" />
@@ -516,57 +523,57 @@ export function JobListCard({
 
       {supply.held.length > 0 && (
         <CardBody className="space-y-2 border-t border-slate-100">
-          <p className="text-sm font-medium text-slate-900">Held for this job at a warehouse</p>
+          <p className="text-sm font-medium text-slate-900">{t('Held for this job at a warehouse')}</p>
           <ul className="space-y-1.5">
             {supply.held.map((h) => (
               <li key={`${h.equipmentId}|${h.warehouseId}`} className="flex flex-wrap items-center justify-between gap-2 text-sm text-slate-700">
                 <span className="min-w-0">
-                  {h.quantity} × {h.equipment} at {h.warehouse}
+                  {t('{quantity} × {equipment} at {warehouse}', { quantity: h.quantity, equipment: h.equipment, warehouse: h.warehouse })}
                 </span>
                 {canChange && (
                   <span className="flex items-center gap-2 whitespace-nowrap">
-                    <Modal trigger="Sent to the site" title={`${h.equipment} sent to the site`} size="sm" variant="link" description={`From ${h.warehouse}: delivered, or picked up by the electrician.`}>
+                    <Modal trigger={t('Sent to the site')} title={t('{equipment} sent to the site', { equipment: h.equipment })} size="sm" variant="link" description={t('From {warehouse}: delivered, or picked up by the electrician.', { warehouse: h.warehouse })}>
                       <ActionForm action={heldGoodsOutAction.bind(null, orderId)} className="space-y-4">
                         <input type="hidden" name="equipmentId" value={h.equipmentId} />
                         <input type="hidden" name="warehouseId" value={h.warehouseId} />
                         <input type="hidden" name="reason" value="SENT" />
                         <div>
-                          <Label htmlFor={`sent-${h.equipmentId}-${h.warehouseId}`}>How many</Label>
+                          <Label htmlFor={`sent-${h.equipmentId}-${h.warehouseId}`}>{t('How many')}</Label>
                           <Input id={`sent-${h.equipmentId}-${h.warehouseId}`} name="quantity" defaultValue={h.quantity} required inputMode="numeric" />
                           <FieldError name="quantity" />
                         </div>
                         <div>
                           <Label htmlFor={`sent-note-${h.equipmentId}-${h.warehouseId}`} optional>
-                            Note
+                            {t('Note')}
                           </Label>
-                          <Input id={`sent-note-${h.equipmentId}-${h.warehouseId}`} name="note" placeholder="For example: went with the delivery on Tuesday" />
+                          <Input id={`sent-note-${h.equipmentId}-${h.warehouseId}`} name="note" placeholder={t('For example: went with the delivery on Tuesday')} />
                           <FieldError name="note" />
                         </div>
-                        <FormButtons label="Sent to the site" />
+                        <FormButtons label={t('Sent to the site')} />
                       </ActionForm>
                     </Modal>
                     <Modal
-                      trigger="Damaged or lost"
-                      title={`${h.equipment} damaged or lost`}
+                      trigger={t('Damaged or lost')}
+                      title={t('{equipment} damaged or lost', { equipment: h.equipment })}
                       size="sm"
                       variant="link-danger"
-                      description={`They come off the shelf at ${h.warehouse}, and the job needs that many again: they are to be ordered or taken from stock once more.`}
+                      description={t('They come off the shelf at {warehouse}, and the job needs that many again: they are to be ordered or taken from stock once more.', { warehouse: h.warehouse })}
                     >
                       <ActionForm action={heldGoodsOutAction.bind(null, orderId)} className="space-y-4">
                         <input type="hidden" name="equipmentId" value={h.equipmentId} />
                         <input type="hidden" name="warehouseId" value={h.warehouseId} />
                         <input type="hidden" name="reason" value="LOST" />
                         <div>
-                          <Label htmlFor={`lost-${h.equipmentId}-${h.warehouseId}`}>How many</Label>
+                          <Label htmlFor={`lost-${h.equipmentId}-${h.warehouseId}`}>{t('How many')}</Label>
                           <Input id={`lost-${h.equipmentId}-${h.warehouseId}`} name="quantity" defaultValue={1} required inputMode="numeric" />
                           <FieldError name="quantity" />
                         </div>
                         <div>
-                          <Label htmlFor={`lost-note-${h.equipmentId}-${h.warehouseId}`}>What happened?</Label>
+                          <Label htmlFor={`lost-note-${h.equipmentId}-${h.warehouseId}`}>{t('What happened?')}</Label>
                           <Textarea id={`lost-note-${h.equipmentId}-${h.warehouseId}`} name="note" rows={2} required />
                           <FieldError name="note" />
                         </div>
-                        <FormButtons label="Write them off" />
+                        <FormButtons label={t('Write them off')} />
                       </ActionForm>
                     </Modal>
                   </span>
@@ -574,18 +581,17 @@ export function JobListCard({
               </li>
             ))}
           </ul>
-          {canChange && <p className="text-xs text-slate-500">When the job is marked done, what it still holds counts as used, up to what it needs; anything beyond that goes back to free stock.</p>}
+          {canChange && <p className="text-xs text-slate-500">{t('When the job is marked done, what it still holds counts as used, up to what it needs; anything beyond that goes back to free stock.')}</p>}
         </CardBody>
       )}
 
       {supply.goneOut.length > 0 && (
         <CardBody className="space-y-1 border-t border-slate-100 text-sm text-slate-600">
-          <p className="font-medium text-slate-900">Gone out of the warehouses</p>
+          <p className="font-medium text-slate-900">{t('Gone out of the warehouses')}</p>
           <ul className="space-y-1">
             {supply.goneOut.map((g, i) => (
               <li key={i}>
-                {fmtDate(g.at)}: {g.quantity} × {g.equipment} from {g.warehouse}, {STOCK_REASON_LABEL[g.reason].toLowerCase()}
-                {g.note ? `. ${g.note}` : ''}
+                {g.note ? t('{date}: {quantity} × {equipment} from {warehouse}, {label}. {note}', { date: fmtDate(g.at), quantity: g.quantity, equipment: g.equipment, warehouse: g.warehouse, label: retell(STOCK_REASON_LABEL[g.reason].toLowerCase()), note: retell(g.note) }) : t('{date}: {quantity} × {equipment} from {warehouse}, {label}', { date: fmtDate(g.at), quantity: g.quantity, equipment: g.equipment, warehouse: g.warehouse, label: retell(STOCK_REASON_LABEL[g.reason].toLowerCase()) })}
               </li>
             ))}
           </ul>

@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { t } from '#i18n';
 import { useFormResult } from '@/components/client';
 
 /** What came of looking for one address, ready to show. */
@@ -35,26 +36,26 @@ export function MailCheckResult() {
       <ul className="list-disc space-y-1 pl-5">
         {check.colleague && (
           <li className="text-amber-700">
-            {check.address} is {check.colleague}’s address in the CRM. Mail from a colleague is never filed on a customer.
+            {t('{address} is {colleague}’s address in the CRM. Mail from a colleague is never filed on a customer.', { address: check.address, colleague: check.colleague })}
           </li>
         )}
         <li>
-          {onRecord === 0 ? 'It is on no customer’s record.' : 'On the record of: '}
+          {onRecord === 0 ? t('It is on no customer’s record.') : t('On the record of: ')}
           {check.customers.map((c, i) => (
             <span key={i}>
               {i > 0 && ', '}
               {orderLink(c.orderId, c.name)}
             </span>
           ))}
-          {check.otherCustomers > 0 && `${check.customers.length ? ', and ' : ''}${check.otherCustomers} more you do not work with`}
+          {check.otherCustomers > 0 && (check.customers.length ? t(', and {otherCustomers} more you do not work with', { otherCustomers: check.otherCustomers }) : t('{otherCustomers} more you do not work with', { otherCustomers: check.otherCustomers }))}
         </li>
-        <li>Looked in {check.folders.join('; ') || 'no folder: Zoho named none the CRM reads'}.</li>
+        <li>{t('Looked in {folders}.', { folders: check.folders.join('; ') || t('no folder: Zoho named none the CRM reads') })}</li>
       </ul>
       {check.messages.length === 0 ? (
         <p>
           {check.nothingListed
-            ? 'Zoho gave the CRM no messages at all. If there is mail in these folders, the CRM cannot read this mailbox: tell a manager.'
-            : `No mail from ${check.address} is among the newest messages there. The CRM does not read spam or archived mail.`}
+            ? t('Zoho gave the CRM no messages at all. If there is mail in these folders, the CRM cannot read this mailbox: tell a manager.')
+            : t('No mail from {address} is among the newest messages there. The CRM does not read spam or archived mail.', { address: check.address })}
         </p>
       ) : (
         <ul className="divide-y divide-slate-100 rounded-md ring-1 ring-slate-200 ring-inset">
@@ -65,7 +66,7 @@ export function MailCheckResult() {
                 {m.at}, {m.folder}
               </span>
               <div>
-                {m.says} {m.orderId && orderLink(m.orderId, 'Open the order')}
+                {m.says} {m.orderId && orderLink(m.orderId, t('Open the order'))}
               </div>
             </li>
           ))}

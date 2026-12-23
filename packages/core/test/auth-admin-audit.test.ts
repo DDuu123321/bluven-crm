@@ -21,10 +21,12 @@ import {
   restoreLost,
   revokePreviousIntakeToken,
   rotateIntakeToken,
+  setOwnLanguage,
   updateCustomer,
   updateDocumentType,
   updateLeadSource,
   updateUser,
+  userCtx,
   verifyPassword,
 } from '../src';
 import { Clock, as, makeUser, resetDb, source, testDb, type TestUser } from './helpers';
@@ -260,6 +262,24 @@ describe('sign-in and sessions', () => {
     const second = await makeUser(['ADMIN']);
     await updateUser(as(second), { userId: admin.id, name: admin.name, roles: ['MANAGER'], isActive: true });
     expect((await db.user.findUniqueOrThrow({ where: { id: admin.id } })).roles).toEqual(['MANAGER']);
+  });
+});
+
+describe('the language of the CRM', () => {
+  it('is each person’s own choice, and holds wherever they sign in', async () => {
+    const password = 'Correct-horse-battery';
+    for (const [email, name] of [['sam@bluven.test', 'Sam Sales'], ['alex@bluven.test', 'Alex Sales']] as const) await createUser(as(admin), { email, name, roles: ['SALES'], password });
+    const signIn = (email: string) => login(db, { email, password });
+    const first = await signIn('sam@bluven.test');
+    expect(first.user.language).toBeNull();
+    const sam = userCtx(db, first.user);
+    await setOwnLanguage(sam, 'zh');
+    expect((await getSessionUser(db, first.token))!.language).toBe('zh');
+    expect((await signIn('sam@bluven.test')).user.language).toBe('zh');
+    expect((await signIn('alex@bluven.test')).user.language).toBeNull();
+    // Recorded once, when it changes.
+    await setOwnLanguage(sam, 'zh');
+    expect(await db.auditLog.findMany({ where: { action: 'user.preference' }, select: { summary: true } })).toEqual([{ summary: 'Sam Sales chose 中文 as the language of the CRM' }]);
   });
 });
 

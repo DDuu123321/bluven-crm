@@ -196,6 +196,9 @@ model User {
   sentEmails        EmailMessage[]   @relation("EmailSender")
   openedOrders      Order[]          @relation("OrderOpener")
 
+  /// The language the person reads the CRM in: "en" or "zh". Null until they choose, which reads as English.
+  language String?
+
   // ---- e-mail preferences
   /// One summary e-mail each morning instead of an e-mail for every notification.
   dailySummary   Boolean   @default(false)
@@ -1015,6 +1018,8 @@ model QuoteReading {
   /// [{ text, quantity, kind, catalogueId }]: what the customer bought, as the quote lists it.
   items       Json
   notes       String         @default("")
+  /// The notes in Chinese, when the assistant writes both languages.
+  notesZh     String         @default("")
   /// The model that read it. Empty when nothing was sent.
   model       String         @default("")
   createdAt   DateTime       @default(now())
@@ -1307,6 +1312,8 @@ model EmailAttachment {
   aiConfidence         String?
   /// One line on what the file shows.
   aiNote               String?
+  /// The same in Chinese, when the assistant writes both languages.
+  aiNoteZh             String?
   /// Set once the file has been looked at, or decided not worth looking at.
   aiReadAt             DateTime?
   /// The provider's id of the attachment, kept while fetching the file is still worth another try.
@@ -1379,6 +1386,7 @@ model OrderSummary {
   orderId       String   @id
   order         Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
   content       Json
+  /// "en", "zh", or "both": then the content holds the Chinese under "zh" as well.
   language      String   @default("en")
   model         String
   /// Everything recorded on the order up to this moment was read.
@@ -1412,6 +1420,9 @@ model BillReading {
   tariff        String    @default("")
   exportKwh     Float?
   notes         String    @default("")
+  /// The tariff and the notes in Chinese, when the assistant writes both languages.
+  tariffZh      String    @default("")
+  notesZh       String    @default("")
   /// Whether the address on the bill is the address of the order: "yes", "no" or "unknown".
   addressMatch  String    @default("unknown")
   /// Property fields that were empty and were filled from this bill.

@@ -178,7 +178,7 @@ async function settleProjectConflict(ctx: Ctx, api: PylonApi | null, order: { id
     await notifyUsers(ctx.db, ctx, await managerIds(ctx.db), {
       type: 'pylon.conflict',
       title: `${order.orderNo}: a second Pylon project uses this order number`,
-      body: `The order is linked to Pylon project ${order.pylonProjectId}. Project ${claimant} carries the same reference, so what happens in it is not being applied to the order. If the project was replaced on purpose, unlink the order from Pylon on its "Quote, contract & deposit" tab.`,
+      body: `The order is linked to Pylon project ${order.pylonProjectId}. Project ${claimant} carries the same reference, so what happens in it is not being applied to the order. If the project was replaced on purpose, unlink the order from Pylon on its "Proposal & deposit" tab.`,
       href: `${orderHref(order.id)}?tab=deal`,
       orderId: order.id,
     });

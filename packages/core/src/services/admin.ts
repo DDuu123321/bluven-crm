@@ -57,7 +57,7 @@ export async function updateLeadSource(ctx: Ctx, input: { sourceId: string; name
   if (!name) throw new ValidationError('Enter a name.', { name: 'Enter a name.' });
   await inTx(ctx.db, async (tx) => {
     const source = await tx.leadSource.findUnique({ where: { id: input.sourceId } });
-    if (!source) throw new NotFoundError('Lead source not found.');
+    if (!source) throw new NotFoundError('Intake channel not found.');
     if (source.kind === 'MANUAL' && !input.isActive) throw new ConflictError('Manual entry cannot be switched off.');
     const change = diff({ name: source.name, isActive: source.isActive }, { name, isActive: input.isActive });
     if (!change) return;
@@ -75,7 +75,7 @@ export async function rotateIntakeToken(ctx: Ctx, input: { sourceId: string }): 
   const token = `blv_${randomBytes(32).toString('base64url')}`;
   await inTx(ctx.db, async (tx) => {
     const source = await tx.leadSource.findUnique({ where: { id: input.sourceId } });
-    if (!source) throw new NotFoundError('Lead source not found.');
+    if (!source) throw new NotFoundError('Intake channel not found.');
     if (source.kind === 'MANUAL' || source.kind === 'CSV') throw new ConflictError('This source does not receive leads over the API.');
     const now = nowOf(ctx);
     await tx.leadSource.update({
@@ -104,7 +104,7 @@ export async function revokePreviousIntakeToken(ctx: Ctx, input: { sourceId: str
   requireCap(ctx, 'admin.leadSources');
   await inTx(ctx.db, async (tx) => {
     const source = await tx.leadSource.findUnique({ where: { id: input.sourceId } });
-    if (!source) throw new NotFoundError('Lead source not found.');
+    if (!source) throw new NotFoundError('Intake channel not found.');
     if (!source.prevTokenHash) return;
     await tx.leadSource.update({ where: { id: source.id }, data: { prevTokenHash: null, prevTokenExpiresAt: null } });
     await audit(tx, ctx, { action: 'lead_source.token_revoke_previous', entityType: 'LeadSource', entityId: source.id, summary: `Revoked previous intake token for ${source.name}` });

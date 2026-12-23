@@ -269,6 +269,26 @@ describe('the daily summary', () => {
     expect(sent[2]!.text).toContain('Deposits & payments\n- The customer paid the deposit through Pylon');
   });
 
+  it('is written in the language each person reads the CRM in, as are the single e-mails', async () => {
+    const sam = await makeUser(['SALES'], 'Sam Sales');
+    const alex = await makeUser(['SALES'], 'Alex Sales');
+    await db.user.updateMany({ where: { id: { in: [sam.id, alex.id] } }, data: { language: 'zh' } });
+    await setDailySummary(as(sam), true);
+    await notifyUsers(db, at(noon), [sam.id, alex.id], { type: 'order.assigned', title: 'BLV-2026-00001 has been assigned to you', body: 'Jane Smith, 12 Sample St, Parramatta', href: '/orders/ord_1' });
+
+    expect(await sendNotificationEmails(db, new Date(noon.getTime() + 5 * 60_000))).toMatchObject({ sent: 1 });
+    expect(sent[0]).toMatchObject({ to: { address: alex.email }, subject: 'BLV-2026-00001 已分派给你' });
+    expect(sent[0]!.text).toMatch(/^BLV-2026-00001 已分派给你\n\nJane Smith, 12 Sample St, Parramatta\n\n在 Bluven CRM 里打开: https:/);
+    expect(sent[0]!.html).toContain('>在 Bluven CRM 里打开</a>');
+
+    expect(await sendDailySummaries(db, afterSeven)).toMatchObject({ sent: 1 });
+    expect(sent[1]!.subject).toMatch(/^Bluven CRM：.*1/);
+    expect(sent[1]!.text).toContain('Sam，早上好：');
+    expect(sent[1]!.text).toContain('线索和分派\n- BLV-2026-00001 已分派给你');
+    // What is stored stays in English, for whoever reads it next.
+    expect((await db.notification.findFirstOrThrow({ where: { userId: sam.id } })).title).toBe('BLV-2026-00001 has been assigned to you');
+  });
+
   it('sends nothing when there is nothing unread, and tries again when sending fails', async () => {
     const sam = await makeUser(['SALES'], 'Sam Sales');
     await setDailySummary(as(sam), true);

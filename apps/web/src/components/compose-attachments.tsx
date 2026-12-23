@@ -6,6 +6,7 @@
 import { useRouter } from 'next/navigation';
 import { Paperclip } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type DragEvent } from 'react';
+import { t } from '#i18n';
 import { uploadFile } from './uploader';
 import { buttonClass, cx } from './ui';
 
@@ -86,7 +87,7 @@ export function ComposeAttachments({ documents, upload, note }: { documents: Att
       if (id) {
         setAdded((prev) => [{ id, fileName: file.name, label, sizeBytes: file.size }, ...prev]);
         toggle(id, true);
-      } else errors.push({ name: file.name, progress: 0, error: result.ok ? 'The server did not say where the file went.' : result.error });
+      } else errors.push({ name: file.name, progress: 0, error: result.ok ? t('The server did not say where the file went.') : result.error });
     }
     setBusy([]);
     setFailed(errors);
@@ -114,7 +115,7 @@ export function ComposeAttachments({ documents, upload, note }: { documents: Att
       onDrop={onDrop}
       className={cx('rounded-lg border border-slate-200 p-3', over && 'border-brand-400 bg-brand-50/50')}
     >
-      <legend className="px-1 text-xs font-medium text-slate-600">Attachments</legend>
+      <legend className="px-1 text-xs font-medium text-slate-600">{t('Attachments')}</legend>
       {all.length > 0 ? (
         <div className="max-h-44 space-y-1 overflow-y-auto">
           {all.map((d) => (
@@ -128,7 +129,7 @@ export function ComposeAttachments({ documents, upload, note }: { documents: Att
           ))}
         </div>
       ) : (
-        <p className="text-sm text-slate-500">This order has no files yet.</p>
+        <p className="text-sm text-slate-500">{t('This order has no files yet.')}</p>
       )}
 
       {busy.length > 0 && (
@@ -136,7 +137,7 @@ export function ComposeAttachments({ documents, upload, note }: { documents: Att
           {busy.map((p, i) => (
             <li key={`${p.name}-${i}`} className="text-xs text-slate-600">
               <div className="flex justify-between gap-2">
-                <span className="truncate">Uploading {p.name}</span>
+                <span className="truncate">{t('Uploading {name}', { name: p.name })}</span>
                 <span>{Math.round(p.progress * 100)}%</span>
               </div>
               <div className="mt-0.5 h-1 overflow-hidden rounded bg-slate-100">
@@ -148,7 +149,7 @@ export function ComposeAttachments({ documents, upload, note }: { documents: Att
       )}
       {failed.map((p, i) => (
         <p key={`${p.name}-${i}`} className="mt-2 text-xs text-red-600" role="alert">
-          {p.name} was not uploaded: {p.error}
+          {t('{name} was not uploaded: {error}', { name: p.name, error: p.error })}
         </p>
       ))}
 
@@ -156,19 +157,19 @@ export function ComposeAttachments({ documents, upload, note }: { documents: Att
         <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
           <button type="button" onClick={() => picker.current?.click()} disabled={busy.length > 0} className={buttonClass('secondary', 'sm')}>
             <Paperclip className="size-3.5" aria-hidden />
-            {busy.length > 0 ? 'Uploading…' : 'Add files from computer'}
+            {busy.length > 0 ? t('Uploading…') : t('Add files from computer')}
           </button>
           <input
             ref={picker}
             type="file"
             multiple
-            aria-label="Files from computer"
+            aria-label={t('Files from computer')}
             className="sr-only"
             tabIndex={-1}
             onChange={(e) => void send(Array.from(e.target.files ?? []))}
           />
           <label htmlFor={typeSelect} className="text-xs text-slate-500">
-            Saved in the order’s documents as
+            {t('Saved in the order’s documents as')}
           </label>
           <select
             id={typeSelect}
@@ -177,9 +178,9 @@ export function ComposeAttachments({ documents, upload, note }: { documents: Att
             disabled={busy.length > 0}
             className="h-7 rounded-md border border-slate-200 bg-surface px-2 pr-7 text-xs text-slate-700 focus:border-brand-500 focus:outline-none"
           >
-            {upload.types.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.label}
+            {upload.types.map((type) => (
+              <option key={type.id} value={type.id}>
+                {type.label}
               </option>
             ))}
           </select>
@@ -188,8 +189,7 @@ export function ComposeAttachments({ documents, upload, note }: { documents: Att
 
       {picked.length > 0 && (
         <p className={cx('mt-2 text-xs', total > LIMIT_BYTES ? 'text-red-600' : 'text-slate-500')}>
-          {picked.length} file{picked.length === 1 ? '' : 's'} attached, {size(total)}
-          {total > LIMIT_BYTES ? `. That is more than ${LIMIT_BYTES / 1024 / 1024} MB together: the mail service will not take it. Send fewer or smaller files.` : ''}
+          {picked.length === 1 ? total > LIMIT_BYTES ? t('{n} file attached, {value}. That is more than {n2} MB together: the mail service will not take it. Send fewer or smaller files.', { n: picked.length, value: size(total), n2: LIMIT_BYTES / 1024 / 1024 }) : t('{n} file attached, {value}', { n: picked.length, value: size(total) }) : total > LIMIT_BYTES ? t('{n} files attached, {value}. That is more than {n2} MB together: the mail service will not take it. Send fewer or smaller files.', { n: picked.length, value: size(total), n2: LIMIT_BYTES / 1024 / 1024 }) : t('{n} files attached, {value}', { n: picked.length, value: size(total) })}
         </p>
       )}
       {note && <p className="mt-1 text-xs text-slate-500">{note}</p>}

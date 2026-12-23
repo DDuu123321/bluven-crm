@@ -1,5 +1,6 @@
-import { BEST_TIME_LABEL, TIMELINE_LABEL, fullName, relativeTime, type LeadInput, type TimelineEntry } from '@bluven/core';
-import { fmtDateTime } from '@/lib/fmt';
+import { BEST_TIME_LABEL, TIMELINE_LABEL, fullName, type LeadInput, type TimelineEntry } from '@bluven/core';
+import { retell, t } from '#i18n';
+import { fmtDateTime, relativeTime } from '@/lib/fmt';
 import { EmptyState, cx } from './ui';
 
 const TYPE_STYLE: Record<string, { label: string; dot: string }> = {
@@ -20,6 +21,9 @@ const TYPE_STYLE: Record<string, { label: string; dot: string }> = {
   TASK: { label: 'Task', dot: 'bg-slate-400' },
   SYSTEM: { label: 'Update', dot: 'bg-slate-400' },
 };
+
+/** Entries whose text is somebody's own words. They are shown as written, in whichever language that was. */
+const WRITTEN_BY_PEOPLE = new Set(['NOTE', 'CALL', 'MEETING', 'MESSAGE', 'EMAIL_IN', 'EMAIL_OUT']);
 
 interface Group {
   key: string;
@@ -50,27 +54,27 @@ function group(entries: TimelineEntry[]): Group[] {
 
 function LeadDetails({ lead }: { lead: Partial<LeadInput> }) {
   const rows: [string, string | undefined][] = [
-    ['Name', lead.firstName ? fullName({ firstName: lead.firstName, lastName: lead.lastName }) : undefined],
-    ['Phone', lead.phone],
-    ['Email', lead.email],
-    ['Address', [lead.address, lead.suburb, lead.state, lead.postcode].filter(Boolean).join(', ') || undefined],
-    ['Property', lead.propertyType],
-    ['Interested in', lead.components?.join(', ')],
-    ['Solar wanted', lead.systemKw !== undefined ? `${lead.systemKw} kW` : undefined],
-    ['Battery wanted', lead.batteryKwh !== undefined ? `${lead.batteryKwh} kWh` : undefined],
-    ['Monthly bill', lead.monthlyBill !== undefined ? `$${lead.monthlyBill}` : undefined],
-    ['Timeline', lead.timeline ? (TIMELINE_LABEL[lead.timeline as keyof typeof TIMELINE_LABEL] ?? lead.timeline) : undefined],
-    ['Best time', lead.bestTime ? (BEST_TIME_LABEL[lead.bestTime as keyof typeof BEST_TIME_LABEL] ?? lead.bestTime) : undefined],
-    ['Household', lead.householdSize],
-    ['Goals', lead.goals],
-    ['Preference', lead.productPreference],
-    ['Notes', lead.notes],
+    [t('Name|person'), lead.firstName ? fullName({ firstName: lead.firstName, lastName: lead.lastName }) : undefined],
+    [t('Phone'), lead.phone],
+    [t('Email'), lead.email],
+    [t('Address'), [lead.address, lead.suburb, lead.state, lead.postcode].filter(Boolean).join(', ') || undefined],
+    [t('Property'), lead.propertyType && t(lead.propertyType)],
+    [t('Interested in'), lead.components?.map((c) => t(c)).join(t(', '))],
+    [t('Solar wanted'), lead.systemKw !== undefined ? `${lead.systemKw} kW` : undefined],
+    [t('Battery wanted'), lead.batteryKwh !== undefined ? `${lead.batteryKwh} kWh` : undefined],
+    [t('Monthly bill'), lead.monthlyBill !== undefined ? `$${lead.monthlyBill}` : undefined],
+    [t('Timeline|wish'), lead.timeline ? (t(TIMELINE_LABEL[lead.timeline as keyof typeof TIMELINE_LABEL]) ?? lead.timeline) : undefined],
+    [t('Best time'), lead.bestTime ? (t(BEST_TIME_LABEL[lead.bestTime as keyof typeof BEST_TIME_LABEL]) ?? lead.bestTime) : undefined],
+    [t('Household'), lead.householdSize],
+    [t('Goals'), lead.goals],
+    [t('Preference'), lead.productPreference],
+    [t('Notes'), lead.notes],
   ];
   const shown = rows.filter(([, v]) => v);
   if (shown.length === 0) return null;
   return (
     <details className="mt-1 text-sm">
-      <summary className="cursor-pointer text-xs text-brand-700 hover:underline">What they submitted</summary>
+      <summary className="cursor-pointer text-xs text-brand-700 hover:underline">{t('What they submitted')}</summary>
       <dl className="mt-1.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 rounded-md bg-slate-50 px-3 py-2 text-slate-700">
         {shown.map(([label, value]) => (
           <div key={label} className="contents">
@@ -85,7 +89,7 @@ function LeadDetails({ lead }: { lead: Partial<LeadInput> }) {
 
 /** The story of an order, newest first. */
 export function Timeline({ entries }: { entries: TimelineEntry[] }) {
-  if (entries.length === 0) return <EmptyState title="Nothing has happened yet" />;
+  if (entries.length === 0) return <EmptyState title={t('Nothing has happened yet')} />;
   const now = new Date();
   return (
     <ol className="relative space-y-4 px-4 py-4">
@@ -98,21 +102,21 @@ export function Timeline({ entries }: { entries: TimelineEntry[] }) {
             <span aria-hidden className={cx('mt-1.5 size-2.5 shrink-0 rounded-full ring-4 ring-surface', style.dot)} />
             <div className="min-w-0 flex-1">
               <p className={cx('text-sm', quiet ? 'text-slate-600' : 'font-medium text-slate-900')}>
-                {more.length > 0 ? `${more.length + 1} file changes` : e.summary}
+                {more.length > 0 ? t('{n} file changes', { n: more.length + 1 }) : retell(e.summary)}
               </p>
               {more.length > 0 && (
                 <ul className="mt-0.5 text-sm text-slate-600">
                   {[e, ...more].map((d) => (
                     <li key={d.id} className="truncate">
-                      {d.summary}
+                      {retell(d.summary)}
                     </li>
                   ))}
                 </ul>
               )}
-              {e.body && <p className="mt-1 text-sm leading-relaxed break-words whitespace-pre-wrap text-slate-700">{e.body}</p>}
+              {e.body && <p className="mt-1 text-sm leading-relaxed break-words whitespace-pre-wrap text-slate-700">{WRITTEN_BY_PEOPLE.has(e.type) ? e.body : retell(e.body)}</p>}
               {lead && <LeadDetails lead={lead} />}
               <p className="mt-0.5 text-xs text-slate-400">
-                {e.actor?.name ?? (e.actorLabel || 'System')} · <time dateTime={e.occurredAt.toISOString()} title={fmtDateTime(e.occurredAt)}>{relativeTime(e.occurredAt, now)}</time> · {fmtDateTime(e.occurredAt)}
+                {e.actor?.name ?? t(e.actorLabel || 'System')} · <time dateTime={e.occurredAt.toISOString()} title={fmtDateTime(e.occurredAt)}>{relativeTime(e.occurredAt, now)}</time> · {fmtDateTime(e.occurredAt)}
               </p>
             </div>
           </li>

@@ -1,14 +1,14 @@
-import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { can, listOpenNeeds, listSuppliers } from '@bluven/core';
+import { rich, t } from '#i18n';
 import { ActionForm, FieldError, FormMessage, SubmitButton } from '@/components/client';
 import { Card, CardBody, CardHeader, EmptyState, Input, Label, LinkButton, PageHeader, Select, Table, Td, Textarea } from '@/components/ui';
 import { inputDate } from '@/lib/fmt';
-import { requireSession } from '@/lib/session';
+import { pageTitle, requireSession } from '@/lib/session';
 import { createPurchaseOrderAction } from '../../actions';
 
-export const metadata: Metadata = { title: 'Enter a purchase order' };
+export const generateMetadata = pageTitle('Enter a purchase order');
 
 const many = (value: string | string[] | undefined): string[] => (value === undefined ? [] : Array.isArray(value) ? value : [value]);
 
@@ -24,64 +24,66 @@ export default async function NewPurchaseOrderPage({ searchParams }: { searchPar
   return (
     <>
       <PageHeader
-        back={{ href: '/ops/purchasing', label: 'Purchasing' }}
-        title="Enter a purchase order"
-        description="For an order you have placed with a supplier. Tick what it covers: the lines of one job for one customer, or of several jobs for a batch. Lines for stock are added on the next page."
+        back={{ href: '/ops/purchasing', label: t('Purchasing') }}
+        title={t('Enter a purchase order')}
+        description={t('For an order you have placed with a supplier. Tick what it covers: the lines of one job for one customer, or of several jobs for a batch. Lines for stock are added on the next page.')}
       />
       {suppliers.length === 0 ? (
         <Card>
-          <EmptyState title="No supplier is on the list yet">
-            A purchase order needs its supplier.{' '}
-            <Link href="/ops/purchasing/suppliers" className="font-medium text-brand-700 hover:underline">
-              Add the supplier first
-            </Link>
-            .
+          <EmptyState title={t('No supplier is on the list yet')}>
+            {rich(t('A purchase order needs its supplier. <a>Add the supplier first</a>.'), {
+              a: (text) => (
+                <Link href="/ops/purchasing/suppliers" className="font-medium text-brand-700 hover:underline">
+                  {text}
+                </Link>
+              ),
+            })}
           </EmptyState>
         </Card>
       ) : (
         <ActionForm action={createPurchaseOrderAction} keepValues className="space-y-4">
           <Card>
-            <CardHeader title="The order" />
+            <CardHeader title={t('The order')} />
             <CardBody>
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
-                  <Label htmlFor="po-supplier">Supplier</Label>
+                  <Label htmlFor="po-supplier">{t('Supplier')}</Label>
                   <Select id="po-supplier" name="supplierId" defaultValue={suppliers.length === 1 ? suppliers[0]!.id : ''} required>
-                    <option value="">Choose a supplier</option>
+                    <option value="">{t('Choose a supplier')}</option>
                     {suppliers.map((s) => (
                       <option key={s.id} value={s.id}>
-                        {s.name} ({s.termsDays === 0 ? 'paid with the order' : `${s.termsDays} days to pay`})
+                        {s.name} ({s.termsDays === 0 ? t('paid with the order') : t('{termsDays} days to pay', { termsDays: s.termsDays })})
                       </option>
                     ))}
                   </Select>
                   <FieldError name="supplierId" />
                 </div>
                 <div>
-                  <Label htmlFor="po-ordered">Ordered on</Label>
+                  <Label htmlFor="po-ordered">{t('Ordered on')}</Label>
                   <Input id="po-ordered" name="orderedOn" type="date" defaultValue={inputDate(new Date())} required />
                   <FieldError name="orderedOn" />
                 </div>
                 <div>
-                  <Label htmlFor="po-number">Purchase order number</Label>
+                  <Label htmlFor="po-number">{t('Purchase order number')}</Label>
                   <Input id="po-number" name="poNumber" required maxLength={50} />
                   <FieldError name="poNumber" />
                 </div>
                 <div>
-                  <Label htmlFor="po-quote">Supplier’s quote number</Label>
+                  <Label htmlFor="po-quote">{t('Supplier’s quote number')}</Label>
                   <Input id="po-quote" name="quoteNumber" required maxLength={50} />
                   <FieldError name="quoteNumber" />
                 </div>
                 <div>
                   <Label htmlFor="po-payby" optional>
-                    Pay by
+                    {t('Pay by')}
                   </Label>
                   <Input id="po-payby" name="payBy" type="date" />
-                  <p className="mt-1 text-xs text-slate-500">Left empty, it is worked out from the day of the order and the supplier’s days to pay. You are reminded the day before.</p>
+                  <p className="mt-1 text-xs text-slate-500">{t('Left empty, it is worked out from the day of the order and the supplier’s days to pay. You are reminded the day before.')}</p>
                   <FieldError name="payBy" />
                 </div>
                 <div>
                   <Label htmlFor="po-note" optional>
-                    Note
+                    {t('Note')}
                   </Label>
                   <Textarea id="po-note" name="note" rows={2} maxLength={2000} />
                   <FieldError name="note" />
@@ -90,11 +92,11 @@ export default async function NewPurchaseOrderPage({ searchParams }: { searchPar
             </CardBody>
           </Card>
           <Card>
-            <CardHeader title="What it covers" description="What the jobs being arranged still need ordered. For each ticked line, what is missing goes on the order, marked for that job." />
+            <CardHeader title={t('What it covers')} description={t('What the jobs being arranged still need ordered. For each ticked line, what is missing goes on the order, marked for that job.')} />
             {needs.length === 0 ? (
-              <EmptyState title="No job is waiting for an order">The order can be entered all the same: add its lines, for stock, on the next page.</EmptyState>
+              <EmptyState title={t('No job is waiting for an order')}>{t('The order can be entered all the same: add its lines, for stock, on the next page.')}</EmptyState>
             ) : (
-              <Table head={['', 'Order', 'Customer', 'Goods', 'To order']}>
+              <Table head={['', t('Order'), t('Customer'), t('Goods'), t('To order')]}>
                 {needs.map((n) => (
                   <tr key={n.needId} className={n.blocked ? 'bg-slate-50/60' : 'hover:bg-slate-50/60'}>
                     <Td className="w-8">
@@ -114,7 +116,7 @@ export default async function NewPurchaseOrderPage({ searchParams }: { searchPar
                     <Td>
                       <div className={n.blocked ? 'text-slate-500' : 'text-slate-900'}>{n.equipment}</div>
                       {n.blocked && (
-                        <div className="text-xs text-amber-700">{n.blocked === 'CHECK' ? 'Check the job’s list against the quote before ordering.' : 'Match it to the catalogue on the job before ordering.'}</div>
+                        <div className="text-xs text-amber-700">{n.blocked === 'CHECK' ? t('Check the job’s list against the quote before ordering.') : t('Match it to the catalogue on the job before ordering.')}</div>
                       )}
                     </Td>
                     <Td className="tabular-nums text-slate-900">{n.missing}</Td>
@@ -125,9 +127,9 @@ export default async function NewPurchaseOrderPage({ searchParams }: { searchPar
           </Card>
           <FormMessage />
           <div className="flex gap-2">
-            <SubmitButton pendingLabel="Saving…">Enter the purchase order</SubmitButton>
+            <SubmitButton pendingLabel={t('Saving…')}>{t('Enter the purchase order')}</SubmitButton>
             <LinkButton href="/ops/purchasing" variant="secondary">
-              Cancel
+              {t('Cancel')}
             </LinkButton>
           </div>
         </ActionForm>

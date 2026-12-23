@@ -13,7 +13,7 @@ certificate of compliance goes on file and sales is asked to collect the balance
 job closed. The customer is written to automatically at three points. From the push onwards the
 salesperson sees the order's stage and its turning points, not what operations arrange.
 
-**Status (21 December 2026):** the flow is built, and it was deployed on Railway on 20 December; the
+**Status (23 December 2026):** the flow is built, and it was deployed on Railway on 20 December; the
 system is not in use yet. Since 21 December it answers at `https://crm.bluven.com.au`. The
 deployment step still lacks the backups of the database and the disk, a restore drill and a
 spending alert.
@@ -51,8 +51,7 @@ spending alert.
   answer, sent from the address on record, did not reach the order at first. On 22 December the cause was
   found: a parameter of the list request, meant to include archived mail, makes Zoho answer with an
   empty list, so no incoming mail had ever been read. The fix was deployed the same day, and the answer
-  and its attachments arrived on the order. The automatic
-  e-mails to customers have not been tried there yet. The same day the compose window
+  and its attachments arrived on the order. The same day the compose window
   got a formatting toolbar (font, size, colour, bold, italic, underline, lists, links; the server
   rebuilds the HTML from an allowlist before sending) and attachments from the computer, which are
   filed in the order's documents first; a customer can have up to six addresses with at least four
@@ -60,12 +59,16 @@ spending alert.
   In-Reply-To and References headers, with recent mail looked through again within minutes of an
   address being added. All of that was merged into `main` on 22 December. The same day administrators got a way to
   delete a user and operations a link to their mailbox in the menu, merged into `main` as well. The first
-  welcome letter to a customer stayed "On its way" there; the cause on the server is not confirmed, and the fixes
-  for what could be reproduced were merged into `main` on 23 December. The website's lead feed and the notification mail relay have only been run
+  welcome letter to a customer stayed "On its way" there; the cause on the server is not confirmed, but once the
+  fixes for what could be reproduced were merged into `main` on 23 December, the letter went out and reached the
+  customer's mailbox. The other two automatic e-mails have not been tried there yet. The website's lead feed and the notification mail relay have only been run
   against local stand-ins, never against the real services. On 21 December the CRM was given the website back end's
   address and key, on Railway's default domain until `cms.bluven.com.au` takes effect; leads
   from before that day stay on the website. Since the same day the website sends the CRM every detail of
   a lead: what the customer asked for, their bill, timeline and notes, and the assessment's answers.
+- **English and Chinese:** since 23 December every page can be read in either, and each person chooses their
+  own; what the assistant writes for colleagues is written in both. E-mails to customers stay in English. Not
+  merged into `main` yet.
 - **Decided, not built:** connecting the company hotline to the CRM (18 December), with three
   lines (sales, operations, after-sales), no call recording, and a summary of each call on the
   timeline. The phone provider has not been chosen. RingCentral was met on 21 December: a
@@ -218,6 +221,16 @@ Things worth knowing before changing the code:
   `hover:bg-brand-hover` for a filled button. Each person chooses Light, Dark or System in the menu
   at the top right; the choice is kept in the `theme` cookie, which the root layout reads so the
   first paint is already in the right colours.
+- **The interface is in English and Chinese, and the English is the key.** Write the English where it is
+  shown and put it through `t('…')` from `#i18n`; a value goes in as `t('{n} files', { n })`, a link or a bold
+  word through `rich`, and a note after a bar (`t('Received|date')`) tells apart two uses of one word and is
+  never shown. Services say and store English only. A page passes what they stored through `retell`, which finds
+  the pattern the text was made from, so old records read in both languages too. The Chinese is in
+  `packages/core/src/i18n/zh/records.ts` (what services say), `apps/web/src/i18n/zh/pages.ts` (server
+  components) and `client.ts` (components that run in the browser, as it is sent there).
+  `packages/core/test/i18n-catalogue.test.ts` collects every text from the code and fails when one has no
+  Chinese or is shown without `t`. Whatever customers read is not translated. Each person's choice is
+  `User.language`; before signing in, the `language` cookie.
 - **Next.js 16 differs from earlier versions** in its APIs, its conventions and its file layout.
   The documentation that matches the installed version is in `apps/web/node_modules/next/dist/docs/`.
 

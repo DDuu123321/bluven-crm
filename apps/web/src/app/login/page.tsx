@@ -1,12 +1,13 @@
-import type { Metadata } from 'next';
 import Image from 'next/image';
 import { redirect } from 'next/navigation';
+import { t } from '#i18n';
 import { ActionForm, FormMessage, SubmitButton } from '@/components/client';
+import { LanguageSwitch } from '@/components/language-switch';
 import { Input, Label } from '@/components/ui';
-import { getCurrentUser } from '@/lib/session';
+import { getCurrentUser, pageTitle, settleLanguage } from '@/lib/session';
 import { loginAction } from './actions';
 
-export const metadata: Metadata = { title: 'Sign in' };
+export const generateMetadata = pageTitle('Sign in');
 
 /** The logo on a white tile, so its blue holds up on the dark panel as well as on a light page. */
 function Mark({ size }: { size: number }) {
@@ -19,6 +20,7 @@ function Mark({ size }: { size: number }) {
 
 export default async function LoginPage() {
   if (await getCurrentUser()) redirect('/');
+  await settleLanguage();
   return (
     <main className="grid min-h-screen bg-surface lg:grid-cols-2">
       {/* The brand panel keeps Bluven's navy in both themes. */}
@@ -50,10 +52,10 @@ export default async function LoginPage() {
         </div>
         <div className="relative max-w-md">
           <p className="text-xs font-semibold tracking-[0.18em] text-[#fec61f] uppercase">Bluven Energy</p>
-          <p className="mt-4 text-[34px] leading-[1.15] font-semibold tracking-[-0.02em] text-white">From the first enquiry to the final payment.</p>
-          <p className="mt-4 text-[15px] leading-relaxed text-white/60">Leads, quotes, handoffs and installs for the whole team, in one place.</p>
+          <p className="mt-4 text-[34px] leading-[1.15] font-semibold tracking-[-0.02em] text-white">{t('From the first enquiry to the final payment.')}</p>
+          <p className="mt-4 text-[15px] leading-relaxed text-white/60">{t('Leads, quotes, handoffs and installs for the whole team, in one place.')}</p>
         </div>
-        <p className="relative text-xs text-white/40">Solar and battery installations across Australia</p>
+        <p className="relative text-xs text-white/40">{t('Solar and battery installations across Australia')}</p>
       </section>
 
       <section className="flex items-center justify-center px-6 py-12">
@@ -62,24 +64,27 @@ export default async function LoginPage() {
             <span className="mb-6 inline-flex lg:hidden">
               <Mark size={30} />
             </span>
-            <h1 className="text-2xl font-semibold tracking-[-0.02em] text-slate-900">Welcome back</h1>
-            <p className="mt-1.5 text-sm text-slate-500">Sign in to continue</p>
+            <h1 className="text-2xl font-semibold tracking-[-0.02em] text-slate-900">{t('Welcome back')}</h1>
+            <p className="mt-1.5 text-sm text-slate-500">{t('Sign in to continue')}</p>
           </div>
           <ActionForm action={loginAction} keepValues className="space-y-4">
             <FormMessage />
             <div>
-              <Label htmlFor="email">Email</Label>
+              <Label htmlFor="email">{t('Email')}</Label>
               <Input id="email" name="email" type="email" autoComplete="username" required autoFocus className="h-10" />
             </div>
             <div>
-              <Label htmlFor="password">Password</Label>
+              <Label htmlFor="password">{t('Password')}</Label>
               <Input id="password" name="password" type="password" autoComplete="current-password" required className="h-10" />
             </div>
-            <SubmitButton className="h-10 w-full" pendingLabel="Signing in…">
-              Sign in
+            <SubmitButton className="h-10 w-full" pendingLabel={t('Signing in…')}>
+              {t('Sign in')}
             </SubmitButton>
           </ActionForm>
-          <p className="mt-6 text-xs text-slate-500">Forgot your password? Ask an administrator to reset it.</p>
+          <p className="mt-6 text-xs text-slate-500">{t('Forgot your password? Ask an administrator to reset it.')}</p>
+          <div className="mt-8 border-t border-slate-100 pt-5">
+            <LanguageSwitch bare />
+          </div>
         </div>
       </section>
     </main>

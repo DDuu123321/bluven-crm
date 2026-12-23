@@ -257,13 +257,13 @@ test('the administrator decides what it does by itself, and managers see what it
   await expect(admin.page.getByText('Enter a whole number.')).toBeVisible();
   await admin.page.getByLabel('Automatic requests in 24 hours, at most').fill('150');
   await admin.page.getByLabel('Rewrite an order’s summary when the customer writes').uncheck();
-  await admin.page.getByLabel('Summaries and briefs are written in').selectOption({ label: 'Chinese (简体中文)' });
+  await admin.page.getByLabel('Summaries, briefs and notes are written in').selectOption({ label: 'Chinese only' });
   await admin.page.getByRole('button', { name: 'Save' }).click();
   await expect(admin.page.getByText('Saved.')).toBeVisible();
   await admin.page.reload();
   await expect(admin.page.getByLabel('Rewrite an order’s summary when the customer writes')).not.toBeChecked();
   await expect(admin.page.getByLabel('Automatic requests in 24 hours, at most')).toHaveValue('150');
-  await expect(admin.page.getByLabel('Summaries and briefs are written in')).toHaveValue('zh');
+  await expect(admin.page.getByLabel('Summaries, briefs and notes are written in')).toHaveValue('zh');
   await expect(admin.page.getByText('of at most 150')).toBeVisible();
   await shot(admin.page, '20-assistant-settings');
   await admin.context.close();

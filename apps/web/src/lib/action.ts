@@ -1,7 +1,8 @@
 import 'server-only';
 import { refresh } from 'next/cache';
 import { AppError, DuplicateLeadError, ValidationError, type Ctx, type SessionUser } from '@bluven/core';
-import { ctxFor, getCurrentUser } from './session';
+import { translatorFor } from '@/i18n/server';
+import { ctxFor, getCurrentUser, languageOf } from './session';
 import type { ActionResult } from './action-types';
 
 type Outcome = void | { message?: string; redirectTo?: string; data?: Record<string, unknown> };
@@ -28,12 +29,30 @@ export function toActionError(e: unknown): Extract<ActionResult, { ok: false }> 
 }
 
 /**
+ * What an action answers, in the language of the person who asked. The services and the actions
+ * speak English; this is the one place where their messages are put into the other language.
+ */
+export async function inTheirLanguage(result: ActionResult, user: SessionUser | null): Promise<ActionResult> {
+  const { retell } = translatorFor(await languageOf(user));
+  if (result.ok) return result.message ? { ...result, message: retell(result.message) } : result;
+  return {
+    ...result,
+    error: retell(result.error),
+    ...(result.fieldErrors ? { fieldErrors: Object.fromEntries(Object.entries(result.fieldErrors).map(([field, message]) => [field, retell(message)])) } : {}),
+  };
+}
+
+/**
  * Wraps the body of a Server Action: resolves the signed-in user, runs the service call, maps
  * errors, and refreshes the page the user is looking at.
  * Authorisation itself lives in the services; this only establishes who is asking.
  */
 export async function runAction(fn: (ctx: Ctx, user: SessionUser) => Promise<Outcome>, opts: { refresh?: boolean } = {}): Promise<ActionResult> {
   const user = await getCurrentUser();
+  return inTheirLanguage(await carryOut(user, fn, opts), user);
+}
+
+async function carryOut(user: SessionUser | null, fn: (ctx: Ctx, user: SessionUser) => Promise<Outcome>, opts: { refresh?: boolean }): Promise<ActionResult> {
   if (!user) return { ok: false, error: 'Your session has ended. Please sign in again.', data: { signedOut: true } };
   if (user.mustChangePassword) return { ok: false, error: 'Choose a new password before continuing.' };
   try {

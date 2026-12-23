@@ -1,28 +1,13 @@
 import type { ReactNode } from 'react';
-import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import {
-  EQUIPMENT_CATEGORIES,
-  EQUIPMENT_CATEGORY_LABEL,
-  NotFoundError,
-  arrivalGroup,
-  can,
-  dateOnlyString,
-  formatCents,
-  formatDateOnly,
-  getPurchaseOrder,
-  listEquipment,
-  listJobsBeingArranged,
-  listSuppliers,
-  listWarehouses,
-  type PurchaseOrderView,
-} from '@bluven/core';
+import { EQUIPMENT_CATEGORIES, EQUIPMENT_CATEGORY_LABEL, NotFoundError, arrivalGroup, can, dateOnlyString, formatCents, getPurchaseOrder, listEquipment, listJobsBeingArranged, listSuppliers, listWarehouses, type PurchaseOrderView } from '@bluven/core';
+import { rich, t } from '#i18n';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
 import { PaymentBadge } from '@/components/operations';
 import { Badge, Card, CardBody, CardHeader, Dl, EmptyState, Input, Label, PageHeader, Select, Table, Td, Textarea } from '@/components/ui';
-import { inputDate } from '@/lib/fmt';
-import { requireSession } from '@/lib/session';
+import { formatDateOnly, inputDate } from '@/lib/fmt';
+import { pageTitle, requireSession } from '@/lib/session';
 import {
   addPurchaseLineAction,
   deletePurchaseOrderAction,
@@ -34,7 +19,7 @@ import {
   updatePurchaseOrderAction,
 } from '../../actions';
 
-export const metadata: Metadata = { title: 'Purchase order' };
+export const generateMetadata = pageTitle('Purchase order');
 
 const dollars = (cents: number | null): string => (cents === null ? '' : (cents / 100).toFixed(2));
 
@@ -57,7 +42,7 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
   const groups: { key: string; label: string; job: PurchaseOrderView['lines'][number]['job'] }[] = [];
   for (const l of waiting) {
     const key = arrivalGroup(l.job?.orderId ?? null);
-    if (!groups.some((g) => g.key === key)) groups.push({ key, label: l.job ? `${l.job.orderNo}, ${l.job.customerName}` : 'Stock', job: l.job });
+    if (!groups.some((g) => g.key === key)) groups.push({ key, label: l.job ? `${l.job.orderNo}, ${l.job.customerName}` : t('Stock'), job: l.job });
   }
   const stockWaits = groups.some((g) => !g.job);
   const today = inputDate(new Date());
@@ -67,13 +52,13 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
   return (
     <>
       <PageHeader
-        back={{ href: '/ops/purchasing?tab=orders', label: 'Purchase orders' }}
-        title={`Purchase order ${po.poNumber}`}
-        description={`${po.supplier}, ordered ${formatDateOnly(po.orderedOn)}${po.enteredBy ? `. Entered by ${po.enteredBy}` : ''}.`}
+        back={{ href: '/ops/purchasing?tab=orders', label: t('Purchase orders') }}
+        title={t('Purchase order {poNumber}', { poNumber: po.poNumber })}
+        description={po.enteredBy ? t('{supplier}, ordered {date}. Entered by {enteredBy}.', { supplier: po.supplier, date: formatDateOnly(po.orderedOn), enteredBy: po.enteredBy }) : t('{supplier}, ordered {date}.', { supplier: po.supplier, date: formatDateOnly(po.orderedOn) })}
         actions={
           po.canDelete && (
-            <ActionButton action={deletePurchaseOrderAction.bind(null, po.id)} variant="link-danger" confirm={`Remove purchase order ${po.poNumber}? Use this for an order that was entered by mistake. The jobs it covers go back to waiting for an order.`}>
-              Remove this purchase order
+            <ActionButton action={deletePurchaseOrderAction.bind(null, po.id)} variant="link-danger" confirm={t('Remove purchase order {poNumber}? Use this for an order that was entered by mistake. The jobs it covers go back to waiting for an order.', { poNumber: po.poNumber })}>
+              {t('Remove this purchase order')}
             </ActionButton>
           )
         }
@@ -81,19 +66,19 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <Card>
           <CardHeader
-            title="What is on the order"
-            description="Each line is for a job, or for stock. Tick what has come in and mark it as arrived: all of it, or only the lines that came."
+            title={t('What is on the order')}
+            description={t('Each line is for a job, or for stock. Tick what has come in and mark it as arrived: all of it, or only the lines that came.')}
             actions={
               <>
-                {units > 0 && (unitsHere === units ? <Badge tone="green">All here</Badge> : <Badge tone="blue">{`${unitsHere} of ${units} here`}</Badge>)}
-                <Modal trigger="Add a line" title="Add a line" size="md" description="For a job, the equipment has to be on that job’s list. Anything else is ordered for stock.">
+                {units > 0 && (unitsHere === units ? <Badge tone="green">{t('All here')}</Badge> : <Badge tone="blue">{t('{unitsHere} of {units} here', { unitsHere, units })}</Badge>)}
+                <Modal trigger={t('Add a line')} title={t('Add a line')} size="md" description={t('For a job, the equipment has to be on that job’s list. Anything else is ordered for stock.')}>
                   <ActionForm action={addPurchaseLineAction.bind(null, po.id)} className="space-y-4">
                     <div>
-                      <Label htmlFor="line-equipment">Equipment</Label>
+                      <Label htmlFor="line-equipment">{t('Equipment')}</Label>
                       <Select id="line-equipment" name="equipmentId" defaultValue="" required>
-                        <option value="">Choose from the catalogue</option>
+                        <option value="">{t('Choose from the catalogue')}</option>
                         {EQUIPMENT_CATEGORIES.filter((c) => equipment.some((e) => e.category === c)).map((c) => (
-                          <optgroup key={c} label={EQUIPMENT_CATEGORY_LABEL[c]}>
+                          <optgroup key={c} label={t(EQUIPMENT_CATEGORY_LABEL[c])}>
                             {equipment
                               .filter((e) => e.category === c)
                               .map((e) => (
@@ -108,14 +93,14 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
                     </div>
                     <div className="grid gap-3 sm:grid-cols-2">
                       <div>
-                        <Label htmlFor="line-quantity">How many</Label>
+                        <Label htmlFor="line-quantity">{t('How many')}</Label>
                         <Input id="line-quantity" name="quantity" required inputMode="numeric" />
                         <FieldError name="quantity" />
                       </div>
                       <div>
-                        <Label htmlFor="line-for">For</Label>
+                        <Label htmlFor="line-for">{t('For')}</Label>
                         <Select id="line-for" name="orderId" defaultValue="">
-                          <option value="">Stock</option>
+                          <option value="">{t('Stock')}</option>
                           {jobs.map((j) => (
                             <option key={j.orderId} value={j.orderId}>
                               {j.orderNo}, {j.customerName}
@@ -128,7 +113,7 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
                     <FormMessage />
                     <div className="flex justify-end gap-2">
                       <CancelButton />
-                      <SubmitButton pendingLabel="Adding…">Add the line</SubmitButton>
+                      <SubmitButton pendingLabel={t('Adding…')}>{t('Add the line')}</SubmitButton>
                     </div>
                   </ActionForm>
                 </Modal>
@@ -136,10 +121,10 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
             }
           />
           {po.lines.length === 0 ? (
-            <EmptyState title="Nothing is on this order yet">Add its lines: what was ordered, how many, and whether for a job or for stock.</EmptyState>
+            <EmptyState title={t('Nothing is on this order yet')}>{t('Add its lines: what was ordered, how many, and whether for a job or for stock.')}</EmptyState>
           ) : (
             <ActionForm action={markPurchaseArrivedAction.bind(null, po.id)}>
-              <Table head={['', 'Equipment', 'Arrived', '']}>
+              <Table head={['', t('Equipment'), t('Arrived'), '']}>
                 {po.lines.map((l) => (
                   <tr key={l.id}>
                     <Td className="w-8">
@@ -150,7 +135,7 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
                           value={l.id}
                           // Goods for stock come in at a warehouse: with none on the list, they cannot be marked yet.
                           defaultChecked={!!l.job || warehouses.length > 0}
-                          aria-label={`${l.quantity} × ${l.equipment} has arrived`}
+                          aria-label={t('{quantity} × {equipment} has arrived', { quantity: l.quantity, equipment: l.equipment })}
                           className="size-4 rounded border-slate-300 accent-brand-600"
                         />
                       )}
@@ -162,14 +147,16 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
                       <div className="text-xs text-slate-500">
                         {l.job ? (
                           <>
-                            For{' '}
-                            <Link href={`/ops/orders/${l.job.orderId}#equipment`} className="font-medium text-brand-700 hover:underline">
-                              {l.job.orderNo}
-                            </Link>
-                            , {l.job.customerName}
+                            {rich(t('For <a>{orderNo}</a>, {customer}', { orderNo: l.job.orderNo, customer: l.job.customerName }), {
+                              a: (text) => (
+                <Link href={`/ops/orders/${l.job!.orderId}#equipment`} className="font-medium text-brand-700 hover:underline">
+                  {text}
+                </Link>
+              ),
+                            })}
                           </>
                         ) : (
-                          'For stock'
+                          t('For stock')
                         )}
                       </div>
                     </Td>
@@ -177,22 +164,22 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
                       {l.arrivedOn ? (
                         <>
                           <Badge tone="green">{formatDateOnly(l.arrivedOn)}</Badge>
-                          <div className="mt-0.5 text-xs text-slate-500">{l.arrivedPlace === 'SITE' ? 'On site' : (l.warehouse ?? '')}</div>
+                          <div className="mt-0.5 text-xs text-slate-500">{l.arrivedPlace === 'SITE' ? t('On site') : (l.warehouse ?? '')}</div>
                         </>
                       ) : (
-                        <span className="text-slate-400">Not yet</span>
+                        <span className="text-slate-400">{t('Not yet')}</span>
                       )}
                     </Td>
                     <Td className="text-right whitespace-nowrap">
                       {l.arrivedOn ? (
                         l.canUndo && (
-                          <ActionButton action={undoPurchaseArrivalAction.bind(null, l.id)} variant="link" size="sm" confirm={`Mark ${l.quantity} × ${l.equipment} as not arrived after all?`}>
-                            Not arrived after all
+                          <ActionButton action={undoPurchaseArrivalAction.bind(null, l.id)} variant="link" size="sm" confirm={t('Mark {quantity} × {equipment} as not arrived after all?', { quantity: l.quantity, equipment: l.equipment })}>
+                            {t('Not arrived after all')}
                           </ActionButton>
                         )
                       ) : (
-                        <ActionButton action={removePurchaseLineAction.bind(null, l.id)} variant="link-danger" size="sm" confirm={`Take ${l.quantity} × ${l.equipment} off this order?`}>
-                          Remove
+                        <ActionButton action={removePurchaseLineAction.bind(null, l.id)} variant="link-danger" size="sm" confirm={t('Take {quantity} × {equipment} off this order?', { quantity: l.quantity, equipment: l.equipment })}>
+                          {t('Remove')}
                         </ActionButton>
                       )}
                     </Td>
@@ -203,22 +190,24 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
                 <div className="space-y-3 border-t border-slate-100 px-4 py-3">
                   <FieldError name="lineIds" />
                   <fieldset>
-                    <legend className="mb-1.5 text-xs font-medium text-slate-600">Where they came in</legend>
+                    <legend className="mb-1.5 text-xs font-medium text-slate-600">{t('Where they came in')}</legend>
                     <div className="grid gap-3 sm:grid-cols-2">
                       {groups.map((g) => (
                         <div key={g.key}>
-                          <Label htmlFor={`place-${g.key}`}>{g.job ? `For ${g.label}` : 'For stock'}</Label>
+                          <Label htmlFor={`place-${g.key}`}>{g.job ? t('For {label}', { label: g.label }) : t('For stock')}</Label>
                           {!g.job && warehouses.length === 0 ? (
                             <p className="mt-1 text-sm text-amber-700">
-                              Goods for stock come in at a warehouse, and none is on the list yet.{' '}
-                              <Link href="/ops/purchasing/stock" className="font-medium text-brand-700 hover:underline">
-                                Add one
-                              </Link>
-                              .
+                              {rich(t('Goods for stock come in at a warehouse, and none is on the list yet. <a>Add one</a>.'), {
+              a: (text) => (
+                <Link href="/ops/purchasing/stock" className="font-medium text-brand-700 hover:underline">
+                  {text}
+                </Link>
+              ),
+            })}
                             </p>
                           ) : (
                             <Select id={`place-${g.key}`} name={`place-${g.key}`} defaultValue={g.job?.deliveryMode === 'DELIVERY' || warehouses.length === 0 ? 'SITE' : (warehouses[0]?.id ?? '')} required>
-                              {g.job && <option value="SITE">On the customer’s site</option>}
+                              {g.job && <option value="SITE">{t('On the customer’s site')}</option>}
                               {warehouses.map((w) => (
                                 <option key={w.id} value={w.id}>
                                   {w.name}
@@ -231,28 +220,28 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
                       ))}
                     </div>
                     <p className="mt-1.5 text-xs text-slate-500">
-                      What comes in at a warehouse is held there for its job until it is sent to the site. When the job is marked done, what it still holds counts as used, up to what it needs; anything beyond that goes back to free stock.
+                      {t('What comes in at a warehouse is held there for its job until it is sent to the site. When the job is marked done, what it still holds counts as used, up to what it needs; anything beyond that goes back to free stock.')}
                     </p>
                   </fieldset>
                   <div className="flex flex-wrap items-end gap-3">
                     <div>
-                      <Label htmlFor="arrived-on">Arrived on</Label>
+                      <Label htmlFor="arrived-on">{t('Arrived on')}</Label>
                       <Input id="arrived-on" name="arrivedOn" type="date" defaultValue={today} required className="w-44" />
                     </div>
                     <div>
                       <Label htmlFor="arrived-freight" optional>
-                        Freight, without GST ($)
+                        {t('Freight, without GST ($)')}
                       </Label>
                       <Input id="arrived-freight" name="freight" inputMode="decimal" defaultValue={dollars(po.freightCents)} className="w-32" />
                     </div>
-                    <SubmitButton pendingLabel="Saving…">Mark the ticked lines as arrived</SubmitButton>
+                    <SubmitButton pendingLabel={t('Saving…')}>{t('Mark the ticked lines as arrived')}</SubmitButton>
                   </div>
                   <FieldError name="arrivedOn" />
                   <FieldError name="freight" />
                   <p className="text-xs text-slate-500">
-                    The freight is what it cost to bring this order in, as one amount for the order. It is shared out over its lines by weight. It can be filled in later.
+                    {t('The freight is what it cost to bring this order in, as one amount for the order. It is shared out over its lines by weight. It can be filled in later.')}
                   </p>
-                  {stockWaits && warehouses.length === 0 && <p className="text-xs text-amber-700">The lines for stock are not ticked: they can be marked as arrived once a warehouse is on the list.</p>}
+                  {stockWaits && warehouses.length === 0 && <p className="text-xs text-amber-700">{t('The lines for stock are not ticked: they can be marked as arrived once a warehouse is on the list.')}</p>}
                   <FormMessage />
                 </div>
               )}
@@ -263,24 +252,24 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
         <div className="space-y-4">
           <Card>
             <CardHeader
-              title="Payment"
+              title={t('Payment')}
               actions={
                 po.paidOn ? (
-                  <ActionButton action={markPurchaseUnpaidAction.bind(null, po.id)} size="sm" confirm="Mark this order as not paid yet? You are reminded again when it falls due.">
-                    Not paid after all
+                  <ActionButton action={markPurchaseUnpaidAction.bind(null, po.id)} size="sm" confirm={t('Mark this order as not paid yet? You are reminded again when it falls due.')}>
+                    {t('Not paid after all')}
                   </ActionButton>
                 ) : (
-                  <Modal trigger="Mark as paid" title="The supplier has been paid" size="sm" variant="primary" description="The payment itself is made at the bank. Here you note that it is done, which ends the reminder.">
+                  <Modal trigger={t('Mark as paid')} title={t('The supplier has been paid')} size="sm" variant="primary" description={t('The payment itself is made at the bank. Here you note that it is done, which ends the reminder.')}>
                     <ActionForm action={markPurchasePaidAction.bind(null, po.id)} className="space-y-4">
                       <div>
-                        <Label htmlFor="paid-on">Paid on</Label>
+                        <Label htmlFor="paid-on">{t('Paid on')}</Label>
                         <Input id="paid-on" name="paidOn" type="date" defaultValue={today} required />
                         <FieldError name="paidOn" />
                       </div>
                       <FormMessage />
                       <div className="flex justify-end gap-2">
                         <CancelButton />
-                        <SubmitButton>Mark as paid</SubmitButton>
+                        <SubmitButton>{t('Mark as paid')}</SubmitButton>
                       </div>
                     </ActionForm>
                   </Modal>
@@ -289,22 +278,22 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
             />
             <CardBody className="space-y-2">
               <PaymentBadge po={po} />
-              {!po.paidOn && <p className="text-xs text-slate-500">Operations is reminded the day before the payment falls due.</p>}
+              {!po.paidOn && <p className="text-xs text-slate-500">{t('Operations is reminded the day before the payment falls due.')}</p>}
             </CardBody>
           </Card>
           <Card>
             <CardHeader
-              title="The order"
+              title={t('The order')}
               actions={
-                <Modal trigger="Edit" title="Edit the purchase order" size="md">
+                <Modal trigger={t('Edit')} title={t('Edit the purchase order')} size="md">
                   <ActionForm action={updatePurchaseOrderAction.bind(null, po.id)} keepValues className="space-y-4">
                     <div>
-                      <Label htmlFor="edit-supplier">Supplier</Label>
+                      <Label htmlFor="edit-supplier">{t('Supplier')}</Label>
                       <Select id="edit-supplier" name="supplierId" defaultValue={po.supplierId}>
                         {choices.map((s) => (
                           <option key={s.id} value={s.id}>
                             {s.name}
-                            {s.isActive ? '' : ' (switched off)'}
+                            {s.isActive ? '' : t(' (switched off)')}
                           </option>
                         ))}
                       </Select>
@@ -312,29 +301,29 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
                     </div>
                     <div className="grid gap-3 sm:grid-cols-2">
                       <div>
-                        <Label htmlFor="edit-number">Purchase order number</Label>
+                        <Label htmlFor="edit-number">{t('Purchase order number')}</Label>
                         <Input id="edit-number" name="poNumber" defaultValue={po.poNumber} required maxLength={50} />
                         <FieldError name="poNumber" />
                       </div>
                       <div>
-                        <Label htmlFor="edit-quote">Supplier’s quote number</Label>
+                        <Label htmlFor="edit-quote">{t('Supplier’s quote number')}</Label>
                         <Input id="edit-quote" name="quoteNumber" defaultValue={po.quoteNumber} required maxLength={50} />
                         <FieldError name="quoteNumber" />
                       </div>
                       <div>
-                        <Label htmlFor="edit-ordered">Ordered on</Label>
+                        <Label htmlFor="edit-ordered">{t('Ordered on')}</Label>
                         <Input id="edit-ordered" name="orderedOn" type="date" defaultValue={dateOnlyString(po.orderedOn)} required />
                         <FieldError name="orderedOn" />
                       </div>
                       <div>
-                        <Label htmlFor="edit-payby">Pay by</Label>
+                        <Label htmlFor="edit-payby">{t('Pay by')}</Label>
                         <Input id="edit-payby" name="payBy" type="date" defaultValue={dateOnlyString(po.payBy)} />
-                        <p className="mt-1 text-xs text-slate-500">Emptied, it follows the supplier’s days to pay again.</p>
+                        <p className="mt-1 text-xs text-slate-500">{t('Emptied, it follows the supplier’s days to pay again.')}</p>
                         <FieldError name="payBy" />
                       </div>
                       <div>
                         <Label htmlFor="edit-freight" optional>
-                          Freight, without GST ($)
+                          {t('Freight, without GST ($)')}
                         </Label>
                         <Input id="edit-freight" name="freight" inputMode="decimal" defaultValue={dollars(po.freightCents)} />
                         <FieldError name="freight" />
@@ -342,7 +331,7 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
                     </div>
                     <div>
                       <Label htmlFor="edit-note" optional>
-                        Note
+                        {t('Note')}
                       </Label>
                       <Textarea id="edit-note" name="note" rows={2} defaultValue={po.note} maxLength={2000} />
                       <FieldError name="note" />
@@ -350,7 +339,7 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
                     <FormMessage />
                     <div className="flex justify-end gap-2">
                       <CancelButton />
-                      <SubmitButton>Save</SubmitButton>
+                      <SubmitButton>{t('Save')}</SubmitButton>
                     </div>
                   </ActionForm>
                 </Modal>
@@ -359,13 +348,13 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
             <CardBody>
               <Dl
                 rows={[
-                  ['Supplier', po.supplier],
-                  ['Purchase order number', po.poNumber],
-                  ['Supplier’s quote number', po.quoteNumber],
-                  ['Ordered on', formatDateOnly(po.orderedOn)],
-                  ['Pay by', formatDateOnly(po.payBy)],
-                  ['Freight, without GST', po.freightCents === null ? <span className="text-slate-400">Not noted</span> : formatCents(po.freightCents)],
-                  ...(po.note ? ([['Note', <span key="note" className="whitespace-pre-wrap">{po.note}</span>]] as [string, ReactNode][]) : []),
+                  [t('Supplier'), po.supplier],
+                  [t('Purchase order number'), po.poNumber],
+                  [t('Supplier’s quote number'), po.quoteNumber],
+                  [t('Ordered on'), formatDateOnly(po.orderedOn)],
+                  [t('Pay by'), formatDateOnly(po.payBy)],
+                  [t('Freight, without GST'), po.freightCents === null ? <span className="text-slate-400">{t('Not noted')}</span> : formatCents(po.freightCents)],
+                  ...(po.note ? ([[t('Note'), <span key="note" className="whitespace-pre-wrap">{po.note}</span>]] as [string, ReactNode][]) : []),
                 ]}
               />
             </CardBody>

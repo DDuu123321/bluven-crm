@@ -1,14 +1,14 @@
-import type { Metadata } from 'next';
 import Link from 'next/link';
-import { NOTIFICATION_KINDS, NOTIFICATION_KIND_LABEL, getDailySummary, listNotifications, notificationEmailRoute, notificationKindCounts, relativeTime, type NotificationKind } from '@bluven/core';
+import { NOTIFICATION_KINDS, NOTIFICATION_KIND_LABEL, getDailySummary, listNotifications, notificationEmailRoute, notificationKindCounts, type NotificationKind } from '@bluven/core';
+import { retell, t } from '#i18n';
 import { ActionButton, ActionForm, FormMessage, SubmitButton } from '@/components/client';
 import { Card, CardBody, CardHeader, Checkbox, EmptyState, PageHeader, cx } from '@/components/ui';
-import { fmtDateTime } from '@/lib/fmt';
+import { fmtDateTime, relativeTime } from '@/lib/fmt';
 import { one } from '@/lib/params';
-import { requireSession } from '@/lib/session';
+import { pageTitle, requireSession } from '@/lib/session';
 import { dailySummaryAction, markAllReadAction } from './actions';
 
-export const metadata: Metadata = { title: 'Notifications' };
+export const generateMetadata = pageTitle('Notifications');
 
 export default async function NotificationsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const { ctx } = await requireSession();
@@ -32,39 +32,39 @@ export default async function NotificationsPage({ searchParams }: { searchParams
   return (
     <>
       <PageHeader
-        title="Notifications"
-        description={unread > 0 ? `${unread} unread` : 'You are all caught up.'}
-        actions={unread > 0 ? <ActionButton action={markAllReadAction}>Mark all as read</ActionButton> : undefined}
+        title={t('Notifications')}
+        description={unread > 0 ? t('{unread} unread', { unread }) : t('You are all caught up.')}
+        actions={unread > 0 ? <ActionButton action={markAllReadAction}>{t('Mark all as read')}</ActionButton> : undefined}
       />
       {total > 0 && (
-        <nav aria-label="Filter" className="mb-3 flex flex-wrap items-center gap-2">
+        <nav aria-label={t('Filter')} className="mb-3 flex flex-wrap items-center gap-2">
           <Link href={href({ kind: null })} aria-current={!kind ? 'true' : undefined} className={chip(!kind)}>
-            All
+            {t('All')}
           </Link>
           {counts.map((c) => (
             <Link key={c.kind} href={href({ kind: c.kind })} aria-current={kind === c.kind ? 'true' : undefined} className={chip(kind === c.kind)}>
-              {NOTIFICATION_KIND_LABEL[c.kind]}
+              {t(NOTIFICATION_KIND_LABEL[c.kind])}
               {c.unread > 0 && <span className={cx('rounded-full px-1.5 tabular-nums', kind === c.kind ? 'bg-white/20' : 'bg-brand-50 text-brand-700')}>{c.unread}</span>}
             </Link>
           ))}
           <span className="mx-1 h-4 w-px bg-slate-200" aria-hidden />
           <Link href={href({ unread: !unreadOnly })} aria-current={unreadOnly ? 'true' : undefined} className={chip(unreadOnly)}>
-            Unread only
+            {t('Unread only')}
           </Link>
         </nav>
       )}
       <Card>
         {items.length === 0 ? (
-          <EmptyState title={total === 0 ? 'Nothing here yet' : 'Nothing matches'}>
-            {total === 0 ? 'Assignments, reminders and decisions from finance and operations will show up here.' : 'No notification of this kind. Choose “All” to see everything.'}
+          <EmptyState title={total === 0 ? t('Nothing here yet') : t('Nothing matches')}>
+            {total === 0 ? t('Assignments, reminders and decisions from finance and operations will show up here.') : t('No notification of this kind. Choose “All” to see everything.')}
           </EmptyState>
         ) : (
           <ul className="divide-y divide-slate-100">
             {items.map((n) => {
               const body = (
                 <>
-                  <p className={cx('text-sm', n.readAt ? 'text-slate-600' : 'font-medium text-slate-900')}>{n.title}</p>
-                  {n.body && <p className="mt-0.5 line-clamp-2 text-sm text-slate-500">{n.body}</p>}
+                  <p className={cx('text-sm', n.readAt ? 'text-slate-600' : 'font-medium text-slate-900')}>{retell(n.title)}</p>
+                  {n.body && <p className="mt-0.5 line-clamp-2 text-sm text-slate-500">{retell(n.body)}</p>}
                   <p className="mt-0.5 text-xs text-slate-400" title={fmtDateTime(n.createdAt)}>
                     {relativeTime(n.createdAt, now)}
                   </p>
@@ -92,20 +92,20 @@ export default async function NotificationsPage({ searchParams }: { searchParams
 
       {emailSetUp ? (
         <Card className="mt-4 max-w-2xl">
-          <CardHeader title="E-mail" description="Notifications are also sent to your e-mail address, unless you have already read them here." />
+          <CardHeader title={t('E-mail')} description={t('Notifications are also sent to your e-mail address, unless you have already read them here.')} />
           <CardBody>
             <ActionForm action={dailySummaryAction} keepValues stayOpen className="space-y-3">
-              <Checkbox name="dailySummary" defaultChecked={dailySummary} label="Send me one summary each morning instead of an e-mail for every notification" />
-              <p className="text-xs text-slate-500">The summary goes out after 7 am and lists what is still unread. Everything keeps arriving here at once, whichever you choose.</p>
+              <Checkbox name="dailySummary" defaultChecked={dailySummary} label={t('Send me one summary each morning instead of an e-mail for every notification')} />
+              <p className="text-xs text-slate-500">{t('The summary goes out after 7 am and lists what is still unread. Everything keeps arriving here at once, whichever you choose.')}</p>
               <FormMessage />
-              <SubmitButton variant="secondary">Save</SubmitButton>
+              <SubmitButton variant="secondary">{t('Save')}</SubmitButton>
             </ActionForm>
           </CardBody>
         </Card>
       ) : (
         <Card className="mt-4 max-w-2xl">
           {/* A switch for e-mails this server cannot send would promise something that never arrives. */}
-          <CardHeader title="E-mail" description="Notification e-mail is not set up on this server, so notifications appear here only. An administrator can switch it on in the server settings." />
+          <CardHeader title={t('E-mail')} description={t('Notification e-mail is not set up on this server, so notifications appear here only. An administrator can switch it on in the server settings.')} />
         </Card>
       )}
     </>

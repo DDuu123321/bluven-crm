@@ -1,10 +1,11 @@
 // What the assistant wrote or read, shown the same way wherever it appears. Everything here is
 // labelled as the assistant's work, so nobody takes it for something a colleague checked.
-import { formatCents, formatDateOnly } from '@bluven/core/domain';
-import { HINT_LABEL, type BillReadingView, type HandoffBrief, type OrderBills, type OrderSummaryView } from '@bluven/integrations';
+import { formatCents } from '@bluven/core/domain';
+import { HINT_LABEL, writtenForOthers, type BillReadingView, type HandoffBrief, type OrderBills, type OrderSummaryView, type WritesIn } from '@bluven/integrations';
+import { pageLanguage, retell, t } from '#i18n';
 import { ActionButton, ActionForm, FormMessage, SubmitButton } from '@/components/client';
 import { Badge, Card, CardBody, CardHeader, Dl } from '@/components/ui';
-import { fmtDateTime } from '@/lib/fmt';
+import { fmtDateTime, formatDateOnly, sentenceGap } from '@/lib/fmt';
 import type { ActionResult } from '@/lib/action-types';
 
 type Action = () => Promise<ActionResult>;
@@ -28,6 +29,11 @@ export function AssistantNote({ children }: { children: React.ReactNode }) {
   return <p className="text-xs text-slate-500">{children}</p>;
 }
 
+/** For what was written before the assistant wrote both languages. */
+function OtherLanguageNote() {
+  return <p className="text-xs text-amber-700">{pageLanguage() === 'zh' ? t('This is in English only so far. Press “Write again” to have it in Chinese as well.') : t('This is in Chinese only so far. Press “Write again” to have it in English as well.')}</p>;
+}
+
 /**
  * The summary of an order. `write` is the action that writes it (again); without it the card is
  * read-only. `hintAction` takes or dismisses a suggested property detail.
@@ -39,22 +45,22 @@ export function SummaryCard({ summary, available, write, hintAction }: { summary
       <CardHeader
         title={
           <span className="flex items-center gap-2">
-            Summary <Badge tone="violet">Written by AI</Badge>
-            {summary?.outOfDate && <Badge tone="amber">Not up to date</Badge>}
+            {t('Summary')}{' '}<Badge tone="violet">{t('Written by AI')}</Badge>
+            {summary?.outOfDate && <Badge tone="amber">{t('Not up to date')}</Badge>}
           </span>
         }
         actions={
           available &&
           write && (
             <ActionButton action={write} size="sm">
-              {summary ? 'Write again' : 'Write a summary'}
+              {summary ? t('Write again') : t('Write a summary')}
             </ActionButton>
           )
         }
       />
       {!summary ? (
         <CardBody>
-          <p className="text-sm text-slate-500">No summary yet. The assistant writes one from everything on record: the enquiry, the timeline, the e-mails, the quote and the bill. It takes about half a minute.</p>
+          <p className="text-sm text-slate-500">{t('No summary yet. The assistant writes one from everything on record: the enquiry, the timeline, the e-mails, the quote and the bill. It takes about half a minute.')}</p>
         </CardBody>
       ) : (
         <CardBody className="space-y-3">
@@ -62,18 +68,19 @@ export function SummaryCard({ summary, available, write, hintAction }: { summary
           {summary.content.situation && <p className="text-sm text-slate-800">{summary.content.situation}</p>}
           {summary.content.nextStep && (
             <p className="rounded-md bg-brand-50 px-3 py-2 text-sm text-slate-900 ring-1 ring-brand-200 ring-inset">
-              <span className="font-medium">Next: </span>
+              <span className="font-medium">{t('Next:')}</span>
+              {sentenceGap()}
               {summary.content.nextStep}
             </p>
           )}
           <div className="grid gap-3 sm:grid-cols-2">
-            <Items title="What the customer wants" items={summary.content.wants} />
-            <Items title="Concerns and open questions" items={summary.content.concerns} />
+            <Items title={t('What the customer wants')} items={summary.content.wants} />
+            <Items title={t('Concerns and open questions')} items={summary.content.concerns} />
           </div>
-          <Items title="What we promised" items={summary.content.promises} />
+          <Items title={t('What we promised')} items={summary.content.promises} />
           {summary.content.facts.length > 0 && (
             <div>
-              <h3 className="mb-1 text-xs font-medium text-slate-500">Worth knowing</h3>
+              <h3 className="mb-1 text-xs font-medium text-slate-500">{t('Worth knowing')}</h3>
               <Dl
                 rows={summary.content.facts.map((f) => [
                   f.label,
@@ -86,7 +93,7 @@ export function SummaryCard({ summary, available, write, hintAction }: { summary
           )}
           {hintAction && summary.hints.length > 0 && (
             <div className="rounded-md border border-dashed border-slate-300 px-3 py-2">
-              <h3 className="text-xs font-medium text-slate-500">The property record is missing these. Take them over?</h3>
+              <h3 className="text-xs font-medium text-slate-500">{t('The property record is missing these. Take them over?')}</h3>
               <ul className="mt-1.5 space-y-1.5">
                 {summary.hints.map((h) => (
                   <li key={`${h.field}=${h.value}`}>
@@ -94,13 +101,13 @@ export function SummaryCard({ summary, available, write, hintAction }: { summary
                       <input type="hidden" name="field" value={h.field} />
                       <input type="hidden" name="value" value={h.value} />
                       <span className="text-slate-800">
-                        {HINT_LABEL[h.field]}: <span className="font-medium">{h.value}</span> <span className="text-xs text-slate-400">· {h.source}</span>
+                        {t(HINT_LABEL[h.field])}: <span className="font-medium">{t(h.value)}</span> <span className="text-xs text-slate-400">· {h.source}</span>
                       </span>
                       <SubmitButton size="sm" variant="secondary" name="intent" value="use" pendingLabel="…">
-                        Use
+                        {t('Use')}
                       </SubmitButton>
                       <SubmitButton size="sm" variant="ghost" name="intent" value="dismiss" pendingLabel="…">
-                        Dismiss
+                        {t('Dismiss')}
                       </SubmitButton>
                       <FormMessage className="py-1 text-xs" />
                     </ActionForm>
@@ -109,9 +116,9 @@ export function SummaryCard({ summary, available, write, hintAction }: { summary
               </ul>
             </div>
           )}
+          {write && available && summary.otherLanguage && <OtherLanguageNote />}
           <AssistantNote>
-            Written {fmtDateTime(summary.generatedAt)} {summary.generatedByName ? `at ${summary.generatedByName}’s request` : 'automatically, after the customer wrote'}, from what was on record then.
-            {summary.outOfDate ? ' Something has been added since.' : ''} It can be wrong: check the timeline before relying on a detail.
+            {summary.generatedByName ? summary.outOfDate ? t('Written {date} at {generatedByName}’s request, from what was on record then. Something has been added since. It can be wrong: check the timeline before relying on a detail.', { date: fmtDateTime(summary.generatedAt), generatedByName: summary.generatedByName }) : t('Written {date} at {generatedByName}’s request, from what was on record then. It can be wrong: check the timeline before relying on a detail.', { date: fmtDateTime(summary.generatedAt), generatedByName: summary.generatedByName }) : summary.outOfDate ? t('Written {date} automatically, after the customer wrote, from what was on record then. Something has been added since. It can be wrong: check the timeline before relying on a detail.', { date: fmtDateTime(summary.generatedAt) }) : t('Written {date} automatically, after the customer wrote, from what was on record then. It can be wrong: check the timeline before relying on a detail.', { date: fmtDateTime(summary.generatedAt) })}
           </AssistantNote>
         </CardBody>
       )}
@@ -124,13 +131,13 @@ export function BriefSections({ brief }: { brief: HandoffBrief }) {
   return (
     <div className="space-y-3">
       <p className="text-sm text-slate-900">{brief.overview}</p>
-      <Items title="What is to be installed" items={brief.system} />
-      <Items title="The site" items={brief.site} />
-      <Items title="The customer" items={brief.customer} />
-      <Items title="Promised by sales" items={brief.promises} />
+      <Items title={t('What is to be installed')} items={brief.system} />
+      <Items title={t('The site')} items={brief.site} />
+      <Items title={t('The customer')} items={brief.customer} />
+      <Items title={t('Promised by sales')} items={brief.promises} />
       {brief.open.length > 0 && (
         <div className="rounded-md bg-amber-50 px-3 py-2 ring-1 ring-amber-200 ring-inset">
-          <Items title="To check before booking" items={brief.open} />
+          <Items title={t('To check before booking')} items={brief.open} />
         </div>
       )}
     </div>
@@ -138,21 +145,21 @@ export function BriefSections({ brief }: { brief: HandoffBrief }) {
 }
 
 /** The brief of one submission with its small print, or what to expect while there is none yet. */
-export function BriefCard({ brief, writtenAt, available, automatic, write }: { brief: HandoffBrief | null; writtenAt: Date | null; available: boolean; automatic: boolean; write?: Action }) {
+export function BriefCard({ brief, writtenAt, available, automatic, writesIn, write }: { brief: HandoffBrief | null; writtenAt: Date | null; available: boolean; automatic: boolean; writesIn: WritesIn; write?: Action }) {
   if (!brief && !available) return null;
   return (
     <Card id="brief">
       <CardHeader
         title={
           <span className="flex items-center gap-2">
-            Brief for operations <Badge tone="violet">Written by AI</Badge>
+            {t('Brief for operations')}{' '}<Badge tone="violet">{t('Written by AI')}</Badge>
           </span>
         }
         actions={
           available &&
           write && (
             <ActionButton action={write} size="sm">
-              {brief ? 'Write again' : 'Write it now'}
+              {brief ? t('Write again') : t('Write it now')}
             </ActionButton>
           )
         }
@@ -161,10 +168,11 @@ export function BriefCard({ brief, writtenAt, available, automatic, write }: { b
         {brief ? (
           <>
             <BriefSections brief={brief} />
-            <AssistantNote>Written {fmtDateTime(writtenAt)} from the order as it was pushed. It can be wrong or incomplete: the documents and the timeline are the record.</AssistantNote>
+            {write && available && writtenForOthers(brief.overview, pageLanguage(), writesIn) && <OtherLanguageNote />}
+            <AssistantNote>{t('Written {date} from the order as it was pushed. It can be wrong or incomplete: the documents and the timeline are the record.', { date: fmtDateTime(writtenAt) })}</AssistantNote>
           </>
         ) : (
-          <p className="text-sm text-slate-500">{automatic ? 'The brief is being written. It appears here within a minute or two of the push.' : 'No brief has been written for this submission.'}</p>
+          <p className="text-sm text-slate-500">{automatic ? t('The brief is being written. It appears here within a minute or two of the push.') : t('No brief has been written for this submission.')}</p>
         )}
       </CardBody>
     </Card>
@@ -175,15 +183,15 @@ function BillFacts({ r }: { r: BillReadingView }) {
   return (
     <Dl
       rows={[
-        ['Retailer', r.retailer],
+        [t('Retailer'), r.retailer],
         ['NMI', r.nmi],
-        ['Period', r.periodFrom && r.periodTo ? `${formatDateOnly(r.periodFrom)} to ${formatDateOnly(r.periodTo)}` : null],
-        ['Usage', r.usageKwh !== null ? `${r.usageKwh} kWh${r.dailyKwh !== null ? ` · ${r.dailyKwh} kWh a day` : ''}` : r.dailyKwh !== null ? `${r.dailyKwh} kWh a day` : null],
-        ['Amount', r.amountCents !== null ? formatCents(r.amountCents) : null],
-        ['Tariff', r.tariff],
-        ...(r.exportKwh !== null ? [['Solar export', `${r.exportKwh} kWh (they already have solar)`] as [string, string]] : []),
-        ...(r.accountHolder ? [['Account holder', r.accountHolder] as [string, string]] : []),
-        ...(r.notes ? [['Notes', r.notes] as [string, string]] : []),
+        [t('Period'), r.periodFrom && r.periodTo ? t('{from} to {to}', { from: formatDateOnly(r.periodFrom), to: formatDateOnly(r.periodTo) }) : null],
+        [t('Usage'), r.usageKwh !== null ? (r.dailyKwh !== null ? t('{usageKwh} kWh · {dailyKwh} kWh a day', { usageKwh: r.usageKwh, dailyKwh: r.dailyKwh }) : t('{usageKwh} kWh', { usageKwh: r.usageKwh })) : r.dailyKwh !== null ? t('{dailyKwh} kWh a day', { dailyKwh: r.dailyKwh }) : null],
+        [t('Amount'), r.amountCents !== null ? formatCents(r.amountCents) : null],
+        [t('Tariff'), t(r.tariff)],
+        ...(r.exportKwh !== null ? [[t('Solar export'), t('{exportKwh} kWh (they already have solar)', { exportKwh: r.exportKwh })] as [string, string]] : []),
+        ...(r.accountHolder ? [[t('Account holder'), r.accountHolder] as [string, string]] : []),
+        ...(r.notes ? [[t('Notes'), retell(r.notes)] as [string, string]] : []),
       ]}
     />
   );
@@ -200,7 +208,7 @@ export function BillsCard({ bills, available, read, takeValue }: { bills: OrderB
       <CardHeader
         title={
           <span className="flex items-center gap-2">
-            Electricity bill <Badge tone="violet">Read by AI</Badge>
+            {t('Electricity bill')}{' '}<Badge tone="violet">{t('Read by AI')}</Badge>
           </span>
         }
       />
@@ -213,35 +221,35 @@ export function BillsCard({ bills, available, read, takeValue }: { bills: OrderB
               </a>
               {available && read && (
                 <ActionButton action={read(r.documentId)} size="sm" variant="ghost">
-                  Read again
+                  {t('Read again')}
                 </ActionButton>
               )}
             </div>
             {!r.isBill ? (
-              <p className="text-sm text-amber-800">{r.notes || 'This does not look like an electricity bill.'}</p>
+              <p className="text-sm text-amber-800">{retell(r.notes) || t('This does not look like an electricity bill.')}</p>
             ) : (
               <>
                 <BillFacts r={r} />
                 {r.addressMatch === 'no' && (
                   <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-800 ring-1 ring-red-200 ring-inset">
-                    The bill is for {r.supplyAddress}, which is not the address of this order. Nothing was filled in from it automatically.
+                    {t('The bill is for {supplyAddress}, which is not the address of this order. Nothing was filled in from it automatically.', { supplyAddress: r.supplyAddress })}
                   </p>
                 )}
                 {r.addressMatch === 'unknown' && (r.missing.nmi || r.missing.retailer) && (
-                  <p className="text-xs text-slate-500">The address on this bill could not be compared with the address of this order, so nothing was filled in from it automatically.</p>
+                  <p className="text-xs text-slate-500">{t('The address on this bill could not be compared with the address of this order, so nothing was filled in from it automatically.')}</p>
                 )}
-                {r.filled.length > 0 && <p className="text-xs text-slate-500">Filled in on the property from this bill: {r.filled.map((f) => (f === 'nmi' ? 'NMI' : f)).join(', ')}.</p>}
+                {r.filled.length > 0 && <p className="text-xs text-slate-500">{t('Filled in on the property from this bill: {filled}.', { filled: r.filled.map((f) => (f === 'nmi' ? 'NMI' : retell(f))).join(t(', ')) })}</p>}
                 {/* Whatever the comparison of the addresses said, a person can take a value over: when the property has another one, and when it has none. */}
                 {(['nmi', 'retailer'] as const).map(
                   (field) =>
                     (r.differs[field] || r.missing[field]) && (
                       <div key={field} className="flex flex-wrap items-center gap-2 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900 ring-1 ring-amber-200 ring-inset">
                         <span>
-                          {r.differs[field] ? `The property has another ${field === 'nmi' ? 'NMI' : 'retailer'} than this bill (${r[field]}).` : `The property has no ${field === 'nmi' ? 'NMI' : 'retailer'} yet. This bill shows ${r[field]}.`}
+                          {r.differs[field] ? (field === 'nmi' ? t('The property has another NMI than this bill ({label}).', { label: r[field] }) : t('The property has another retailer than this bill ({label}).', { label: r[field] })) : (field === 'nmi' ? t('The property has no NMI yet. This bill shows {label}.', { label: r[field] }) : t('The property has no retailer yet. This bill shows {label}.', { label: r[field] }))}
                         </span>
                         {takeValue && (
                           <ActionButton action={takeValue(r.id, field)} size="sm">
-                            Use the bill’s
+                            {t('Use the bill’s')}
                           </ActionButton>
                         )}
                       </div>
@@ -255,18 +263,18 @@ export function BillsCard({ bills, available, read, takeValue }: { bills: OrderB
           bills.unread.map((u) => (
             <li key={u.documentId} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm">
               <span className="text-slate-700">
-                {u.fileName} <span className="text-xs text-slate-400">· {u.readable ? 'not read yet' : 'only PDFs and pictures can be read'}</span>
+                {u.fileName} <span className="text-xs text-slate-400">· {u.readable ? t('not read yet') : t('only PDFs and pictures can be read')}</span>
               </span>
               {u.readable && read && (
                 <ActionButton action={read(u.documentId)} size="sm">
-                  Read now
+                  {t('Read now')}
                 </ActionButton>
               )}
             </li>
           ))}
       </ul>
       <CardBody className="border-t border-slate-100 py-2">
-        <AssistantNote>Read from the file by the assistant. Check the bill itself before using a number in a design.</AssistantNote>
+        <AssistantNote>{t('Read from the file by the assistant. Check the bill itself before using a number in a design.')}</AssistantNote>
       </CardBody>
     </Card>
   );

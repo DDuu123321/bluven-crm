@@ -1,24 +1,24 @@
-import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import { can, formatAddress, formatDateOnly, fullName, listHandoffs, listOpsJobs, opsJobCounts, purchasingCounts, relativeTime, type OpsJobRow } from '@bluven/core';
+import { can, formatAddress, fullName, listHandoffs, listOpsJobs, opsJobCounts, purchasingCounts, type OpsJobRow } from '@bluven/core';
+import { t } from '#i18n';
 import { SupplyBadge } from '@/components/operations';
 import { Badge, Card, EmptyState, LinkButton, PageHeader, Table, Tabs, Td } from '@/components/ui';
-import { fmtDate, fmtDateTime } from '@/lib/fmt';
+import { fmtDate, fmtDateTime, formatDateOnly, relativeTime } from '@/lib/fmt';
 import { one } from '@/lib/params';
-import { requireSession } from '@/lib/session';
+import { pageTitle, requireSession } from '@/lib/session';
 
-export const metadata: Metadata = { title: 'Operations' };
+export const generateMetadata = pageTitle('Operations');
 
 const TABS = ['incoming', 'jobs', 'installed', 'returned', 'closed'] as const;
 type Tab = (typeof TABS)[number];
 
 /** Where the rebate of a finished job stands. On a closed job, one that was never applied for stands out. */
 function rebateBadge(j: OpsJobRow, closed = false) {
-  if (!j.rebateApplies) return <span className="text-xs text-slate-500">No rebate</span>;
-  if (j.rebateReceived) return <Badge tone="green">Received</Badge>;
-  if (j.rebateApplied) return <Badge tone="blue">Applied for</Badge>;
-  if (closed) return <Badge tone="amber">Not applied for</Badge>;
-  return j.rebateOverdue ? <Badge tone="amber">Apply now</Badge> : <Badge>Not yet</Badge>;
+  if (!j.rebateApplies) return <span className="text-xs text-slate-500">{t('No rebate')}</span>;
+  if (j.rebateReceived) return <Badge tone="green">{t('Received')}</Badge>;
+  if (j.rebateApplied) return <Badge tone="blue">{t('Applied for')}</Badge>;
+  if (closed) return <Badge tone="amber">{t('Not applied for')}</Badge>;
+  return j.rebateOverdue ? <Badge tone="amber">{t('Apply now')}</Badge> : <Badge>{t('Not yet')}</Badge>;
 }
 
 export default async function OpsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
@@ -35,15 +35,15 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
   return (
     <>
       <PageHeader
-        title="Operations"
-        description="Orders arrive here when sales pushes them. Accepting one confirms that the deposit is in the account, welcomes the customer and makes the job yours until the final payment has arrived."
+        title={t('Operations')}
+        description={t('Orders arrive here when sales pushes them. Accepting one confirms that the deposit is in the account, welcomes the customer and makes the job yours until the final payment has arrived.')}
         actions={
           <>
             <LinkButton href="/ops/purchasing" variant="secondary" size="sm">
-              Purchasing{purchasing.jobsToOrder > 0 ? ` (${purchasing.jobsToOrder} to order)` : ''}
+              {purchasing.jobsToOrder > 0 ? t('Purchasing ({jobsToOrder} to order)', { jobsToOrder: purchasing.jobsToOrder }) : t('Purchasing')}
             </LinkButton>
             <LinkButton href="/ops/installers" variant="secondary" size="sm">
-              Electricians
+              {t('Electricians')}
             </LinkButton>
           </>
         }
@@ -51,27 +51,27 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
       <Tabs
         current={tab}
         tabs={[
-          { key: 'incoming', label: 'To accept', href: '/ops', count: incoming.length },
-          { key: 'jobs', label: 'Being arranged', href: '/ops?tab=jobs', count: counts.inProgress },
-          { key: 'installed', label: 'Installed, balance due', href: '/ops?tab=installed', count: counts.installed },
-          { key: 'returned', label: 'Back with sales', href: '/ops?tab=returned', count: returned.length },
-          { key: 'closed', label: 'Closed', href: '/ops?tab=closed' },
+          { key: 'incoming', label: t('To accept'), href: '/ops', count: incoming.length },
+          { key: 'jobs', label: t('Being arranged'), href: '/ops?tab=jobs', count: counts.inProgress },
+          { key: 'installed', label: t('Installed, balance due'), href: '/ops?tab=installed', count: counts.installed },
+          { key: 'returned', label: t('Back with sales'), href: '/ops?tab=returned', count: returned.length },
+          { key: 'closed', label: t('Closed'), href: '/ops?tab=closed' },
         ]}
       />
 
       {(tab === 'incoming' || tab === 'returned') && (
         <Card>
           {handoffs.length === 0 ? (
-            <EmptyState title={tab === 'incoming' ? 'Nothing is waiting' : 'Nothing is with sales'}>{tab === 'incoming' && 'You are notified as soon as sales pushes an order.'}</EmptyState>
+            <EmptyState title={tab === 'incoming' ? t('Nothing is waiting') : t('Nothing is with sales')}>{tab === 'incoming' && t('You are notified as soon as sales pushes an order.')}</EmptyState>
           ) : (
-            <Table head={['Order', 'Customer', 'Address', 'Salesperson', tab === 'incoming' ? 'Pushed' : 'Sent back', '']}>
+            <Table head={[t('Order'), t('Customer'), t('Address'), t('Salesperson'), tab === 'incoming' ? t('Pushed|date') : t('Sent back'), '']}>
               {handoffs.map((p) => (
                 <tr key={p.id} className="hover:bg-slate-50/60">
                   <Td>
                     <span className="font-medium text-slate-900">{p.order.orderNo}</span>
                     {p.version > 1 && (
                       <div className="mt-0.5">
-                        <Badge tone="blue">Submission {p.version}</Badge>
+                        <Badge tone="blue">{t('Submission {version}', { version: p.version })}</Badge>
                       </div>
                     )}
                   </Td>
@@ -80,11 +80,11 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
                   <Td className="text-slate-600">{p.order.owner?.name ?? p.pushedBy?.name}</Td>
                   <Td className="text-slate-600">
                     <span title={fmtDateTime(tab === 'incoming' ? p.pushedAt : p.decidedAt)}>{relativeTime((tab === 'incoming' ? p.pushedAt : p.decidedAt) ?? p.pushedAt, now)}</span>
-                    {tab === 'returned' && p.decidedBy && <div className="text-xs text-slate-500">by {p.decidedBy.name}</div>}
+                    {tab === 'returned' && p.decidedBy && <div className="text-xs text-slate-500">{t('by {name}', { name: p.decidedBy.name })}</div>}
                   </Td>
                   <Td className="text-right">
                     <LinkButton href={`/ops/orders/${p.order.id}`} size="sm" variant={tab === 'incoming' ? 'primary' : 'secondary'}>
-                      {tab === 'incoming' ? 'Review' : 'Open'}
+                      {tab === 'incoming' ? t('Review') : t('Open')}
                     </LinkButton>
                   </Td>
                 </tr>
@@ -97,9 +97,9 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
       {tab === 'jobs' && (
         <Card>
           {jobs.length === 0 ? (
-            <EmptyState title="No jobs are being arranged">Accepted orders stay here until the installation is done.</EmptyState>
+            <EmptyState title={t('No jobs are being arranged')}>{t('Accepted orders stay here until the installation is done.')}</EmptyState>
           ) : (
-            <Table head={['Order', 'Customer', 'Salesperson', 'Goods', 'Installation', 'Still open', '']}>
+            <Table head={[t('Order'), t('Customer'), t('Salesperson'), t('Goods'), t('Installation'), t('Still open'), '']}>
               {jobs.map((j) => (
                 <tr key={j.orderId} className="hover:bg-slate-50/60">
                   <Td className="font-medium text-slate-900">{j.orderNo}</Td>
@@ -111,22 +111,22 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
                   <Td>
                     <SupplyBadge state={j.supply} label={j.supplyLabel ?? undefined} />
                   </Td>
-                  <Td className="text-slate-700">{j.installDate ? formatDateOnly(j.installDate) : <span className="text-slate-400">Not booked</span>}</Td>
+                  <Td className="text-slate-700">{j.installDate ? formatDateOnly(j.installDate) : <span className="text-slate-400">{t('Not booked')}</span>}</Td>
                   <Td className="max-w-72 text-slate-600">
                     {j.openItems.length === 0 ? (
-                      <Badge tone="green">All settled</Badge>
+                      <Badge tone="green">{t('All settled')}</Badge>
                     ) : (
                       <>
                         <span className="tabular-nums text-slate-900">
-                          {j.itemsDone} of {j.itemsTotal} settled
+                          {t('{itemsDone} of {itemsTotal} settled', { itemsDone: j.itemsDone, itemsTotal: j.itemsTotal })}
                         </span>
-                        <div className="text-xs text-slate-500">{j.openItems.join(', ')}</div>
+                        <div className="text-xs text-slate-500">{j.openItems.map((item) => t(item)).join(t(', '))}</div>
                       </>
                     )}
                   </Td>
                   <Td className="text-right">
                     <LinkButton href={`/ops/orders/${j.orderId}`} size="sm">
-                      Open
+                      {t('Open')}
                     </LinkButton>
                   </Td>
                 </tr>
@@ -139,9 +139,9 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
       {tab === 'installed' && (
         <Card>
           {jobs.length === 0 ? (
-            <EmptyState title="No job is waiting for its balance">A job comes here when you mark it as done, and leaves when the final payment has arrived. The balance is asked for once the certificate of compliance is on file.</EmptyState>
+            <EmptyState title={t('No job is waiting for its balance')}>{t('A job comes here when you mark it as done, and leaves when the final payment has arrived. The balance is asked for once the certificate of compliance is on file.')}</EmptyState>
           ) : (
-            <Table head={['Order', 'Customer', 'Salesperson', 'Job done', 'Balance', 'Rebate', '']}>
+            <Table head={[t('Order'), t('Customer'), t('Salesperson'), t('Job done'), t('Balance'), t('Rebate'), '']}>
               {jobs.map((j) => (
                 <tr key={j.orderId} className="hover:bg-slate-50/60">
                   <Td className="font-medium text-slate-900">{j.orderNo}</Td>
@@ -155,21 +155,21 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
                     {j.balanceAskedAt ? (
                       <>
                         <div className="flex flex-wrap items-center gap-1.5">
-                          Due by {formatDateOnly(j.balanceDueOn)}
-                          {j.balanceOverdue && <Badge tone="red">Overdue</Badge>}
+                          {t('Due by {date}', { date: formatDateOnly(j.balanceDueOn) })}
+                          {j.balanceOverdue && <Badge tone="red">{t('Overdue')}</Badge>}
                         </div>
-                        <div className="text-xs text-slate-500">Asked for {fmtDate(j.balanceAskedAt)}</div>
+                        <div className="text-xs text-slate-500">{t('Asked for {date}', { date: fmtDate(j.balanceAskedAt) })}</div>
                       </>
                     ) : j.certificateOnFile ? (
-                      <Badge tone="amber">Ask for it now</Badge>
+                      <Badge tone="amber">{t('Ask for it now')}</Badge>
                     ) : (
-                      <Badge>Certificate not on file</Badge>
+                      <Badge>{t('Certificate not on file')}</Badge>
                     )}
                   </Td>
                   <Td>{rebateBadge(j)}</Td>
                   <Td className="text-right">
                     <LinkButton href={`/ops/orders/${j.orderId}`} size="sm">
-                      Open
+                      {t('Open')}
                     </LinkButton>
                   </Td>
                 </tr>
@@ -182,9 +182,9 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
       {tab === 'closed' && (
         <Card>
           {jobs.length === 0 ? (
-            <EmptyState title="No closed jobs yet" />
+            <EmptyState title={t('No closed jobs yet')} />
           ) : (
-            <Table head={['Order', 'Customer', 'Salesperson', 'Job done', 'Closed', 'Rebate', '']}>
+            <Table head={[t('Order'), t('Customer'), t('Salesperson'), t('Job done'), t('Closed'), t('Rebate'), '']}>
               {jobs.map((j) => (
                 <tr key={j.orderId} className="hover:bg-slate-50/60">
                   <Td className="font-medium text-slate-900">{j.orderNo}</Td>
@@ -198,7 +198,7 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
                   <Td>{rebateBadge(j, true)}</Td>
                   <Td className="text-right">
                     <LinkButton href={`/ops/orders/${j.orderId}`} size="sm">
-                      Open
+                      {t('Open')}
                     </LinkButton>
                   </Td>
                 </tr>

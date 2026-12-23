@@ -1,4 +1,5 @@
 import { JOB_COST_KINDS, JOB_COST_KIND_LABEL, type JobCostView } from '@bluven/core';
+import { retell, t } from '#i18n';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
 import { JobCostCard } from '@/components/operations';
 import { Input, Label, Select } from '@/components/ui';
@@ -12,30 +13,30 @@ function CostFields({ id, cost }: { id: string; cost: JobCostView['manual'][numb
     <>
       <div className="grid gap-3 sm:grid-cols-2">
         <div>
-          <Label htmlFor={`${id}-kind`}>For</Label>
+          <Label htmlFor={`${id}-kind`}>{t('For')}</Label>
           <Select id={`${id}-kind`} name="kind" defaultValue={cost?.kind ?? ''} required>
             <option value="" disabled>
-              Choose
+              {t('Choose')}
             </option>
             {JOB_COST_KINDS.map((k) => (
               <option key={k} value={k}>
-                {JOB_COST_KIND_LABEL[k]}
+                {t(JOB_COST_KIND_LABEL[k])}
               </option>
             ))}
           </Select>
           <FieldError name="kind" />
         </div>
         <div>
-          <Label htmlFor={`${id}-amount`}>Amount, without GST</Label>
+          <Label htmlFor={`${id}-amount`}>{t('Amount, without GST')}</Label>
           <Input id={`${id}-amount`} name="amount" inputMode="decimal" defaultValue={cost ? dollars(cost.amountCents) : ''} required />
           <FieldError name="amount" />
         </div>
       </div>
       <div>
         <Label htmlFor={`${id}-note`} optional>
-          Note
+          {t('Note')}
         </Label>
-        <Input id={`${id}-note`} name="note" defaultValue={cost?.note ?? ''} placeholder="For example: the electrician’s invoice" />
+        <Input id={`${id}-note`} name="note" defaultValue={cost?.note ?? ''} placeholder={t('For example: the electrician’s invoice')} />
         <FieldError name="note" />
       </div>
     </>
@@ -48,31 +49,31 @@ export function OpsJobCost({ orderId, cost }: { orderId: string; cost: JobCostVi
     <JobCostCard
       cost={cost}
       entry={
-        <Modal trigger="Enter a cost" title="Enter a cost of this job" size="sm" description="For what is not goods: the delivery from our warehouse to the customer, the installation, anything else. Bills that come late are entered the same way.">
+        <Modal trigger={t('Enter a cost')} title={t('Enter a cost of this job')} size="sm" description={t('For what is not goods: the delivery from our warehouse to the customer, the installation, anything else. Bills that come late are entered the same way.')}>
           <ActionForm action={addJobCostAction.bind(null, orderId)} className="space-y-4">
             <CostFields id="cost-new" cost={null} />
             <FormMessage />
             <div className="flex justify-end gap-2">
               <CancelButton />
-              <SubmitButton pendingLabel="Saving…">Enter the cost</SubmitButton>
+              <SubmitButton pendingLabel={t('Saving…')}>{t('Enter the cost')}</SubmitButton>
             </div>
           </ActionForm>
         </Modal>
       }
       actions={(m) => (
         <span className="flex items-center gap-2 whitespace-nowrap">
-          <Modal trigger="Change" title={JOB_COST_KIND_LABEL[m.kind]} size="sm" variant="link">
+          <Modal trigger={t('Change')} title={t(JOB_COST_KIND_LABEL[m.kind])} size="sm" variant="link">
             <ActionForm action={updateJobCostAction.bind(null, m.id)} keepValues className="space-y-4">
               <CostFields id={`cost-${m.id}`} cost={m} />
               <FormMessage />
               <div className="flex justify-end gap-2">
                 <CancelButton />
-                <SubmitButton>Save</SubmitButton>
+                <SubmitButton>{t('Save')}</SubmitButton>
               </div>
             </ActionForm>
           </Modal>
-          <ActionButton action={removeJobCostAction.bind(null, m.id)} variant="link-danger" size="sm" confirm={`Remove this cost: ${JOB_COST_KIND_LABEL[m.kind].toLowerCase()}?`}>
-            Remove
+          <ActionButton action={removeJobCostAction.bind(null, m.id)} variant="link-danger" size="sm" confirm={t('Remove this cost: {label}?', { label: retell(JOB_COST_KIND_LABEL[m.kind].toLowerCase()) })}>
+            {t('Remove')}
           </ActionButton>
         </span>
       )}

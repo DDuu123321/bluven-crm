@@ -7,6 +7,7 @@ import {
   Bell, Circle, ClipboardList, FileClock, FileText, LayoutDashboard, ListChecks, ListTodo, Mail, Package, Plug, ScrollText, Settings2, Signpost,
   SlidersHorizontal, Sparkles, Sun, Upload, UserCog, UserPlus, Users, Wallet, Wrench, CircleX, type LucideIcon,
 } from 'lucide-react';
+import { t } from '#i18n';
 import { cx } from './ui';
 
 /** An icon for each place in the menu. The server sends plain data, so the pictures are picked here. */
@@ -105,7 +106,7 @@ export function AppNav({ sections, initialCounts }: { sections: NavSection[]; in
 
   const hrefs = sections.flatMap((s) => s.items.map((i) => i.href));
   return (
-    <nav aria-label="Main" className="flex flex-col gap-5">
+    <nav aria-label={t('Main')} className="flex flex-col gap-5">
       {sections.map((section, i) => (
         <div key={i}>
           {section.title && <p className="mb-1.5 px-2.5 text-[11px] font-medium tracking-wider text-slate-400 uppercase">{section.title}</p>}

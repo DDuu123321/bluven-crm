@@ -4,6 +4,7 @@ import { FailureLimiter } from '../attempts';
 import { inTx, type Ctx, type UserActor } from '../context';
 import { normalizeEmail } from '../domain';
 import { FieldErrors, ForbiddenError, ValidationError } from '../errors';
+import { LANGUAGE_LABEL, parseLanguage, type Language } from '../i18n';
 import { newId } from '../ids';
 import { audit } from './audit';
 
@@ -118,6 +119,8 @@ function hashToken(token: string): string {
 
 export interface SessionUser extends Omit<UserActor, 'kind'> {
   mustChangePassword: boolean;
+  /** The language they read the CRM in. Null until they choose one. */
+  language: Language | null;
 }
 
 export interface LoginInput {
@@ -194,7 +197,7 @@ export async function login(db: Db, input: LoginInput): Promise<{ token: string;
   return {
     token,
     expiresAt,
-    user: { id: user.id, name: user.name, email: user.email, roles: user.roles, mustChangePassword: user.mustChangePassword },
+    user: { id: user.id, name: user.name, email: user.email, roles: user.roles, mustChangePassword: user.mustChangePassword, language: parseLanguage(user.language) },
   };
 }
 
@@ -225,7 +228,7 @@ export async function getSessionUser(db: Db, token: string | undefined | null, n
       .catch(() => undefined); // a concurrent sign-out may have removed the row
   }
   const u = session.user;
-  return { id: u.id, name: u.name, email: u.email, roles: u.roles, mustChangePassword: u.mustChangePassword };
+  return { id: u.id, name: u.name, email: u.email, roles: u.roles, mustChangePassword: u.mustChangePassword, language: parseLanguage(u.language) };
 }
 
 export async function logout(db: Db, token: string | undefined | null): Promise<void> {
@@ -237,6 +240,18 @@ export async function logout(db: Db, token: string | undefined | null): Promise<
 export async function purgeExpiredSessions(db: Db, now: Date = new Date()): Promise<number> {
   const { count } = await db.session.deleteMany({ where: { expiresAt: { lte: now } } });
   return count;
+}
+
+/** Remembers the language the actor reads the CRM in. Their own choice, on every computer they sign in on. */
+export async function setOwnLanguage(ctx: Ctx, language: Language): Promise<void> {
+  if (ctx.actor.kind !== 'user') throw new ForbiddenError();
+  const actor = ctx.actor;
+  await inTx(ctx.db, async (tx) => {
+    const before = await tx.user.findUniqueOrThrow({ where: { id: actor.id }, select: { language: true } });
+    if (before.language === language) return;
+    await tx.user.update({ where: { id: actor.id }, data: { language } });
+    await audit(tx, ctx, { action: 'user.preference', entityType: 'User', entityId: actor.id, summary: `${actor.name} chose ${LANGUAGE_LABEL[language]} as the language of the CRM`, before, after: { language } });
+  });
 }
 
 export async function changeOwnPassword(ctx: Ctx, input: { current: string; next: string; keepToken?: string | null }): Promise<void> {

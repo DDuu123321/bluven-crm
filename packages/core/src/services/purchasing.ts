@@ -948,7 +948,7 @@ export async function markPurchaseArrived(ctx: Ctx, input: ArrivalInput): Promis
       action: 'purchase.arrived',
       entityType: 'PurchaseOrder',
       entityId: po.id,
-      summary: `Purchase order ${po.poNumber}: ${times(units, 'unit')}${units === 1 ? '' : 's'} marked as arrived`,
+      summary: `Purchase order ${po.poNumber}: ${units} unit${units === 1 ? '' : 's'} marked as arrived`,
       before: { freightCents: po.freightCents },
       after: { arrivedOn, lines: lines.map((l) => ({ equipment: l.equipment.name, quantity: l.quantity, orderId: l.orderId, place: whereWords(l.id) })), freightCents: input.freightCents ?? po.freightCents },
     });

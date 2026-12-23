@@ -1,5 +1,7 @@
 import { STAGE_LABEL, SIDE_STATE_LABEL, audit, countReportOrders, dateOnlyString, formatKw, formatKwh, getConfig, iterateReportOrders, localDateString, parseDateOnly } from '@bluven/core';
+import { translatorFor } from '@/i18n/server';
 import { authenticate, errorResponse } from '@/lib/http';
+import { languageOf } from '@/lib/session';
 
 const MAX_ROWS = 50_000;
 
@@ -49,8 +51,9 @@ const HEADER = [
 
 /**
  * The orders whose enquiry was received in the period, as CSV: one row per order with where the
- * customer came from and the date it reached each stage, from the lead to the closed job. A manager gets every order, a salesperson their own. The export is recorded
- * in the audit log, and rows are sent a page at a time.
+ * customer came from and the date it reached each stage, from the lead to the closed job. A manager gets
+ * every order, a salesperson their own. The columns and the labels are in the language of the
+ * person asking. The export is recorded in the audit log, and rows are sent a page at a time.
  */
 export async function GET(request: Request): Promise<Response> {
   const auth = await authenticate(request);
@@ -62,6 +65,7 @@ export async function GET(request: Request): Promise<Response> {
   const to = parseDateOnly(p.get('to') ?? '') ? p.get('to')! : today;
   const range = from <= to ? { from, to } : { from: to, to: from };
   try {
+    const { t } = translatorFor(await languageOf(auth.user));
     const total = await countReportOrders(auth.ctx, range);
     const pages = iterateReportOrders(auth.ctx, range);
     let next = await pages.next();
@@ -73,7 +77,7 @@ export async function GET(request: Request): Promise<Response> {
     let sent = 0;
     const body = new ReadableStream<Uint8Array>({
       start(controller) {
-        controller.enqueue(encoder.encode(`﻿${HEADER.map(cell).join(',')}\r\n`));
+        controller.enqueue(encoder.encode(`﻿${HEADER.map((name) => cell(t(name))).join(',')}\r\n`));
       },
       async pull(controller) {
         try {
@@ -91,12 +95,12 @@ export async function GET(request: Request): Promise<Response> {
                 o.orderNo,
                 o.customerName,
                 o.address,
-                o.leadOrigin?.label ?? '',
+                t(o.leadOrigin?.label ?? ''),
                 o.leadOriginNote,
-                o.source.name,
+                t(o.source.name),
                 o.owner?.name ?? '',
-                STAGE_LABEL[o.stage],
-                o.sideState === 'NONE' ? '' : SIDE_STATE_LABEL[o.sideState],
+                t(STAGE_LABEL[o.stage]),
+                o.sideState === 'NONE' ? '' : t(SIDE_STATE_LABEL[o.sideState]),
                 day(o.leadCreatedAt),
                 day(o.assignedAt),
                 day(o.openedAt),
@@ -112,7 +116,7 @@ export async function GET(request: Request): Promise<Response> {
                 day(o.jobDoneAt),
                 day(o.completedAt),
                 o.sideState === 'LOST' ? day(o.lostAt) : '',
-                o.sideState === 'LOST' ? (o.lostReason?.label ?? '') : '',
+                o.sideState === 'LOST' ? t(o.lostReason?.label ?? '') : '',
                 o.sideState === 'CANCELLED' ? day(o.cancelledAt) : '',
                 o.returnCount,
                 day(o.lastStaffActivityAt),

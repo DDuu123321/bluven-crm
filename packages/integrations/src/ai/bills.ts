@@ -27,14 +27,15 @@ import {
   systemCtx,
   type Ctx,
 } from '@bluven/core';
+import type { Language } from '@bluven/core/i18n';
 import { quotedLine } from './context';
 import { READABLE_TYPES, isReadableType, loadForModel } from './files';
+import { inLanguages, writeIn, type WritesIn } from './languages';
 import { AiError, type AiModel } from './model';
-import { answerNotStored, getAssistantSettings, rejectionSettles, runAi, type AssistantLanguage } from './runs';
+import { answerNotStored, getAssistantSettings, rejectionSettles, runAi } from './runs';
 import { S, optionalDate, optionalNumber, optionalText, record } from './shape';
-import { LANGUAGE_NAME } from './summary';
 
-export function billSystemPrompt(language: AssistantLanguage): string {
+export function billSystemPrompt(writesIn: WritesIn): string {
   return `You read Australian electricity bills for Bluven, a company that sells and installs home solar panels and batteries. You are shown one file from the "Electricity bill" folder of a customer's order. Report what it says.
 
 Report only what is printed on the bill. Use null for anything that is not there or that you cannot read with confidence: a wrong meter number is worse than a missing one.
@@ -55,10 +56,10 @@ The fields of your answer:
 - solarExportKwh: the kWh exported to the grid in the period, when the bill shows a feed-in credit. Null when it shows none.
 - notes: anything else on the bill a solar designer should know, such as a three-phase supply, a demand charge or an estimated reading. An empty string when there is nothing.
 
-Write tariff and notes in ${LANGUAGE_NAME[language]}. Everything else is copied from the bill as it is.`;
+${writeIn(writesIn, 'tariff and notes')} Everything else is copied from the bill as it is.`;
 }
 
-export const BILL_SCHEMA = S.object({
+const COPIED = {
   isBill: S.boolean,
   retailer: S.nullableString,
   nmi: S.nullableString,
@@ -69,10 +70,10 @@ export const BILL_SCHEMA = S.object({
   usageKwh: S.nullableNumber,
   averageDailyKwh: S.nullableNumber,
   amountDue: S.nullableNumber,
-  tariff: S.nullableString,
   solarExportKwh: S.nullableNumber,
-  notes: S.string,
-});
+};
+
+export const billSchema = (writesIn: WritesIn): Record<string, unknown> => inLanguages(writesIn, { tariff: S.nullableString, notes: S.string }, COPIED);
 
 export interface BillFields {
   isBill: boolean;
@@ -88,11 +89,14 @@ export interface BillFields {
   tariff: string;
   exportKwh: number | null;
   notes: string;
+  /** The tariff and the notes in Chinese, when both languages were written. */
+  tariffZh: string;
+  notesZh: string;
 }
 
 const round1 = (n: number): number => Math.round(n * 10) / 10;
 
-const NOT_A_BILL: BillFields = { isBill: false, retailer: '', nmi: '', accountHolder: '', supplyAddress: '', periodFrom: null, periodTo: null, usageKwh: null, dailyKwh: null, amountCents: null, tariff: '', exportKwh: null, notes: '' };
+const NOT_A_BILL: BillFields = { isBill: false, retailer: '', nmi: '', accountHolder: '', supplyAddress: '', periodFrom: null, periodTo: null, usageKwh: null, dailyKwh: null, amountCents: null, tariff: '', exportKwh: null, notes: '', tariffZh: '', notesZh: '' };
 
 /** Just what was read, without where it is stored. */
 function fieldsOf(r: BillReading): BillFields {
@@ -110,6 +114,8 @@ function fieldsOf(r: BillReading): BillFields {
     tariff: r.tariff,
     exportKwh: r.exportKwh,
     notes: r.notes,
+    tariffZh: r.tariffZh,
+    notesZh: r.notesZh,
   };
 }
 
@@ -117,7 +123,9 @@ export function parseBill(output: unknown): BillFields {
   const o = record(output);
   if (typeof o.isBill !== 'boolean') throw new Error('“isBill” is missing.');
   const notes = optionalText(o, 'notes', 600);
-  if (!o.isBill) return { ...NOT_A_BILL, notes };
+  const zh = o.zh ? record(o.zh) : {};
+  const notesZh = optionalText(zh, 'notes', 600);
+  if (!o.isBill) return { ...NOT_A_BILL, notes, notesZh };
   let periodFrom = optionalDate(o, 'periodFrom');
   let periodTo = optionalDate(o, 'periodTo');
   // A period that runs backwards, or for more than a year and a bit, was misread: better none than a wrong one.
@@ -148,6 +156,8 @@ export function parseBill(output: unknown): BillFields {
       return v === null ? null : round1(v);
     })(),
     notes,
+    tariffZh: optionalText(zh, 'tariff', 100),
+    notesZh,
   };
 }
 
@@ -291,7 +301,7 @@ export async function readBill(ctx: Ctx, input: { documentId: string; again?: bo
       ctx,
       model,
       { kind: 'bill', orderId: doc.orderId, subjectId: doc.id },
-      { system: billSystemPrompt(settings.language), content: [file.input, { type: 'text', text: `File name: ${quotedLine(doc.fileName)}` }], schema: BILL_SCHEMA, effort: 'medium', interactive: ctx.actor.kind === 'user' },
+      { system: billSystemPrompt(settings.writesIn), content: [file.input, { type: 'text', text: `File name: ${quotedLine(doc.fileName)}` }], schema: billSchema(settings.writesIn), effort: 'medium', interactive: ctx.actor.kind === 'user' },
       parseBill,
     );
     try {
@@ -343,7 +353,7 @@ export interface OrderBills {
 }
 
 /** What was read from the order's electricity bills, newest first, for sales, managers and operations. */
-export async function getOrderBills(ctx: Ctx, orderId: string): Promise<OrderBills> {
+export async function getOrderBills(ctx: Ctx, orderId: string, language: Language = 'en'): Promise<OrderBills> {
   const { order, view } = await requireOrderView(ctx.db, ctx, orderId);
   if (view !== 'FULL' && view !== 'OPS') return { readings: [], unread: [] };
   const [docs, property] = await Promise.all([
@@ -371,9 +381,9 @@ export async function getOrderBills(ctx: Ctx, orderId: string): Promise<OrderBil
           usageKwh: r.usageKwh,
           dailyKwh: r.dailyKwh,
           amountCents: r.amountCents,
-          tariff: r.tariff,
+          tariff: (language === 'zh' && r.tariffZh) || r.tariff,
           exportKwh: r.exportKwh,
-          notes: r.notes,
+          notes: (language === 'zh' && r.notesZh) || r.notes,
           addressMatch: r.addressMatch,
           filled: r.filled,
           readAt: r.createdAt,

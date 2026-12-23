@@ -10,6 +10,7 @@ import { Color, FontFamily, FontSize, TextStyle } from '@tiptap/extension-text-s
 import { Placeholder } from '@tiptap/extensions';
 import { Baseline, Bold, Italic, Link2, List, ListOrdered, RemoveFormatting, Underline } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { t } from '#i18n';
 import { registerMessageBody, textToParagraphs } from './message-body';
 import { cx } from './ui';
 
@@ -95,8 +96,8 @@ function ColourPicker({ editor, current }: { editor: Editor; current: string }) 
     <div ref={box} className="relative">
       <button
         type="button"
-        title="Text colour"
-        aria-label="Text colour"
+        title={t('Text colour')}
+        aria-label={t('Text colour')}
         aria-expanded={open}
         aria-haspopup="true"
         onMouseDown={(e) => e.preventDefault()}
@@ -109,14 +110,14 @@ function ColourPicker({ editor, current }: { editor: Editor; current: string }) 
         </span>
       </button>
       {open && (
-        <div role="group" aria-label="Text colour" className="absolute top-9 left-0 z-20 w-52 rounded-lg border border-slate-200 bg-surface p-2 shadow-lg">
+        <div role="group" aria-label={t('Text colour')} className="absolute top-9 left-0 z-20 w-52 rounded-lg border border-slate-200 bg-surface p-2 shadow-lg">
           <div className="grid grid-cols-6 gap-1.5">
             {COLOURS.map((c) => (
               <button
                 key={c.value}
                 type="button"
-                title={c.label}
-                aria-label={c.label}
+                title={t(c.label)}
+                aria-label={t(c.label)}
                 aria-pressed={current === c.value}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => choose(c.value)}
@@ -127,11 +128,11 @@ function ColourPicker({ editor, current }: { editor: Editor; current: string }) 
           </div>
           <div className="mt-2 flex items-center justify-between gap-2 border-t border-slate-100 pt-2 text-xs">
             <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => choose(null)} className="font-medium text-brand-700 hover:underline">
-              Automatic
+              {t('Automatic')}
             </button>
             <label className="flex cursor-pointer items-center gap-1.5 text-slate-600">
-              Other
-              <input type="color" aria-label="Other colour" defaultValue={current || '#1f2937'} onChange={(e) => editor.chain().setColor(e.target.value).run()} className="size-6 cursor-pointer rounded border-0 bg-transparent p-0" />
+              {t('Other')}
+              <input type="color" aria-label={t('Other colour')} defaultValue={current || '#1f2937'} onChange={(e) => editor.chain().setColor(e.target.value).run()} className="size-6 cursor-pointer rounded border-0 bg-transparent p-0" />
             </label>
           </div>
         </div>
@@ -151,7 +152,7 @@ function LinkRow({ editor, onDone }: { editor: Editor; onDone: () => void }) {
   function apply() {
     const href = linkTarget(value);
     if (!href) {
-      setError('Enter a web address, such as bluven.com.au, or an e-mail address.');
+      setError(t('Enter a web address, such as bluven.com.au, or an e-mail address.'));
       return;
     }
     const chain = editor.chain().focus();
@@ -166,7 +167,7 @@ function LinkRow({ editor, onDone }: { editor: Editor; onDone: () => void }) {
   return (
     <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 px-2 py-2">
       <label className="text-xs font-medium text-slate-600" htmlFor={inputId}>
-        Link to
+        {t('Link to')}
       </label>
       <input
         ref={input}
@@ -188,11 +189,11 @@ function LinkRow({ editor, onDone }: { editor: Editor; onDone: () => void }) {
             editor.commands.focus();
           }
         }}
-        placeholder="bluven.com.au or name@example.com"
+        placeholder={t('bluven.com.au or name@example.com')}
         className="h-8 min-w-48 flex-1 rounded-md border border-slate-300 bg-surface px-2 text-sm text-slate-900 focus:border-brand-500 focus:ring-3 focus:ring-brand-500/15 focus:outline-none"
       />
       <button type="button" onClick={apply} className="h-8 rounded-md bg-brand-600 px-3 text-xs font-medium text-white hover:bg-brand-hover">
-        Apply
+        {t('Apply')}
       </button>
       {existing && (
         <button
@@ -203,7 +204,7 @@ function LinkRow({ editor, onDone }: { editor: Editor; onDone: () => void }) {
           }}
           className="h-8 rounded-md px-2 text-xs font-medium text-red-700 hover:bg-red-50"
         >
-          Remove link
+          {t('Remove link')}
         </button>
       )}
       <button
@@ -214,7 +215,7 @@ function LinkRow({ editor, onDone }: { editor: Editor; onDone: () => void }) {
         }}
         className="h-8 rounded-md px-2 text-xs font-medium text-slate-600 hover:bg-slate-100"
       >
-        Cancel
+        {t('Cancel')}
       </button>
       {error && (
         <p className="w-full text-xs text-red-600" role="alert">
@@ -245,10 +246,10 @@ function Toolbar({ editor, onLink }: { editor: Editor; onLink: () => void }) {
   });
 
   return (
-    <div role="toolbar" aria-label="Formatting" className="flex flex-wrap items-center gap-1 px-1.5 py-1.5">
+    <div role="toolbar" aria-label={t('Formatting')} className="flex flex-wrap items-center gap-1 px-1.5 py-1.5">
       <select
-        aria-label="Font"
-        title="Font"
+        aria-label={t('Font')}
+        title={t('Font')}
         value={state.font}
         onChange={(e) => (e.target.value ? editor.chain().focus().setFontFamily(e.target.value).run() : editor.chain().focus().unsetFontFamily().run())}
         className={cx(toolSelect, 'w-36')}
@@ -260,8 +261,8 @@ function Toolbar({ editor, onLink }: { editor: Editor; onLink: () => void }) {
         ))}
       </select>
       <select
-        aria-label="Size"
-        title="Size"
+        aria-label={t('Size')}
+        title={t('Size')}
         value={SIZES.includes(state.size) ? state.size : ''}
         onChange={(e) => (e.target.value === DEFAULT_SIZE ? editor.chain().focus().unsetFontSize().run() : editor.chain().focus().setFontSize(`${e.target.value}px`).run())}
         className={cx(toolSelect, 'w-18')}
@@ -274,28 +275,28 @@ function Toolbar({ editor, onLink }: { editor: Editor; onLink: () => void }) {
         ))}
       </select>
       <span className="mx-0.5 h-5 w-px bg-slate-200" aria-hidden />
-      <ToolButton label="Bold (Ctrl+B)" active={state.bold} onClick={() => editor.chain().focus().toggleBold().run()}>
+      <ToolButton label={t('Bold (Ctrl+B)')} active={state.bold} onClick={() => editor.chain().focus().toggleBold().run()}>
         <Bold className="size-4" aria-hidden />
       </ToolButton>
-      <ToolButton label="Italic (Ctrl+I)" active={state.italic} onClick={() => editor.chain().focus().toggleItalic().run()}>
+      <ToolButton label={t('Italic (Ctrl+I)')} active={state.italic} onClick={() => editor.chain().focus().toggleItalic().run()}>
         <Italic className="size-4" aria-hidden />
       </ToolButton>
-      <ToolButton label="Underline (Ctrl+U)" active={state.underline} onClick={() => editor.chain().focus().toggleUnderline().run()}>
+      <ToolButton label={t('Underline (Ctrl+U)')} active={state.underline} onClick={() => editor.chain().focus().toggleUnderline().run()}>
         <Underline className="size-4" aria-hidden />
       </ToolButton>
       <ColourPicker editor={editor} current={state.colour} />
       <span className="mx-0.5 h-5 w-px bg-slate-200" aria-hidden />
-      <ToolButton label="Bulleted list" active={state.bullets} onClick={() => editor.chain().focus().toggleBulletList().run()}>
+      <ToolButton label={t('Bulleted list')} active={state.bullets} onClick={() => editor.chain().focus().toggleBulletList().run()}>
         <List className="size-4" aria-hidden />
       </ToolButton>
-      <ToolButton label="Numbered list" active={state.numbers} onClick={() => editor.chain().focus().toggleOrderedList().run()}>
+      <ToolButton label={t('Numbered list')} active={state.numbers} onClick={() => editor.chain().focus().toggleOrderedList().run()}>
         <ListOrdered className="size-4" aria-hidden />
       </ToolButton>
-      <ToolButton label="Link" active={state.link} onClick={onLink}>
+      <ToolButton label={t('Link')} active={state.link} onClick={onLink}>
         <Link2 className="size-4" aria-hidden />
       </ToolButton>
       <span className="mx-0.5 h-5 w-px bg-slate-200" aria-hidden />
-      <ToolButton label="Clear formatting" onClick={() => editor.chain().focus().unsetAllMarks().clearNodes().run()}>
+      <ToolButton label={t('Clear formatting')} onClick={() => editor.chain().focus().unsetAllMarks().clearNodes().run()}>
         <RemoveFormatting className="size-4" aria-hidden />
       </ToolButton>
     </div>
@@ -303,10 +304,9 @@ function Toolbar({ editor, onLink }: { editor: Editor; onLink: () => void }) {
 }
 
 /**
- * The message field of a compose form. `id` is how a template or a draft finds it; the label
- * "Message" names it for screen readers. The HTML goes to the server in the field `name`.
+ * The message field of a compose form. `id` is how a template or a draft finds it. The HTML goes to the server in the field `name`.
  */
-export function MessageEditor({ id, name = 'bodyHtml', label = 'Message' }: { id: string; name?: string; label?: string }) {
+export function MessageEditor({ id, name = 'bodyHtml' }: { id: string; name?: string }) {
   const labelId = useId();
   const box = useRef<HTMLDivElement>(null);
   const [html, setHtml] = useState('');
@@ -328,7 +328,7 @@ export function MessageEditor({ id, name = 'bodyHtml', label = 'Message' }: { id
       Color,
       FontFamily,
       FontSize,
-      Placeholder.configure({ placeholder: 'Write your message…' }),
+      Placeholder.configure({ placeholder: t('Write your message…') }),
     ],
     editorProps: {
       attributes: {
@@ -366,7 +366,7 @@ export function MessageEditor({ id, name = 'bodyHtml', label = 'Message' }: { id
   return (
     <div ref={box}>
       <span id={labelId} className="mb-1.5 block text-xs font-medium text-slate-600">
-        {label}
+        {t('Message|letter')}
       </span>
       <div className="overflow-hidden rounded-lg border border-slate-300 shadow-xs focus-within:border-brand-500 focus-within:ring-3 focus-within:ring-brand-500/15">
         {editor && <Toolbar editor={editor} onLink={() => setLinking((l) => !l)} />}

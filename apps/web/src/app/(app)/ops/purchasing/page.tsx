@@ -1,13 +1,14 @@
-import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { can, formatCents, formatDateOnly, listOpenNeeds, listPurchaseOrders, purchasingCounts, type PurchaseOrderRow } from '@bluven/core';
+import { can, formatCents, listOpenNeeds, listPurchaseOrders, purchasingCounts, type PurchaseOrderRow } from '@bluven/core';
+import { t } from '#i18n';
+import { formatDateOnly } from '@/lib/fmt';
 import { PaymentBadge } from '@/components/operations';
 import { Badge, Card, EmptyState, LinkButton, PageHeader, Table, Tabs, Td, buttonClass } from '@/components/ui';
 import { one } from '@/lib/params';
-import { requireSession } from '@/lib/session';
+import { pageTitle, requireSession } from '@/lib/session';
 
-export const metadata: Metadata = { title: 'Purchasing' };
+export const generateMetadata = pageTitle('Purchasing');
 
 const TABS = ['needs', 'orders', 'done'] as const;
 type Tab = (typeof TABS)[number];
@@ -15,34 +16,34 @@ type Tab = (typeof TABS)[number];
 function Orders({ rows, empty }: { rows: PurchaseOrderRow[]; empty: string }) {
   if (rows.length === 0) return <EmptyState title={empty} />;
   return (
-    <Table head={['Purchase order', 'Supplier', 'Ordered', 'For', 'Goods', 'Payment', '']}>
+    <Table head={[t('Purchase order'), t('Supplier'), t('Ordered'), t('For'), t('Goods'), t('Payment'), '']}>
       {rows.map((po) => (
         <tr key={po.id} className="hover:bg-slate-50/60">
           <Td>
             <div className="font-medium text-slate-900">{po.poNumber}</div>
-            <div className="text-xs text-slate-500">Quote {po.quoteNumber}</div>
+            <div className="text-xs text-slate-500">{t('Quote {quoteNumber}', { quoteNumber: po.quoteNumber })}</div>
           </Td>
           <Td className="text-slate-700">{po.supplier}</Td>
           <Td className="text-slate-700">{formatDateOnly(po.orderedOn)}</Td>
-          <Td className="max-w-56 text-slate-600">{[...po.jobs, ...(po.forStock ? ['Stock'] : [])].join(', ') || <span className="text-slate-400">No lines yet</span>}</Td>
+          <Td className="max-w-56 text-slate-600">{[...po.jobs, ...(po.forStock ? [t('Stock')] : [])].join(', ') || <span className="text-slate-400">{t('No lines yet')}</span>}</Td>
           <Td>
             {po.units === 0 ? (
-              <span className="text-slate-400">Nothing on it</span>
+              <span className="text-slate-400">{t('Nothing on it')}</span>
             ) : po.unitsArrived === po.units ? (
-              <Badge tone="green">All here</Badge>
+              <Badge tone="green">{t('All here')}</Badge>
             ) : (
               <span className="tabular-nums text-slate-700">
-                {po.unitsArrived} of {po.units} here
+                {t('{unitsArrived} of {units} here', { unitsArrived: po.unitsArrived, units: po.units })}
               </span>
             )}
-            {po.freightCents !== null && <div className="text-xs text-slate-500">Freight {formatCents(po.freightCents)} ex GST</div>}
+            {po.freightCents !== null && <div className="text-xs text-slate-500">{t('Freight {amount} ex GST', { amount: formatCents(po.freightCents) })}</div>}
           </Td>
           <Td>
             <PaymentBadge po={po} />
           </Td>
           <Td className="text-right">
             <LinkButton href={`/ops/purchasing/${po.id}`} size="sm">
-              Open
+              {t('Open')}
             </LinkButton>
           </Td>
         </tr>
@@ -63,22 +64,22 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
   return (
     <>
       <PageHeader
-        back={{ href: '/ops', label: 'Operations' }}
-        title="Purchasing"
-        description="What the jobs still need ordered, and the orders placed with suppliers. A purchase order is entered once it has been placed; goods are marked here when they arrive. A job’s electrician and installation date can be booked once everything it needs is here."
+        back={{ href: '/ops', label: t('Operations') }}
+        title={t('Purchasing')}
+        description={t('What the jobs still need ordered, and the orders placed with suppliers. A purchase order is entered once it has been placed; goods are marked here when they arrive. A job’s electrician and installation date can be booked once everything it needs is here.')}
         actions={
           <>
             <LinkButton href="/ops/purchasing/suppliers" variant="secondary" size="sm">
-              Suppliers
+              {t('Suppliers')}
             </LinkButton>
             <LinkButton href="/ops/purchasing/equipment" variant="secondary" size="sm">
-              Equipment
+              {t('Equipment')}
             </LinkButton>
             <LinkButton href="/ops/purchasing/stock" variant="secondary" size="sm">
-              Stock
+              {t('Stock')}
             </LinkButton>
             <LinkButton href="/ops/purchasing/new" variant="primary" size="sm">
-              Enter a purchase order
+              {t('Enter a purchase order')}
             </LinkButton>
           </>
         }
@@ -86,20 +87,20 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
       <Tabs
         current={tab}
         tabs={[
-          { key: 'needs', label: 'To order', href: '/ops/purchasing', count: counts.jobsToOrder },
-          { key: 'orders', label: 'Purchase orders', href: '/ops/purchasing?tab=orders', count: open.length },
-          { key: 'done', label: 'Finished', href: '/ops/purchasing?tab=done' },
+          { key: 'needs', label: t('To order'), href: '/ops/purchasing', count: counts.jobsToOrder },
+          { key: 'orders', label: t('Purchase orders'), href: '/ops/purchasing?tab=orders', count: open.length },
+          { key: 'done', label: t('Finished'), href: '/ops/purchasing?tab=done' },
         ]}
       />
 
       {tab === 'needs' && (
         <Card>
           {needs.length === 0 ? (
-            <EmptyState title="Nothing is waiting to be ordered">Goods appear here when they are on the list of a job that is being arranged, and are neither taken from stock, nor supplied another way, nor on a purchase order.</EmptyState>
+            <EmptyState title={t('Nothing is waiting to be ordered')}>{t('Goods appear here when they are on the list of a job that is being arranged, and are neither taken from stock, nor supplied another way, nor on a purchase order.')}</EmptyState>
           ) : (
             // A plain form: the ticked lines travel in the address of the next page.
             <form action="/ops/purchasing/new" method="get">
-              <Table head={['', 'Order', 'Customer', 'Goods', 'To order']}>
+              <Table head={['', t('Order'), t('Customer'), t('Goods'), t('To order')]}>
                 {needs.map((n) => (
                   <tr key={n.needId} className={n.blocked ? 'bg-slate-50/60' : 'hover:bg-slate-50/60'}>
                     <Td className="w-8">
@@ -114,7 +115,7 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
                     <Td>
                       <div className={n.blocked ? 'text-slate-500' : 'text-slate-900'}>{n.equipment}</div>
                       {n.blocked && (
-                        <div className="text-xs text-amber-700">{n.blocked === 'CHECK' ? 'Check the job’s list against the quote before ordering.' : 'Match it to the catalogue on the job before ordering.'}</div>
+                        <div className="text-xs text-amber-700">{n.blocked === 'CHECK' ? t('Check the job’s list against the quote before ordering.') : t('Match it to the catalogue on the job before ordering.')}</div>
                       )}
                     </Td>
                     <Td className="tabular-nums text-slate-900">{n.missing}</Td>
@@ -123,9 +124,9 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
               </Table>
               <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 px-4 py-3">
                 <button type="submit" className={buttonClass('primary', 'sm')}>
-                  Enter a purchase order for the ticked lines
+                  {t('Enter a purchase order for the ticked lines')}
                 </button>
-                <span className="text-xs text-slate-500">Tick the lines of one job for an order for one customer, or of several jobs for a batch.</span>
+                <span className="text-xs text-slate-500">{t('Tick the lines of one job for an order for one customer, or of several jobs for a batch.')}</span>
               </div>
             </form>
           )}
@@ -134,13 +135,13 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
 
       {tab === 'orders' && (
         <Card>
-          <Orders rows={open} empty="No purchase order is open" />
+          <Orders rows={open} empty={t('No purchase order is open')} />
         </Card>
       )}
 
       {tab === 'done' && (
         <Card>
-          <Orders rows={done} empty="No purchase order is finished yet" />
+          <Orders rows={done} empty={t('No purchase order is finished yet')} />
         </Card>
       )}
     </>

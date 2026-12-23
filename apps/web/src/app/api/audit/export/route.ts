@@ -1,5 +1,7 @@
 import { audit, countAudit, formatDateTime, getConfig, iterateAudit } from '@bluven/core';
+import { translatorFor } from '@/i18n/server';
 import { authenticate, errorResponse } from '@/lib/http';
+import { languageOf } from '@/lib/session';
 
 const MAX_ROWS = 50_000;
 
@@ -12,7 +14,8 @@ function cell(value: unknown): string {
 
 /**
  * The filtered audit log as CSV. The export itself is recorded in the log. Rows are read and sent
- * a page at a time, so a large export does not have to fit in memory.
+ * a page at a time, so a large export does not have to fit in memory. The columns and
+ * the descriptions are in the language of the person asking; what is recorded stays as it is.
  */
 export async function GET(request: Request): Promise<Response> {
   const auth = await authenticate(request);
@@ -20,6 +23,7 @@ export async function GET(request: Request): Promise<Response> {
   const p = new URL(request.url).searchParams;
   const filters = { actorId: p.get('actor'), action: p.get('action'), entityType: p.get('entity'), orderNo: p.get('order'), q: p.get('q'), from: p.get('from'), to: p.get('to') };
   try {
+    const { t, retell } = translatorFor(await languageOf(auth.user));
     const tz = getConfig().timeZone;
     const total = await countAudit(auth.ctx, filters);
     const pages = iterateAudit(auth.ctx, filters);
@@ -31,7 +35,7 @@ export async function GET(request: Request): Promise<Response> {
     let sent = 0;
     const body = new ReadableStream<Uint8Array>({
       start(controller) {
-        const header = ['When', 'Who', 'Action', 'Description', 'Order', 'Entity', 'Entity id', 'IP address', 'Before', 'After', 'Context'].map(cell).join(',');
+        const header = ['When', 'Who', 'Action', 'Description', 'Order', 'Entity', 'Entity id', 'IP address', 'Before', 'After', 'Context'].map((name) => cell(t(name))).join(',');
         controller.enqueue(encoder.encode(`\uFEFF${header}\r\n`));
       },
       async pull(controller) {
@@ -43,7 +47,7 @@ export async function GET(request: Request): Promise<Response> {
           let text = '';
           for (const r of next.value) {
             if (sent >= MAX_ROWS) break;
-            text += [formatDateTime(r.at, tz), r.actorLabel, r.action, r.summary, r.orderNo, r.entityType, r.entityId, r.ip, r.before, r.after, r.meta].map(cell).join(',') + '\r\n';
+            text += [formatDateTime(r.at, tz), t(r.actorLabel), r.action, retell(r.summary), r.orderNo, r.entityType, r.entityId, r.ip, r.before, r.after, r.meta].map(cell).join(',') + '\r\n';
             sent++;
           }
           controller.enqueue(encoder.encode(text));

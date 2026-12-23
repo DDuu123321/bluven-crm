@@ -3,7 +3,7 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { AI_MESSAGES, AiError, BILL_SCHEMA, BRIEF_SCHEMA, GeminiModel, QUOTE_SCHEMA, REPLY_SCHEMA, SUMMARY_SCHEMA, attachmentSchema, estimateCostUsd, geminiCacheWritesOff, geminiThinking, type AiRequest } from '../src';
+import { AI_MESSAGES, AiError, type AiRequest, GeminiModel, REPLY_SCHEMA, WRITES_IN, attachmentSchema, billSchema, briefSchema, estimateCostUsd, geminiCacheWritesOff, geminiThinking, quoteSchema, summarySchema } from '../src';
 
 /** Obviously not a real key. */
 const KEY = 'test-gemini-key-0000';
@@ -252,7 +252,8 @@ describe('the request to Gemini', () => {
         else if (key !== 'enum' && key !== 'required') walk(value);
       }
     };
-    for (const schema of [SUMMARY_SCHEMA, BILL_SCHEMA, QUOTE_SCHEMA, attachmentSchema(['electricity_bill', 'none']), REPLY_SCHEMA, BRIEF_SCHEMA]) walk(schema);
+    const schemas = [REPLY_SCHEMA, ...WRITES_IN.flatMap((l) => [summarySchema(l), billSchema(l), quoteSchema(l), attachmentSchema(['electricity_bill', 'none'], l), briefSchema(l)])];
+    for (const schema of schemas) walk(schema);
     expect([...keywords].filter((k) => !supported.has(k))).toEqual([]);
     // Gemini ignores anyOf next to a type of its own; the schemas never put one there.
     const anyOfWithType: unknown[] = [];
@@ -262,7 +263,7 @@ describe('the request to Gemini', () => {
       if ('anyOf' in schema && 'type' in schema) anyOfWithType.push(schema);
       Object.values(schema).forEach(find);
     };
-    for (const schema of [SUMMARY_SCHEMA, BILL_SCHEMA, QUOTE_SCHEMA, attachmentSchema(['x']), REPLY_SCHEMA, BRIEF_SCHEMA]) find(schema);
+    for (const schema of schemas) find(schema);
     expect(anyOfWithType).toEqual([]);
   });
 

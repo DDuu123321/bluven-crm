@@ -5,7 +5,9 @@ import Link from 'next/link';
 import { Plus, Search } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { ROLE_LABEL, can, isManager } from '@bluven/core';
+import { pageLanguage, t } from '#i18n';
 import { AppNav, type NavSection } from '@/components/app-nav';
+import { LanguageCheck } from '@/components/language-switch';
 import { UserMenu } from '@/components/user-menu';
 import { navCounts } from '@/lib/counts';
 import { requireSession } from '@/lib/session';
@@ -31,41 +33,42 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   const sections: NavSection[] = [];
   if (can(user, 'orders.work')) {
     sections.push({
-      title: 'Sales',
+      title: t('Sales'),
       items: [
-        ...(can(user, 'dashboard.view') ? [{ href: '/dashboard', label: 'Dashboard' }] : []),
-        { href: '/orders', label: isManager(user) ? 'All orders' : 'My orders' },
-        ...(can(user, 'dashboard.view') ? [] : [{ href: '/dashboard', label: 'My numbers' }]),
-        ...(can(user, 'orders.assign') ? [{ href: '/orders/unassigned', label: 'Unassigned leads', countKey: 'unassigned', urgent: true }] : []),
-        { href: '/tasks', label: 'Tasks', countKey: 'tasks', urgent: true },
-        ...(can(user, 'leads.import') ? [{ href: '/leads/import', label: 'Import leads' }] : []),
-        ...(can(user, 'orders.assign') ? [{ href: '/team', label: 'Team' }, { href: '/retention', label: 'Documents to review', countKey: 'retention' }] : []),
+        ...(can(user, 'dashboard.view') ? [{ href: '/dashboard', label: t('Dashboard') }] : []),
+        { href: '/orders', label: isManager(user) ? t('All orders') : t('My orders') },
+        ...(can(user, 'dashboard.view') ? [] : [{ href: '/dashboard', label: t('My numbers') }]),
+        ...(can(user, 'orders.assign') ? [{ href: '/orders/unassigned', label: t('Unassigned leads'), countKey: 'unassigned', urgent: true }] : []),
+        { href: '/tasks', label: t('Tasks'), countKey: 'tasks', urgent: true },
+        ...(can(user, 'leads.import') ? [{ href: '/leads/import', label: t('Import leads') }] : []),
+        ...(can(user, 'orders.assign') ? [{ href: '/team', label: t('Team') }, { href: '/retention', label: t('Documents to review'), countKey: 'retention' }] : []),
       ],
     });
   }
-  if (can(user, 'finance.deposits')) sections.push({ title: 'Finance', items: [{ href: '/finance', label: 'Payments', countKey: 'finance', urgent: true }] });
-  if (can(user, 'ops.handoffs')) sections.push({ title: 'Operations', items: [{ href: '/ops', label: 'Orders and jobs', countKey: 'handoffs', urgent: true }, { href: '/ops/purchasing', label: 'Purchasing' }] });
-  sections.push({ items: [{ href: '/notifications', label: 'Notifications', countKey: 'notifications' }] });
+  if (can(user, 'finance.deposits')) sections.push({ title: t('Finance'), items: [{ href: '/finance', label: t('Payments'), countKey: 'finance', urgent: true }] });
+  if (can(user, 'ops.handoffs')) sections.push({ title: t('Operations'), items: [{ href: '/ops', label: t('Orders and jobs'), countKey: 'handoffs', urgent: true }, { href: '/ops/purchasing', label: t('Purchasing') }] });
+  sections.push({ items: [{ href: '/notifications', label: t('Notifications'), countKey: 'notifications' }] });
   const admin = [
     ...(can(user, 'config.manage')
       ? [
-          { href: '/settings/lead-sources', label: 'Lead sources' },
-          { href: '/settings/checklist', label: 'Handoff checklist' },
-          { href: '/settings/lost-reasons', label: 'Lost reasons' },
-          { href: '/settings/email-templates', label: 'Email templates' },
+          { href: '/settings/lead-sources', label: t('Lead sources') },
+          { href: '/settings/checklist', label: t('Handoff checklist') },
+          { href: '/settings/lost-reasons', label: t('Lost reasons') },
+          { href: '/settings/email-templates', label: t('Email templates') },
         ]
       : []),
-    ...(can(user, 'admin.users') ? [{ href: '/settings/users', label: 'Users' }] : []),
-    ...(can(user, 'admin.leadSources') ? [{ href: '/settings/intake-channels', label: 'Intake channels' }] : []),
-    ...(can(user, 'admin.settings') ? [{ href: '/settings/rules', label: 'Rules' }, { href: '/settings/operations', label: 'Operations and customer e-mails' }] : []),
-    ...(can(user, 'admin.pylon') ? [{ href: '/settings/pylon', label: 'Pylon' }] : []),
-    ...(isManager(user) ? [{ href: '/settings/email', label: 'Email' }, { href: '/settings/assistant', label: 'AI assistant' }] : []),
-    ...(can(user, 'audit.view') ? [{ href: '/audit', label: 'Audit log' }] : []),
+    ...(can(user, 'admin.users') ? [{ href: '/settings/users', label: t('Users') }] : []),
+    ...(can(user, 'admin.leadSources') ? [{ href: '/settings/intake-channels', label: t('Intake channels') }] : []),
+    ...(can(user, 'admin.settings') ? [{ href: '/settings/rules', label: t('Rules') }, { href: '/settings/operations', label: t('Operations and customer e-mails') }] : []),
+    ...(can(user, 'admin.pylon') ? [{ href: '/settings/pylon', label: t('Pylon') }] : []),
+    ...(isManager(user) ? [{ href: '/settings/email', label: t('Email') }, { href: '/settings/assistant', label: t('AI assistant') }] : []),
+    ...(can(user, 'audit.view') ? [{ href: '/audit', label: t('Audit log') }] : []),
   ];
-  if (admin.length > 0) sections.push({ title: 'Administration', items: admin });
+  if (admin.length > 0) sections.push({ title: t('Administration'), items: admin });
 
   return (
     <div className="flex min-h-screen">
+      <LanguageCheck language={pageLanguage()} />
       {/* The column runs the full height of the page; its content stays in view while the page scrolls. */}
       <aside className="hidden w-56 shrink-0 border-r border-slate-200/70 bg-sidebar md:block">
         <div className="sticky top-0 flex h-screen flex-col overflow-y-auto px-3 py-4">
@@ -76,7 +79,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
               className="mb-5 flex h-8 items-center justify-center gap-1.5 rounded-lg bg-brand-600 text-[13px] font-medium text-white shadow-button transition-colors hover:bg-brand-hover"
             >
               <Plus aria-hidden className="size-4" strokeWidth={2} />
-              New lead
+              {t('New lead')}
             </Link>
           )}
           <AppNav sections={sections} initialCounts={counts} />
@@ -92,15 +95,15 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
               <input
                 type="search"
                 name="q"
-                aria-label="Search orders"
-                placeholder="Search name, phone, email, address or order number"
+                aria-label={t('Search orders')}
+                placeholder={t('Search name, phone, email, address or order number')}
                 className="h-9 w-full rounded-lg border border-slate-200 bg-surface pr-3 pl-9 text-sm shadow-xs transition-[border-color,box-shadow] placeholder:text-slate-400 focus:border-brand-500 focus:ring-3 focus:ring-brand-500/15 focus:outline-none"
               />
             </Form>
           ) : (
             <span />
           )}
-          <UserMenu name={user.name} roles={user.roles.map((r) => ROLE_LABEL[r]).join(', ')} mailbox={can(user, 'mail.connect')} theme={theme} />
+          <UserMenu name={user.name} roles={user.roles.map((r) => t(ROLE_LABEL[r])).join(', ')} mailbox={can(user, 'mail.connect')} theme={theme} />
         </header>
         {/* Small screens get the navigation as a strip under the header. */}
         <div className="border-b border-slate-200/70 bg-sidebar px-2 py-2 md:hidden">

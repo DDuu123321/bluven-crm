@@ -1,13 +1,13 @@
-import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { can, listStock } from '@bluven/core';
+import { t } from '#i18n';
 import { ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
 import { Badge, Card, CardHeader, EmptyState, Input, Label, LinkButton, PageHeader, Table, Td } from '@/components/ui';
-import { requireSession } from '@/lib/session';
+import { pageTitle, requireSession } from '@/lib/session';
 import { createWarehouseAction } from '../../actions';
 
-export const metadata: Metadata = { title: 'Stock' };
+export const generateMetadata = pageTitle('Stock');
 
 export default async function StockPage() {
   const { user, ctx } = await requireSession();
@@ -17,21 +17,21 @@ export default async function StockPage() {
   return (
     <>
       <PageHeader
-        back={{ href: '/ops/purchasing', label: 'Purchasing' }}
-        title="Stock"
-        description="What is on the shelves of each warehouse, worked out from the counts, the goods that came in and the goods that went out for jobs. Part of it is held for jobs: what they take from stock there, and what came in for them. The rest is free to take."
+        back={{ href: '/ops/purchasing', label: t('Purchasing') }}
+        title={t('Stock')}
+        description={t('What is on the shelves of each warehouse, worked out from the counts, the goods that came in and the goods that went out for jobs. Part of it is held for jobs: what they take from stock there, and what came in for them. The rest is free to take.')}
         actions={
-          <Modal trigger="Add a warehouse" title="Add a warehouse" variant="primary" size="md" description="A place where goods are kept. Once it is on the list, it is chosen when goods come in and when a job takes from stock.">
+          <Modal trigger={t('Add a warehouse')} title={t('Add a warehouse')} variant="primary" size="md" description={t('A place where goods are kept. Once it is on the list, it is chosen when goods come in and when a job takes from stock.')}>
             <ActionForm action={createWarehouseAction} className="space-y-4">
               <div>
-                <Label htmlFor="new-warehouse-name">Name</Label>
-                <Input id="new-warehouse-name" name="name" required maxLength={80} placeholder="For example: Main warehouse" />
+                <Label htmlFor="new-warehouse-name">{t('Name')}</Label>
+                <Input id="new-warehouse-name" name="name" required maxLength={80} placeholder={t('For example: Main warehouse')} />
                 <FieldError name="name" />
               </div>
               <FormMessage />
               <div className="flex justify-end gap-2">
                 <CancelButton />
-                <SubmitButton>Add</SubmitButton>
+                <SubmitButton>{t('Add')}</SubmitButton>
               </div>
             </ActionForm>
           </Modal>
@@ -39,7 +39,7 @@ export default async function StockPage() {
       />
       {stock.length === 0 ? (
         <Card>
-          <EmptyState title="No warehouse is on the list yet">Add the places where goods are kept. Then count what is on their shelves: the first count is the opening stock.</EmptyState>
+          <EmptyState title={t('No warehouse is on the list yet')}>{t('Add the places where goods are kept. Then count what is on their shelves: the first count is the opening stock.')}</EmptyState>
         </Card>
       ) : (
         <div className="space-y-4">
@@ -51,19 +51,19 @@ export default async function StockPage() {
                     <Link href={`/ops/purchasing/stock/${warehouse.id}`} className="hover:underline">
                       {warehouse.name}
                     </Link>
-                    {!warehouse.isActive && <Badge>Switched off</Badge>}
+                    {!warehouse.isActive && <Badge>{t('Switched off')}</Badge>}
                   </span>
                 }
                 actions={
                   <LinkButton href={`/ops/purchasing/stock/${warehouse.id}`} size="sm">
-                    {warehouse.isActive ? 'Open and count' : 'Open'}
+                    {warehouse.isActive ? t('Open and count') : t('Open')}
                   </LinkButton>
                 }
               />
               {items.length === 0 ? (
-                <p className="px-4 py-3 text-sm text-slate-500">Nothing is on record here. Count what is on the shelves to start.</p>
+                <p className="px-4 py-3 text-sm text-slate-500">{t('Nothing is on record here. Count what is on the shelves to start.')}</p>
               ) : (
-                <Table head={['Goods', 'On the shelf', 'Held for jobs', 'Free']}>
+                <Table head={[t('Goods'), t('On the shelf'), t('Held for jobs'), t('Free')]}>
                   {items.map((i) => (
                     <tr key={i.equipmentId}>
                       <Td className={i.isActive ? 'text-slate-900' : 'text-slate-500'}>{i.equipment}</Td>

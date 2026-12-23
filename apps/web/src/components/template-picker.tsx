@@ -2,6 +2,7 @@
 
 // Puts a ready-made text into the subject and message fields of the form it sits in.
 import { useState } from 'react';
+import { t } from '#i18n';
 import { messageBody } from './message-body';
 
 export interface PickableTemplate {
@@ -20,7 +21,7 @@ export function TemplatePicker({ templates, subjectId, bodyId, keepSubject }: { 
     if (!template) return;
     const body = messageBody(bodyId);
     const subject = document.getElementById(subjectId) as HTMLInputElement | null;
-    if (body && !body.isEmpty() && !window.confirm('Replace what you have written with this template?')) {
+    if (body && !body.isEmpty() && !window.confirm(t('Replace what you have written with this template?'))) {
       setChosen('');
       return;
     }
@@ -33,7 +34,7 @@ export function TemplatePicker({ templates, subjectId, bodyId, keepSubject }: { 
   return (
     <div>
       <label htmlFor={`${bodyId}-template`} className="mb-1 block text-xs font-medium text-slate-600">
-        Start from a template <span className="font-normal text-slate-400">optional</span>
+        {t('Start from a template')}{' '}<span className="font-normal text-slate-400">{t('optional')}</span>
       </label>
       <select
         id={`${bodyId}-template`}
@@ -41,10 +42,10 @@ export function TemplatePicker({ templates, subjectId, bodyId, keepSubject }: { 
         onChange={(e) => use(e.target.value)}
         className="block h-9 w-full rounded-md border border-slate-300 bg-surface px-3 pr-8 text-sm text-slate-900"
       >
-        <option value="">Choose a template…</option>
-        {templates.map((t) => (
-          <option key={t.id} value={t.id}>
-            {t.name}
+        <option value="">{t('Choose a template…')}</option>
+        {templates.map((template) => (
+          <option key={template.id} value={template.id}>
+            {template.name}
           </option>
         ))}
       </select>

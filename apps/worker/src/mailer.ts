@@ -1,6 +1,8 @@
 // Notification emails. Every in-app notification is also offered by email; whether it is sent
 // depends on a way to send being configured and on the person not having read it in the app already.
 //
+// It is written in the language the person reads the CRM in.
+//
 // Two ways to send, chosen by configuration:
 //   MAIL_RELAY_URL + MAIL_RELAY_KEY   hand the message to an HTTPS relay (the Bluven website runs
 //                                     one at /api/send-mail). For hosts that block outgoing SMTP.
@@ -8,6 +10,8 @@
 import nodemailer, { type Transporter } from 'nodemailer';
 import type { Db, Prisma } from '@bluven/db';
 import { NOTIFICATION_KINDS, NOTIFICATION_KIND_LABEL, getConfig, hostOf, localDateTimeInput, missingOfPair, notificationEmailRoute, notificationKind, parseDateOnly, withJobLock, type NotificationKind } from '@bluven/core';
+import { parseLanguage } from '@bluven/core/i18n';
+import { recordsTranslator } from '@bluven/core/i18n/records';
 
 /** Give the person a moment to see it in the app before an email goes out. */
 const GRACE_MS = 2 * 60_000;
@@ -210,7 +214,7 @@ export async function sendNotificationEmails(db: Db, now: Date = new Date()): Pr
         user: { dailySummary: false },
         OR: [{ emailLastAttemptAt: null }, ...waitedLongEnough],
       },
-      include: { user: { select: { email: true, name: true, isActive: true } } },
+      include: { user: { select: { email: true, name: true, isActive: true, language: true } } },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       take: 200,
     });
@@ -222,12 +226,16 @@ export async function sendNotificationEmails(db: Db, now: Date = new Date()): Pr
       }
       const link = n.href ? `${config.appUrl}/notifications/${n.id}` : `${config.appUrl}/notifications`;
       const attempts = n.emailAttempts + 1;
+      const { t, retell } = recordsTranslator(parseLanguage(n.user.language) ?? 'en');
+      const title = retell(n.title);
+      const body = retell(n.body);
+      const open = t('Open in Bluven CRM');
       try {
         await send({
           to: { name: n.user.name, address: n.user.email },
-          subject: n.title,
-          text: `${n.title}\n\n${n.body ? `${n.body}\n\n` : ''}Open in Bluven CRM: ${link}\n`,
-          html: `<p><strong>${escapeHtml(n.title)}</strong></p>${n.body ? `<p style="white-space:pre-wrap">${escapeHtml(n.body)}</p>` : ''}<p><a href="${escapeHtml(link)}">Open in Bluven CRM</a></p>`,
+          subject: title,
+          text: `${title}\n\n${body ? `${body}\n\n` : ''}${open}: ${link}\n`,
+          html: `<p><strong>${escapeHtml(title)}</strong></p>${body ? `<p style="white-space:pre-wrap">${escapeHtml(body)}</p>` : ''}<p><a href="${escapeHtml(link)}">${escapeHtml(open)}</a></p>`,
         });
         await db.notification.update({ where: { id: n.id }, data: { emailStatus: 'SENT', emailAttempts: attempts, emailLastAttemptAt: now, emailError: null } });
         result.sent++;
@@ -277,7 +285,7 @@ export async function sendDailySummaries(db: Db, now: Date = new Date()): Promis
     const today = parseDateOnly(local.slice(0, 10))!;
     const people = await db.user.findMany({
       where: { isActive: true, dailySummary: true, OR: [{ dailySummaryOn: null }, { dailySummaryOn: { lt: today } }] },
-      select: { id: true, name: true, email: true },
+      select: { id: true, name: true, email: true, language: true },
       orderBy: { id: 'asc' },
     });
     for (const person of people) {
@@ -293,17 +301,20 @@ export async function sendDailySummaries(db: Db, now: Date = new Date()): Promis
       for (const n of unread) groups.set(notificationKind(n.type), [...(groups.get(notificationKind(n.type)) ?? []), n]);
       const kinds = NOTIFICATION_KINDS.filter((k) => groups.has(k));
       const link = (n: (typeof unread)[number]) => (n.href ? `${config.appUrl}/notifications/${n.id}` : `${config.appUrl}/notifications`);
-      const count = `${unread.length} notification${unread.length === 1 ? ' is' : 's are'} waiting for you in Bluven CRM`;
-      const firstName = person.name.split(/\s+/)[0] ?? person.name;
-      const footer = 'You get this once a day because you chose a daily summary. You can change that on the Notifications page.';
+      const { t, retell } = recordsTranslator(parseLanguage(person.language) ?? 'en');
+      const one = unread.length === 1;
+      const n = unread.length;
+      const count = one ? t('{n} notification is waiting for you in Bluven CRM.', { n }) : t('{n} notifications are waiting for you in Bluven CRM.', { n });
+      const greeting = t('Good morning {name},', { name: person.name.split(/\s+/)[0] ?? person.name });
+      const footer = t('You get this once a day because you chose a daily summary. You can change that on the Notifications page.');
       try {
         await send({
           to: { name: person.name, address: person.email },
-          subject: `Bluven CRM: ${unread.length} notification${unread.length === 1 ? '' : 's'} waiting for you`,
-          text: `Good morning ${firstName},\n\n${count}.\n\n${kinds.map((k) => `${NOTIFICATION_KIND_LABEL[k]}\n${groups.get(k)!.map((n) => `- ${n.title}\n  ${link(n)}`).join('\n')}`).join('\n\n')}\n\nAll of them: ${config.appUrl}/notifications\n\n${footer}\n`,
-          html: `<p>Good morning ${escapeHtml(firstName)},</p><p>${escapeHtml(count)}.</p>${kinds
-            .map((k) => `<p style="margin-bottom:4px"><strong>${escapeHtml(NOTIFICATION_KIND_LABEL[k])}</strong></p><ul style="margin-top:0">${groups.get(k)!.map((n) => `<li><a href="${escapeHtml(link(n))}">${escapeHtml(n.title)}</a></li>`).join('')}</ul>`)
-            .join('')}<p><a href="${escapeHtml(`${config.appUrl}/notifications`)}">Open all of them in Bluven CRM</a></p><p style="color:#64748b;font-size:12px">${escapeHtml(footer)}</p>`,
+          subject: one ? t('Bluven CRM: {n} notification waiting for you', { n }) : t('Bluven CRM: {n} notifications waiting for you', { n }),
+          text: `${greeting}\n\n${count}\n\n${kinds.map((k) => `${t(NOTIFICATION_KIND_LABEL[k])}\n${groups.get(k)!.map((g) => `- ${retell(g.title)}\n  ${link(g)}`).join('\n')}`).join('\n\n')}\n\n${t('All of them')}: ${config.appUrl}/notifications\n\n${footer}\n`,
+          html: `<p>${escapeHtml(greeting)}</p><p>${escapeHtml(count)}</p>${kinds
+            .map((k) => `<p style="margin-bottom:4px"><strong>${escapeHtml(t(NOTIFICATION_KIND_LABEL[k]))}</strong></p><ul style="margin-top:0">${groups.get(k)!.map((g) => `<li><a href="${escapeHtml(link(g))}">${escapeHtml(retell(g.title))}</a></li>`).join('')}</ul>`)
+            .join('')}<p><a href="${escapeHtml(`${config.appUrl}/notifications`)}">${escapeHtml(t('Open all of them in Bluven CRM'))}</a></p><p style="color:#64748b;font-size:12px">${escapeHtml(footer)}</p>`,
         });
         await db.$transaction([
           db.notification.updateMany({ where: { id: { in: unread.map((n) => n.id) } }, data: { emailStatus: 'SENT', summarisedAt: now, emailLastAttemptAt: now } }),

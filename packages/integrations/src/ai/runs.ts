@@ -2,6 +2,7 @@
 // ended, and background work is held back when it keeps failing or has used up the day's allowance.
 import { Prisma, type Db } from '@bluven/db';
 import { FieldErrors, ForbiddenError, ValidationError, actorId, audit, can, inTx, isManager, newId, nowOf, requireUser, storableText, type Ctx } from '@bluven/core';
+import { WRITES_IN, parseWritesIn, type WritesIn } from './languages';
 import { AI_MESSAGES, AiError, type AiModel, type AiRequest, type AiUsage } from './model';
 
 export const AI_KINDS = ['summary', 'reply', 'attachment', 'bill', 'brief', 'quote'] as const;
@@ -20,9 +21,6 @@ export const AI_KIND_LABEL: Record<AiKind, string> = {
 // Settings
 // ---------------------------------------------------------------------------
 
-export const ASSISTANT_LANGUAGES = { en: 'English', zh: 'Chinese (简体中文)' } as const;
-export type AssistantLanguage = keyof typeof ASSISTANT_LANGUAGES;
-
 export interface AssistantSettings {
   /** Look at what customers attach to their e-mails and suggest the folder it belongs in. */
   readAttachments: boolean;
@@ -34,8 +32,8 @@ export interface AssistantSettings {
   autoBrief: boolean;
   /** Read the quote the customer accepted when an order is pushed, for the job's list. */
   readQuotes: boolean;
-  /** The language summaries and briefs are written in. Reply drafts follow the customer's language. */
-  language: AssistantLanguage;
+  /** The languages summaries, briefs and notes are written in. Reply drafts follow the customer's language. */
+  writesIn: WritesIn;
   /** The most requests the background process may make by itself in any 24 hours. */
   dailyAutomaticLimit: number;
 }
@@ -46,7 +44,7 @@ export const DEFAULT_ASSISTANT_SETTINGS: AssistantSettings = {
   autoSummary: true,
   autoBrief: true,
   readQuotes: true,
-  language: 'en',
+  writesIn: 'both',
   dailyAutomaticLimit: 300,
 };
 
@@ -62,7 +60,7 @@ function sanitize(value: unknown): AssistantSettings {
     autoSummary: flag('autoSummary'),
     autoBrief: flag('autoBrief'),
     readQuotes: flag('readQuotes'),
-    language: v.language === 'zh' ? 'zh' : 'en',
+    writesIn: parseWritesIn(v.writesIn),
     dailyAutomaticLimit: limit,
   };
 }
@@ -76,7 +74,7 @@ export async function updateAssistantSettings(ctx: Ctx, next: AssistantSettings)
   if (ctx.actor.kind !== 'user' || !can(ctx.actor, 'admin.settings')) throw new ForbiddenError();
   const errors = new FieldErrors();
   if (!Number.isInteger(next.dailyAutomaticLimit) || next.dailyAutomaticLimit < 0 || next.dailyAutomaticLimit > 100_000) errors.add('dailyAutomaticLimit', 'Enter a whole number between 0 and 100,000.');
-  if (!(next.language in ASSISTANT_LANGUAGES)) errors.add('language', 'Choose a language.');
+  if (!WRITES_IN.includes(next.writesIn)) errors.add('writesIn', 'Choose a language.');
   errors.throwIfAny();
   const clean = sanitize(next);
   return inTx(ctx.db, async (tx) => {
