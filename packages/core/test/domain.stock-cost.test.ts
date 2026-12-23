@@ -3,6 +3,7 @@ import {
   compareWithList,
   differenceWords,
   jobCost,
+  likelyCategory,
   lineKey,
   matchQuoteItems,
   partsWords,
@@ -1339,5 +1340,14 @@ describe('the words for a difference', () => {
 
   it('names what only the list has', () => {
     expect(differenceWords({ type: 'TAKE_OFF', key: 'off:jl_2', lineId: 'jl_2', name: 'Bird mesh', quantity: 3 })).toBe('On the list, not on the quote: 3 × Bird mesh');
+  });
+});
+
+describe('likelyCategory', () => {
+  it('guesses the kind of equipment from a quote’s words', () => {
+    expect(likelyCategory('Battery Storage Alpha ESS SMILE-BAT-13.3P (13.34kWh / 13.34kWh usable)')).toBe('BATTERY');
+    expect(likelyCategory('Mono 440W solar panels')).toBe('PANEL');
+    expect(likelyCategory('6 kW hybrid inverter, battery ready')).toBe('INVERTER');
+    expect(likelyCategory('Mounting rails')).toBe('OTHER');
   });
 });

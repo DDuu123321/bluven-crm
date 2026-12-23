@@ -174,13 +174,17 @@ async function cleanEquipment(db: DbOrTx, input: EquipmentInput, current: { id: 
   return { category: input.category as EquipmentCategory, name, priceCents, weightGrams };
 }
 
+async function addEquipment(db: DbOrTx, ctx: Ctx, input: EquipmentInput): Promise<{ id: string; name: string }> {
+  const data = await cleanEquipment(db, input, null);
+  const id = newId('eqp');
+  await db.equipment.create({ data: { id, ...data, createdAt: nowOf(ctx), createdById: actorId(ctx) } });
+  await audit(db, ctx, { action: 'equipment.create', entityType: 'Equipment', entityId: id, summary: `Added ${data.name} to the catalogue`, after: data });
+  return { id, name: data.name };
+}
+
 export async function createEquipment(ctx: Ctx, input: EquipmentInput): Promise<{ id: string; name: string }> {
   requireOps(ctx);
-  const data = await cleanEquipment(ctx.db, input, null);
-  const id = newId('eqp');
-  await ctx.db.equipment.create({ data: { id, ...data, createdAt: nowOf(ctx), createdById: actorId(ctx) } });
-  await audit(ctx.db, ctx, { action: 'equipment.create', entityType: 'Equipment', entityId: id, summary: `Added ${data.name} to the catalogue`, after: data });
-  return { id, name: data.name };
+  return addEquipment(ctx.db, ctx, input);
 }
 
 /** Changes an entry, or switches it off or on. What is switched off can no longer be chosen; the jobs and orders that have it keep it. */
@@ -453,33 +457,45 @@ export async function changeJobLine(ctx: Ctx, input: JobLineChange): Promise<voi
  */
 export async function linkJobLine(ctx: Ctx, input: { orderId: string; lineId: string; equipmentId: string | null }): Promise<void> {
   const actor = requireOps(ctx);
-  await inTx(ctx.db, async (tx) => {
-    const { order, job } = await lockListOf(tx, input.orderId);
-    const current = await tx.jobEquipment.findFirst({ where: { id: input.lineId, orderId: order.id } });
-    if (!current) throw new NotFoundError('This line is no longer on the list.');
-    if (current.equipmentId === input.equipmentId) return;
-    if (current.kind !== 'GOODS') throw new ConflictError('Only goods are in the catalogue.');
-    if (current.equipmentId) {
-      const ordered = await tx.purchaseOrderLine.count({ where: { orderId: order.id, equipmentId: current.equipmentId } });
-      const moved = await tx.stockMovement.count({ where: { orderId: order.id, equipmentId: current.equipmentId } });
-      if (ordered > 0 || moved > 0 || current.fromStock > 0) {
-        if (input.equipmentId) throw new ConflictError('Some of this has been ordered or taken from stock as it is. Use Not this entry first, then match it to the right one.');
-        return notThisEntry(tx, ctx, actor, order, current, current.equipmentId);
-      }
-    }
-    const currentName = current.equipmentId ? ((await tx.equipment.findUnique({ where: { id: current.equipmentId }, select: { name: true } }))?.name ?? '') : '';
-    if (input.equipmentId) {
-      const equipment = await tx.equipment.findUnique({ where: { id: input.equipmentId }, select: { name: true, isActive: true } });
-      if (!equipment || !equipment.isActive) throw new ValidationError('Please correct the highlighted fields.', { equipmentId: 'Choose the equipment from the catalogue.' });
-      const taken = await tx.jobEquipment.findUnique({ where: { orderId_equipmentId: { orderId: order.id, equipmentId: input.equipmentId } }, select: { id: true } });
-      if (taken) throw new ValidationError('Please correct the highlighted fields.', { equipmentId: `${equipment.name} is on the list already. Change that line to the right number, and take this one off.` });
-    }
-    const was = stateOf(current);
-    // The quote's own words stay beside the entry, so that the check can see what was matched to what.
-    // A line that is no longer an entry keeps the entry's name as its words.
-    const next: LineState = { ...was, equipmentId: input.equipmentId, text: input.equipmentId ? current.text : current.text || currentName };
-    await saveLine(tx, ctx, actor, order, job, current, next, current.source === 'QUOTE' ? 'QUOTE' : 'MANUAL');
+  await inTx(ctx.db, (tx) => linkLine(tx, ctx, actor, input));
+}
+
+/** Adds what a goods line is to the catalogue and matches the line to it: both, or neither. */
+export async function linkJobLineToNew(ctx: Ctx, input: EquipmentInput & { orderId: string; lineId: string }): Promise<{ id: string; name: string }> {
+  const actor = requireOps(ctx);
+  return inTx(ctx.db, async (tx) => {
+    const equipment = await addEquipment(tx, ctx, input);
+    await linkLine(tx, ctx, actor, { orderId: input.orderId, lineId: input.lineId, equipmentId: equipment.id });
+    return equipment;
   });
+}
+
+async function linkLine(tx: Tx, ctx: Ctx, actor: UserActor, input: { orderId: string; lineId: string; equipmentId: string | null }): Promise<void> {
+  const { order, job } = await lockListOf(tx, input.orderId);
+  const current = await tx.jobEquipment.findFirst({ where: { id: input.lineId, orderId: order.id } });
+  if (!current) throw new NotFoundError('This line is no longer on the list.');
+  if (current.equipmentId === input.equipmentId) return;
+  if (current.kind !== 'GOODS') throw new ConflictError('Only goods are in the catalogue.');
+  if (current.equipmentId) {
+    const ordered = await tx.purchaseOrderLine.count({ where: { orderId: order.id, equipmentId: current.equipmentId } });
+    const moved = await tx.stockMovement.count({ where: { orderId: order.id, equipmentId: current.equipmentId } });
+    if (ordered > 0 || moved > 0 || current.fromStock > 0) {
+      if (input.equipmentId) throw new ConflictError('Some of this has been ordered or taken from stock as it is. Use Not this entry first, then match it to the right one.');
+      return notThisEntry(tx, ctx, actor, order, current, current.equipmentId);
+    }
+  }
+  const currentName = current.equipmentId ? ((await tx.equipment.findUnique({ where: { id: current.equipmentId }, select: { name: true } }))?.name ?? '') : '';
+  if (input.equipmentId) {
+    const equipment = await tx.equipment.findUnique({ where: { id: input.equipmentId }, select: { name: true, isActive: true } });
+    if (!equipment || !equipment.isActive) throw new ValidationError('Please correct the highlighted fields.', { equipmentId: 'Choose the equipment from the catalogue.' });
+    const taken = await tx.jobEquipment.findUnique({ where: { orderId_equipmentId: { orderId: order.id, equipmentId: input.equipmentId } }, select: { id: true } });
+    if (taken) throw new ValidationError('Please correct the highlighted fields.', { equipmentId: `${equipment.name} is on the list already. Change that line to the right number, and take this one off.` });
+  }
+  const was = stateOf(current);
+  // The quote's own words stay beside the entry, so that the check can see what was matched to what.
+  // A line that is no longer an entry keeps the entry's name as its words.
+  const next: LineState = { ...was, equipmentId: input.equipmentId, text: input.equipmentId ? current.text : current.text || currentName };
+  await saveLine(tx, ctx, actor, order, job, current, next, current.source === 'QUOTE' ? 'QUOTE' : 'MANUAL');
 }
 
 /**
@@ -646,6 +662,8 @@ export interface OpenNeed {
   missing: number;
   /** Why it cannot be ordered from here yet: the job's list is to be checked, or it is not in the catalogue. */
   blocked: 'CHECK' | 'UNLINKED' | null;
+  /** The catalogue entries the job's list has already. It holds each once, so this line cannot become one of them. */
+  onList: string[];
 }
 
 /** What the jobs being arranged still need ordered, the job that was accepted first at the top. */
@@ -661,6 +679,7 @@ export async function listOpenNeeds(ctx: Ctx): Promise<OpenNeed[]> {
   return orders.flatMap((o) => {
     const job = supplies.get(o.id);
     if (!job) return [];
+    const onList = job.lines.flatMap((n) => (n.equipmentId ? [n.equipmentId] : []));
     return job.lines
       .filter((n) => n.kind === 'GOODS' && n.missing > 0)
       .map((n) => ({
@@ -673,6 +692,7 @@ export async function listOpenNeeds(ctx: Ctx): Promise<OpenNeed[]> {
         category: n.category,
         missing: n.missing,
         blocked: job.supply.checkDue ? ('CHECK' as const) : n.equipmentId ? null : ('UNLINKED' as const),
+        onList,
       }));
   });
 }

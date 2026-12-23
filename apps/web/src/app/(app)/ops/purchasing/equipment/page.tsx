@@ -5,32 +5,9 @@ import { ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton 
 import { Badge, Card, Checkbox, EmptyState, Input, Label, PageHeader, Select, Table, Td } from '@/components/ui';
 import { pageTitle, requireSession } from '@/lib/session';
 import { createEquipmentAction, updateEquipmentAction } from '../../actions';
+import { NewEntryFields, PriceAndWeight } from '../../catalogue';
 
 export const generateMetadata = pageTitle('Equipment');
-
-/** What one costs us and what one weighs. Either may be left empty until it is known. */
-function PriceAndWeight({ id, priceCents, weightGrams }: { id: string; priceCents: number | null; weightGrams: number | null }) {
-  return (
-    <div className="grid gap-3 sm:grid-cols-2">
-      <div>
-        <Label htmlFor={`${id}-price`} optional>
-          {t('Price of one, without GST ($)')}
-        </Label>
-        <Input id={`${id}-price`} name="price" inputMode="decimal" defaultValue={priceCents === null ? '' : (priceCents / 100).toFixed(2)} />
-        <p className="mt-1 text-xs text-slate-500">{t('What the supplier charges us. A job’s price is fixed when its final payment comes in.')}</p>
-        <FieldError name="price" />
-      </div>
-      <div>
-        <Label htmlFor={`${id}-weight`} optional>
-          {t('Weight of one (kg)')}
-        </Label>
-        <Input id={`${id}-weight`} name="weight" inputMode="decimal" defaultValue={unitsToKiloInput(weightGrams)} />
-        <p className="mt-1 text-xs text-slate-500">{t('As on the data sheet. The freight of an order is shared out by weight.')}</p>
-        <FieldError name="weight" />
-      </div>
-    </div>
-  );
-}
 
 export default async function EquipmentPage() {
   const { user, ctx } = await requireSession();
@@ -46,24 +23,7 @@ export default async function EquipmentPage() {
         actions={
           <Modal trigger={t('Add equipment')} title={t('Add equipment')} variant="primary" size="md">
             <ActionForm action={createEquipmentAction} className="space-y-4">
-              <div>
-                <Label htmlFor="new-equipment-category">{t('Kind')}</Label>
-                <Select id="new-equipment-category" name="category" defaultValue="PANEL">
-                  {EQUIPMENT_CATEGORIES.map((c) => (
-                    <option key={c} value={c}>
-                      {t(EQUIPMENT_CATEGORY_LABEL[c])}
-                    </option>
-                  ))}
-                </Select>
-                <FieldError name="category" />
-              </div>
-              <div>
-                <Label htmlFor="new-equipment-name">{t('Make and model')}</Label>
-                <Input id="new-equipment-name" name="name" required maxLength={120} placeholder={t('As it is written on the supplier’s quote')} />
-                <p className="mt-1 text-xs text-slate-500">{t('One entry for each model: two sizes of the same battery are two entries.')}</p>
-                <FieldError name="name" />
-              </div>
-              <PriceAndWeight id="new-equipment" priceCents={null} weightGrams={null} />
+              <NewEntryFields id="new-equipment" />
               <FormMessage />
               <div className="flex justify-end gap-2">
                 <CancelButton />

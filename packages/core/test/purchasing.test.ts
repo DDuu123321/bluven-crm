@@ -22,6 +22,7 @@ import {
   getPurchaseOrder,
   inTx,
   linkJobLine,
+  linkJobLineToNew,
   listEquipment,
   listJobsBeingArranged,
   listOpenNeeds,
@@ -527,6 +528,30 @@ describe('the list of what the customer bought', () => {
     await db.quoteReading.create({ data: { id: newId('qrd'), orderId, packageId: submission.id, status, documentIds: [], items, notes, model: 'test' } });
   };
   const noteOf = async (orderId: string, summary: string) => (await db.activity.findFirstOrThrow({ where: { orderId, summary }, orderBy: { createdAt: 'desc' } })).body;
+
+  it('adds what a line is to the catalogue and matches the line to it: both, or neither', async () => {
+    const { orderId } = await orderAt(w, 'ACCEPTED');
+    const post = (await createEquipment(ops(), { category: 'OTHER', name: 'Battery bollard' })).id;
+    await addJobLine(ops(), { orderId, kind: 'GOODS', text: 'Bollard', quantity: 1 });
+    await linkJobLine(ops(), { orderId, lineId: (await lineOf(orderId, 'Bollard')).id, equipmentId: post });
+    await addJobLine(ops(), { orderId, kind: 'WORK', text: 'Fit the bollards', quantity: 1 });
+    await addJobLine(ops(), { orderId, kind: 'GOODS', text: 'Second bollard', quantity: 1 });
+    const second = await lineOf(orderId, 'Second bollard');
+    const need = async () => (await listOpenNeeds(ops())).find((n) => n.needId === second.id);
+    expect(await need()).toMatchObject({ blocked: 'UNLINKED', onList: [post] });
+
+    const steel = { orderId, lineId: second.id, category: 'OTHER', name: 'Steel bollard', priceCents: 4500, weightGrams: 9000 };
+    await expect(linkJobLineToNew(as(w.sam, w.clock), steel)).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(linkJobLineToNew(ops(), { ...steel, name: 'battery BOLLARD' })).rejects.toMatchObject({ fieldErrors: { name: 'Already in the catalogue.' } });
+    // The line cannot be matched: nothing is left behind in the catalogue either.
+    await expect(linkJobLineToNew(ops(), { ...steel, lineId: (await lineOf(orderId, 'Fit the bollards')).id })).rejects.toMatchObject({ code: 'conflict' });
+    expect((await listEquipment(ops().db, { all: true })).map((e) => e.name)).not.toContain('Steel bollard');
+
+    const added = await linkJobLineToNew(ops(), steel);
+    expect(await lineOf(orderId, 'Second bollard')).toMatchObject({ equipmentId: added.id, name: 'Steel bollard', text: 'Second bollard' });
+    expect((await listEquipment(ops().db)).find((e) => e.id === added.id)).toMatchObject({ category: 'OTHER', priceCents: 4500, weightGrams: 9000 });
+    expect(await need()).toMatchObject({ equipment: 'Steel bollard', blocked: null });
+  });
 
   it('holds work on site, fees and goods not in the catalogue yet, beside the goods from the catalogue', async () => {
     const { orderId } = await orderAt(w, 'ACCEPTED');

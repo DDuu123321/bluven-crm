@@ -1,6 +1,6 @@
 # Bluven CRM 流程说明（销售与运营）
 
-版本：v2.5
+版本：v2.6
 日期：2026-12-23
 读者：销售、销售主管、运营、财务，以及所有需要了解一张订单怎么走完的人
 配套文档：技术设计见 `docs/sales-crm-design.md`
@@ -311,7 +311,7 @@ Pylon 里每个设计对应 CRM 里的一个报价版本：容量、电池、总
 1. **清单从报价单来。** 推送之后助手读客户接受的那一版报价单，运营接受订单时，清单按读出来的内容写好，右上角显示 **List to check**。货的原话和目录里某个在用型号的名字一样的（大小写、空格和标点不计），对上这个型号，否则用助手认的型号。同一样东西在报价单上写了几行的，清单上合成一行：其中一行的数正好是其余几行之和的（一行合计加几行明细，或者同一行写了两遍），取这一行的数；否则几行相加，比如两面屋顶各一行面板。报价单上是怎么分行写的，接受之前在 What the quote lists 里、接受之后在时间线上注明（Listed twice on the quote…）。取了其中一行的数的，还写明几行要是各是各的是几（Taken as 8, as one line seems to cover the others; if they are all separate, it is 16）：两行数一样，可能是同一行写了两遍，也可能是两面屋顶各一行，拿不准的打开报价单看。核对的时候，这样的行还单独列在 **Where the quote is not clear** 下面，见第 3 条。
 2. **对照报价单核对。** 清单上方 **Check this list against the quote** 的提示先说为什么要核对：清单是从报价单写的（It was taken from the quote the customer accepted…），报价单读出来和清单不一样（The quote reads differently from this list…），还是订单退回之后又接受了（The order was accepted again with a later submission…）。点 **Open the quote** 打开报价单，逐项看：
    - 数量不对的，点 **Change** 改。从报价单写的行，说明就是报价单上的原话，改不了（A line from the quote keeps the quote’s words.）：和报价单比对时要靠它认出是哪一项。运营自己加的行，没对上目录时可以改说明。没对上目录的行，可以在 Change 的 **What it is** 里改种类，比如助手把备用电路当成了货，改成 Work on site：货要到了才能约电工，现场的活不用等。从报价单写的行改了种类，一般靠原话照样认得出是报价单上的哪一项，重读时也不会因此列出差异；只是同样的原话在报价单上分在两种里（比如既是货、又是现场的活），其中一样又分几行写、一行像是盖住了其余几行时，可能列出一条清单其实不用改的差异，留着不改就行。
-   - 货要对上目录里的型号。没对上的那一行写着 Not matched to the catalogue yet，点 **Match** 选一个型号。目录里还没有的，先去 Purchasing → Equipment 加上。对上了型号、写法又和型号名不一样的行，型号名下面写着原来的话：从报价单写的是 On the quote: …，运营自己加的是 Listed as: …。对错了的，在 Change 里点 **Not this entry**，这一行回到没对上的样子，留着报价单的原话，再点 Match 选对的那个。已经按错的型号订了货、或者从仓库出了的，也是这样改，点之前系统会问一句：订的货留在订货单上，改成给库存，供应商照样会送来；从仓库出的回到可用。已经有货到了现场、或者已经从仓库为这张工单发出去或写掉的，这一行就是这个型号，改不了：点 Not this entry 时系统不先问，按钮下面直接写明原因。
+   - 货要对上目录里的型号。没对上的那一行写着 Not matched to the catalogue yet，点 **Match** 选一个型号。目录里还没有的，在同一个窗口点 **Not in the catalogue yet? Add it here** 当场加上，型号名已经按报价单上的原话填好，可以改；点 **Add and match**，加进目录和对上型号一次完成。对上了型号、写法又和型号名不一样的行，型号名下面写着原来的话：从报价单写的是 On the quote: …，运营自己加的是 Listed as: …。对错了的，在 Change 里点 **Not this entry**，这一行回到没对上的样子，留着报价单的原话，再点 Match 选对的那个。已经按错的型号订了货、或者从仓库出了的，也是这样改，点之前系统会问一句：订的货留在订货单上，改成给库存，供应商照样会送来；从仓库出的回到可用。已经有货到了现场、或者已经从仓库为这张工单发出去或写掉的，这一行就是这个型号，改不了：点 Not this entry 时系统不先问，按钮下面直接写明原因。
    - 每样货从哪里来，也在 **Change** 里填：**Of them from stock** 几件从仓库出，**Taken at** 哪个仓库（括号里是那个仓库还空着几件），**Of them supplied another way** 几件另有来源，比如电工自带、客户已有、随别的货一起来。剩下的就是要订的。
    - 漏了的，点 **Add goods** 从目录里加，或者点 **Add work, a fee or other goods** 加现场的活、费用、目录里没有的货。多了的点 **Remove**。
 
@@ -336,7 +336,7 @@ Pylon 里每个设计对应 CRM 里的一个报价版本：容量、电池、总
 **订货单（Purchase order）。** 入口在左边菜单的 **Purchasing**，或者在工单上点 **Enter a purchase order for this job**。
 
 - 在供应商那里下完单再录，不用先存草稿。必填四样：供应商、订货单号、供应商报价单号、下单日期。
-- **To order** 一栏列着各张工单还要订的货。勾一张工单的几行，就是给一个客户订一单；勾几张工单的行，就是并批订货。勾完点 **Enter a purchase order for the ticked lines**。清单还没核对、或者还没对上目录的行是灰的，勾不了。
+- **To order** 一栏列着各张工单还要订的货。勾一张工单的几行，就是给一个客户订一单；勾几张工单的行，就是并批订货。勾完点 **Enter a purchase order for the ticked lines**。清单还没核对、或者还没对上目录的行，勾选框是灰的，下面写着先要做什么：没对上目录的，就在这一行点 **Match**，不用回到工单；清单没核对的，点那句话里的链接去工单上核对。
 - 最晚付款日不填的话，系统按下单日加这家供应商的账期天数算，可以手改。前一天运营会收到提醒。付了款，在订货单上点 **Mark as paid**，提醒就停了。
 - 顺带给库存订的货，在订货单页点 **Add a line**，"For" 选 Stock。
 - 货到了：在订货单页勾上到了的行，填到货日期，在 **Where they came in** 里给每张工单选货到了哪里：**On the customer’s site**（直接到客户家）或者某个仓库。到货方式是送货上门的工单，默认选 On the customer’s site，其余默认第一个仓库。给库存的货只能选仓库；还一个仓库都没加的，给库存的行不预先勾上，先到 Stock 里加一个仓库再标。然后点 **Mark the ticked lines as arrived**。没到的行先不勾，下次再标。

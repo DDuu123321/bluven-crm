@@ -227,6 +227,32 @@ test('a number on the list that differs from the quote is set back to the quoteâ
   await context.close();
 });
 
+test('goods that are not in the catalogue yet are matched where they are ordered, and can be ticked then', async ({ browser }) => {
+  const { context, page } = await signIn(browser, 'ops');
+  await page.goto('/ops/purchasing');
+  const row = page.getByRole('row').filter({ hasText: 'Mono 440W solar panels' });
+  await expect(row.getByRole('checkbox')).toBeDisabled();
+  await expect(row).toContainText('To tick it, first say which entry of the catalogue it is.');
+  await shot(page, '29-match-where-ordered');
+
+  await row.getByRole('button', { name: 'Match' }).click();
+  const dialog = page.getByRole('dialog');
+  // The catalogue has other goods to choose from. This one is new, and what the quote calls it is filled in.
+  await expect(dialog.getByLabel('Catalogue entry')).toBeVisible();
+  await dialog.getByText('Not in the catalogue yet? Add it here').click();
+  await expect(dialog.getByLabel('Make and model')).toHaveValue('Mono 440W solar panels');
+  await expect(dialog.getByLabel('Kind')).toHaveValue('PANEL');
+  await dialog.getByLabel('Price of one, without GST ($)').fill('145');
+  await dialog.getByRole('button', { name: 'Add and match' }).click();
+  await expect(dialog).toBeHidden();
+
+  await row.getByRole('checkbox').check();
+  await page.getByRole('button', { name: 'Enter a purchase order for the ticked lines' }).click();
+  await expect(page).toHaveURL(/\/ops\/purchasing\/new\?need=/);
+  await expect(page.getByRole('row').filter({ hasText: 'Mono 440W solar panels' }).getByRole('checkbox')).toBeChecked();
+  await context.close();
+});
+
 test('the welcome goes out by itself, and the order shows it without being reloaded', async ({ browser }) => {
   const { context, page } = await signIn(browser, 'ops');
   await page.goto(orderUrl);

@@ -19,6 +19,7 @@ import {
   createWarehouse,
   deletePurchaseOrder,
   linkJobLine,
+  linkJobLineToNew,
   markJobDone,
   markListChecked,
   markPurchaseArrived,
@@ -282,6 +283,14 @@ export async function linkJobLineAction(orderId: string, lineId: string, formDat
     const equipmentId = str(formData, 'equipmentId');
     if (!equipmentId) throw new ValidationError('Please correct the highlighted fields.', { equipmentId: 'Choose the entry in the catalogue.' });
     await linkJobLine(ctx, { orderId, lineId, equipmentId });
+  });
+}
+
+/** Adds what the line is to the catalogue and matches the line to it. */
+export async function linkJobLineToNewAction(orderId: string, lineId: string, formData: FormData): Promise<ActionResult> {
+  if (!validArgs(orderId, lineId, formData)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await linkJobLineToNew(ctx, { orderId, lineId, category: str(formData, 'category'), name: str(formData, 'name'), priceCents: money(formData, 'price'), weightGrams: kilo(formData, 'weight') });
   });
 }
 

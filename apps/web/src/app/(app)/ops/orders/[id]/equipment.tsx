@@ -1,8 +1,6 @@
 import type { ReactNode } from 'react';
 import Link from 'next/link';
 import {
-  EQUIPMENT_CATEGORIES,
-  EQUIPMENT_CATEGORY_LABEL,
   LINE_KINDS,
   LINE_KIND_LABEL,
   STOCK_REASON_LABEL,
@@ -28,12 +26,12 @@ import {
   applyQuoteDifferenceAction,
   changeJobLineAction,
   heldGoodsOutAction,
-  linkJobLineAction,
   markListCheckedAction,
   removeJobLineAction,
   setJobEquipmentAction,
   unlinkJobLineAction,
 } from '../../actions';
+import { MatchLine, catalogueOptions } from '../../catalogue';
 
 /** What is free of one item at a warehouse in use. */
 export interface FreeAt {
@@ -242,19 +240,6 @@ export function JobListCard({
     const at = (freeStock.get(equipmentId) ?? []).filter((f) => f.free > 0);
     return at.length === 0 ? '' : ` ${t('(free: {places})', { places: at.map((f) => t('{free} at {warehouse}', { free: f.free, warehouse: f.warehouse })).join(t(', ')) })}`;
   };
-  const catalogueOptions = (entries: EquipmentRow[]) =>
-    EQUIPMENT_CATEGORIES.filter((c) => entries.some((e) => e.category === c)).map((c) => (
-      <optgroup key={c} label={t(EQUIPMENT_CATEGORY_LABEL[c])}>
-        {entries
-          .filter((e) => e.category === c)
-          .map((e) => (
-            <option key={e.id} value={e.id}>
-              {e.name}
-              {freeWords(e.id)}
-            </option>
-          ))}
-      </optgroup>
-    ));
 
   const lineActions = (l: JobLine) => (
     <span className="flex items-center gap-2 whitespace-nowrap">
@@ -318,42 +303,7 @@ export function JobListCard({
           )}
         </ActionForm>
       </Modal>
-      {l.kind === 'GOODS' && !l.equipmentId && (
-        <Modal trigger={t('Match')} title={t('Match “{text}” to the catalogue', { text: l.text })} size="sm" variant="link" description={t('Goods in the catalogue can be ordered and taken from stock, and have a price and a weight.')}>
-          <ActionForm action={linkJobLineAction.bind(null, orderId, l.id)} className="space-y-4">
-            {toAdd.length === 0 ? (
-              <p className="text-sm text-slate-600">
-                {rich(t('Nothing in the catalogue is left to match it to. <a>Add it to the catalogue</a> first.'), {
-              a: (text) => (
-                <Link href="/ops/purchasing/equipment" className="font-medium text-brand-700 hover:underline">
-                  {text}
-                </Link>
-              ),
-            })}
-              </p>
-            ) : (
-              <div>
-                <Label htmlFor={`line-link-${l.id}`}>{t('Catalogue entry')}</Label>
-                <Select id={`line-link-${l.id}`} name="equipmentId" defaultValue="" required>
-                  <option value="">{t('Choose from the catalogue')}</option>
-                  {catalogueOptions(toAdd)}
-                </Select>
-                <FieldError name="equipmentId" />
-                <p className="mt-1 text-xs text-slate-500">
-                  {rich(t('Not in the catalogue yet? <a>Add it there</a>, then come back.'), {
-              a: (text) => (
-                <Link href="/ops/purchasing/equipment" className="font-medium text-brand-700 hover:underline">
-                  {text}
-                </Link>
-              ),
-            })}
-                </p>
-              </div>
-            )}
-            <FormButtons label={t('Match')} />
-          </ActionForm>
-        </Modal>
-      )}
+      {l.kind === 'GOODS' && !l.equipmentId && <MatchLine orderId={orderId} lineId={l.id} text={l.text} entries={toAdd} more={freeWords} />}
       <ActionButton
         action={removeJobLineAction.bind(null, orderId, l.id)}
         variant="link-danger"
@@ -466,7 +416,7 @@ export function JobListCard({
                         <Label htmlFor="line-equipment">{t('Goods')}</Label>
                         <Select id="line-equipment" name="equipmentId" defaultValue="" required>
                           <option value="">{t('Choose from the catalogue')}</option>
-                          {catalogueOptions(toAdd)}
+                          {catalogueOptions(toAdd, freeWords)}
                         </Select>
                         <FieldError name="equipmentId" />
                       </div>

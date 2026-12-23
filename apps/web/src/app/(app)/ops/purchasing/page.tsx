@@ -1,12 +1,13 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { can, formatCents, listOpenNeeds, listPurchaseOrders, purchasingCounts, type PurchaseOrderRow } from '@bluven/core';
-import { t } from '#i18n';
+import { can, formatCents, listEquipment, listOpenNeeds, listPurchaseOrders, purchasingCounts, type PurchaseOrderRow } from '@bluven/core';
+import { rich, t } from '#i18n';
 import { formatDateOnly } from '@/lib/fmt';
 import { PaymentBadge } from '@/components/operations';
 import { Badge, Card, EmptyState, LinkButton, PageHeader, Table, Tabs, Td, buttonClass } from '@/components/ui';
 import { one } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
+import { MatchLine } from '../catalogue';
 
 export const generateMetadata = pageTitle('Purchasing');
 
@@ -59,6 +60,8 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
   const requested = one(sp.tab) as Tab | undefined;
   const tab: Tab = requested && TABS.includes(requested) ? requested : 'needs';
   const [needs, open, counts] = await Promise.all([listOpenNeeds(ctx), listPurchaseOrders(ctx, 'OPEN'), purchasingCounts(ctx)]);
+  const catalogue = tab === 'needs' && needs.some((n) => n.blocked === 'UNLINKED') ? await listEquipment(ctx.db) : [];
+  const canTick = needs.some((n) => !n.blocked);
   const done = tab === 'done' ? await listPurchaseOrders(ctx, 'DONE') : [];
 
   return (
@@ -98,13 +101,20 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
           {needs.length === 0 ? (
             <EmptyState title={t('Nothing is waiting to be ordered')}>{t('Goods appear here when they are on the list of a job that is being arranged, and are neither taken from stock, nor supplied another way, nor on a purchase order.')}</EmptyState>
           ) : (
-            // A plain form: the ticked lines travel in the address of the next page.
-            <form action="/ops/purchasing/new" method="get">
+            <>
               <Table head={['', t('Order'), t('Customer'), t('Goods'), t('To order')]}>
                 {needs.map((n) => (
                   <tr key={n.needId} className={n.blocked ? 'bg-slate-50/60' : 'hover:bg-slate-50/60'}>
                     <Td className="w-8">
-                      {!n.blocked && <input type="checkbox" name="need" value={n.needId} aria-label={`${n.orderNo}: ${n.missing} × ${n.equipment}`} className="size-4 rounded border-slate-300 accent-brand-600" />}
+                      <input
+                        type="checkbox"
+                        form="lines-to-order"
+                        name="need"
+                        value={n.needId}
+                        disabled={n.blocked !== null}
+                        aria-label={`${n.orderNo}: ${n.missing} × ${n.equipment}`}
+                        className="size-4 rounded border-slate-300 accent-brand-600 disabled:cursor-not-allowed disabled:opacity-60"
+                      />
                     </Td>
                     <Td>
                       <Link href={`/ops/orders/${n.orderId}#equipment`} className="font-medium text-brand-700 hover:underline">
@@ -114,21 +124,36 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
                     <Td className="text-slate-700">{n.customerName}</Td>
                     <Td>
                       <div className={n.blocked ? 'text-slate-500' : 'text-slate-900'}>{n.equipment}</div>
-                      {n.blocked && (
-                        <div className="text-xs text-amber-700">{n.blocked === 'CHECK' ? t('Check the job’s list against the quote before ordering.') : t('Match it to the catalogue on the job before ordering.')}</div>
+                      {n.blocked === 'CHECK' && (
+                        <div className="text-xs text-amber-700">
+                          {rich(t('To tick it, first <a>check the job’s list against the quote</a>.'), {
+                            a: (text) => (
+                              <Link href={`/ops/orders/${n.orderId}#equipment`} className="font-medium underline">
+                                {text}
+                              </Link>
+                            ),
+                          })}
+                        </div>
+                      )}
+                      {n.blocked === 'UNLINKED' && (
+                        <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-amber-700">
+                          <MatchLine orderId={n.orderId} lineId={n.needId} text={n.equipment} entries={catalogue.filter((e) => !n.onList.includes(e.id))} variant="secondary" />
+                          {t('To tick it, first say which entry of the catalogue it is.')}
+                        </div>
                       )}
                     </Td>
                     <Td className="tabular-nums text-slate-900">{n.missing}</Td>
                   </tr>
                 ))}
               </Table>
-              <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 px-4 py-3">
-                <button type="submit" className={buttonClass('primary', 'sm')}>
+              {/* A plain form: the ticked lines travel in the address of the next page. */}
+              <form id="lines-to-order" action="/ops/purchasing/new" method="get" className="flex flex-wrap items-center gap-3 border-t border-slate-100 px-4 py-3">
+                <button type="submit" disabled={!canTick} className={buttonClass('primary', 'sm')}>
                   {t('Enter a purchase order for the ticked lines')}
                 </button>
                 <span className="text-xs text-slate-500">{t('Tick the lines of one job for an order for one customer, or of several jobs for a batch.')}</span>
-              </div>
-            </form>
+              </form>
+            </>
           )}
         </Card>
       )}

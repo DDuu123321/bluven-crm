@@ -11,6 +11,14 @@ export const EQUIPMENT_CATEGORY_LABEL: Record<EquipmentCategory, string> = {
   OTHER: 'Other equipment',
 };
 
+/** The kind of equipment a quote's words sound like, as a first choice for whoever adds it to the catalogue. */
+export function likelyCategory(words: string): EquipmentCategory {
+  if (/\binverters?\b/i.test(words)) return 'INVERTER';
+  if (/\bbatter(y|ies)\b/i.test(words)) return 'BATTERY';
+  if (/\b(panels?|modules?)\b/i.test(words)) return 'PANEL';
+  return 'OTHER';
+}
+
 /**
  * What a line of a job's list is:
  * - GOODS: something that is delivered: ordered, taken from stock or supplied another way. The job waits for it.

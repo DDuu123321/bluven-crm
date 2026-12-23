@@ -69,6 +69,8 @@ spending alert.
 - **English and Chinese:** since 23 December every page can be read in either, and each person chooses their
   own; what the assistant writes for colleagues is written in both. E-mails to customers stay in English.
   Merged into `main` the same day; the assistant's Chinese has not been tried with the real service yet.
+  Goods that are not matched to the catalogue yet can now be matched on the Purchasing page itself; that is
+  not in `main` yet.
 - **Decided, not built:** connecting the company hotline to the CRM (18 December), with three
   lines (sales, operations, after-sales), no call recording, and a summary of each call on the
   timeline. The phone provider has not been chosen. RingCentral was met on 21 December: a

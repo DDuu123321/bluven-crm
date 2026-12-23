@@ -100,23 +100,30 @@ export default async function NewPurchaseOrderPage({ searchParams }: { searchPar
                 {needs.map((n) => (
                   <tr key={n.needId} className={n.blocked ? 'bg-slate-50/60' : 'hover:bg-slate-50/60'}>
                     <Td className="w-8">
-                      {!n.blocked && (
-                        <input
-                          type="checkbox"
-                          name="needIds"
-                          value={n.needId}
-                          defaultChecked={tickedNeeds.has(n.needId) || tickedJobs.has(n.orderId)}
-                          aria-label={`${n.orderNo}: ${n.missing} × ${n.equipment}`}
-                          className="size-4 rounded border-slate-300 accent-brand-600"
-                        />
-                      )}
+                      <input
+                        type="checkbox"
+                        name="needIds"
+                        value={n.needId}
+                        disabled={n.blocked !== null}
+                        defaultChecked={!n.blocked && (tickedNeeds.has(n.needId) || tickedJobs.has(n.orderId))}
+                        aria-label={`${n.orderNo}: ${n.missing} × ${n.equipment}`}
+                        className="size-4 rounded border-slate-300 accent-brand-600 disabled:cursor-not-allowed disabled:opacity-60"
+                      />
                     </Td>
                     <Td className="font-medium text-slate-900">{n.orderNo}</Td>
                     <Td className="text-slate-700">{n.customerName}</Td>
                     <Td>
                       <div className={n.blocked ? 'text-slate-500' : 'text-slate-900'}>{n.equipment}</div>
                       {n.blocked && (
-                        <div className="text-xs text-amber-700">{n.blocked === 'CHECK' ? t('Check the job’s list against the quote before ordering.') : t('Match it to the catalogue on the job before ordering.')}</div>
+                        <div className="text-xs text-amber-700">
+                          {rich(n.blocked === 'CHECK' ? t('To tick it, first <a>check the job’s list against the quote</a>.') : t('To tick it, first <a>match it to the catalogue</a>.'), {
+                            a: (text) => (
+                              <Link href={n.blocked === 'CHECK' ? `/ops/orders/${n.orderId}#equipment` : '/ops/purchasing'} className="font-medium underline">
+                                {text}
+                              </Link>
+                            ),
+                          })}
+                        </div>
                       )}
                     </Td>
                     <Td className="tabular-nums text-slate-900">{n.missing}</Td>
