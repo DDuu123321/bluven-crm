@@ -46,6 +46,14 @@ export interface IngestOptions {
    * manual entry are done by our own staff).
    */
   trusted?: boolean;
+  /** For a lead that can come without a phone number: an e-mail address is enough to reach somebody. */
+  emailSuffices?: boolean;
+  /**
+   * For a lead out of a conversation that may have sent one before: what the external ids of all
+   * its leads begin with. When what somebody left leads to nobody we know, they are still the
+   * customer of that earlier lead, who has corrected their address since.
+   */
+  conversation?: string;
   /**
    * Set when a salesperson types the lead in. They may only add to their own customers: a lead
    * that belongs with somebody else's customer or order is refused instead of being merged.
@@ -95,7 +103,7 @@ export async function ingestLeads(ctx: Ctx, rawLeads: unknown[], opts: IngestOpt
   let pooled = 0;
 
   for (const [index, raw] of rawLeads.entries()) {
-    const parsed = parseLead(raw, { requireExternalId: opts.requireExternalId, now });
+    const parsed = parseLead(raw, { requireExternalId: opts.requireExternalId, emailSuffices: opts.emailSuffices, now });
     if (!parsed.ok) {
       summary.failed++;
       summary.results.push({ index, ok: false, error: parsed.error });
@@ -152,13 +160,15 @@ interface CustomerMatch {
  * When several customers share a number or address, the one who has had it on file longest wins,
  * so adding somebody's number to another customer later can never pull that person's enquiries away.
  */
-export async function matchCustomer(db: DbOrTx, phoneNormalized: string, email: string | undefined): Promise<CustomerMatch> {
-  const byPhone = await db.customerPhone.findMany({
-    where: { normalized: phoneNormalized },
-    select: { customerId: true },
-    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-    take: 20,
-  });
+export async function matchCustomer(db: DbOrTx, phoneNormalized: string | null, email: string | undefined): Promise<CustomerMatch> {
+  const byPhone = phoneNormalized
+    ? await db.customerPhone.findMany({
+        where: { normalized: phoneNormalized },
+        select: { customerId: true },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        take: 20,
+      })
+    : [];
   const byEmail = email
     ? await db.customerEmail.findMany({
         where: { email },
@@ -173,6 +183,16 @@ export async function matchCustomer(db: DbOrTx, phoneNormalized: string, email: 
   if (both) return { customerId: both, otherCustomerId: null };
   if (phoneIds[0]) return { customerId: phoneIds[0], otherCustomerId: emailIds[0] ?? null };
   return { customerId: emailIds[0] ?? null, otherCustomerId: null };
+}
+
+/** The customer of the last lead that came out of a conversation. */
+async function customerOfConversation(tx: Tx, sourceId: string, conversation: string): Promise<string | null> {
+  const last = await tx.leadReceipt.findFirst({
+    where: { sourceId, externalId: { startsWith: conversation } },
+    orderBy: [{ receivedAt: 'desc' }, { id: 'desc' }],
+    select: { order: { select: { customerId: true } } },
+  });
+  return last?.order.customerId ?? null;
 }
 
 function leadAddress(lead: LeadInput) {
@@ -201,13 +221,14 @@ async function ingestOne(tx: Tx, ctx: Ctx, lead: LeadInput, source: LeadSource, 
   }
 
   // 2. Who is this?
-  const phone = normalizePhone(lead.phone, { state: lead.state });
-  const match = await matchCustomer(tx, phone.normalized, lead.email);
+  const phone = lead.phone ? normalizePhone(lead.phone, { state: lead.state }).normalized : null;
+  const match = await matchCustomer(tx, phone, lead.email);
   const address = leadAddress(lead);
   const hasAddress = normalizeAddressLine(address.line1) !== '';
   const name = fullName({ firstName: lead.firstName, lastName: lead.lastName });
 
-  let customerId = match.customerId;
+  let customerId = match.customerId ?? (opts.conversation ? await customerOfConversation(tx, source.id, opts.conversation) : null);
+  const returning = !!customerId;
   let propertyId: string | null = null;
   let fillAddressOnPropertyId: string | null = null;
   let defaultOwnerId: string | null = null;
@@ -270,7 +291,7 @@ async function ingestOne(tx: Tx, ctx: Ctx, lead: LeadInput, source: LeadSource, 
       const wakes = !opts.backfill && duplicateOf.isBackfill && !duplicateOf.ownerId;
       if (!dryRun) {
         if (trusted) {
-          await mergeContactInfo(tx, customerId, lead, phone.normalized, typedByStaff);
+          await mergeContactInfo(tx, customerId, lead, phone, typedByStaff);
           if (fillAddressOnPropertyId) await fillPropertyAddress(tx, fillAddressOnPropertyId, lead);
         }
         if (wakes) await tx.order.update({ where: { id: duplicateOf.id }, data: { isBackfill: false, lastStaffActivityAt: now, idleLevel: 0 } });
@@ -348,14 +369,14 @@ async function ingestOne(tx: Tx, ctx: Ctx, lead: LeadInput, source: LeadSource, 
   if (!customerId) {
     customerId = newId('cus');
     await tx.customer.create({ data: { id: customerId, firstName: lead.firstName, lastName: lead.lastName ?? '', createdAt: now } });
-    await tx.customerPhone.create({
-      data: { id: newId('cph'), customerId, raw: lead.phone, normalized: phone.normalized, isPrimary: true, createdAt: now },
-    });
+    if (lead.phone && phone) {
+      await tx.customerPhone.create({ data: { id: newId('cph'), customerId, raw: lead.phone, normalized: phone, isPrimary: true, createdAt: now } });
+    }
     if (lead.email) {
       await tx.customerEmail.create({ data: { id: newId('cem'), customerId, email: lead.email, isPrimary: true, createdAt: now } });
     }
   } else if (trusted) {
-    await mergeContactInfo(tx, customerId, lead, phone.normalized, typedByStaff);
+    await mergeContactInfo(tx, customerId, lead, phone, typedByStaff);
   }
 
   if (!propertyId) {
@@ -445,7 +466,7 @@ async function ingestOne(tx: Tx, ctx: Ctx, lead: LeadInput, source: LeadSource, 
   if (ownerId && !opts.backfill) {
     await notifyUsers(tx, ctx, [ownerId], {
       type: 'order.assigned',
-      title: match.customerId ? `New enquiry from a returning customer: ${name}` : `New lead assigned to you: ${name}`,
+      title: returning ? `New enquiry from a returning customer: ${name}` : `New lead assigned to you: ${name}`,
       body: `${orderNo} via ${source.name}`,
       href: orderHref(orderId),
       orderId,
@@ -459,13 +480,15 @@ async function ingestOne(tx: Tx, ctx: Ctx, lead: LeadInput, source: LeadSource, 
  * come from our own staff (anyone can fill in the website form with somebody else's phone number)
  * is added as unconfirmed: it is on the record, but nobody has checked that it is the customer's.
  */
-async function mergeContactInfo(tx: Tx, customerId: string, lead: LeadInput, phoneNormalized: string, typedByStaff: boolean): Promise<void> {
-  const hasPhone = await tx.customerPhone.findFirst({ where: { customerId, normalized: phoneNormalized }, select: { id: true } });
-  if (!hasPhone) {
-    const any = await tx.customerPhone.count({ where: { customerId } });
-    await tx.customerPhone.create({
-      data: { id: newId('cph'), customerId, raw: lead.phone, normalized: phoneNormalized, isPrimary: any === 0 },
-    });
+async function mergeContactInfo(tx: Tx, customerId: string, lead: LeadInput, phoneNormalized: string | null, typedByStaff: boolean): Promise<void> {
+  if (lead.phone && phoneNormalized) {
+    const hasPhone = await tx.customerPhone.findFirst({ where: { customerId, normalized: phoneNormalized }, select: { id: true } });
+    if (!hasPhone) {
+      const any = await tx.customerPhone.count({ where: { customerId } });
+      await tx.customerPhone.create({
+        data: { id: newId('cph'), customerId, raw: lead.phone, normalized: phoneNormalized, isPrimary: any === 0 },
+      });
+    }
   }
   if (lead.email) {
     const hasEmail = await tx.customerEmail.findFirst({ where: { customerId, email: lead.email }, select: { id: true } });
@@ -527,7 +550,7 @@ export async function checkLeadDuplicate(ctx: Ctx, probe: DuplicateProbe): Promi
   const email = probe.email?.trim().toLowerCase() || undefined;
   if (!phone && !email) return { level: 'none' };
 
-  const match = phone ? await matchCustomer(ctx.db, phone, email) : { customerId: (await ctx.db.customerEmail.findFirst({ where: { email }, select: { customerId: true }, orderBy: { customer: { createdAt: 'desc' } } }))?.customerId ?? null, otherCustomerId: null };
+  const match = await matchCustomer(ctx.db, phone, email);
   if (!match.customerId) return { level: 'none' };
 
   const customer = await ctx.db.customer.findUniqueOrThrow({

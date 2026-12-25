@@ -326,7 +326,7 @@ describe('reading a mailbox', () => {
     mail.add({ folderId: 'f_spam', from: JANE, to: [who(SAM_MAIL)], subject: 'In the spam folder' });
     mail.add({ folderId: 'f_filed', from: JANE, to: [who('sam.alias@bluven.example')], subject: 'Filed by a rule', time: new Date(w.clock.current.getTime() - 3_600_000) });
 
-    expect(await run()).toEqual({ stored: 2, passedOver: 2, attachments: 0 });
+    expect(await run()).toEqual({ stored: 2, passedOver: 2, attachments: 0, leads: 0 });
     const stored = await db.emailMessage.findMany({ orderBy: { sentAt: 'desc' } });
     expect(stored.map((m) => [m.subject, m.direction, m.orderId === orderId])).toEqual([
       ['Question about the battery', 'IN', true],
@@ -381,7 +381,7 @@ describe('reading a mailbox', () => {
         { id: 'a3', name: 'photo.png', body: 'unreachable' },
       ],
     });
-    expect(await run()).toEqual({ stored: 1, passedOver: 0, attachments: 1 });
+    expect(await run()).toEqual({ stored: 1, passedOver: 0, attachments: 1, leads: 0 });
     const { emails } = await getOrderMail(sam(), orderId);
     expect(emails[0]!.attachments.map((a) => [a.fileName, a.available, a.mimeType, !!a.skippedReason])).toEqual([
       ['AGL bill.pdf', true, 'application/pdf', false],
@@ -495,7 +495,7 @@ describe('reading a mailbox', () => {
     mail.authFailed = true;
     const apiFor = (account: { address: string }) => (account.address === SAM_MAIL ? mail : alexMail);
 
-    expect(await syncAllMailboxes(ctx, apiFor)).toEqual({ mailboxes: 2, stored: 1, failed: 1, removed: 0, pausedUntil: null });
+    expect(await syncAllMailboxes(ctx, apiFor)).toEqual({ mailboxes: 2, stored: 1, leads: 0, failed: 1, removed: 0, pausedUntil: null });
     expect(await db.emailAccount.findFirstOrThrow({ where: { address: SAM_MAIL } })).toMatchObject({ needsReconnect: true, consecutiveFailures: 1, lastError: expect.stringContaining('401') });
     expect(await db.notification.count({ where: { userId: w.sam.id, type: 'mail.reconnect' } })).toBe(1);
     // It is not read again until it has been connected again, and connecting clears the flag.
@@ -531,7 +531,7 @@ describe('whose mail is kept', () => {
     alexMail.add({ folderId: 'f_sent', from: who('alex@bluven.example'), to: [who('accountant@firm.example')], subject: 'Re: Payroll figures' });
     alexMail.add({ from: JANE, to: [who('alex@bluven.example')], subject: 'Wrong salesperson?' });
 
-    expect(await run(alexMail)).toEqual({ stored: 0, passedOver: 3, attachments: 0 });
+    expect(await run(alexMail)).toEqual({ stored: 0, passedOver: 3, attachments: 0, leads: 0 });
     // Not kept, and not even opened.
     expect(alexMail.made('headers:')).toEqual([]);
     expect(await db.emailMessage.count()).toBe(0);

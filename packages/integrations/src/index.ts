@@ -2,6 +2,7 @@ export * from './pylon/client';
 export * from './pylon/webhook';
 export * from './pylon/events';
 export * from './bluven/pull';
+export * from './bluven/chat';
 export * from './net';
 export * from './zoho/client';
 export * from './mail/accounts';

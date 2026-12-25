@@ -16,7 +16,7 @@ import { CURRENT_DOCUMENT } from './reference';
 import { completeSystemTasks } from './timeline';
 
 export interface ChecklistItem {
-  /** Stable key: "address", "quote", "deposit", "rebate" or "doc:<type key>". */
+  /** Stable key: "address", "phone", "quote", "deposit", "rebate" or "doc:<type key>". */
   key: string;
   label: string;
   ok: boolean;
@@ -36,7 +36,7 @@ export interface Checklist {
  * customer accepted, the proof of the deposit, whether the job comes with a rebate, and a file
  * in each folder that is marked as required (out of the box the electricity bill, the photos of
  * where the system goes and the photos of the switchboard). Which folders are required is the
- * managers' to set.
+ * managers' to set. A phone number is on the list only while there is none.
  */
 export async function getHandoffChecklist(db: DbOrTx, orderId: string): Promise<Checklist> {
   const order = await db.order.findUniqueOrThrow({
@@ -44,6 +44,7 @@ export async function getHandoffChecklist(db: DbOrTx, orderId: string): Promise<
     select: {
       hasRebate: true,
       property: true,
+      customer: { select: { _count: { select: { phones: true } } } },
       quotes: { orderBy: { version: 'desc' }, select: { version: true, isAccepted: true, totalCents: true, currency: true, documentId: true, webProposalUrl: true } },
       deposits: { where: { status: { in: ['PENDING', 'CONFIRMED'] } }, orderBy: { submittedAt: 'desc' }, select: { status: true, amountCents: true, method: true, currency: true } },
     },
@@ -58,6 +59,11 @@ export async function getHandoffChecklist(db: DbOrTx, orderId: string): Promise<
     ok: addressOk,
     detail: addressOk ? formatAddress(p) : 'Street, suburb, state and postcode are all needed.',
   });
+
+  // Nearly everybody has one: only a lead from the website's chat can come with an e-mail address alone.
+  if (order.customer._count.phones === 0) {
+    items.push({ key: 'phone', label: 'Customer’s phone number', ok: false, detail: 'None on record. Operations has to be able to call the customer.' });
+  }
 
   const accepted = order.quotes.find((q) => q.isAccepted);
   const acceptedHasFile = !!accepted && (!!accepted.documentId || !!accepted.webProposalUrl);

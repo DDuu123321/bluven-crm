@@ -3,7 +3,8 @@
 // The website's CMS keeps every quote request and assessment in its own database and offers them
 // at GET /api/crm/leads?since=<ISO time> to whoever presents the shared key. The CRM asks once a
 // minute. Nothing has to change on the website, and nothing is lost while the CRM is down: the
-// next pull simply picks up where the last one stopped.
+// next pull simply picks up where the last one stopped. An enquiry from the website's chat that has
+// no phone number is not among them: see chat.ts.
 import { COMPONENTS, audit, ingestLeads, inTx, notifyRoles, nowOf, SOURCE_KEY, withJobLock, type Ctx, type IngestSummary } from '@bluven/core';
 import type { Db, Prisma } from '@bluven/db';
 
@@ -61,10 +62,13 @@ export interface BluvenPullOptions {
   fetchImpl?: typeof fetch;
 }
 
+/** Where on the website a lead from the chat came in, however it reached the CRM. */
+export const CHAT_SOURCE_DETAIL = 'website/ai-chat';
+
 const SOURCE_DETAIL: Record<string, string> = {
   WEBSITE_QUOTE: 'website/quote-form',
   WEBSITE_ASSESSMENT: 'website/assessment',
-  AI_CHAT: 'website/ai-chat',
+  AI_CHAT: CHAT_SOURCE_DETAIL,
   PARTNER: 'website/partner',
 };
 

@@ -99,7 +99,7 @@ export default async function UnassignedPage({ searchParams }: { searchParams: P
                       )}
                     </Td>
                     <Td className="text-slate-600">
-                      <div>{o.customer.phones[0]?.raw}</div>
+                      <div>{o.customer.phones[0]?.raw ?? t('No phone number')}</div>
                       <div className="text-xs text-slate-500">{o.customer.emails[0]?.email}</div>
                     </Td>
                     <Td className="max-w-56 text-slate-600">{formatAddress(o.property) || <span className="text-slate-300">—</span>}</Td>
@@ -170,7 +170,7 @@ async function LeadsToTake({ ctx, q, page }: { ctx: Ctx; q: string; page: number
                     <span className="ml-2 text-xs font-normal text-slate-500">{lead.orderNo}</span>
                   </p>
                   <p className="mt-0.5 text-sm text-slate-600">
-                    {[lead.area, lead.components.map((c) => t(c)).join(t(', ')), lead.monthlyBill !== null && t('Bill about ${monthlyBill}/month', { monthlyBill: lead.monthlyBill })].filter(Boolean).join(' · ')}
+                    {[lead.area, lead.components.map((c) => t(c)).join(t(', ')), lead.monthlyBill !== null && t('Bill about ${monthlyBill}/month', { monthlyBill: lead.monthlyBill }), lead.emailOnly && t('E-mail address only, no phone number')].filter(Boolean).join(' · ')}
                   </p>
                   <p className="mt-0.5 text-xs text-slate-500">
                     {t(lead.source)} · <span title={fmtDateTime(lead.leadCreatedAt)}>{relativeTime(lead.leadCreatedAt, now)}</span>

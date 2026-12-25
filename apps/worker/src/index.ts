@@ -136,7 +136,7 @@ if (mail) {
     everyMs: MINUTE,
     run: async () => {
       const r = await syncAllMailboxes(systemCtx(db, 'Mail'), mailApiFactory(db, { pace }));
-      const done = some([[r.stored, 'e-mails added to timelines'], [r.failed, 'mailboxes could not be read'], [r.removed, 'mailboxes disconnected because their owner may no longer have one']]);
+      const done = some([[r.stored, 'e-mails added to timelines'], [r.leads, 'enquiries taken over from the website’s chat'], [r.failed, 'mailboxes could not be read'], [r.removed, 'mailboxes disconnected because their owner may no longer have one']]);
       return [done, r.pausedUntil && r.failed ? `reading is paused until ${r.pausedUntil.toISOString()}` : ''].filter(Boolean).join('; ') || undefined;
     },
   });

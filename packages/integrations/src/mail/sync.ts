@@ -1,8 +1,10 @@
 // Reading connected mailboxes: what is exchanged with known customers goes onto their timeline, and
-// what anybody sends to after-sales, or writes to it on the website, opens a request. Everything
-// else is left where it is and never stored.
+// what anybody sends to after-sales, or writes to it on the website, opens a request. A new enquiry
+// that the website's chat hands over becomes a lead. Everything else is left where it is and never
+// stored.
 import { Prisma, type Db, type EmailAccount, type EmailDirection } from '@bluven/db';
 import {
+  SOURCE_KEY,
   addActivity,
   announceRequestMail,
   baseSubject,
@@ -42,9 +44,10 @@ import {
   type Role,
   type TempFile,
 } from '@bluven/core';
+import { takeChatEnquiry } from '../bluven/chat';
 import { MailApiError, type MailApi, type MailFolder, type MailListItem } from '../zoho/client';
-import { MAX_READ_ATTEMPTS, problemsOf, removeOrphanedMailboxes, supportAddressOf, type MailDeps, type ProblemMessage } from './accounts';
-import { answerTo, readWebsiteMail, websiteMailKind, type WebsiteMail } from './website';
+import { FIRST_SYNC_DAYS, MAX_READ_ATTEMPTS, problemsOf, removeOrphanedMailboxes, supportAddressOf, type MailDeps, type ProblemMessage } from './accounts';
+import { answerTo, isChatEnquiry, readWebsiteMail, websiteMailKind, type WebsiteMail } from './website';
 
 export interface MailFolderRef {
   id: string;
@@ -147,6 +150,8 @@ export interface MailSyncResult {
   /** Messages that were looked at and are not with a customer of this mailbox's owner, or were stored before. */
   passedOver: number;
   attachments: number;
+  /** Enquiries from the website's chat that became leads, or joined one. */
+  leads: number;
 }
 
 export type SyncAccount = EmailAccount & { user: { id: string; name: string; email: string; roles: string[] } };
@@ -470,12 +475,12 @@ export function placeMessage(
   return { customerId, direction, unknownSender, threadOrderId: earlier && earlier.customerId === customerId ? earlier.orderId : null, viaThread, support: toSupport, requestId };
 }
 
-/** Whether an address is the company's: a colleague's, a mailbox's, the CRM's own, or any other of its domain. */
-const isOurs = (address: string, own: Set<string>, internal: Set<string>, support: SupportMail): boolean => own.has(address) || internal.has(address) || domainOf(address) === domainOf(support.address);
+/** Whether an address is the company's: a colleague's, a mailbox's, the CRM's own, or any other of the domain of `one`, which is. */
+const isOurs = (address: string, own: Set<string>, internal: Set<string>, one: string): boolean => own.has(address) || internal.has(address) || domainOf(address) === domainOf(one);
 
 /** Received mail to after-sales that comes from an address of the company itself. */
 export const fromTheCompany = (item: MailListItem, folder: MailFolderRef, own: Set<string>, internal: Set<string>, support: SupportMail): boolean =>
-  folder.kind !== 'sent' && !!item.from && isOurs(item.from.address, own, internal, support) && addressedToSupport(item, 'IN', support);
+  folder.kind !== 'sent' && !!item.from && isOurs(item.from.address, own, internal, support.address) && addressedToSupport(item, 'IN', support);
 
 /**
  * Who is behind such a message. Mostly nobody else: it is a colleague's, or a notice of one of the
@@ -486,7 +491,7 @@ export const fromTheCompany = (item: MailListItem, folder: MailFolderRef, own: S
 export function writerBehind(item: MailListItem, headers: Record<string, string[]>, own: Set<string>, internal: Set<string>, support: SupportMail): { website: boolean; writer: Mailbox | null } | null {
   const kind = websiteMailKind(item.subject);
   if (kind === 'lead' || (kind === 'other' && ![...item.to, ...item.cc].some((m) => m.address === support.address))) return null;
-  const writer = answerTo(headers, (address) => isOurs(address, own, internal, support));
+  const writer = answerTo(headers, (address) => isOurs(address, own, internal, support.address));
   if (kind) return { website: true, writer };
   // "Jane Smith via Support" is how a group names the sender whose place it takes.
   return writer && { website: false, writer: { address: writer.address, name: writer.name || (/^['"]?(.*?\S)['"]?\s+via\s/i.exec(item.from!.name)?.[1] ?? '') } };
@@ -837,7 +842,7 @@ export async function syncMailbox(ctx: Ctx, accountId: string, api: MailApi, opt
   const db = ctx.db;
   const now = nowOf(ctx);
   let account: SyncAccount = await db.emailAccount.findUniqueOrThrow({ where: { id: accountId }, include: withUser });
-  const result: MailSyncResult = { stored: 0, passedOver: 0, attachments: 0 };
+  const result: MailSyncResult = { stored: 0, passedOver: 0, attachments: 0, leads: 0 };
   const budget = opts.maxCalls ?? MAX_CALLS_PER_MAILBOX;
   const meter = counted(api);
   const callsLeft = () => budget - meter.calls();
@@ -851,6 +856,10 @@ export async function syncMailbox(ctx: Ctx, accountId: string, api: MailApi, opt
   const internal = await internalAddresses(db);
   const own = new Set(account.addresses);
   const support = supportMailOf(account);
+  // As for the website's other leads, what was there before the mailbox was connected is history.
+  // While leads from the website are switched off, those from its chat stay where they are.
+  const website = await db.leadSource.findUnique({ where: { key: SOURCE_KEY.bluven }, select: { isActive: true } });
+  const enquiriesFrom = website?.isActive ? new Date(account.syncFrom.getTime() + FIRST_SYNC_DAYS * DAY_MS) : null;
   const involved = new Map<string, boolean>();
   const isInvolved = async (customerId: string): Promise<boolean> => {
     if (account.scope === 'ALL') return true;
@@ -958,6 +967,16 @@ export async function syncMailbox(ctx: Ctx, accountId: string, api: MailApi, opt
           continue;
         }
         try {
+          const enquiry = `${account.id}:${item.messageId}:chat-enquiry`;
+          if (enquiriesFrom && item.time >= enquiriesFrom && isChatEnquiry(item.subject) && !headersChecked.has(enquiry) && !!item.from && isOurs(item.from.address, own, internal, account.address)) {
+            if (callsLeft() < 1) {
+              unfinished = true;
+              break pages;
+            }
+            const html = await meter.api.getContent(account.providerAccountId, item.folderId, item.messageId);
+            if (await takeChatEnquiry(ctx, { subject: item.subject, html: html.slice(0, MAX_HTML), at: item.time })) result.leads++;
+            rememberChecked(enquiry);
+          }
           let headers: Record<string, string[]> | undefined;
           let web: FromWebsite | undefined;
           const ownMail = `${account.id}:${item.messageId}:own-mail`;
@@ -1080,6 +1099,7 @@ export async function syncMailbox(ctx: Ctx, accountId: string, api: MailApi, opt
 export interface MailSyncSummary {
   mailboxes: number;
   stored: number;
+  leads: number;
   failed: number;
   /** Mailboxes removed because their owner may no longer have one. */
   removed: number;
@@ -1124,7 +1144,7 @@ const ALERT_AFTER_FAILURES = 30;
  * again. When the provider says we ask too often, everything stops for a while.
  */
 export async function syncAllMailboxes(ctx: Ctx, apiFor: (account: EmailAccount) => MailApi, deps: MailDeps = {}): Promise<MailSyncSummary> {
-  const summary: MailSyncSummary = { mailboxes: 0, stored: 0, failed: 0, removed: 0, pausedUntil: null };
+  const summary: MailSyncSummary = { mailboxes: 0, stored: 0, leads: 0, failed: 0, removed: 0, pausedUntil: null };
   await withJobLock(ctx.db, 760601, async () => {
     const paused = await getMailPause(ctx.db);
     if (paused && paused.until > nowOf(ctx)) {
@@ -1142,6 +1162,7 @@ export async function syncAllMailboxes(ctx: Ctx, apiFor: (account: EmailAccount)
       try {
         const r = await syncMailbox(ctx, account.id, apiFor(account));
         summary.stored += r.stored;
+        summary.leads += r.leads;
         await ctx.db.emailAccount.update({ where: { id: account.id }, data: { lastSyncAt: now, lastOkAt: now, lastError: null, consecutiveFailures: 0 } });
       } catch (e) {
         summary.failed++;

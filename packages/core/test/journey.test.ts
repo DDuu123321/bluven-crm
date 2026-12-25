@@ -162,6 +162,13 @@ describe('the journey from a lead to a closed job', () => {
       ['doc:install_location', false],
       ['doc:meter_box', false],
     ]);
+    // Operations rings the customer. Only somebody who came with an e-mail address alone can be without a number.
+    const { customerId } = await db.order.findUniqueOrThrow({ where: { id: orderId } });
+    const numbers = await db.customerPhone.findMany({ where: { customerId } });
+    await db.customerPhone.deleteMany({ where: { customerId } });
+    expect((await getHandoffChecklist(db, orderId)).items.slice(0, 3).map((i) => [i.key, i.ok])).toEqual([['address', true], ['phone', false], ['quote', true]]);
+    await expect(pushOrder(as(sam, clock), { orderId })).rejects.toMatchObject({ code: 'validation', message: expect.stringContaining('Still missing: Customer’s phone number, ') });
+    await db.customerPhone.createMany({ data: numbers });
     for (const [key, name, n] of [['electricity_bill', 'bill.pdf', 0], ['install_location', 'garage-wall.png', 3], ['meter_box', 'meter-box.png', 4]] as const) {
       const file = name.endsWith('.pdf') ? pdf(key) : await png(n);
       await uploadDocument(as(sam, clock), { orderId, typeId: (await docType(key)).id, fileName: name, body: stream(file) });

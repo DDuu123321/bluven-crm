@@ -264,6 +264,8 @@ export interface ClaimableLead {
   area: string;
   components: string[];
   monthlyBill: number | null;
+  /** They left no phone number: whoever takes the lead has to write to them. */
+  emailOnly: boolean;
   source: string;
   leadCreatedAt: Date;
   /** Somebody had opened the job before it came back to the pool: the lead source is on record. */
@@ -286,6 +288,7 @@ export async function listClaimableLeads(ctx: Ctx, filters: Pick<OrderListFilter
         area: formatAddress({ ...o.property, addressLine1: '' }),
         components: details.components ?? [],
         monthlyBill: details.monthlyBill ?? null,
+        emailOnly: o.customer.phones.length === 0,
         source: o.source.name,
         leadCreatedAt: o.leadCreatedAt,
         opened: !!o.openedAt,

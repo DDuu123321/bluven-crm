@@ -64,7 +64,8 @@ spending alert.
   customer's mailbox. The other automatic e-mails have not been tried there yet. The notification mail relay has only
   been run against a local stand-in. The website's lead feed works: on 25 December the first test enquiry came from
   the live website into the live CRM. It is read from the website back end's default address on Railway;
-  `cms.bluven.com.au` works since the same day. Leads from before 21 December stay on the website. Since the same day the website sends the CRM every detail of
+  `cms.bluven.com.au` works since the same day. The website itself still uses the default address, which has to
+  stay until it has been changed over (section 4 of the deployment guide). Leads from before 21 December stay on the website. Since the same day the website sends the CRM every detail of
   a lead: what the customer asked for, their bill, timeline and notes, and the assessment's answers.
 - **English and Chinese:** since 23 December every page can be read in either, and each person chooses their
   own; what the assistant writes for colleagues is written in both. E-mails to customers stay in English.
@@ -76,6 +77,10 @@ spending alert.
 - **Taking leads:** since 25 December a salesperson can take a lead nobody has yet: opening the job makes it
   theirs, and of two people the first one gets it. Until then the phone number, the e-mail address and the street
   are not shown to them. Managers assign as before.
+- **Enquiries from the website's chat:** since 25 December somebody who leaves only an e-mail address there
+  becomes a lead as well. The website makes no quote request of them, it only sends a notice by e-mail; the CRM
+  reads that in whichever connected mailbox receives it. Such an order needs a phone number before it can be pushed to
+  operations. So far it has only been tried with messages written by the website's own code.
 - **Costs and invoices:** since 23 December a page of its own lists what every job costs, and the customer's
   tax invoice is made in the CRM. Both are finance's: they enter the costs and make the invoices, operations
   and managers read them. When the final payment is confirmed the invoice is written with the

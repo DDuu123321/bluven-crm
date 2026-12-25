@@ -22,7 +22,7 @@ let bluvenId: string;
 function intakeCtx() {
   return systemCtx(db, 'Bluven website');
 }
-async function ingest(leads: unknown[], opts: { backfill?: boolean; dryRun?: boolean } = {}) {
+async function ingest(leads: unknown[], opts: { backfill?: boolean; dryRun?: boolean; emailSuffices?: boolean; conversation?: string } = {}) {
   return ingestLeads(intakeCtx(), leads, { sourceId: bluvenId, requireExternalId: true, ...opts });
 }
 
@@ -205,6 +205,45 @@ describe('lead intake', () => {
       lead({ externalId: '3', phone: '0411 000 003', email: 'a3@example.com', address: '3 A St' }),
     ]);
     expect(res.results.map((r) => r.orderNo!.slice(-5))).toEqual(['00001', '00002', '00003']);
+  });
+
+  it('takes an e-mail address alone only where that is said to be enough', async () => {
+    const written = lead({ externalId: 'W1', phone: '' });
+    expect((await ingest([written])).results).toEqual([{ index: 0, ok: false, error: 'phone: is required' }]);
+    expect((await ingest([lead({ externalId: 'W2', phone: '', email: '' })], { emailSuffices: true })).results).toEqual([{ index: 0, ok: false, error: 'phone: is required' }]);
+    // A number that is given still has to be one.
+    expect((await ingest([lead({ externalId: 'W3', phone: '12' })], { emailSuffices: true })).results[0]).toMatchObject({ ok: false, error: 'phone: Please enter a valid phone number.' });
+
+    const first = await ingest([written], { emailSuffices: true });
+    expect(first.results[0]).toMatchObject({ ok: true, status: 'created' });
+    const { customer } = await db.order.findUniqueOrThrow({ where: { id: first.results[0]!.id! }, include: { customer: { include: { phones: true, emails: true } } } });
+    expect(customer.phones).toEqual([]);
+    expect(customer.emails).toMatchObject([{ email: 'jane@example.com', isPrimary: true, unconfirmed: false }]);
+
+    // Later they leave a number as well: the same person, the same order, and the number is their main one.
+    const second = await ingest([lead({ externalId: 'W4' })]);
+    expect(second.results[0]).toMatchObject({ status: 'duplicate', id: first.results[0]!.id });
+    expect(await db.customerPhone.findMany()).toMatchObject([{ customerId: customer.id, normalized: '+61412345678', isPrimary: true }]);
+    // One more without a number takes nothing away.
+    expect((await ingest([lead({ externalId: 'W5', phone: '' })], { emailSuffices: true })).results[0]).toMatchObject({ status: 'duplicate', id: first.results[0]!.id });
+    expect(await db.customerPhone.count()).toBe(1);
+  });
+
+  it('knows somebody who corrects their address by the conversation it came out of', async () => {
+    const said = (n: number, over: Record<string, unknown>) => ingest([lead({ externalId: `chat:7:${n}`, phone: '', ...over })], { emailSuffices: true, conversation: 'chat:7:' });
+    const first = await said(1, { email: 'jnae@example.com' });
+    const second = await said(2, { email: 'jane@example.com' });
+    expect(second.results[0]).toMatchObject({ status: 'duplicate', id: first.results[0]!.id });
+    expect(await db.customerEmail.findMany({ orderBy: { createdAt: 'asc' } })).toMatchObject([
+      { email: 'jnae@example.com', isPrimary: true, unconfirmed: false },
+      { email: 'jane@example.com', isPrimary: false, unconfirmed: true },
+    ]);
+    // Another conversation, whose number merely begins alike, is somebody else.
+    expect((await ingest([lead({ externalId: 'chat:71:1', phone: '', email: 'nora@example.com', firstName: 'Nora', address: '' })], { emailSuffices: true, conversation: 'chat:71:' })).results[0]).toMatchObject({ status: 'created' });
+    expect(await db.customer.count()).toBe(2);
+    // Whoever is known already is recognised by what they left, whatever the conversation said before.
+    const known = await ingest([lead({ externalId: 'K1', firstName: 'Kim', phone: '0400 111 222', email: 'kim@example.com', address: '5 Far Rd' })]);
+    expect((await said(3, { email: 'kim@example.com', firstName: 'Kim', address: '5 Far Rd' })).results[0]).toMatchObject({ status: 'duplicate', id: known.results[0]!.id });
   });
 
   it('refuses a switched-off source', async () => {

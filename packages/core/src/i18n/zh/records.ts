@@ -1713,4 +1713,6 @@ export const records: Catalogue = {
   'A salesperson has taken this lead in the meantime. Reload the page to see who.': '这条线索刚被一位销售领走了。刷新页面可以看到是谁。',
   '{changed} order assigned. {taken} had been taken by a salesperson in the meantime.': '分派了 {changed} 张订单。另有 {taken} 条已经被销售自己领走。',
   '{changed} orders assigned. {taken} had been taken by a salesperson in the meantime.': '分派了 {changed} 张订单。另有 {taken} 条已经被销售自己领走。',
+  'Customer’s phone number': '客户的电话号码',
+  'None on record. Operations has to be able to call the customer.': '还没有电话。运营要能给客户打电话。',
 };

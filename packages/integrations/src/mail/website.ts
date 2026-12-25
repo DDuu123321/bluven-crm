@@ -1,8 +1,9 @@
-// What the company's own website passes on to after-sales: its support form, and its chat once a
-// customer there needs a person. Both arrive as e-mail from an address of the company itself, so
-// who wrote is taken from what the message says: the address to answer, and the customer's details
-// in it. The website's side of this is described in docs/bluven-lead-forwarding-spec.md, part C.
-import { htmlToText, normalizeEmailAddress, parseAddressList, type Mailbox } from '@bluven/core';
+// What the company's own website passes on by e-mail: its support form, and its chat once a visitor
+// there needs a person, be it after-sales or sales. Both arrive from an address of the company
+// itself, so who wrote is taken from what the message says: the address to answer, and the
+// customer's details in it. The website's side of this is described in
+// docs/bluven-lead-forwarding-spec.md, part C.
+import { AU_STATES, htmlToText, normalizeEmail, normalizeEmailAddress, normalizePhone, parseAddressList, type Mailbox } from '@bluven/core';
 
 /** The subject the support form gives: "🛠 Support request — Jane Smith · Battery issue". */
 const FORM = /^[^\p{L}[]{0,8}support request\s*[—–-]\s*/iu;
@@ -26,6 +27,9 @@ export function websiteMailKind(subject: string): 'service' | 'other' | 'lead' |
   if (!chat) return null;
   return chat[1]!.toLowerCase() === 'after-sales' ? 'service' : 'other';
 }
+
+/** Whether a subject is that of a new enquiry which the chat hands to sales. */
+export const isChatEnquiry = (subject: string): boolean => CHAT.exec(subject)?.[1]?.toLowerCase() === 'new enquiry';
 
 /** Whoever a message is to be answered to, when that is somebody outside the company. */
 export const answerTo = (headers: Record<string, string[]>, ours: (address: string) => boolean): Mailbox | null => parseAddressList(headers['reply-to']?.join(', ')).find((m) => !ours(m.address)) ?? null;
@@ -68,9 +72,9 @@ function tableUnder(lines: string[], heading: RegExp, labels: string[]): Table {
   let to = from + 1;
   for (; to < lines.length; to++) {
     if (!lines[to]) continue;
-    const label = labels.find((l) => lines[to]!.toLowerCase().startsWith(`${l.toLowerCase()} `));
+    const label = labels.find((l) => new RegExp(`^${l}:? `, 'i').test(lines[to]!));
     if (!label) break;
-    const value = lines[to]!.slice(label.length).trim();
+    const value = lines[to]!.slice(label.length).replace(/^:/, '').trim();
     if (value !== '—') rows.push([label, value]);
   }
   return { rows, from, to };
@@ -107,5 +111,69 @@ export function readWebsiteMail(subject: string, html: string, reply: Mailbox | 
     phone: given('Phone').slice(0, 40),
     subject: topicOf(subject),
     text,
+  };
+}
+
+/** A new enquiry from the chat, as far as the CRM can make a lead of it. */
+export interface ChatEnquiry {
+  /** The website's number of the conversation. Null when the message does not say. */
+  conversation: string | null;
+  /** The website has made a quote request of it, which comes with its other leads. */
+  quoted: boolean;
+  /** Null when they left neither a phone number nor an e-mail address that can be used. */
+  lead: Record<string, unknown> | null;
+}
+
+/** "Ryde NSW 2112" in its parts, any of which can be missing. */
+function placeOf(where: string): { suburb: string; state: string; postcode: string } {
+  const words = where.split(' ');
+  const postcode = /^\d{4}$/.test(words.at(-1)!) ? words.pop()! : '';
+  const state = (AU_STATES as readonly string[]).includes(words.at(-1) ?? '') ? words.pop()! : '';
+  return { suburb: words.join(' '), state, postcode };
+}
+
+/**
+ * Reads a new enquiry that the chat hands to sales. What the salesperson gets to read is what the
+ * website puts on a quote request it makes of a chat, and the details it collected.
+ */
+export function readChatEnquiry(subject: string, html: string): ChatEnquiry {
+  // A colon between the two cells of a row, to tell where the label of a detail ends.
+  const lines = htmlToText(html.replace(/<\/td\s*>\s*(?=<td\b)/gi, ': </td>')).split('\n').map((l) => l.trim());
+  // Looked for from the end: above it stands what the visitor typed, which can be anything.
+  const closing = lines.filter((l) => /^(reply to this email to answer|the customer left no email)/i.test(l)).at(-1) ?? '';
+  const conversation = [...html.matchAll(/\/chat-conversations\/([A-Za-z0-9-]{1,40})(?![\w-])/g)].at(-1)?.[1] ?? null;
+  const quoted = /quote record \(#[^)]*\) was created/i.test(closing);
+
+  const contact = tableUnder(lines, /^customer$/i, ['Name', 'Phone', 'Email', 'Address', 'Request']);
+  const given = (label: string): string => contact.rows.find(([l]) => l === label)?.[1] ?? '';
+  const email = normalizeEmail(given('Email'));
+  const phone = given('Phone');
+  const callable = normalizePhone(phone).valid;
+  if (!email && !callable) return { conversation, quoted, lead: null };
+
+  const [firstName, ...rest] = (given('Name') || 'Website visitor').split(' ');
+  // The subject repeats the place, which tells it from the street: "Jane Smith, Ryde NSW 2112: a battery".
+  const address = given('Address');
+  const where = address.split(', ').map((_, i, parts) => parts.slice(i).join(', ')).find((end) => end && subject.replace(/\s+/g, ' ').includes(`, ${end}: `)) ?? '';
+  const needs = lines.findIndex((l) => /^what the customer needs$/i.test(l));
+  const talk = lines.findIndex((l, i) => i >= contact.to && /^full conversation$/i.test(l));
+  const notes = paragraphs(
+    ['Lead captured by Sunny (AI chat).', given('Request') && `Request: ${given('Request')}`].filter(Boolean).join('\n'),
+    between(lines, needs + 1, contact.from),
+    phone && !callable ? `Phone as they wrote it: ${phone}` : '',
+    talk < 0 ? '' : between(lines, contact.to, talk).replace(/\n{2,}/g, '\n'),
+  );
+  return {
+    conversation,
+    quoted,
+    lead: {
+      firstName: firstName!.slice(0, 100),
+      lastName: rest.join(' ').slice(0, 100),
+      phone: callable ? phone : '',
+      email: email ?? '',
+      address: address.slice(0, address.length - where.length).replace(/, $/, '').slice(0, 200),
+      ...placeOf(where),
+      notes: notes.slice(0, 5000),
+    },
   };
 }

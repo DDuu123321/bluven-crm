@@ -54,7 +54,6 @@ export async function updateCustomer(ctx: Ctx, input: UpdateCustomerInput): Prom
     if (!n.valid) errors.add(`phones.${i}`, `“${value}” is not a valid phone number.`);
     else if (!phones.some((p) => p.normalized === n.normalized)) phones.push({ raw: value, normalized: n.normalized });
   }
-  if (phones.length === 0 && !errors.any) errors.add('phones.0', 'At least one phone number is needed.');
   if (phones.length > MAX_CONTACT_POINTS) errors.add(`phones.${MAX_CONTACT_POINTS}`, `A customer can have at most ${MAX_CONTACT_POINTS} phone numbers.`);
 
   const emails: string[] = [];
@@ -72,6 +71,13 @@ export async function updateCustomer(ctx: Ctx, input: UpdateCustomerInput): Prom
       where: { id: order.customerId },
       include: { phones: { orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }] }, emails: { orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }] } },
     });
+
+    // An enquiry from the website's chat can come with an e-mail address alone, and the salesperson
+    // still has to be able to correct the name. A number we have is not given up, though.
+    if (phones.length === 0 && (customer.phones.length > 0 || emails.length === 0)) {
+      errors.add('phones.0', customer.phones.length > 0 ? 'At least one phone number is needed.' : 'Enter a phone number or an e-mail address.');
+      errors.throwIfAny();
+    }
 
     // Mail from the company's own people is never filed on a customer: it would put colleagues'
     // correspondence on the record. An address of a CRM user or of a connected mailbox on a customer

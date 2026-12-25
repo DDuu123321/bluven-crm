@@ -227,6 +227,22 @@ describe('contact details that belong to another customer', () => {
   });
 });
 
+describe('a customer without a phone number', () => {
+  it('can be edited as long as there is an e-mail address, and keeps a number once there is one', async () => {
+    const res = await ingestLeads(systemCtx(db, 'Intake'), [lead({ externalId: 'chat:1:a', phone: '', firstName: 'Website', lastName: 'visitor' })], { sourceId: bluvenId, requireExternalId: true, emailSuffices: true });
+    const orderId = res.results[0]!.id!;
+    await assignOrders(as(manager), { orderIds: [orderId], ownerId: sam.id });
+    const save = (over: Record<string, unknown>) => updateCustomer(as(sam), { orderId, firstName: 'Jane', lastName: 'Smith', notes: '', phones: ['', ''], emails: ['jane@example.com', ''], ...over });
+    await expect(save({ emails: [''] })).rejects.toMatchObject({ fieldErrors: { 'phones.0': 'Enter a phone number or an e-mail address.' } });
+    await expect(save({ phones: ['nope'] })).rejects.toMatchObject({ fieldErrors: { 'phones.0': expect.stringContaining('not a valid phone number') } });
+    await save({});
+    expect(await db.customer.findFirstOrThrow({ include: { phones: true, emails: true } })).toMatchObject({ firstName: 'Jane', lastName: 'Smith', phones: [], emails: [{ email: 'jane@example.com' }] });
+    await save({ phones: ['0412 345 678'] });
+    await expect(save({})).rejects.toMatchObject({ fieldErrors: { 'phones.0': 'At least one phone number is needed.' } });
+    expect(await db.customerPhone.count()).toBe(1);
+  });
+});
+
 describe('matching details', () => {
   it('recognises a local landline as the same number written in full, using the state', async () => {
     const first = await ingest([lead({ externalId: 'a', phone: '(02) 9123 4567', email: undefined })]);

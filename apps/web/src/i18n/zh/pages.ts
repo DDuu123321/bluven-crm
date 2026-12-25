@@ -1996,4 +1996,10 @@ export const pages: Catalogue = {
   'No leads match your search': '没有符合搜索的线索',
   'No leads to take right now': '现在没有可以领的线索',
   'Search by name, suburb or postcode.': '可以按姓名、区或邮编搜索。',
+  'No phone number': '没有电话',
+  'E-mail address only, no phone number': '只留了邮箱，没有电话',
+  'What the website writes to this mailbox about a chat visitor who left an e-mail address and no phone number becomes a lead.': '有人在网站聊天里只留了邮箱、没留电话时，网站发到这个邮箱的通知会变成一条线索。',
+  'Chat visitors who leave an e-mail address and no phone number come in by e-mail: from the message the website sends to its Lead Notification Email. That mailbox has to be connected to the CRM.': '在网站聊天里只留了邮箱、没留电话的客户，是从邮件里收进来的：网站会发一封通知到后台设置的 Lead Notification Email，那个邮箱要连接到 CRM。',
+  'Last one received {date}.': '上次收到是 {date}。',
+  'None so far.': '到目前为止还没有。',
 };

@@ -1,6 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { E2E } from '../env';
-import { shot, signIn, state } from './helpers';
+import { openTab, readMailboxes, shot, signIn, state } from './helpers';
 
 // Leads nobody has yet: salespeople take them by themselves, managers still hand them out, and
 // whoever does both can do either.
@@ -122,4 +123,59 @@ test('whoever manages and sells hands leads out and takes them, from the list an
   await expect(page.getByText('The pool is empty')).toBeVisible();
   expect(errors).toEqual([]);
   await context.close();
+});
+
+test('whoever left the website’s chat only an e-mail address comes in by e-mail, and is written to', async ({ browser }) => {
+  // The website writes to the office, in the mailbox that Sam has connected. The message is one its own code made.
+  const { enquiry } = JSON.parse(readFileSync(new URL('../../packages/integrations/test/fixtures/website-mails.json', import.meta.url), 'utf8')) as { enquiry: { subject: string; replyTo: string; html: string } };
+  const res = await fetch(`${E2E.zohoUrl}/__test/receive`, { method: 'POST', body: JSON.stringify({ from: 'website@bluven.example', fromName: 'Bluven Energy', ...enquiry }) });
+  expect(res.status).toBe(200);
+  expect(readMailboxes()).toMatchObject({ leads: 1, stored: 0, failed: 0 });
+
+  const manager = await signIn(browser, 'manager');
+  await pool(manager.page).click();
+  const listed = manager.page.getByRole('row').filter({ hasText: 'Nora Jane Nash' });
+  await expect(listed).toContainText('No phone number');
+  await expect(listed).toContainText('nora@home.example');
+  await manager.context.close();
+
+  const { context, page } = await signIn(browser, 'alex');
+  await pool(page).click();
+  await expect(row(page, 'Nora Jane Nash')).toContainText('Rockingham WA 6168 · E-mail address only, no phone number');
+  expect(await page.content()).not.toContain('nora@home.example');
+  await shot(page, '52-lead-without-a-number');
+  await row(page, 'Nora Jane Nash').getByRole('button', { name: 'Open job' }).click();
+  await page.getByRole('dialog').getByLabel('Lead source').selectOption({ label: 'Bluven website' });
+  await page.getByRole('dialog').getByRole('button', { name: 'Open job' }).click();
+  await page.waitForURL(/\/orders\/ord_/);
+  await expect(page.getByRole('link', { name: 'nora@home.example' }).filter({ visible: true }).first()).toBeVisible();
+  await page.getByText('What they submitted').first().click();
+  await expect(page.getByText('Wants a battery added to a 6.6 kW system from 2021 & backup for the fridge.', { exact: false }).filter({ visible: true }).first()).toBeVisible();
+  await shot(page, '53-job-without-a-number');
+
+  // The name can be put right without a number. Operations gets the order only with one.
+  const dialog = page.getByRole('dialog', { name: 'Edit customer' });
+  const save = async (fill: () => Promise<void>) => {
+    await page.getByRole('button', { name: 'Edit', exact: true }).first().click();
+    await fill();
+    await dialog.getByRole('button', { name: 'Save' }).click();
+    await expect(dialog).toBeHidden();
+  };
+  await save(() => dialog.getByLabel('Last name').fill('Nash'));
+  await expect(page.locator('h1')).toContainText('Nora Nash');
+  await openTab(page, 'Handoff');
+  const missing = page.getByRole('listitem').filter({ hasText: 'Customer’s phone number' });
+  await expect(missing).toContainText('Operations has to be able to call the customer.');
+  await missing.getByRole('link', { name: 'Fix' }).click();
+  await save(() => dialog.getByLabel('Phone 1').fill('0491 570 156'));
+  await openTab(page, 'Handoff');
+  await expect(page.getByText('Installation address').first()).toBeVisible();
+  await expect(missing).toHaveCount(0);
+  await context.close();
+
+  const admin = await signIn(browser, 'admin');
+  await admin.page.goto('/settings/intake-channels');
+  await expect(admin.page.getByText(/Chat visitors who leave an e-mail address .* Last one received /)).toBeVisible();
+  await shot(admin.page, '54-intake-channels');
+  await admin.context.close();
 });

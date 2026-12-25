@@ -38,7 +38,7 @@ export async function HandoffTab({ ctx, header, editable, staff }: { ctx: Ctx; h
         />
         <ul className="divide-y divide-slate-100">
           {checklist.items.map((item) => {
-            const href = item.key === 'address' ? base : item.key === 'rebate' ? `${base}?tab=handoff#handoff-rebate` : item.typeId ? `${base}?tab=documents#type-${item.key.replace('doc:', '')}` : `${base}?tab=deal`;
+            const href = item.key === 'address' || item.key === 'phone' ? base : item.key === 'rebate' ? `${base}?tab=handoff#handoff-rebate` : item.typeId ? `${base}?tab=documents#type-${item.key.replace('doc:', '')}` : `${base}?tab=deal`;
             return (
               <li key={item.key} className="flex items-start gap-3 px-5 py-3">
                 <span

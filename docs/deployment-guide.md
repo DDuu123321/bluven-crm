@@ -1,6 +1,6 @@
 # Bluven CRM 部署与上线指南
 
-版本：v1.14
+版本：v1.15
 日期：2026-12-25
 读者：负责安装、上线和日常维护系统的人
 
@@ -15,7 +15,7 @@ CRM 的地址是 **`https://crm.bluven.com.au`**。它和网站用同一个域�
 | 地址 | 是什么 | 跑在哪 |
 |---|---|---|
 | `bluven.com.au`、`www.bluven.com.au` | 网站 | Netlify |
-| `cms.bluven.com.au`，2026-12-25 起能用；Railway 给的默认域名同时保留 | 网站后台（Payload） | Railway |
+| `cms.bluven.com.au`，2026-12-25 起能用；Railway 给的默认域名同时保留，现在不能删 | 网站后台（Payload） | Railway |
 | `crm.bluven.com.au` | CRM（本系统） | Railway，见第 2 节 |
 
 2026-12-16 查了 `bluven.com.au` 公开的 DNS 记录：
@@ -23,7 +23,7 @@ CRM 的地址是 **`https://crm.bluven.com.au`**。它和网站用同一个域�
 - 域名服务器是 `ns1.crazydomains.com` 和 `ns2.crazydomains.com`，所以 DNS 在 Crazy Domains 管理。账号里有 Premium DNS 这项产品，记录在那里加。
 - 根域名和 `www` 指向 Netlify，也就是网站。
 - 邮件（MX）记录指向 Zoho（`mx.zoho.com.au` 等），也就是公司邮箱。
-- `cms.bluven.com.au` 当时查不到。2026-12-21 在 Railway 上把它加给了网站后台，Crazy Domains 里加了两条记录；12 月 25 日证书签发，后台的登录页和给 CRM 取线索的接口从这个地址都有回答。网站自己仍然用 Railway 给的默认域名，首页上的图片就是从那里取的，所以默认域名不要删。
+- `cms.bluven.com.au` 当时查不到。2026-12-21 在 Railway 上把它加给了网站后台，Crazy Domains 里加了两条记录；12 月 25 日证书签发，后台的登录页和给 CRM 取线索的接口从这个地址都有回答。网站自己仍然用 Railway 给的默认域名，图片、表单和聊天都靠它，所以默认域名现在不能删。要改用 `cms.bluven.com.au`，步骤在第 4 节。
 
 只需要在 Crazy Domains 加一条 `crm` 记录（做法见 2.6），不用买新域名，也不影响网站和公司邮箱。
 
@@ -401,7 +401,15 @@ Usage 页的 **Set Usage Limits** 可以设两种上限，要工作区的管理�
 
 **网站后台的地址。** 用 `https://cms.bluven.com.au`，它 2026-12-25 起能用。Railway 给的默认域名一样能用，在网站后台服务的 **Settings → Networking** 列着，以 `.up.railway.app` 结尾。先前用默认域名接通的，把 CRM 的 `BLUVEN_LEADS_URL` 改成 `https://cms.bluven.com.au/api/crm/leads` 就行：CRM 记的是取到了哪个时间，不跟地址绑在一起，换地址不会漏线索，也不会重复。
 
-默认域名不要删：网站的页面和图片现在都从它取。网站后台的管理页面也先用默认域名打开，换到 `cms.bluven.com.au` 要另外改网站一侧的设置（网站后台的 `SERVER_URL`，以及网站在 Netlify 上的 `CMS_URL`、`NEXT_PUBLIC_CMS_URL`），这和接 CRM 无关。
+**默认域名现在不能删。** 网站的图片、报价和售后表单、聊天都从它走，网站后台的管理页面也先用它打开。2026-12-25 删掉过一次：网站的图片全部不显示，表单和聊天都提交不了。在 Settings → Networking 点 Generate Domain 重新生成，当时拿到的还是原来的名字，网站随即恢复。CRM 这边不丢线索，恢复之后自动补上；但那段时间里在网站上填表单的人，提交是失败的，找不回来。
+
+**要把网站也换到 `cms.bluven.com.au`，按下面的顺序做。** 不急，和接 CRM 无关。每一步做完网站都照常能用：
+
+1. Railway → 网站后台服务 → Variables：`SERVER_URL` 和 `PAYLOAD_PUBLIC_SERVER_URL` 都改成 `https://cms.bluven.com.au`，点 Deploy。两个都要改，后一个在构建时写进管理页面。部署完成之后，管理页面从 `https://cms.bluven.com.au/admin` 打开。
+2. Netlify → 网站 → 环境变量：`CMS_URL` 和 `NEXT_PUBLIC_CMS_URL` 都改成 `https://cms.bluven.com.au`，然后重新部署一次。这两个值也是构建时写进网页的，只改变量不生效。
+3. Railway → CRM 服务 → Variables：`BLUVEN_LEADS_URL` 改成 `https://cms.bluven.com.au/api/crm/leads`，点 Deploy。
+4. 检查。首页和项目页的图片都在；报价表单、售后表单和聊天各试一次；CRM 的 Intake channels 显示 Connected。再在浏览器里打开首页的网页源代码，搜 `up.railway.app`，搜不到才说明网站不再用默认域名。
+5. 全部正常之后，才能删默认域名。
 
 **网站后台的密钥已经设好了。** 同一天不带密钥去取了一次，网站后台回答 401，不是 503。按网站的代码，没设 `CRM_SYNC_KEY` 时回答 503，所以这把密钥已经设了。到 Railway → 网站后台服务 → Variables 里复制 `CRM_SYNC_KEY` 的值，跳过下面第 1、2 步，直接做第 3 步。想换一把新的，照第 1、2 步做。网站后台会因此重新部署，挑没人在网站上提交的时候做。
 
@@ -422,6 +430,7 @@ Usage 页的 **Set Usage Limits** 可以设两种上限，要工作区的管理�
 - **不会丢，也不会重复。** 网站自己保存着每条线索。CRM 停机期间的线索，恢复后下一分钟就会补上。同一条线索只会进来一次。
 - **连续失败会提醒。** 连续 5 次取不到时，管理员会收到一条通知。
 - **带过来的信息是全的。** 2026-12-21 起，网站的接口除了联系方式和地址，还给房屋类型、想要的产品和大小、电费、时间计划、方便联系的时间、备注，以及评估问卷的答案和结论，见 `docs/bluven-lead-forwarding-spec.md` A.4。在那之前进来的线索没有这些。
+- **聊天里只留了邮箱的咨询从邮件进来。** 客户在网站聊天里没留电话时，网站不建询价，只发一封通知信。CRM 从这封信里把它建成线索，条件是收信的邮箱已经连接到 CRM（第 7 节），连在谁的账号下都行。是哪个邮箱，看网站后台 Site Settings 里的 **Lead Notification Email**，空着就是公司的公共邮箱；同一页的 **Email the team when the AI chat hands a case over** 要开着。连好之后，Intake channels 页的 Bluven website 一栏写着上次收到的时间。哪些不进来、怎么测试，见 `docs/bluven-lead-forwarding-spec.md` 的 C.3 和 C.5。
 
 ---
 
@@ -536,7 +545,7 @@ Pylon 那边，进入 Settings → Integrations & API → API settings：
 
 ### 7.3 它读什么，不读什么
 
-- **只保存和客户往来的邮件。** 售后邮箱除外，见 7.6。判断依据是客户资料上的邮箱地址，并且这位客户得是邮箱主人自己的客户（见 7.2 的保留范围）。此外只保存已经在跟进的会话里的后续来信，例如客户换了一个地址回信。邮箱里的其他邮件一概不保存，也不会被打开。
+- **只保存和客户往来的邮件。** 售后邮箱除外，见 7.6。网站聊天发来的新咨询通知会被读出来变成线索，见第 4 节，信本身不保存。判断依据是客户资料上的邮箱地址，并且这位客户得是邮箱主人自己的客户（见 7.2 的保留范围）。此外只保存已经在跟进的会话里的后续来信，例如客户换了一个地址回信。邮箱里的其他邮件一概不保存，也不会被打开。
 - 读取收件箱、已发送和自己建的文件夹。不删除、不移动、不标记已读。
 - 各个邮箱轮流读，一轮接一轮。收件箱和已发送每一轮都读；自己建的文件夹每一轮读一个，轮着来，最多 20 个。邮箱不多时客户来信一两分钟内出现，邮箱多或者正在补读旧邮件时会慢一些。
 - 新客户的邮箱地址录进 CRM、一张订单新分配给某位销售、或者运营新接收了一张订单之后，半小时内会回头把最近两周的往来补进来。每个文件夹最多往回看 5000 封。

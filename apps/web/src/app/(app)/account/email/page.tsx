@@ -86,6 +86,7 @@ export default async function EmailAccountPage({ searchParams }: { searchParams:
                 ? t('E-mail with customers who are in the CRM is kept, and what people write to {address}, also when they are not on record yet. Mailings, automatic answers and e-mail between colleagues are left alone and are not stored.', { address: mailbox.supportAddress })
                 : t('Only e-mail to or from customers who are in the CRM is kept. Everything else in your mailbox is left alone and is not stored.')}
             </li>
+            <li>{t('What the website writes to this mailbox about a chat visitor who left an e-mail address and no phone number becomes a lead.')}</li>
             <li>{t('The CRM reads your inbox, your sent folder and folders of your own. It does not delete, move or mark anything.')}</li>
             <li>{t('You can disconnect at any time. What is already on customers’ orders stays there.')}</li>
           </ul>

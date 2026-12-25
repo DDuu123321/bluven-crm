@@ -42,7 +42,8 @@ export interface LeadInput {
 
   firstName: string;
   lastName?: string;
-  phone: string;
+  /** Left out only where an e-mail address is enough (see ParseLeadOptions.emailSuffices). */
+  phone?: string;
   email?: string;
   address?: string;
   suburb?: string;
@@ -96,6 +97,8 @@ export type ParseLeadResult = { ok: true; lead: LeadInput } | { ok: false; error
 export interface ParseLeadOptions {
   /** API callers must send an externalId so that retries are idempotent. */
   requireExternalId: boolean;
+  /** Take a lead that has an e-mail address and no phone number. Otherwise the number is required. */
+  emailSuffices?: boolean;
   /** Reference time for the "not in the future" check on createdAt. */
   now?: Date;
 }
@@ -179,7 +182,7 @@ export function parseLead(raw: unknown, opts: ParseLeadOptions): ParseLeadResult
       throw new LeadError('lead: must be an object');
     }
     const o = raw as Record<string, unknown>;
-    const lead: LeadInput = { firstName: '', phone: '' };
+    const lead: LeadInput = { firstName: '' };
 
     // ---- identity
     const firstName = optString(o, 'firstName', 100);
@@ -189,13 +192,14 @@ export function parseLead(raw: unknown, opts: ParseLeadOptions): ParseLeadResult
     if (lastName) lead.lastName = lastName;
 
     const phoneRaw = o.phone;
-    if (isBlank(phoneRaw)) return fail('phone', 'is required');
-    if (typeof phoneRaw !== 'string' && typeof phoneRaw !== 'number') {
-      return fail('phone', 'Please enter a valid phone number.');
-    }
-    const phone = String(phoneRaw).trim();
-    if (!normalizePhone(phone).valid) return fail('phone', 'Please enter a valid phone number.');
-    lead.phone = phone;
+    if (!isBlank(phoneRaw)) {
+      if (typeof phoneRaw !== 'string' && typeof phoneRaw !== 'number') {
+        return fail('phone', 'Please enter a valid phone number.');
+      }
+      const phone = String(phoneRaw).trim();
+      if (!normalizePhone(phone).valid) return fail('phone', 'Please enter a valid phone number.');
+      lead.phone = phone;
+    } else if (!opts.emailSuffices) return fail('phone', 'is required');
 
     const emailRaw = optString(o, 'email', 254);
     if (emailRaw) {
@@ -203,6 +207,7 @@ export function parseLead(raw: unknown, opts: ParseLeadOptions): ParseLeadResult
       if (!email) return fail('email', 'Please enter a valid email address.');
       lead.email = email;
     }
+    if (!lead.phone && !lead.email) return fail('phone', 'is required');
 
     // ---- address
     const address = optString(o, 'address', 200);

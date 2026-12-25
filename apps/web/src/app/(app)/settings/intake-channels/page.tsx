@@ -1,10 +1,10 @@
 import { notFound } from 'next/navigation';
 import { can, getConfig, hostOf } from '@bluven/core';
-import { getBluvenPullState } from '@bluven/integrations';
+import { getBluvenPullState, lastChatEnquiryAt } from '@bluven/integrations';
 import { retell, rich, t } from '#i18n';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
 import { Badge, Card, CardBody, CardHeader, Checkbox, Input, Label, PageHeader, Select, Table, Td } from '@/components/ui';
-import { fmtDate, fmtDateTime } from '@/lib/fmt';
+import { fmtDate, fmtDateTime, sentenceGap } from '@/lib/fmt';
 import { pageTitle, requireSession } from '@/lib/session';
 import { createLeadSourceAction, revokePreviousTokenAction, rotateTokenAction, updateLeadSourceAction } from '../actions';
 import { TokenButton } from './token-button';
@@ -22,6 +22,7 @@ export default async function IntakeChannelsPage() {
   const website = getConfig().bluvenLeads;
   const pulling = !!(website.url && website.key);
   const pull = pulling ? await getBluvenPullState(ctx.db) : null;
+  const lastChat = await lastChatEnquiryAt(ctx.db);
   // The worker asks once a minute. Several minutes of silence mean it is not running.
   const stale = !!pull?.lastRunAt && now.getTime() - new Date(pull.lastRunAt).getTime() > 5 * 60_000;
 
@@ -92,6 +93,11 @@ export default async function IntakeChannelsPage() {
               {!pull?.lastError && stale && <p className="font-medium text-amber-700">{t('No check for more than five minutes. Is the worker process running?')}</p>}
             </>
           )}
+          <p>
+            {t('Chat visitors who leave an e-mail address and no phone number come in by e-mail: from the message the website sends to its Lead Notification Email. That mailbox has to be connected to the CRM.')}
+            {sentenceGap()}
+            {lastChat ? t('Last one received {date}.', { date: fmtDateTime(lastChat) }) : t('None so far.')}
+          </p>
         </CardBody>
       </Card>
 

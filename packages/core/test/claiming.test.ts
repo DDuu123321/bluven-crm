@@ -114,9 +114,16 @@ describe('what a salesperson sees before the lead is theirs', () => {
     expect(await claimableLeadCount(as(w.sam))).toBe(2);
     // The one that has waited longest comes first.
     expect(rows.map((l) => l.id)).toEqual([first.orderId, second.orderId]);
-    expect(rows[0]).toMatchObject({ name: 'Jane Smith', area: 'Parramatta NSW 2150', components: ['Solar', 'Battery'], monthlyBill: 320, source: 'Bluven website', opened: false });
+    expect(rows[0]).toMatchObject({ name: 'Jane Smith', area: 'Parramatta NSW 2150', components: ['Solar', 'Battery'], monthlyBill: 320, emailOnly: false, source: 'Bluven website', opened: false });
     const said = JSON.stringify(rows);
     for (const hidden of ['0412', '412345678', 'jane@example.com', 'Sample St', '0499', 'Other Rd', 'second@']) expect(said, hidden).not.toContain(hidden);
+  });
+
+  it('says when there is no phone number to ring', async () => {
+    await ingestLeads(systemCtx(db, 'Bluven website', w.clock.now), [lead({ phone: '' })], { sourceId: (await source('bluven-website')).id, requireExternalId: true, emailSuffices: true });
+    const { rows } = await listClaimableLeads(as(w.sam, w.clock), {});
+    expect(rows).toMatchObject([{ name: 'Jane Smith', emailOnly: true }]);
+    expect(JSON.stringify(rows)).not.toContain('jane@');
   });
 
   it('cannot be found out by searching for it', async () => {
