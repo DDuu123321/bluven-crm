@@ -150,9 +150,9 @@ function viewWhere(view: OrderListView): Prisma.OrderWhereInput {
 }
 
 /**
- * The orders somebody knows a customer by. After-sales and the managers know every customer:
- * whoever calls has to be found, also while the order is still with sales. A salesperson knows
- * their own, operations those that were pushed to them.
+ * The orders somebody knows a customer by. After-sales and the managers know all orders of a
+ * customer; whom after-sales comes across in the first place is narrower, see listCustomers. A
+ * salesperson knows their own, operations those that were pushed to them.
  */
 export function customerOrdersWhere(actor: UserActor): Prisma.OrderWhereInput {
   if (can(actor, 'support.work')) return {};

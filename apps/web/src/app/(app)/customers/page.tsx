@@ -1,7 +1,7 @@
 import Form from 'next/form';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { CUSTOMER_VIEWS, CUSTOMER_VIEW_LABEL, can, customerViewCounts, formatKw, formatKwh, listCustomers, type CustomerOrder, type CustomerView } from '@bluven/core';
+import { CUSTOMER_VIEWS, CUSTOMER_VIEW_LABEL, can, customerViewCounts, formatKw, formatKwh, listCustomers, listsBuyersOnly, type CustomerOrder, type CustomerView } from '@bluven/core';
 import { t } from '#i18n';
 import { Badge, Card, EmptyState, Input, PageHeader, Pagination, StageBadge, Table, Tabs, Td, buttonClass } from '@/components/ui';
 import { fmtDate } from '@/lib/fmt';
@@ -24,18 +24,20 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
   const view: CustomerView = CUSTOMER_VIEWS.find((v) => v === asked) ?? (q ? 'all' : 'jobs');
   // Operations only knows orders that were pushed to them: nothing of theirs is still with sales, unless it came back.
   const [result, counts] = await Promise.all([listCustomers(ctx, { view, q, page: Number(one(sp.page) ?? '1') || 1 }), customerViewCounts(ctx)]);
-  const everybody = can(user, 'support.work');
+  const buyers = listsBuyersOnly(user);
 
   return (
     <>
       <PageHeader
         title={t('Customers')}
         description={
-          everybody
-            ? t('Everybody we have worked for or are working for. Open a customer to see all their orders, e-mails and requests.')
-            : can(user, 'orders.work')
-              ? t('The customers whose orders are or were yours. Open one to see their orders, e-mails and requests.')
-              : t('The customers whose orders are or were with operations. Open one to see their orders, e-mails and requests.')
+          buyers
+            ? t('Everybody who has paid a deposit or got in touch with after-sales. Open a customer to see all their orders, e-mails and requests.')
+            : can(user, 'support.work')
+              ? t('Everybody we have worked for or are working for. Open a customer to see all their orders, e-mails and requests.')
+              : can(user, 'orders.work')
+                ? t('The customers whose orders are or were yours. Open one to see their orders, e-mails and requests.')
+                : t('The customers whose orders are or were with operations. Open one to see their orders, e-mails and requests.')
         }
       />
       <Tabs current={view} tabs={CUSTOMER_VIEWS.map((v) => ({ key: v, label: t(CUSTOMER_VIEW_LABEL[v]), href: withParams('/customers', { view: v === 'jobs' && !q ? undefined : v, q }), count: q ? undefined : counts[v] }))} />
@@ -54,7 +56,9 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
 
       <Card>
         {result.rows.length === 0 ? (
-          <EmptyState title={q ? t('No customer matches your search') : t('No customers here')}>{q ? t('Try fewer words, or search by phone number or order number.') : undefined}</EmptyState>
+          <EmptyState title={q ? t('No customer matches your search') : t('No customers here')}>
+            {!q ? undefined : buyers ? t('To find somebody who is still with sales, enter their whole phone number, e-mail address or order number.') : t('Try fewer words, or search by phone number or order number.')}
+          </EmptyState>
         ) : (
           <>
             <Table head={[t('Customer'), t('Contact|details'), t('Orders'), t('System|installed'), t('Salesperson'), t('Dates')]}>

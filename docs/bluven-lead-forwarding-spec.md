@@ -33,7 +33,7 @@
 只需要两边填同一把密钥，步骤见 `docs/deployment-guide.md` 第 4 节：
 
 - 网站后台（Railway 上的 CMS 服务）：`CRM_SYNC_KEY=<密钥>`
-- CRM：`BLUVEN_LEADS_URL=https://<网站后台的地址>/api/crm/leads`，`BLUVEN_LEADS_KEY=<同一把密钥>`。网站后台的地址用 `cms.bluven.com.au`，2026-12-25 起能用。网站自己同一天也改用了它；Railway 给的默认域名什么时候能删，见部署指南第 4 节。同一天查到网站后台的 `CRM_SYNC_KEY` 已经设好：不带密钥去取，回答的是 401，不是 503。CRM 这边填它的值即可
+- CRM：`BLUVEN_LEADS_URL=https://<网站后台的地址>/api/crm/leads`，`BLUVEN_LEADS_KEY=<同一把密钥>`。网站后台的地址用 `cms.bluven.com.au`，2026-12-25 起能用。网站自己同一天也改用了它；Railway 给的默认域名当天已经删掉，见部署指南第 4 节。同一天查到网站后台的 `CRM_SYNC_KEY` 已经设好：不带密钥去取，回答的是 401，不是 503。CRM 这边填它的值即可
 
 接通后在 CRM 的 Administration → Intake channels 页能看到连接状态、最近一次检查时间和最近一条线索的到达时间。
 

@@ -116,6 +116,9 @@ export function isSalesEditableStage(stage: OrderStage): boolean {
   return SALES_EDITABLE.has(stage);
 }
 
+/** The stages of an order whose customer has bought: the deposit is paid, whatever came after. */
+export const SOLD_STAGES: OrderStage[] = ['DEPOSIT_PAID', 'PUSHED', 'RETURNED', 'IN_PROGRESS', 'INSTALLED', 'COMPLETED'];
+
 /** The stages after operations has accepted an order, for filters. */
 export const OPERATIONS_STAGES: OrderStage[] = ['IN_PROGRESS', 'INSTALLED', 'COMPLETED'];
 

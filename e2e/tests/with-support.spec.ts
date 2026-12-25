@@ -238,6 +238,55 @@ test('a call is taken down on the customer’s page, goes to operations, and com
   await sue.context.close();
 });
 
+test('somebody who is still with sales is found by their number, and passed on to who looks after them', async ({ browser }) => {
+  const sue = await signIn(browser, 'support');
+  await menu(sue.page).getByRole('link', { name: 'Customers' }).click();
+  const search = async (q: string) => {
+    await sue.page.getByLabel('Search', { exact: true }).fill(q);
+    await sue.page.getByRole('button', { name: 'Search', exact: true }).click();
+  };
+  // Mia has not bought and has not been in touch: she is in no list, and her name leads nowhere.
+  await sue.page.getByRole('link', { name: /^Everyone/ }).click();
+  await sue.page.waitForURL(/view=all/);
+  await expect(sue.page.getByRole('link', { name: 'Jane Smith' })).toBeVisible();
+  await expect(sue.page.getByText('Mia Mailer')).toHaveCount(0);
+  await search('Mia Mailer');
+  await expect(sue.page.getByText('No customer matches your search')).toBeVisible();
+  await expect(sue.page.getByText('To find somebody who is still with sales, enter their whole phone number, e-mail address or order number.')).toBeVisible();
+  await shot(sue.page, '46b-customer-still-with-sales');
+
+  // She calls, and says her number.
+  await search('0413 222 333');
+  await sue.page.getByRole('link', { name: 'Mia Mailer' }).click();
+  await sue.page.waitForURL(/\/customers\/cus_/);
+  await sue.page.getByRole('button', { name: 'Enter a request' }).click();
+  const enter = sue.page.getByRole('dialog');
+  await enter.getByLabel('What it is about').fill('Would like the quote with a bigger battery');
+  await enter.getByRole('button', { name: 'Enter the request' }).click();
+  await sue.page.waitForURL(/\/support\/srq_/);
+  await sue.page.getByRole('button', { name: 'Pass on' }).click();
+  const pass = sue.page.getByRole('dialog');
+  await pass.getByLabel('To', { exact: true }).selectOption({ label: 'Alex Sales (salesperson on their latest order)' });
+  await pass.getByRole('button', { name: 'Pass on' }).click();
+  await expect(pass).toBeHidden();
+  await expect(sue.page.getByText('with Alex Sales')).toBeVisible();
+
+  const alex = await signIn(browser, 'alex');
+  await menu(alex.page).getByRole('link', { name: /After-sales/ }).click();
+  await alex.page.getByRole('link', { name: 'Would like the quote with a bigger battery' }).click();
+  await alex.page.getByRole('button', { name: 'Close', exact: true }).click();
+  await alex.page.getByLabel('What was done').fill('Rang her; a new proposal is on its way.');
+  await alex.page.getByRole('button', { name: 'Close the request' }).click();
+  await expect(stateOf(alex.page, 'Closed')).toBeVisible();
+  await alex.context.close();
+
+  // From now on after-sales knows her by her name as well.
+  await sue.page.goto('/customers');
+  await search('Mia Mailer');
+  await expect(sue.page.getByRole('link', { name: 'Mia Mailer' })).toBeVisible();
+  await sue.context.close();
+});
+
 test('everybody else sees what is theirs to see', async ({ browser }) => {
   const requestPath = new URL(requestUrl).pathname;
   // A salesperson finds the customers of their own orders. What comes after the push is not theirs to follow.

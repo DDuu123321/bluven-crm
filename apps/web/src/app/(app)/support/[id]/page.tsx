@@ -235,7 +235,7 @@ async function PassOn({ ctx, r }: { ctx: Ctx; r: RequestDetail }): Promise<React
                 .filter((s) => r.line !== 'SALES' || s.id !== r.assigneeId)
                 .map((s) => (
                   <option key={s.id} value={`SALES:${s.id}`}>
-                    {s.id === theirs ? t('{name} (sold their latest order)', { name: s.name }) : s.name}
+                    {s.id === theirs ? t('{name} (salesperson on their latest order)', { name: s.name }) : s.name}
                   </option>
                 ))}
               {(r.line !== 'SALES' || r.assigneeId) && <option value="SALES">{t('The managers decide who')}</option>}

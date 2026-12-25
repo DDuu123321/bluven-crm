@@ -229,3 +229,15 @@ export function formatAddress(a: {
   const locality = [a.suburb, a.state, a.postcode].map((s) => (s ?? '').trim()).filter(Boolean).join(' ');
   return [street, locality].filter(Boolean).join(', ');
 }
+
+/** The telephone numbers, e-mail addresses and order numbers that stand in full somewhere in a text, in the form they are stored in. */
+export function identifiersIn(text: string): { phones: string[]; emails: string[]; orderNos: string[] } {
+  const emails: string[] = [];
+  const orderNos: string[] = [];
+  // Both may hold digits enough for a telephone number, so they are taken out before those are looked for.
+  const rest = text
+    .replace(/[A-Z0-9._%+'-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)+/gi, (email) => (emails.push(email.toLowerCase()), '\n'))
+    .replace(/BLV-\d{4}-\d{5}/gi, (no) => (orderNos.push(no.toUpperCase()), '\n'));
+  const phones = [...rest.matchAll(/\+?\(?\d[\d\s().-]{6,18}\d/g)].map((m) => normalizePhone(m[0])).filter((p) => p.valid);
+  return { phones: [...new Set(phones.map((p) => p.normalized))], emails: [...new Set(emails)], orderNos: [...new Set(orderNos)] };
+}

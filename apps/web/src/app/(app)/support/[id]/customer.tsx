@@ -1,6 +1,6 @@
 import Form from 'next/form';
 import Link from 'next/link';
-import { SUGGESTION_REASON_LABEL, cameByMail, listCustomers, suggestCustomers, type Ctx, type CustomerCard, type RequestDetail } from '@bluven/core';
+import { SUGGESTION_REASON_LABEL, cameByMail, listCustomers, listsBuyersOnly, suggestCustomers, type Ctx, type CustomerCard, type RequestDetail } from '@bluven/core';
 import { t } from '#i18n';
 import { ActionButton, ActionForm, FieldError, FormMessage, SubmitButton } from '@/components/client';
 import { Badge, Card, CardBody, CardHeader, Checkbox, Dl, Input, LinkButton, StageBadge, buttonClass } from '@/components/ui';
@@ -160,7 +160,13 @@ export async function WhoIsThis({ ctx, r, find }: { ctx: Ctx; r: RequestDetail; 
             <FormMessage />
           </ActionForm>
         ) : (
-          <p className="text-sm text-slate-500">{found ? t('Nobody found. Try a phone number or part of the address.') : t('The CRM has nobody to suggest. Search for them.')}</p>
+          <p className="text-sm text-slate-500">
+            {!found
+              ? t('The CRM has nobody to suggest. Search for them.')
+              : ctx.actor.kind === 'user' && listsBuyersOnly(ctx.actor)
+                ? t('Nobody found. To find somebody who is still with sales, enter their whole phone number, e-mail address or order number.')
+                : t('Nobody found. Try a phone number or part of the address.')}
+          </p>
         )}
         {r.customer ? (
           <Link href={`/support/${r.id}`} className="text-xs text-slate-500 hover:text-slate-800">

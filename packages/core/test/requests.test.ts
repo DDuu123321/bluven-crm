@@ -137,19 +137,67 @@ describe('the list of customers', () => {
     expect([group('COMPLETED'), group('IN_PROGRESS', 'ON_HOLD'), group('IN_PROGRESS', 'CANCELLED'), group('PROPOSAL_SENT', 'LOST')]).toEqual(['done', 'underway', null, null]);
   });
 
-  it('shows after-sales everybody we have worked for or are working for, and the rest one step away', async () => {
+  it('shows after-sales everybody who has bought, and a manager those still being sold to as well', async () => {
     const c = await customers();
     await db.order.update({ where: { id: c.tom }, data: { stage: 'COMPLETED', completedAt: w.clock.now() } });
     const view = async (who: TestUser, v: string, q?: string) => names((await listCustomers(as(who, w.clock), { view: v as never, q })).rows);
     expect((await view(sue, 'jobs')).sort()).toEqual(['Jane Smith', 'Tom Taylor']);
     expect(await view(sue, 'underway')).toEqual(['Jane Smith']);
     expect(await view(sue, 'done')).toEqual(['Tom Taylor']);
-    expect(await view(sue, 'sales')).toEqual(['Mia Miller']);
-    expect(await view(sue, 'all')).toEqual(['Tom Taylor', 'Mia Miller', 'Jane Smith']);
-    expect(await customerViewCounts(as(sue, w.clock))).toEqual({ jobs: 2, underway: 1, done: 1, sales: 1, all: 3 });
+    expect(await view(sue, 'sales')).toEqual([]);
+    expect(await view(sue, 'all')).toEqual(['Tom Taylor', 'Jane Smith']);
+    expect(await customerViewCounts(as(sue, w.clock))).toEqual({ jobs: 2, underway: 1, done: 1, sales: 0, all: 2 });
+    expect(await view(w.manager, 'sales')).toEqual(['Mia Miller']);
+    expect(await view(w.manager, 'all', 'mia')).toEqual(['Mia Miller']);
+    expect(await customerViewCounts(as(w.manager, w.clock))).toEqual({ jobs: 2, underway: 1, done: 1, sales: 1, all: 3 });
     // By name, telephone number as it is said, address, e-mail address and order number.
     const no = (await db.order.findUniqueOrThrow({ where: { id: c.tom } })).orderNo;
     for (const q of ['taylor', '0455 111 222', '3 Test Ave', 'tom@example.com', no]) expect([q, await view(sue, 'all', q)]).toEqual([q, ['Tom Taylor']]);
+  });
+
+  it('finds somebody who is still being sold to for after-sales by what they say to identify themselves, in full', async () => {
+    const c = await customers();
+    const { orderNo } = await db.order.findUniqueOrThrow({ where: { id: c.mia } });
+    const lee = (await orderAt(w, 'NEW', { firstName: 'Lee', lastName: 'Landline', phone: '(02) 9123 4567', email: 'lee@example.com' })).orderId;
+    const find = async (q: string, who = sue) => names((await listCustomers(as(who, w.clock), { view: 'all', q })).rows);
+    for (const q of ['Mia', 'Mia Miller', 'Newtown', '2042', '9 Example Rd', '0498 765', '765 432', 'mia@', 'example.com', orderNo.slice(0, -1), 'BLV-2026']) expect([q, (await find(q)).includes('Mia Miller')]).toEqual([q, false]);
+    for (const q of ['0498 765 432', '0498765432', '0498-765-432', '+61 498 765 432', '+61 (0)498 765 432', 'Mia 0498 765 432', ' Mia@Example.com ', orderNo, orderNo.toLowerCase()]) expect([q, await find(q)]).toEqual([q, ['Mia Miller']]);
+    for (const q of ['(02) 9123 4567', '9123 4567', '91234567']) expect([q, await find(q)]).toEqual([q, ['Lee Landline']]);
+    expect(await find('9123 456')).toEqual([]);
+    // Everything that is typed has to fit, and a number opens nobody else's door.
+    expect([await find('Jane 0498 765 432'), await find('mia 0412 345 678'), await find('0412 345 678')]).toEqual([[], [], ['Jane Smith']]);
+    // Nobody else gets further than before by typing a number in full.
+    expect([await find('0498 765 432', w.alex), await find('0498 765 432', w.ops), await find('Mia', w.sam)]).toEqual([[], [], ['Mia Miller']]);
+    expect((await db.order.findUniqueOrThrow({ where: { id: lee } })).ownerId).toBeNull();
+  });
+
+  it('keeps somebody in the list of after-sales from the deposit on, and once they got in touch', async () => {
+    const c = await customers();
+    const all = async (who: TestUser) => names((await listCustomers(as(who, w.clock), { view: 'all' })).rows).sort();
+    expect(await all(sue)).toEqual(['Jane Smith', 'Tom Taylor']);
+    // The deposit is on record, and the order has not gone to operations. It stays when the order comes to nothing.
+    const dora = (await orderAt(w, 'DEPOSIT_PAID', { firstName: 'Dora', lastName: 'Deposit', phone: '0477 111 222', email: 'dora@example.com' })).orderId;
+    expect(await all(sue)).toEqual(['Dora Deposit', 'Jane Smith', 'Tom Taylor']);
+    await db.order.update({ where: { id: dora }, data: { sideState: 'CANCELLED' } });
+    expect(await all(sue)).toEqual(['Dora Deposit', 'Jane Smith', 'Tom Taylor']);
+    // A request brings somebody in, and they stay after it is closed. All their orders are named, and one being sold does not open.
+    const { id } = await createRequest(as(sue, w.clock), { customerId: c.miaId, channel: 'PHONE', subject: 'When will you call?' });
+    expect(await all(sue)).toEqual(['Dora Deposit', 'Jane Smith', 'Mia Miller', 'Tom Taylor']);
+    await closeRequest(as(sue, w.clock), { requestId: id, resolution: 'Sam rang her.' });
+    const [row] = (await listCustomers(as(sue, w.clock), { view: 'sales', q: 'mia' })).rows;
+    expect(row).toMatchObject({ name: 'Mia Miller', orders: [{ id: c.mia, opens: false, group: 'sales' }] });
+    expect(await customerViewCounts(as(sue, w.clock))).toEqual({ jobs: 2, underway: 2, done: 0, sales: 1, all: 4 });
+  });
+
+  it('adds up what somebody with several roles may come across', async () => {
+    const c = await customers();
+    const all = async (who: TestUser) => names((await listCustomers(as(who, w.clock), { view: 'all' })).rows).sort();
+    const both = await makeUser(['SALES', 'SUPPORT'], 'Bo Both');
+    expect(await all(both)).toEqual(['Jane Smith', 'Tom Taylor']);
+    await db.order.update({ where: { id: c.mia }, data: { ownerId: both.id } });
+    expect(await all(both)).toEqual(['Jane Smith', 'Mia Miller', 'Tom Taylor']);
+    expect(await all(sue)).toEqual(['Jane Smith', 'Tom Taylor']);
+    for (const role of ['MANAGER', 'ADMIN'] as const) expect(await all(await makeUser([role, 'SUPPORT'], `Leader ${role}`))).toEqual(['Jane Smith', 'Mia Miller', 'Tom Taylor']);
   });
 
   it('shows everybody else only the customers whose orders are theirs to see', async () => {

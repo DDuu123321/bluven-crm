@@ -56,7 +56,7 @@ const PAGES = {
   owner: ['/orders/unassigned', '/orders/unassigned?tab=history'],
   alex: ['/dashboard', '/orders', '/orders/unassigned', '/orders/unassigned?q=nobody', '/orders/new', '/tasks', '/notifications', '/account/email', '/account/password'],
   fin: ['/finance', '/finance?tab=closed', '/costs', '/costs?tab=missing', '/costs?tab=closed', '/costs?tab=cancelled', '/invoices', '/invoices?tab=without', '/pricing', '/pricing?tab=orders', '/pricing?tab=standard', '/notifications'],
-  support: ['/support', '/support?list=passed', '/support?list=closed', '/support?q=Jane', '/customers', '/customers?view=all', '/notifications', '/account/email'],
+  support: ['/support', '/support?list=passed', '/support?list=closed', '/support?q=Jane', '/customers', '/customers?view=all', '/customers?q=nobody', '/notifications', '/account/email'],
   ops: ['/customers', '/support', '/ops', '/ops?tab=jobs', '/ops?tab=closed', '/ops/installers', '/ops/purchasing', '/ops/purchasing?tab=orders', '/ops/purchasing/equipment', '/ops/purchasing/suppliers', '/ops/purchasing/stock', '/notifications', '/account/email'],
 } as const;
 

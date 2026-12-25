@@ -46,7 +46,7 @@ export type Capability =
   | 'finance.invoices' // makes, sends and voids the invoices
   | 'ops.handoffs'
   | 'customers.view' // the list of customers, as far as their orders are the person's to see
-  | 'support.work' // after-sales: every customer, and every request that comes in
+  | 'support.work' // after-sales: every request that comes in, and the customers behind them
   | 'mail.connect' // writes to customers: sales, managers, operations for the orders they have, and after-sales
   | 'admin.users'
   | 'admin.leadSources'
@@ -123,6 +123,16 @@ export function orderViewFor(u: Principal, o: OrderAccessFacts): OrderView | nul
  */
 export function seesOperations(u: Principal): boolean {
   return isManager(u) || hasRole(u, 'OPS') || hasRole(u, 'SUPPORT');
+}
+
+/**
+ * Whether customers who are still being sold to are kept out of somebody's list of customers, unless
+ * they are the person's own. That is after-sales: they work for whoever has bought and whoever got in
+ * touch with them. Somebody who calls about a quote comes up by what they say to identify
+ * themselves: their telephone number, e-mail address or order number, in full.
+ */
+export function listsBuyersOnly(u: Principal): boolean {
+  return hasRole(u, 'SUPPORT') && !isManager(u);
 }
 
 /** The owning salesperson or a manager. */

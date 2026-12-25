@@ -11,6 +11,7 @@ import {
   fullName,
   handlesRequest,
   hasRole,
+  identifiersIn,
   isActiveOrder,
   normalizeEmail,
   normalizePhone,
@@ -495,9 +496,10 @@ export async function suggestCustomers(ctx: Ctx, requestId: string): Promise<Cus
   ]);
   const text = [r.subject, r.contactPhone, ...messages.map((m) => `${m.subject}\n${m.bodyText}`), ...entries.map((e) => `${e.summary}\n${e.body}`)].join('\n').slice(0, 100_000);
 
-  const phones = [...new Set([...text.matchAll(/\+?\(?\d[\d\s().-]{6,18}\d/g)].map((m) => normalizePhone(m[0])).filter((p) => p.valid).map((p) => p.normalized))].slice(0, 30);
-  const emails = [...new Set([r.contactEmail, ...[...text.matchAll(/[A-Z0-9._%+'-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)+/gi)].map((m) => m[0].toLowerCase())].filter(Boolean))].slice(0, 30);
-  const orderNos = [...new Set([...text.matchAll(/BLV-\d{4}-\d{5}/gi)].map((m) => m[0].toUpperCase()))].slice(0, 10);
+  const said = identifiersIn(text);
+  const phones = said.phones.slice(0, 30);
+  const emails = [...new Set([r.contactEmail, ...said.emails].filter(Boolean))].slice(0, 30);
+  const orderNos = said.orderNos.slice(0, 10);
   const [first, ...rest] = r.contactName.trim().split(/\s+/);
   const last = rest.at(-1);
 

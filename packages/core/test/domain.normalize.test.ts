@@ -3,6 +3,7 @@ import {
   addressKey,
   formatAddress,
   normalizeAddressLine,
+  identifiersIn,
   normalizeEmail,
   normalizePhone,
   sameCustomerProperty,
@@ -43,6 +44,20 @@ describe('normalizePhone', () => {
     expect(normalizePhone('0412 345 678 ext 5').valid).toBe(false);
     expect(normalizePhone('call me').valid).toBe(false);
     expect(normalizePhone('0412 345 678').valid).toBe(true);
+  });
+});
+
+describe('identifiersIn', () => {
+  it('picks the numbers and addresses out of a text that stand there in full', () => {
+    expect(identifiersIn('Hi, Jane.Smith@Example.com here, order blv-2026-00012. Ring me on 0412 345 678 or +61 (0)2 9123 4567, or jane.smith@example.com')).toEqual({
+      phones: ['+61412345678', '+61291234567'],
+      emails: ['jane.smith@example.com'],
+      orderNos: ['BLV-2026-00012'],
+    });
+  });
+
+  it('leaves out what is only a part', () => {
+    for (const text of ['', 'Jane Smith', '0412 345', 'jane@', 'example.com', 'BLV-2026-001', '3 Test Ave 2750']) expect([text, identifiersIn(text)]).toEqual([text, { phones: [], emails: [], orderNos: [] }]);
   });
 });
 

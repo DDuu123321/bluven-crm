@@ -65,8 +65,8 @@ spending alert.
   been run against a local stand-in. The website's lead feed works: on 25 December the first test enquiry came from
   the live website into the live CRM. The website's back end is at `cms.bluven.com.au` since the same day, and
   the website itself was changed over to that address: its pictures, forms and chat no longer use the default
-  address on Railway. That one may go once the intake page of the CRM says that it collects from
-  `cms.bluven.com.au` as well (section 4 of the deployment guide). Leads from before 21 December stay on the
+  address on Railway, which was removed the same day. That the CRM collects from `cms.bluven.com.au` as well has
+  still to be seen on its intake page (section 4 of the deployment guide). Leads from before 21 December stay on the
   website. Since the same day the website sends the CRM every detail of a lead: what the customer asked for, their
   bill, timeline and notes, and the assessment's answers.
 - **English and Chinese:** since 23 December every page can be read in either, and each person chooses their
@@ -102,7 +102,9 @@ spending alert.
   through the website's support form and chat, opens a request by itself, matched to the customer and the order
   or, for somebody who is not on record, with suggestions of who it may be. After-sales reads the earlier orders,
   answers from the after-sales mailbox, passes on to operations or a salesperson what is theirs, and closes it.
-  Calls are entered by hand until the hotline is connected. Whoever looks after the
+  Calls are entered by hand until the hotline is connected. Since 25 December after-sales comes across the
+  customers who have paid a deposit or got in touch with them; somebody still talking to sales is found by their
+  whole phone number, e-mail address or order number, not by name. Whoever looks after the
   support mailbox has to be given the role and connect it; it has only been tried against stand-ins so far.
 - **Decided, not built:** connecting the company hotline to the CRM (18 December), with three
   lines (sales, operations, after-sales; requests are divided the same way already), no call recording, and a summary of each call on the
@@ -303,7 +305,7 @@ The first start builds the application and takes several minutes. Then open
 | `sam@bluven.demo`, `alex@bluven.demo` | Sales | Their own orders, tasks and reminders |
 | `finance@bluven.demo` | Finance | Balances that are due, final payments, costs, invoices and pricing |
 | `ops@bluven.demo` | Operations | The order to accept, the jobs being arranged and the one waiting for its balance |
-| `support@bluven.demo` | After-sales | What customers got in touch about, every customer and their orders |
+| `support@bluven.demo` | After-sales | What customers got in touch about, everybody who has bought and their orders |
 | `admin@bluven.demo` | Admin | Users, rules and the integrations |
 
 The sample data is sixteen orders at different points: two unassigned leads, a lead that is

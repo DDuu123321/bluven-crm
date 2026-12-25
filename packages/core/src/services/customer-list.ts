@@ -5,11 +5,15 @@ import { requireUser, type Ctx, type UserActor } from '../context';
 import {
   CUSTOMER_VIEWS,
   OPERATIONS_STAGES,
+  SOLD_STAGES,
   can,
   customerOrderGroup,
   formatAddress,
   fullName,
+  hasRole,
+  identifiersIn,
   isSalesEditableStage,
+  listsBuyersOnly,
   orderViewFor,
   type CustomerView,
 } from '../domain';
@@ -40,6 +44,20 @@ function viewWhere(view: CustomerView): Prisma.OrderWhereInput {
     case 'all':
       return {};
   }
+}
+
+/**
+ * Which customers the list shows and a search goes over, on top of whose orders somebody may know
+ * of: see listsBuyersOnly(). A closed request still counts as having got in touch.
+ */
+function listedWhere(actor: UserActor, q?: string | null): Prisma.CustomerWhereInput {
+  if (!listsBuyersOnly(actor)) return {};
+  const said = identifiersIn(q ?? '');
+  const theirs: Prisma.OrderWhereInput[] = [{ stage: { in: SOLD_STAGES } }, { firstPushedAt: { not: null } }, { orderNo: { in: said.orderNos } }];
+  if (hasRole(actor, 'SALES')) theirs.push({ ownerId: actor.id });
+  // Eight digits are a landline number the way it is said on the telephone, without its area code.
+  const phones: Prisma.CustomerPhoneWhereInput[] = said.phones.map((number) => ({ normalized: number.length === 8 ? { endsWith: number } : number }));
+  return { OR: [{ orders: { some: { OR: theirs } } }, { requests: { some: {} } }, { phones: { some: { OR: phones } } }, { emails: { some: { email: { in: said.emails } } } }] };
 }
 
 const orderSelect = {
@@ -119,12 +137,16 @@ export interface CustomerFilters {
   pageSize?: number;
 }
 
-/** The customers of one view, those whose job began last first, with all their orders whoever is asking may know of. */
+/**
+ * The customers of one view, those whose job began last first, with all their orders whoever is
+ * asking may know of. After-sales finds somebody who is still being sold to only by their whole
+ * telephone number, e-mail address or order number.
+ */
 export async function listCustomers(ctx: Ctx, filters: CustomerFilters): Promise<Paged<CustomerRow>> {
   const actor = viewer(ctx);
   const known = customerOrdersWhere(actor);
   const view = filters.view ?? 'jobs';
-  const where: Prisma.OrderWhereInput = { AND: [known, viewWhere(view), ...(filters.q ? [searchWhere(filters.q)] : [])] };
+  const where: Prisma.OrderWhereInput = { AND: [known, { customer: listedWhere(actor, filters.q) }, viewWhere(view), ...(filters.q ? [searchWhere(filters.q)] : [])] };
   const pageSize = Math.min(Math.max(filters.pageSize ?? 25, 1), 100);
   const total = await ctx.db.customer.count({ where: { orders: { some: where } } });
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
@@ -159,8 +181,10 @@ export async function listCustomers(ctx: Ctx, filters: CustomerFilters): Promise
 
 /** How many customers each view has. */
 export async function customerViewCounts(ctx: Ctx): Promise<Record<CustomerView, number>> {
-  const known = customerOrdersWhere(viewer(ctx));
-  const counts = await Promise.all(CUSTOMER_VIEWS.map((view) => ctx.db.customer.count({ where: { orders: { some: { AND: [known, viewWhere(view)] } } } })));
+  const actor = viewer(ctx);
+  const known = customerOrdersWhere(actor);
+  const listed = listedWhere(actor);
+  const counts = await Promise.all(CUSTOMER_VIEWS.map((view) => ctx.db.customer.count({ where: { AND: [listed, { orders: { some: { AND: [known, viewWhere(view)] } } }] } })));
   return Object.fromEntries(CUSTOMER_VIEWS.map((view, i) => [view, counts[i]!])) as Record<CustomerView, number>;
 }
 
@@ -174,7 +198,10 @@ export interface CustomerCard {
   orders: CustomerOrder[];
 }
 
-/** One customer with their orders. Not found for somebody who knows none of these orders. */
+/**
+ * One customer with their orders. Not found for somebody who knows none of these orders. After-sales
+ * opens everybody's: they get here from a request, a search or a colleague's link, for somebody in particular.
+ */
 export async function getCustomerCard(ctx: Ctx, customerId: string): Promise<CustomerCard> {
   const actor = viewer(ctx);
   const [customer, orders] = await Promise.all([
