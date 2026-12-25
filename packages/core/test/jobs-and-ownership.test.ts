@@ -225,7 +225,7 @@ describe('ownership', () => {
     const a = await db.activity.findFirstOrThrow({ where: { orderId, type: 'ASSIGNMENT' }, orderBy: [{ occurredAt: 'desc' }, { id: 'desc' }] });
     expect(a.summary).toBe('Reassigned from Sam Sales to Alex Sales');
     // Assigning to the same person again is a no-op.
-    expect(await assignOrders(as(w.manager, w.clock), { orderIds: [orderId], ownerId: w.alex.id })).toEqual({ changed: 0 });
+    expect(await assignOrders(as(w.manager, w.clock), { orderIds: [orderId], ownerId: w.alex.id })).toEqual({ changed: 0, taken: 0 });
   });
 
   it('only assigns to active salespeople', async () => {

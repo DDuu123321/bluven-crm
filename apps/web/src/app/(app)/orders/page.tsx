@@ -62,7 +62,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
     <>
       <PageHeader
         title={manager ? t('All orders') : t('My orders')}
-        description={manager ? t('Every order that has a salesperson, from the lead to the closed job. New leads waiting for a salesperson are under Unassigned leads.') : t('The leads and orders assigned to you, from the lead to the closed job.')}
+        description={manager ? t('Every order that has a salesperson, from the lead to the closed job. New leads waiting for a salesperson are under Unassigned leads.') : t('Your leads and orders, from the lead to the closed job.')}
         actions={
           <LinkButton href="/orders/new" variant="primary">
             {t('New lead')}
@@ -167,7 +167,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
       <Card>
         {result.rows.length === 0 ? (
           <EmptyState title={q ? t('No orders match your search') : t('No orders here')}>
-            {q ? t('Try fewer words, or search by phone number or order number.') : manager ? t('Assign leads from the Unassigned leads page to get started.') : t('Leads your manager assigns to you will appear here.')}
+            {q ? t('Try fewer words, or search by phone number or order number.') : manager ? t('Assign leads from the Unassigned leads page to get started.') : t('Leads you take, and leads your manager gives you, appear here. Those nobody has yet are under Unassigned leads.')}
           </EmptyState>
         ) : (
           <>

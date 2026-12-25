@@ -31,6 +31,8 @@ export interface ActionFormProps {
   /** Alternatively: a form endpoint that accepts multipart POST (used when files are attached). */
   endpoint?: string;
   children: ReactNode;
+  /** For controls elsewhere on the page that belong to this form (their `form` attribute). */
+  id?: string;
   className?: string;
   /** Keep the entered values after a successful submit. */
   keepValues?: boolean;
@@ -45,7 +47,7 @@ export interface ActionFormProps {
  * (via <FieldError>), a summary (via <FormMessage>) and disables <SubmitButton> while pending.
  * Submission is driven from onSubmit so that a failed attempt keeps what the user typed.
  */
-export function ActionForm({ action, endpoint, children, className, keepValues, confirm, stayOpen }: ActionFormProps) {
+export function ActionForm({ action, endpoint, children, id, className, keepValues, confirm, stayOpen }: ActionFormProps) {
   const router = useRouter();
   const dialog = useContext(DialogContext);
   const [pending, startTransition] = useTransition();
@@ -79,7 +81,7 @@ export function ActionForm({ action, endpoint, children, className, keepValues, 
 
   return (
     <FormContext.Provider value={{ pending, result }}>
-      <form onSubmit={onSubmit} className={className} noValidate>
+      <form id={id} onSubmit={onSubmit} className={className} noValidate>
         {children}
       </form>
     </FormContext.Provider>

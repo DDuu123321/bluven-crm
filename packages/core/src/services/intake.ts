@@ -235,7 +235,7 @@ async function ingestOne(tx: Tx, ctx: Ctx, lead: LeadInput, source: LeadSource, 
     if (salesperson) {
       const latest = orders[0];
       if ((latest && latest.ownerId !== salesperson) || orders.some((o) => isOpenOrder(o) && o.ownerId !== salesperson)) {
-        throw new DuplicateLeadError('This contact already exists in the CRM and is not assigned to you. Please ask your manager.');
+        throw new DuplicateLeadError('This contact already exists in the CRM and is not assigned to you. Look under Unassigned leads, or ask your manager.');
       }
     }
 

@@ -1,7 +1,7 @@
 # Bluven CRM 部署与上线指南
 
-版本：v1.13
-日期：2026-12-23
+版本：v1.14
+日期：2026-12-25
 读者：负责安装、上线和日常维护系统的人
 
 ---
@@ -15,7 +15,7 @@ CRM 的地址是 **`https://crm.bluven.com.au`**。它和网站用同一个域�
 | 地址 | 是什么 | 跑在哪 |
 |---|---|---|
 | `bluven.com.au`、`www.bluven.com.au` | 网站 | Netlify |
-| `cms.bluven.com.au`，等 DNS 记录和证书，见下；Railway 给的默认域名同时保留 | 网站后台（Payload） | Railway |
+| `cms.bluven.com.au`，2026-12-25 起能用；Railway 给的默认域名同时保留 | 网站后台（Payload） | Railway |
 | `crm.bluven.com.au` | CRM（本系统） | Railway，见第 2 节 |
 
 2026-12-16 查了 `bluven.com.au` 公开的 DNS 记录：
@@ -23,7 +23,7 @@ CRM 的地址是 **`https://crm.bluven.com.au`**。它和网站用同一个域�
 - 域名服务器是 `ns1.crazydomains.com` 和 `ns2.crazydomains.com`，所以 DNS 在 Crazy Domains 管理。账号里有 Premium DNS 这项产品，记录在那里加。
 - 根域名和 `www` 指向 Netlify，也就是网站。
 - 邮件（MX）记录指向 Zoho（`mx.zoho.com.au` 等），也就是公司邮箱。
-- `cms.bluven.com.au` 查不到，没有这个名字，虽然以前的版本把它写成了网站后台的地址。2026-12-21 查到，网站后台在 Railway 上加了 `cms.bluven.com.au`，显示 Waiting for DNS update，Crazy Domains 里还没有这个名字的记录。网站现在用的是 Railway 给的默认域名，首页上的图片就是从那里取的。`cms` 的两条记录照 2.6 加 `crm` 的做法加，值在 Railway 里网站后台服务的 Settings → Networking，点 `cms.bluven.com.au` 旁边的 Show DNS records。默认域名不要删，网站还在用它。
+- `cms.bluven.com.au` 当时查不到。2026-12-21 在 Railway 上把它加给了网站后台，Crazy Domains 里加了两条记录；12 月 25 日证书签发，后台的登录页和给 CRM 取线索的接口从这个地址都有回答。网站自己仍然用 Railway 给的默认域名，首页上的图片就是从那里取的，所以默认域名不要删。
 
 只需要在 Crazy Domains 加一条 `crm` 记录（做法见 2.6），不用买新域名，也不影响网站和公司邮箱。
 
@@ -399,7 +399,7 @@ Usage 页的 **Set Usage Limits** 可以设两种上限，要工作区的管理�
 
 网站后台已经准备好了一个给 CRM 取线索的接口，地址是网站后台的地址加 `/api/crm/leads`。CRM 每分钟去取一次。**网站的代码一行都不用改**，两边填同一把密钥即可。
 
-**网站后台的地址。** 用 `https://cms.bluven.com.au`。这个名字 2026-12-21 在 Railway 上加给了网站后台，要在 Crazy Domains 加上 `cms` 的 CNAME 和 TXT 两条记录（做法同 2.6，值在网站后台服务的 **Settings → Networking**，点它旁边的 Show DNS records），等 Railway 里它变成绿色、证书签发之后才能用。在那之前，Railway 给的默认域名一样能用，同一页上列着，以 `.up.railway.app` 结尾。先用默认域名接通、以后再改成 `cms.bluven.com.au` 也可以：CRM 记的是取到了哪个时间，不跟地址绑在一起，换地址不会漏线索，也不会重复。
+**网站后台的地址。** 用 `https://cms.bluven.com.au`，它 2026-12-25 起能用。Railway 给的默认域名一样能用，在网站后台服务的 **Settings → Networking** 列着，以 `.up.railway.app` 结尾。先前用默认域名接通的，把 CRM 的 `BLUVEN_LEADS_URL` 改成 `https://cms.bluven.com.au/api/crm/leads` 就行：CRM 记的是取到了哪个时间，不跟地址绑在一起，换地址不会漏线索，也不会重复。
 
 默认域名不要删：网站的页面和图片现在都从它取。网站后台的管理页面也先用默认域名打开，换到 `cms.bluven.com.au` 要另外改网站一侧的设置（网站后台的 `SERVER_URL`，以及网站在 Netlify 上的 `CMS_URL`、`NEXT_PUBLIC_CMS_URL`），这和接 CRM 无关。
 
@@ -412,7 +412,7 @@ Usage 页的 **Set Usage Limits** 可以设两种上限，要工作区的管理�
    ```
 
 2. **网站后台这边**：Railway → 网站后台（CMS）服务 → Variables，把 `CRM_SYNC_KEY` 设成这把密钥，点 Deploy，它会重新部署。
-3. **CRM 这边**：把 `BLUVEN_LEADS_KEY` 设成同一把密钥，`BLUVEN_LEADS_URL` 设成网站后台的地址加 `/api/crm/leads`，也就是 `https://cms.bluven.com.au/api/crm/leads`；证书还没签发时先填默认域名加 `/api/crm/leads`。两项填在 CRM 服务的 Variables 里，点 Deploy（见 3.1）。
+3. **CRM 这边**：把 `BLUVEN_LEADS_KEY` 设成同一把密钥，`BLUVEN_LEADS_URL` 设成网站后台的地址加 `/api/crm/leads`，也就是 `https://cms.bluven.com.au/api/crm/leads`。两项填在 CRM 服务的 Variables 里，点 Deploy（见 3.1）。
 4. 登录 CRM，打开 Administration → Intake channels。最上面的 "Bluven website" 应显示绿色的 **Connected** 和最近一次检查的时间。显示红色 Failing 时，旁边会写明原因，例如密钥不一致。
 5. 在网站上提交一条测试询价，一两分钟内它会出现在 CRM 的 Unassigned leads 里。
 
@@ -430,7 +430,7 @@ Usage 页的 **Set Usage Limits** 可以设两种上限，要工作区的管理�
 用管理员账号登录后，按顺序做：
 
 1. **建用户。** Administration → Users → Add user。每个人一个账号，勾选角色：
-   - Sales：销售，只看到自己的订单。订单推送给运营之后，看不到运营一侧的进度。同时勾了 Manager、Admin 或 Operations 的账号看得到，所以只做销售的人只勾 Sales。
+   - Sales：销售，只看到自己的订单，以及没有人负责、可以自己领的线索。订单推送给运营之后，看不到运营一侧的进度。同时勾了 Manager、Admin 或 Operations 的账号看得到，所以只做销售的人只勾 Sales。
    - Manager：经理，看到全部订单，包括运营一侧的内容，负责分派。
    - Finance：财务，查看定金和尾款，确认尾款到账，处理退款，录每张工单手填的成本，开发票并发给客户。**至少要有一个人勾这个角色**：别的角色都不能录成本、开发票。没有专职财务的，给管账的运营同时勾 Operations 和 Finance。
    - Operations：运营，接受或拒绝推送来的订单，接受时核对并标记定金到账，安排工单，维护电工名单，标记完工，上传合规证书后请销售要尾款，关闭工单。
@@ -586,7 +586,7 @@ Pylon 那边，进入 Settings → Integrations & API → API settings：
 客户写到 support 邮箱的信，会在 CRM 的 After-sales 页自动开成售后单。先完成 7.1，然后：
 
 1. 管理员在 Administration → Users 给负责售后的人勾 **After-sales** 角色。
-2. 这个人登录 CRM，点右上角自己的名字，选 Mailbox，点 Connect Zoho Mail，登录的是 **support 那个邮箱**。邮箱地址是 support@、service@、help@ 这类名字的，系统自动把它设为售后邮箱。
+2. 这个人登录 CRM，点右上角自己的名字，选 Mailbox，点 Connect Zoho Mail，登录的是 **support 那个邮箱**。邮箱地址是 support@、service@、help@ 这类名字的，系统自动把它设为售后邮箱。浏览器里已经登录着别的 Zoho 账号时，先在 Zoho 退出，否则接上的会是那一个。接好之后看一眼页面上写的地址。
 3. 看一眼同一页的 **Mail to after-sales** 一栏，三选一：
    - **Everything that arrives in this mailbox**：整个邮箱都是售后用的，选这一项。
    - **Only what is sent to one address**：连接的是自己平时用的邮箱，support 是它的别名，或者是自己所在的一个群组。填上 support 的地址。
@@ -605,6 +605,7 @@ Pylon 那边，进入 Settings → Integrations & API → API settings：
 
 要知道的几件事：
 
+- **刚接上时会一下多出一批单子。** 最近两周写到这个邮箱的信都会补读进来，信多的话要十几分钟。已经在 Zoho 里回过的，单子在 Waiting for the customer 里，没回的在 To do 里。办完的关掉；供应商这类不是客户的点 This is no customer，这个地址以后就不再收。
 - 这个邮箱里，写给售后的信不管发件人在不在客户资料上都会保存。广告、群发、no-reply 地址的信、不属于任何已有往来的自动回复，以及同事之间的信不保存。
 - 同事写到或转发到 support 的信不开单，因为发件人是同事，不是客户。这样的事在 After-sales 页点 Enter a request 登记。
 - 网站的售后表单和聊天转来的信，发件人是公司自己的地址，CRM 靠主题和"回复给"认出来，按客户写的信处理。网站一侧改动这些格式之前先看 `docs/bluven-lead-forwarding-spec.md` 的 C 部分。

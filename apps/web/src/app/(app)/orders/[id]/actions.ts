@@ -1,6 +1,7 @@
 'use server';
 
 import {
+  ConflictError,
   PROPERTY_FIELD_NAMES,
   acceptQuote,
   assignOrders,
@@ -173,7 +174,10 @@ export async function assignOneAction(orderId: string, formData: FormData): Prom
   return runAction(async (ctx) => {
     const ownerId = str(formData, 'ownerId');
     if (ownerId === '__pool__') await returnOrdersToPool(ctx, { orderIds: [orderId], note: str(formData, 'note') });
-    else await assignOrders(ctx, { orderIds: [orderId], ownerId });
+    else {
+      const { taken } = await assignOrders(ctx, { orderIds: [orderId], ownerId, fromPool: str(formData, 'fromPool') === '1' });
+      if (taken > 0) throw new ConflictError('A salesperson has taken this lead in the meantime. Reload the page to see who.');
+    }
   });
 }
 

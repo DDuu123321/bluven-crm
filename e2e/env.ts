@@ -51,5 +51,5 @@ export const modelEnv = {
 
 export interface E2EState {
   intakeToken: string;
-  users: Record<'admin' | 'manager' | 'sam' | 'alex' | 'fin' | 'ops' | 'support', { email: string; name: string }>;
+  users: Record<'admin' | 'manager' | 'sam' | 'alex' | 'fin' | 'ops' | 'support' | 'owner', { email: string; name: string }>;
 }

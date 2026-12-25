@@ -3,6 +3,7 @@
 import {
   assignOrders,
   checkLeadDuplicate,
+  claimLead,
   createLeadManually,
   isManager,
   returnOrdersToPool,
@@ -24,8 +25,18 @@ export async function assignAction(formData: FormData): Promise<ActionResult> {
       const { changed } = await returnOrdersToPool(ctx, { orderIds, note: str(formData, 'note') });
       return { message: `${changed} order${changed === 1 ? '' : 's'} returned to the pool.` };
     }
-    const { changed } = await assignOrders(ctx, { orderIds, ownerId });
-    return { message: `${changed} order${changed === 1 ? '' : 's'} assigned.` };
+    const { changed, taken } = await assignOrders(ctx, { orderIds, ownerId, fromPool: true });
+    if (taken === 0) return { message: `${changed} order${changed === 1 ? '' : 's'} assigned.` };
+    return { message: `${changed} order${changed === 1 ? '' : 's'} assigned. ${taken} had been taken by a salesperson in the meantime.` };
+  });
+}
+
+/** A salesperson takes a lead nobody has yet, and goes on to it. */
+export async function claimLeadAction(orderId: string, formData: FormData): Promise<ActionResult> {
+  if (!validArgs(orderId, formData)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await claimLead(ctx, { orderId, leadOriginId: str(formData, 'leadOriginId'), note: str(formData, 'leadOriginNote') });
+    return { redirectTo: `/orders/${orderId}` };
   });
 }
 

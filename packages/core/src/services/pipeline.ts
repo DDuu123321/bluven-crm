@@ -1,10 +1,11 @@
 // The steps a salesperson takes with a job before the proposal goes out: opening it, saying
 // where the customer came from, and saying whether the customer is ready for a design.
+import type { Tx } from '@bluven/db';
 import { inTx, nowOf, type Ctx } from '../context';
 import { ConflictError, FieldErrors, ValidationError } from '../errors';
 import { addActivity } from './activity';
 import { audit } from './audit';
-import { lockOrderForEdit, lockOrderForStaff, lockOrderForWork, syncOrderStage, touchStaffActivity } from './orders';
+import { lockOrderForEdit, lockOrderForStaff, lockOrderForWork, syncOrderStage, touchStaffActivity, type OrderState } from './orders';
 
 export interface LeadOriginInput {
   /** One of the lead sources the managers keep. */
@@ -13,7 +14,7 @@ export interface LeadOriginInput {
   note?: string;
 }
 
-async function requireOrigin(tx: Parameters<Parameters<typeof inTx>[1]>[0], input: LeadOriginInput): Promise<{ id: string; label: string; note: string }> {
+async function requireOrigin(tx: Tx, input: LeadOriginInput): Promise<{ id: string; label: string; note: string }> {
   const errors = new FieldErrors();
   const note = (input.note ?? '').trim();
   if (note.length > 200) errors.add('leadOriginNote', 'Use at most 200 characters.');
@@ -29,30 +30,32 @@ async function requireOrigin(tx: Parameters<Parameters<typeof inTx>[1]>[0], inpu
  * Only the order's salesperson or a manager can open it, and only once.
  */
 export async function openJob(ctx: Ctx, input: { orderId: string } & LeadOriginInput): Promise<void> {
-  await inTx(ctx.db, async (tx) => {
-    const order = await lockOrderForStaff(tx, ctx, input.orderId);
-    if (order.sideState === 'LOST' || order.sideState === 'CANCELLED') throw new ConflictError(`This order is ${order.sideState === 'LOST' ? 'marked as lost' : 'cancelled'}.`);
-    if (order.openedAt) throw new ConflictError('This job is already open.');
-    if (!order.ownerId) throw new ConflictError('Assign this lead to a salesperson first. The job is opened by whoever it belongs to.');
-    const origin = await requireOrigin(tx, input);
-    const now = nowOf(ctx);
-    await tx.order.update({
-      where: { id: order.id },
-      data: { openedAt: now, openedById: ctx.actor.kind === 'user' ? ctx.actor.id : null, leadOriginId: origin.id, leadOriginNote: origin.note },
-    });
-    const source = `${origin.label}${origin.note ? ` (${origin.note})` : ''}`;
-    await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'ASSIGNMENT', summary: 'Job opened', body: `Lead source: ${source}`, payload: { leadOriginId: origin.id } });
-    await touchStaffActivity(tx, ctx, order);
-    await syncOrderStage(tx, ctx, order.id);
-    await audit(tx, ctx, {
-      action: 'order.open',
-      entityType: 'Order',
-      entityId: order.id,
-      orderId: order.id,
-      customerId: order.customerId,
-      summary: `${order.orderNo}: job opened, lead source ${source}`,
-      after: { openedAt: now, leadOriginId: origin.id, leadOriginNote: origin.note },
-    });
+  await inTx(ctx.db, async (tx) => openLockedJob(tx, ctx, await lockOrderForStaff(tx, ctx, input.orderId), input));
+}
+
+/** The same for an order the caller has locked and may work on: a lead somebody has just taken from the pool. */
+export async function openLockedJob(tx: Tx, ctx: Ctx, order: OrderState, input: LeadOriginInput): Promise<void> {
+  if (order.sideState === 'LOST' || order.sideState === 'CANCELLED') throw new ConflictError(`This order is ${order.sideState === 'LOST' ? 'marked as lost' : 'cancelled'}.`);
+  if (order.openedAt) throw new ConflictError('This job is already open.');
+  if (!order.ownerId) throw new ConflictError('Assign this lead to a salesperson first. The job is opened by whoever it belongs to.');
+  const origin = await requireOrigin(tx, input);
+  const now = nowOf(ctx);
+  await tx.order.update({
+    where: { id: order.id },
+    data: { openedAt: now, openedById: ctx.actor.kind === 'user' ? ctx.actor.id : null, leadOriginId: origin.id, leadOriginNote: origin.note },
+  });
+  const source = `${origin.label}${origin.note ? ` (${origin.note})` : ''}`;
+  await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'ASSIGNMENT', summary: 'Job opened', body: `Lead source: ${source}`, payload: { leadOriginId: origin.id } });
+  await touchStaffActivity(tx, ctx, order);
+  await syncOrderStage(tx, ctx, order.id);
+  await audit(tx, ctx, {
+    action: 'order.open',
+    entityType: 'Order',
+    entityId: order.id,
+    orderId: order.id,
+    customerId: order.customerId,
+    summary: `${order.orderNo}: job opened, lead source ${source}`,
+    after: { openedAt: now, leadOriginId: origin.id, leadOriginNote: origin.note },
   });
 }
 

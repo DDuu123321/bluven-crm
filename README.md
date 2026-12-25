@@ -3,8 +3,8 @@
 CRM for Bluven, a residential solar and battery installer. It takes a lead from the moment it
 arrives to the moment the job is closed with the final payment:
 
-lead intake and duplicate detection → assignment by the manager → the salesperson opens the job and
-says where the customer came from → follow-up (timeline, tasks, documents) → design in Pylon and
+lead intake and duplicate detection → a manager assigns the lead, or a salesperson takes it → the
+salesperson opens the job and says where the customer came from → follow-up (timeline, tasks, documents) → design in Pylon and
 proposal by e-mail → deposit → push to operations → operations accept the order (ticking that the
 deposit has arrived) or refuse it, check the list of what the customer bought (read from the quote
 by the assistant), order the goods or take them from a warehouse, book the electrician and the date
@@ -13,7 +13,7 @@ certificate of compliance goes on file and sales is asked to collect the balance
 job closed, tax invoice sent. The customer is written to automatically at four points. From the push onwards the
 salesperson sees the order's stage and its turning points, not what operations arrange.
 
-**Status (23 December 2026):** the flow is built, and it was deployed on Railway on 20 December; the
+**Status (25 December 2026):** the flow is built, and it was deployed on Railway on 20 December; the
 system is not in use yet. Since 21 December it answers at `https://crm.bluven.com.au`. The
 deployment step still lacks the backups of the database and the disk, a restore drill and a
 spending alert.
@@ -61,10 +61,10 @@ spending alert.
   delete a user and operations a link to their mailbox in the menu, merged into `main` as well. The first
   welcome letter to a customer stayed "On its way" there; the cause on the server is not confirmed, but once the
   fixes for what could be reproduced were merged into `main` on 23 December, the letter went out and reached the
-  customer's mailbox. The other automatic e-mails have not been tried there yet. The website's lead feed and the notification mail relay have only been run
-  against local stand-ins, never against the real services. On 21 December the CRM was given the website back end's
-  address and key, on Railway's default domain until `cms.bluven.com.au` takes effect; leads
-  from before that day stay on the website. Since the same day the website sends the CRM every detail of
+  customer's mailbox. The other automatic e-mails have not been tried there yet. The notification mail relay has only
+  been run against a local stand-in. The website's lead feed works: on 25 December the first test enquiry came from
+  the live website into the live CRM. It is read from the website back end's default address on Railway;
+  `cms.bluven.com.au` works since the same day. Leads from before 21 December stay on the website. Since the same day the website sends the CRM every detail of
   a lead: what the customer asked for, their bill, timeline and notes, and the assessment's answers.
 - **English and Chinese:** since 23 December every page can be read in either, and each person chooses their
   own; what the assistant writes for colleagues is written in both. E-mails to customers stay in English.
@@ -73,6 +73,9 @@ spending alert.
   job's page of operations is split into sections, with what there is to do now at the top; both were
   merged into `main` on 23 December, and so was the side menu with stock, equipment, suppliers and
   electricians in it.
+- **Taking leads:** since 25 December a salesperson can take a lead nobody has yet: opening the job makes it
+  theirs, and of two people the first one gets it. Until then the phone number, the e-mail address and the street
+  are not shown to them. Managers assign as before.
 - **Costs and invoices:** since 23 December a page of its own lists what every job costs, and the customer's
   tax invoice is made in the CRM. Both are finance's: they enter the costs and make the invoices, operations
   and managers read them. When the final payment is confirmed the invoice is written with the
@@ -92,8 +95,8 @@ spending alert.
   through the website's support form and chat, opens a request by itself, matched to the customer and the order
   or, for somebody who is not on record, with suggestions of who it may be. After-sales reads the earlier orders,
   answers from the after-sales mailbox, passes on to operations or a salesperson what is theirs, and closes it.
-  Calls are entered by hand until the hotline is connected. Somebody has to be given the role and connect the
-  mailbox; it has only been tried against stand-ins, not with the real support mailbox.
+  Calls are entered by hand until the hotline is connected. Whoever looks after the
+  support mailbox has to be given the role and connect it; it has only been tried against stand-ins so far.
 - **Decided, not built:** connecting the company hotline to the CRM (18 December), with three
   lines (sales, operations, after-sales; requests are divided the same way already), no call recording, and a summary of each call on the
   timeline. The phone provider has not been chosen. RingCentral was met on 21 December: a

@@ -26,6 +26,7 @@ import {
   type OrderHeader,
 } from '@bluven/core';
 import { rich, t } from '#i18n';
+import { ClaimLead } from '@/components/claim-lead';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
 import { OrderPricing } from '@/components/order-pricing';
 import { Alert, Badge, Card, Input, Label, LinkButton, PageHeader, Select, StageBadge, StageTracker, Tabs, Textarea } from '@/components/ui';
@@ -70,6 +71,8 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
   const opened = !!order.openedAt;
   const workable = editable && opened;
   const withOps = isWithOperations(order.stage);
+  // A manager who sells as well can take a lead from its own page, not only from the list.
+  const claimable = !order.ownerId && !withOps && order.sideState !== 'LOST' && order.sideState !== 'CANCELLED' && can(user, 'leads.claim');
   // What operations has arranged is there to read from the first acceptance on, for the managers.
   // The salesperson does not follow it: they hear what they have to act on.
   const showOperations = !!order.handedOverAt && seesOperations(user);
@@ -119,6 +122,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
               {manager && (
                 <Modal trigger={order.ownerId ? t('Reassign') : t('Assign')} title={order.ownerId ? t('Reassign this order') : t('Assign this lead')} variant={order.ownerId ? 'secondary' : 'primary'}>
                   <ActionForm action={assignOneAction.bind(null, order.id)} className="space-y-4">
+                    {!order.ownerId && <input type="hidden" name="fromPool" value="1" />}
                     <div>
                       <Label htmlFor="assign-owner">{t('Salesperson')}</Label>
                       <Select id="assign-owner" name="ownerId" required defaultValue="">
@@ -144,6 +148,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
                   </ActionForm>
                 </Modal>
               )}
+              {claimable && <ClaimLead id={order.id} name={fullName(order.customer)} opened={opened} origins={origins} variant="secondary" size="md" />}
               {opened && editable && (
                 <Modal trigger={order.leadOrigin ? t('Lead source') : t('Record the lead source')} title={t('Where this customer came from')} description={t('Partners are paid by this. Correct it when it turns out to be wrong.')}>
                   <ActionForm action={leadOriginAction.bind(null, order.id)} className="space-y-4">
@@ -270,7 +275,9 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
           <StageTracker stage={order.stage} />
         </Card>
         {one(sp.notice) === 'merged' && <Alert tone="blue">{t('This enquiry matched an order that is already in progress, so it was added to this order’s timeline instead of creating a second one.')}</Alert>}
-        {!order.ownerId && manager && order.sideState === 'NONE' && !withOps && <Alert tone="amber">{opened ? t('Nobody is working on this order yet. Assign it to a salesperson.') : t('Nobody is working on this lead yet. Assign it to a salesperson.')}</Alert>}
+        {!order.ownerId && manager && order.sideState === 'NONE' && !withOps && <Alert tone="amber">{opened
+              ? claimable ? t('Nobody is working on this order yet. Assign it to a salesperson, or take it over yourself.') : t('Nobody is working on this order yet. Assign it to a salesperson.')
+              : claimable ? t('Nobody is working on this lead yet. Assign it to a salesperson, or open the job and it is yours.') : t('Nobody is working on this lead yet. Assign it to a salesperson.')}</Alert>}
         {staff && !opened && order.ownerId && order.sideState === 'NONE' && (
           <Card className="px-4 py-4 ring-2 ring-brand-200">
             <h2 className="text-sm font-semibold text-slate-900">{t('Open this job')}</h2>

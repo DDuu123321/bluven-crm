@@ -71,7 +71,7 @@ test('the Bluven website forwards a lead over the API', async () => {
   expect((await post({ leads: [{ ...lead, notes: 'x'.repeat(120_000) }] }, token)).status).toBe(413);
 });
 
-test('a salesperson cannot see the lead while it sits in the pool', async ({ browser }) => {
+test('a lead in the pool is not among a salesperson’s orders', async ({ browser }) => {
   const { context, page } = await signIn(browser, 'sam');
   await expect(page).toHaveURL(/\/orders$/);
   await expect(page.getByText('No orders here')).toBeVisible();

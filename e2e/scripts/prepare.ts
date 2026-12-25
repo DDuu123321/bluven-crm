@@ -1,5 +1,5 @@
 // Brings the end-to-end database to a known state: schema up to date, tables empty, reference
-// data in place, one user per role, and an intake token for the Bluven website source.
+// data in place, one user per role and one with most of them, and an intake token for the Bluven website source.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -46,6 +46,8 @@ async function main(): Promise<void> {
     ['fin', 'Fay Finance', ['FINANCE']],
     ['ops', 'Olly Ops', ['OPS']],
     ['support', 'Sue Support', ['SUPPORT']],
+    // In a small company one person sells, manages and does the rest as well.
+    ['owner', 'Olive Owner', ['SALES', 'MANAGER', 'FINANCE', 'OPS', 'ADMIN']],
   ];
   const users = {} as E2EState['users'];
   const ids = {} as Record<string, string>;

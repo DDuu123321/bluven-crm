@@ -53,7 +53,8 @@ test('Chinese is chosen on the sign-in page and goes along with the account', as
 const PAGES = {
   admin: ['/dashboard', '/settings/users', '/settings/rules', '/settings/assistant', '/settings/email', '/settings/pylon', '/settings/intake-channels', '/settings/lead-sources', '/settings/lost-reasons', '/settings/checklist', '/settings/email-templates', '/settings/operations', '/settings/company', '/audit'],
   manager: ['/dashboard', '/orders', '/orders/unassigned', '/orders/new', '/leads/import', '/team', '/tasks', '/costs', '/costs?tab=closed', '/invoices', '/pricing', '/pricing?tab=orders', '/pricing?tab=standard', '/notifications'],
-  alex: ['/dashboard', '/orders', '/orders/new', '/tasks', '/notifications', '/account/email', '/account/password'],
+  owner: ['/orders/unassigned', '/orders/unassigned?tab=history'],
+  alex: ['/dashboard', '/orders', '/orders/unassigned', '/orders/unassigned?q=nobody', '/orders/new', '/tasks', '/notifications', '/account/email', '/account/password'],
   fin: ['/finance', '/finance?tab=closed', '/costs', '/costs?tab=missing', '/costs?tab=closed', '/costs?tab=cancelled', '/invoices', '/invoices?tab=without', '/pricing', '/pricing?tab=orders', '/pricing?tab=standard', '/notifications'],
   support: ['/support', '/support?list=passed', '/support?list=closed', '/support?q=Jane', '/customers', '/customers?view=all', '/notifications', '/account/email'],
   ops: ['/customers', '/support', '/ops', '/ops?tab=jobs', '/ops?tab=closed', '/ops/installers', '/ops/purchasing', '/ops/purchasing?tab=orders', '/ops/purchasing/equipment', '/ops/purchasing/suppliers', '/ops/purchasing/stock', '/notifications', '/account/email'],

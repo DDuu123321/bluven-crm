@@ -48,7 +48,7 @@ export const client: Catalogue = {
   'Left a voicemail': '留了语音信箱',
   Close: '关闭',
   Waiting: '等待中',
-  'This contact already exists in the CRM and is not assigned to you. Please ask your manager before going further.': '这个联系人已经在 CRM 里，而且没有分派给你。请先问过你的主管再继续。',
+  'This contact already exists in the CRM and is not assigned to you. If it is under Unassigned leads, take it there. Otherwise ask your manager before going further.': '这个联系人已经在 CRM 里，而且不在你名下。如果在“未分派线索”里，直接去那里领。否则请先问过你的主管再继续。',
   'You already have an open order for this contact: <a>{orderNo}</a>. If this enquiry is for a different address, enter that address and save: it becomes a separate order under the same customer.': '这个联系人已经有一张你名下进行中的订单：<a>{orderNo}</a>。如果这次询价是另一个地址的，请填那个地址并保存：会在同一客户名下另建一张订单。',
   '{customerName} is a past customer of yours. Saving will add a new order under their existing record.': '{customerName} 是你以前的客户。保存后，会在原有的客户名下新建一张订单。',
   'This contact already exists: {customerName}': '这个联系人已经存在：{customerName}',

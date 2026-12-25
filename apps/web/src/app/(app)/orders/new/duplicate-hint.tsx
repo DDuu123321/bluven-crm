@@ -55,7 +55,7 @@ function HintBox({ hint }: { hint: DuplicateHint | null }) {
   if (hint.level === 'other') {
     return (
       <div role="status" className={`${box} bg-amber-50 text-amber-800 ring-amber-200`}>
-        {t('This contact already exists in the CRM and is not assigned to you. Please ask your manager before going further.')}
+        {t('This contact already exists in the CRM and is not assigned to you. If it is under Unassigned leads, take it there. Otherwise ask your manager before going further.')}
       </div>
     );
   }

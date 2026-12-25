@@ -35,6 +35,7 @@ export type Capability =
   | 'orders.work' // has a pipeline of their own or manages one
   | 'orders.create'
   | 'orders.assign'
+  | 'leads.claim' // takes a lead nobody has yet for themselves
   | 'orders.restoreLost'
   | 'leads.import'
   | 'dashboard.view'
@@ -57,6 +58,8 @@ export function can(u: Principal, capability: Capability): boolean {
     case 'orders.work':
     case 'orders.create':
       return hasRole(u, 'SALES') || isManager(u);
+    case 'leads.claim':
+      return hasRole(u, 'SALES');
     case 'orders.assign':
     case 'orders.restoreLost':
     case 'leads.import':

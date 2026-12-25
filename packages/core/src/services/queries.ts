@@ -20,10 +20,12 @@ import {
   notificationKind,
   zonedTimeToUtc,
   type IdleThresholds,
+  type LeadDetails,
   type NotificationKind,
   type OrderView,
 } from '../domain';
 import { ForbiddenError, NotFoundError } from '../errors';
+import { claimableWhere, poolWhere } from './assignment';
 import { audit } from './audit';
 import { documentsVisibleTo, requireOrderView, timelineVisibleTo } from './orders';
 import { getHandoffChecklist, type Checklist } from './handoff';
@@ -95,6 +97,7 @@ const listSelect = {
   idleLevel: true,
   returnCount: true,
   onHoldUntil: true,
+  openedAt: true,
   lastStaffActivityAt: true,
   leadCreatedAt: true,
   createdAt: true,
@@ -164,8 +167,12 @@ export function customerOrdersWhere(actor: UserActor): Prisma.OrderWhereInput {
  * match something. A phone number may be typed the way it is shown, in groups ("0412 345 678",
  * "+61 412 345 678", "(02) 9123 4567"): each group of three or more digits is looked for inside the
  * stored numbers, and a stray country or area code is left out of the search.
+ *
+ * `contact: false` is for lists that keep the customer's phone number, email and street to themselves:
+ * they cannot be found out by searching for them either.
  */
-export function searchWhere(q: string): Prisma.OrderWhereInput {
+export function searchWhere(q: string, opts: { contact?: boolean } = {}): Prisma.OrderWhereInput {
+  const contact = opts.contact ?? true;
   const tokens = q.trim().split(/\s+/).filter(Boolean);
   const digitsOf = (word: string) => word.replace(/\D/g, '');
   const numeric = (word: string) => /^[+()\-.\d]+$/.test(word);
@@ -180,13 +187,12 @@ export function searchWhere(q: string): Prisma.OrderWhereInput {
         { orderNo: contains },
         { customer: { firstName: contains } },
         { customer: { lastName: contains } },
-        { customer: { emails: { some: { email: contains } } } },
-        { property: { addressLine1: contains } },
         { property: { suburb: contains } },
         { property: { postcode: { startsWith: word } } },
       ];
+      if (contact) or.push({ customer: { emails: { some: { email: contains } } } }, { property: { addressLine1: contains } });
       const digits = digitsOf(word);
-      if (digits.length >= 3) {
+      if (contact && digits.length >= 3) {
         // Match however the number was typed: "0412..." finds "+61412...".
         const normalized = normalizePhone(word).normalized.replace(/^\+/, '');
         or.push({ customer: { phones: { some: { normalized: { contains: digits.replace(/^0/, '') } } } } });
@@ -239,14 +245,58 @@ export async function pipelineStageCounts(ctx: Ctx, owner?: string | null): Prom
 export async function listUnassignedOrders(ctx: Ctx, filters: OrderListFilters & { history?: boolean }): Promise<Paged<OrderListRow>> {
   const actor = user(ctx);
   if (!can(actor, 'orders.assign')) throw new ForbiddenError();
-  const and: Prisma.OrderWhereInput[] = [{ ownerId: null, isBackfill: !!filters.history, sideState: { in: ['NONE', 'ON_HOLD'] }, stage: { notIn: OPERATIONS_STAGES } }];
+  const and: Prisma.OrderWhereInput[] = [poolWhere(filters.history)];
   if (filters.sourceId) and.push({ sourceId: filters.sourceId });
   if (filters.q) and.push(searchWhere(filters.q));
   return page(ctx.db, { AND: and }, filters, [{ leadCreatedAt: filters.history ? 'desc' : 'asc' }, { id: 'asc' }], (r) => r);
 }
 
 export async function unassignedCount(db: Db): Promise<number> {
-  return db.order.count({ where: { ownerId: null, isBackfill: false, sideState: { in: ['NONE', 'ON_HOLD'] }, stage: { notIn: OPERATIONS_STAGES } } });
+  return db.order.count({ where: poolWhere() });
+}
+
+/** A lead as a salesperson sees it before it is theirs. How to reach the customer is not in it. */
+export interface ClaimableLead {
+  id: string;
+  orderNo: string;
+  name: string;
+  /** Suburb, state and postcode, without the street. */
+  area: string;
+  components: string[];
+  monthlyBill: number | null;
+  source: string;
+  leadCreatedAt: Date;
+  /** Somebody had opened the job before it came back to the pool: the lead source is on record. */
+  opened: boolean;
+}
+
+/** The leads a salesperson can take by themselves, the one that has waited longest first. */
+export async function listClaimableLeads(ctx: Ctx, filters: Pick<OrderListFilters, 'q' | 'page' | 'pageSize'>): Promise<Paged<ClaimableLead>> {
+  const actor = user(ctx);
+  if (!can(actor, 'leads.claim')) throw new ForbiddenError();
+  const and: Prisma.OrderWhereInput[] = [claimableWhere(actor)];
+  if (filters.q) and.push(searchWhere(filters.q, { contact: false }));
+  return page(ctx.db, { AND: and }, filters, [{ leadCreatedAt: 'asc' }, { id: 'asc' }], (rows) =>
+    rows.map((o) => {
+      const details = o.leadDetails as LeadDetails;
+      return {
+        id: o.id,
+        orderNo: o.orderNo,
+        name: fullName(o.customer),
+        area: formatAddress({ ...o.property, addressLine1: '' }),
+        components: details.components ?? [],
+        monthlyBill: details.monthlyBill ?? null,
+        source: o.source.name,
+        leadCreatedAt: o.leadCreatedAt,
+        opened: !!o.openedAt,
+      };
+    }),
+  );
+}
+
+export async function claimableLeadCount(ctx: Ctx): Promise<number> {
+  const actor = user(ctx);
+  return can(actor, 'leads.claim') ? ctx.db.order.count({ where: claimableWhere(actor) }) : 0;
 }
 
 /** Active salespeople, for assignment pickers. */
