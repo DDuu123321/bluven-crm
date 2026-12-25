@@ -1,6 +1,6 @@
 # Bluven CRM 部署与上线指南
 
-版本：v1.15
+版本：v1.16
 日期：2026-12-25
 读者：负责安装、上线和日常维护系统的人
 
@@ -15,7 +15,7 @@ CRM 的地址是 **`https://crm.bluven.com.au`**。它和网站用同一个域�
 | 地址 | 是什么 | 跑在哪 |
 |---|---|---|
 | `bluven.com.au`、`www.bluven.com.au` | 网站 | Netlify |
-| `cms.bluven.com.au`，2026-12-25 起能用；Railway 给的默认域名同时保留，现在不能删 | 网站后台（Payload） | Railway |
+| `cms.bluven.com.au`，2026-12-25 起能用，网站同一天改用了它；Railway 给的默认域名什么时候能删，见第 4 节 | 网站后台（Payload） | Railway |
 | `crm.bluven.com.au` | CRM（本系统） | Railway，见第 2 节 |
 
 2026-12-16 查了 `bluven.com.au` 公开的 DNS 记录：
@@ -23,7 +23,7 @@ CRM 的地址是 **`https://crm.bluven.com.au`**。它和网站用同一个域�
 - 域名服务器是 `ns1.crazydomains.com` 和 `ns2.crazydomains.com`，所以 DNS 在 Crazy Domains 管理。账号里有 Premium DNS 这项产品，记录在那里加。
 - 根域名和 `www` 指向 Netlify，也就是网站。
 - 邮件（MX）记录指向 Zoho（`mx.zoho.com.au` 等），也就是公司邮箱。
-- `cms.bluven.com.au` 当时查不到。2026-12-21 在 Railway 上把它加给了网站后台，Crazy Domains 里加了两条记录；12 月 25 日证书签发，后台的登录页和给 CRM 取线索的接口从这个地址都有回答。网站自己仍然用 Railway 给的默认域名，图片、表单和聊天都靠它，所以默认域名现在不能删。要改用 `cms.bluven.com.au`，步骤在第 4 节。
+- `cms.bluven.com.au` 当时查不到。2026-12-21 在 Railway 上把它加给了网站后台，Crazy Domains 里加了两条记录；12 月 25 日证书签发，后台的登录页和给 CRM 取线索的接口从这个地址都有回答。同一天网站自己也改用了它，图片、表单和聊天都从它走，不再用 Railway 给的默认域名。怎么改的、查了什么，在第 4 节。
 
 只需要在 Crazy Domains 加一条 `crm` 记录（做法见 2.6），不用买新域名，也不影响网站和公司邮箱。
 
@@ -399,17 +399,18 @@ Usage 页的 **Set Usage Limits** 可以设两种上限，要工作区的管理�
 
 网站后台已经准备好了一个给 CRM 取线索的接口，地址是网站后台的地址加 `/api/crm/leads`。CRM 每分钟去取一次。**网站的代码一行都不用改**，两边填同一把密钥即可。
 
-**网站后台的地址。** 用 `https://cms.bluven.com.au`，它 2026-12-25 起能用。Railway 给的默认域名一样能用，在网站后台服务的 **Settings → Networking** 列着，以 `.up.railway.app` 结尾。先前用默认域名接通的，把 CRM 的 `BLUVEN_LEADS_URL` 改成 `https://cms.bluven.com.au/api/crm/leads` 就行：CRM 记的是取到了哪个时间，不跟地址绑在一起，换地址不会漏线索，也不会重复。
+**网站后台的地址。** 用 `https://cms.bluven.com.au`，它 2026-12-25 起能用。Railway 给的默认域名在网站后台服务的 **Settings → Networking** 列着，以 `.up.railway.app` 结尾，没删之前也能用。先前用默认域名接通的，把 CRM 的 `BLUVEN_LEADS_URL` 改成 `https://cms.bluven.com.au/api/crm/leads` 就行：CRM 记的是取到了哪个时间，不跟地址绑在一起，换地址不会漏线索，也不会重复。
 
-**默认域名现在不能删。** 网站的图片、报价和售后表单、聊天都从它走，网站后台的管理页面也先用它打开。2026-12-25 删掉过一次：网站的图片全部不显示，表单和聊天都提交不了。在 Settings → Networking 点 Generate Domain 重新生成，当时拿到的还是原来的名字，网站随即恢复。CRM 这边不丢线索，恢复之后自动补上；但那段时间里在网站上填表单的人，提交是失败的，找不回来。
-
-**要把网站也换到 `cms.bluven.com.au`，按下面的顺序做。** 不急，和接 CRM 无关。每一步做完网站都照常能用：
+**网站也已经改用 `cms.bluven.com.au`。** 2026-12-25 改完，当天查过：61 个页面和 28 个脚本里都没有默认域名，188 张图片都能从新地址打开，报价、售后、评估问卷和聊天都发到新地址，新地址也接受网站发来的请求，管理页面用的也是新地址。以后再换地址，照当时的步骤做，每一步做完网站都照常能用：
 
 1. Railway → 网站后台服务 → Variables：`SERVER_URL` 和 `PAYLOAD_PUBLIC_SERVER_URL` 都改成 `https://cms.bluven.com.au`，点 Deploy。两个都要改，后一个在构建时写进管理页面。部署完成之后，管理页面从 `https://cms.bluven.com.au/admin` 打开。
-2. Netlify → 网站 → 环境变量：`CMS_URL` 和 `NEXT_PUBLIC_CMS_URL` 都改成 `https://cms.bluven.com.au`，然后重新部署一次。这两个值也是构建时写进网页的，只改变量不生效。
+2. Netlify → 网站 → **Environment variables**：`CMS_URL` 和 `NEXT_PUBLIC_CMS_URL` 都改成 `https://cms.bluven.com.au`，再到 **Deploys** 点 **Trigger deploy** 重新部署一次。这两个值也是构建时写进网页的，只改变量不生效。Netlify 上有三个项目，网站是列表里叫 `www.bluven.com.au`、从 GitHub 部署的那一个。另外两个是以前手动上传的旧版；`www` 的域名记录里写的还是其中一个旧版的名字，不影响网站，但那个项目不要删，要删先改记录。
 3. Railway → CRM 服务 → Variables：`BLUVEN_LEADS_URL` 改成 `https://cms.bluven.com.au/api/crm/leads`，点 Deploy。
 4. 检查。首页和项目页的图片都在；报价表单、售后表单和聊天各试一次；CRM 的 Intake channels 显示 Connected。再在浏览器里打开首页的网页源代码，搜 `up.railway.app`，搜不到才说明网站不再用默认域名。
-5. 全部正常之后，才能删默认域名。
+
+**默认域名什么时候能删。** 先看 CRM 的 Administration → Intake channels：要写着正在从 `cms.bluven.com.au` 收取（Collecting from），最近一次检查就在刚才。CRM 用的是哪个地址，从外面看不到，只能在这一页看。然后再等一天：改之前就开着网站的浏览器，页面没有刷新时仍把表单发到默认域名。`cms.bluven.com.au` 指向的是 Railway 另给的一个名字，删默认域名不影响它。删了之后，以前的通知邮件里进网站后台的链接打不开，记录都还在，从 `https://cms.bluven.com.au/admin` 进去找。
+
+**删早了会怎样。** 2026-12-25 网站还没有改用新地址时，默认域名被删掉过一次：网站的图片全部不显示，表单和聊天都提交不了。在 Settings → Networking 点 Generate Domain 重新生成，当时拿到的还是原来的名字，网站随即恢复。CRM 这边不丢线索，恢复之后自动补上；但那段时间里在网站上填表单的人，提交是失败的，找不回来。
 
 **网站后台的密钥已经设好了。** 同一天不带密钥去取了一次，网站后台回答 401，不是 503。按网站的代码，没设 `CRM_SYNC_KEY` 时回答 503，所以这把密钥已经设了。到 Railway → 网站后台服务 → Variables 里复制 `CRM_SYNC_KEY` 的值，跳过下面第 1、2 步，直接做第 3 步。想换一把新的，照第 1、2 步做。网站后台会因此重新部署，挑没人在网站上提交的时候做。
 

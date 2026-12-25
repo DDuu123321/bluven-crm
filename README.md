@@ -63,10 +63,12 @@ spending alert.
   fixes for what could be reproduced were merged into `main` on 23 December, the letter went out and reached the
   customer's mailbox. The other automatic e-mails have not been tried there yet. The notification mail relay has only
   been run against a local stand-in. The website's lead feed works: on 25 December the first test enquiry came from
-  the live website into the live CRM. It is read from the website back end's default address on Railway;
-  `cms.bluven.com.au` works since the same day. The website itself still uses the default address, which has to
-  stay until it has been changed over (section 4 of the deployment guide). Leads from before 21 December stay on the website. Since the same day the website sends the CRM every detail of
-  a lead: what the customer asked for, their bill, timeline and notes, and the assessment's answers.
+  the live website into the live CRM. The website's back end is at `cms.bluven.com.au` since the same day, and
+  the website itself was changed over to that address: its pictures, forms and chat no longer use the default
+  address on Railway. That one may go once the intake page of the CRM says that it collects from
+  `cms.bluven.com.au` as well (section 4 of the deployment guide). Leads from before 21 December stay on the
+  website. Since the same day the website sends the CRM every detail of a lead: what the customer asked for, their
+  bill, timeline and notes, and the assessment's answers.
 - **English and Chinese:** since 23 December every page can be read in either, and each person chooses their
   own; what the assistant writes for colleagues is written in both. E-mails to customers stay in English.
   Merged into `main` the same day; the assistant's Chinese has not been tried with the real service yet.
