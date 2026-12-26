@@ -1715,4 +1715,6 @@ export const records: Catalogue = {
   '{changed} orders assigned. {taken} had been taken by a salesperson in the meantime.': '分派了 {changed} 张订单。另有 {taken} 条已经被销售自己领走。',
   'Customer’s phone number': '客户的电话号码',
   'None on record. Operations has to be able to call the customer.': '还没有电话。运营要能给客户打电话。',
+  'Server settings': '服务器的设置',
+  'Reset password for {email} from the server’s settings': '按服务器的设置重置了 {email} 的密码',
 };

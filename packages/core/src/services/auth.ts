@@ -425,3 +425,86 @@ export async function ensureFirstAdmin(db: Db, input: { email: string; name: str
   return 'created';
 }
 
+// ---------------------------------------------------------------------------
+// An administrator who is locked out
+// ---------------------------------------------------------------------------
+
+const RECOVERY_KEY = 'auth.adminRecovery';
+
+/** What became of the temporary password in the server's settings. */
+export type AdminRecovery =
+  | { outcome: 'set'; email: string; active: boolean }
+  | { outcome: 'used'; email: string; at: Date | null }
+  | { outcome: 'refused'; reason: string };
+
+function usedBefore(value: unknown): { email: string; hash: string; at: Date | null } | null {
+  if (!value || typeof value !== 'object') return null;
+  const { email, hash, at } = value as Record<string, unknown>;
+  if (typeof email !== 'string' || typeof hash !== 'string') return null;
+  const when = typeof at === 'string' ? new Date(at) : null;
+  return { email, hash, at: when && !Number.isNaN(when.getTime()) ? when : null };
+}
+
+/**
+ * Gives an administrator the temporary password from the server's settings (RESET_ADMIN_EMAIL and
+ * RESET_ADMIN_PASSWORD): for when nobody is left who can sign in and reset a password in the
+ * application. Whoever can change the server's settings can do the same at the command line or in
+ * the database, so this opens nothing new. It is for administrators only: with one of them back
+ * in, everybody else's password is reset on the Users page.
+ *
+ * A pair of values works once. What was used is remembered, as a hash like any password, so that
+ * a later start with the same values does not put the temporary password back over the one the
+ * person has chosen since. Values that are wrong are refused with the reason and nothing is
+ * thrown: a typing mistake in a setting must not keep the CRM from starting.
+ */
+export async function recoverAdmin(db: Db, input: { email: string; password: string }, now: Date = new Date()): Promise<AdminRecovery> {
+  const refused = (reason: string): AdminRecovery => ({ outcome: 'refused', reason });
+  const email = normalizeEmail(input.email);
+  if (!email) return refused('RESET_ADMIN_EMAIL is not a valid email address.');
+  if (!input.password) return refused('RESET_ADMIN_PASSWORD is not set.');
+  if (leftAsPlaceholder(input.password)) return refused('RESET_ADMIN_PASSWORD still holds the placeholder in angle brackets. Put a temporary password of your own in its place.');
+  const problem = passwordProblem(input.password, email);
+  if (problem) return refused(`RESET_ADMIN_PASSWORD: ${problem}`);
+
+  const user = await db.user.findUnique({ where: { email } });
+  if (!user || user.deletedAt || !user.roles.includes('ADMIN')) {
+    // Whoever reads this can read the database as well; the addresses are what they need to get it right.
+    const admins = await db.user.findMany({ where: { roles: { has: 'ADMIN' }, deletedAt: null, isActive: true }, select: { email: true }, orderBy: { createdAt: 'asc' } });
+    return refused(
+      `RESET_ADMIN_EMAIL: ${email} is not the account of an administrator. ${admins.length > 0 ? `The administrators are: ${admins.map((a) => a.email).join(', ')}.` : 'There is no active administrator.'}`,
+    );
+  }
+  const used = usedBefore((await db.setting.findUnique({ where: { key: RECOVERY_KEY } }))?.value);
+  if (used && used.email === email && (await verifyPassword(input.password, used.hash))) return { outcome: 'used', email, at: used.at };
+
+  const passwordHash = await hashPassword(input.password);
+  // Hashed a second time, so that what is remembered is not the hash the account signs in by.
+  const value = { email, hash: await hashPassword(input.password), at: now.toISOString() };
+  await inTx(db, async (tx) => {
+    await tx.user.update({ where: { id: user.id }, data: { passwordHash, mustChangePassword: true, failedLoginCount: 0, lockedUntil: null } });
+    await tx.session.deleteMany({ where: { userId: user.id } });
+    await tx.setting.upsert({ where: { key: RECOVERY_KEY }, create: { key: RECOVERY_KEY, value }, update: { value } });
+    await audit(tx, { db, actor: { kind: 'system', label: 'Server settings' }, now: () => now }, {
+      action: 'user.password_reset',
+      entityType: 'User',
+      entityId: user.id,
+      summary: `Reset password for ${user.email} from the server’s settings`,
+    });
+  });
+  signInFailures.clear(email);
+  return { outcome: 'set', email, active: user.isActive };
+}
+
+/** What the start-up log says about it. */
+export function describeAdminRecovery(result: AdminRecovery): string {
+  if (result.outcome === 'refused') return `No password was changed. ${result.reason}`;
+  if (result.outcome === 'used') {
+    return `RESET_ADMIN_PASSWORD was used${result.at ? ` on ${result.at.toISOString().slice(0, 10)}` : ' before'} and is not applied a second time. Remove RESET_ADMIN_EMAIL and RESET_ADMIN_PASSWORD from the settings.`;
+  }
+  return (
+    `The password of the administrator ${result.email} was set from RESET_ADMIN_PASSWORD, and any lock on the account is lifted. ` +
+    'They are asked to choose a new one at sign-in. Now remove RESET_ADMIN_EMAIL and RESET_ADMIN_PASSWORD from the settings.' +
+    (result.active ? '' : ' Note: this account is deactivated, so it cannot sign in.')
+  );
+}
+

@@ -1,6 +1,6 @@
 # Bluven CRM 部署与上线指南
 
-版本：v1.18
+版本：v1.19
 日期：2026-12-26
 读者：负责安装、上线和日常维护系统的人
 
@@ -365,7 +365,7 @@ Crazy Domains 的菜单名称可能和这里写的略有出入，以页面为准
 
 ### 3.5 连进容器执行命令
 
-少数操作要在 CRM 的容器里执行命令，比如唯一的管理员忘了密码（见第 11 节）。用 Railway 的命令行工具：
+少数操作要在 CRM 的容器里执行命令。管理员都登录不了时不必走这条路，在 Variables 里加两项就行（见第 11 节“忘记密码”）。要用的话，用 Railway 的命令行工具：
 
 1. 在自己电脑上安装：`npm i -g @railway/cli`（要先装 Node.js）。Mac 上也可以用 `brew install railway`。
 2. 执行 `railway login`，按提示在浏览器里登录。
@@ -849,7 +849,26 @@ CRM 连不上数据库。按这个顺序看：Postgres 服务是不是绿色的�
 按这个顺序看：After-sales 页最上面有没有邮箱没连或要重新连接的提示；搜一下客户的邮箱，可能进了这位客户已经有的那张单；页面最下面 Mail from … addresses is left out 里有没有这个地址，有就点 Let in again；连接售后邮箱的人到自己的 Mailbox 页，在 Is a customer’s e-mail missing? 里填客户的邮箱，每封信在哪里、为什么没有收都会写出来。同事转发到 support 的信不会开单，要手动登记。
 
 **忘记密码。**
-管理员在 Administration → Users 里点 Reset password，设一个新的临时密码。如果唯一的管理员自己忘了密码，按 3.5 用 `railway ssh` 连进 CRM 的容器，执行下面的命令。系统会生成一个临时密码并只显示这一次，同时解除该账号的锁定；登录后系统会要求改掉。
+管理员在 Administration → Users 里点 Reset password，设一个新的临时密码，对方下次登录时系统会要求改掉。密码查不出来：系统里只存加密后还原不了的结果。
+
+**没有任何一个管理员能登录时**，在 Railway 上给一位管理员设一个临时密码（2026-12-26 加的）：
+
+1. 打开 CRM 服务的 **Variables**，加两项。`RESET_ADMIN_EMAIL` 填这位管理员登录用的邮箱；`RESET_ADMIN_PASSWORD` 填一个自己定的临时密码，至少 10 位，里面至少有 4 个不同的字符，不能就是邮箱。
+2. 点 **Deploy**，等部署完成，一两分钟，这期间 CRM 打不开。
+3. 用这个邮箱和临时密码登录。系统会要求当场换成自己的密码。
+4. 回到 Variables 把这两项删掉，再点一次 Deploy。
+5. 别的账号忘了密码的，这时在 Administration → Users 里逐个重置。
+
+要知道的几点：
+
+- 只对带管理员角色的账号有效。别人的密码由管理员在 Users 页里重置。
+- 同一组邮箱和密码只生效一次。第 4 步忘了做，之后每次重启也不会把临时密码放回去；日志里会有一行提醒把两项删掉。下次再要用，换一个临时密码。
+- 设上的同时，这个账号的锁定解除，在别处登录着的也都退出。重启还顺带清掉了“输错太多次、稍后再试”的那几分钟暂停。
+- 填错了不影响 CRM 启动，原因写在部署日志里，都以 `No password was changed.` 开头：邮箱不是管理员的账号时，日志会列出现有管理员的邮箱；密码太短或太简单时写明是哪一条。成功时的一行是 `The password of the administrator … was set from RESET_ADMIN_PASSWORD`。
+- 管理员的邮箱也记不清的话，先看 `SEED_ADMIN_EMAIL` 这个变量还在不在，它是第一个管理员的邮箱。不在的话，`RESET_ADMIN_EMAIL` 先随便填一个邮箱、临时密码照常填，部署一次，日志里会列出现有管理员的邮箱，再改成对的那个部署。
+- 这样做记在操作日志里：Reset password for … from the server’s settings。
+
+也可以不重新部署，按 3.5 用 `railway ssh` 连进 CRM 的容器执行下面的命令。系统会生成一个临时密码并只显示这一次，同时解除该账号的锁定；登录后系统会要求改掉。这条命令对任何账号都能用。
 
 ```bash
 cd /repo/packages/core && node --import tsx src/cli/reset-password.ts 管理员邮箱

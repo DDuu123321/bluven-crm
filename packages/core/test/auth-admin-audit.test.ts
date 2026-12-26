@@ -8,6 +8,7 @@ import {
   createLostReason,
   createUser,
   deleteUser,
+  describeAdminRecovery,
   ensureFirstAdmin,
   getHandoffChecklist,
   getSessionUser,
@@ -16,6 +17,7 @@ import {
   listSalespeople,
   login,
   logout,
+  recoverAdmin,
   resetAttemptLimits,
   resetUserPassword,
   restoreLost,
@@ -254,6 +256,70 @@ describe('sign-in and sessions', () => {
     expect(await ensureFirstAdmin(db, first)).toBe('exists');
     expect(await db.user.count()).toBe(1);
     expect((await login(db, { email: 'first.admin@bluven.test', password })).user.mustChangePassword).toBe(true);
+  });
+
+  it('lets a locked-out administrator in again from the server’s settings, once for a pair of values', async () => {
+    const temporary = 'Temporary-pass-41';
+    const signedIn = await login(db, { email: admin.email, password: 'Test-password-1' });
+    // Too many wrong passwords: the account is locked, and the right one is refused as well.
+    for (let i = 0; i < 6; i++) await login(db, { email: admin.email, password: `wrong-guess-${i}` }).catch(() => undefined);
+    await expect(login(db, { email: admin.email, password: 'Test-password-1' })).rejects.toMatchObject({ message: expect.stringContaining('Too many failed attempts') });
+    expect((await db.user.findUniqueOrThrow({ where: { id: admin.id } })).lockedUntil).not.toBeNull();
+
+    // What is wrong with the values is said, and changes nothing.
+    const sam = await makeUser(['SALES', 'MANAGER'], 'Sam Sales');
+    for (const [input, reason] of [
+      [{ email: 'not an address', password: temporary }, 'RESET_ADMIN_EMAIL is not a valid email address.'],
+      [{ email: admin.email, password: '' }, 'RESET_ADMIN_PASSWORD is not set.'],
+      [{ email: admin.email, password: '<临时密码>' }, 'RESET_ADMIN_PASSWORD still holds the placeholder'],
+      [{ email: admin.email, password: 'short' }, 'RESET_ADMIN_PASSWORD: Use at least 10 characters.'],
+      [{ email: admin.email, password: admin.email }, 'RESET_ADMIN_PASSWORD: Do not use your email address as your password.'],
+      // Only an administrator's: everybody else's is reset by one, on the Users page.
+      [{ email: sam.email, password: temporary }, `RESET_ADMIN_EMAIL: ${sam.email} is not the account of an administrator. The administrators are: ${admin.email}.`],
+      [{ email: 'nobody@bluven.test', password: temporary }, `RESET_ADMIN_EMAIL: nobody@bluven.test is not the account of an administrator. The administrators are: ${admin.email}.`],
+    ] as const) {
+      const refused = await recoverAdmin(db, input);
+      expect(refused).toMatchObject({ outcome: 'refused', reason: expect.stringContaining(reason) });
+      expect(describeAdminRecovery(refused)).toContain('No password was changed.');
+    }
+    expect(await getSessionUser(db, signedIn.token)).not.toBeNull();
+    expect(await db.setting.count({ where: { key: 'auth.adminRecovery' } })).toBe(0);
+
+    const set = await recoverAdmin(db, { email: ` ${admin.email.toUpperCase()} `, password: temporary }, new Date('2026-12-26T03:00:00Z'));
+    expect(set).toEqual({ outcome: 'set', email: admin.email, active: true });
+    expect(describeAdminRecovery(set)).toContain('Now remove RESET_ADMIN_EMAIL and RESET_ADMIN_PASSWORD');
+    // Signed out everywhere, no longer locked, in with the temporary password, and asked for one of their own.
+    expect(await getSessionUser(db, signedIn.token)).toBeNull();
+    expect(await db.user.findUniqueOrThrow({ where: { id: admin.id } })).toMatchObject({ lockedUntil: null, failedLoginCount: 0, mustChangePassword: true });
+    await expect(login(db, { email: admin.email, password: 'Test-password-1' })).rejects.toMatchObject({ message: 'Incorrect email or password.' });
+    const back = await login(db, { email: admin.email, password: temporary });
+    expect(back.user.mustChangePassword).toBe(true);
+    expect(await db.auditLog.findFirst({ where: { action: 'user.password_reset', entityId: admin.id } })).toMatchObject({ summary: `Reset password for ${admin.email} from the server’s settings` });
+    // What is remembered is not the password, and not the hash the account signs in by.
+    const kept = (await db.setting.findUniqueOrThrow({ where: { key: 'auth.adminRecovery' } })).value as { email: string; hash: string };
+    expect(kept.email).toBe(admin.email);
+    expect(JSON.stringify(kept)).not.toContain(temporary);
+    expect(kept.hash).not.toBe((await db.user.findUniqueOrThrow({ where: { id: admin.id } })).passwordHash);
+
+    // They choose a password of their own. The next start, with the values still in the settings, leaves it alone.
+    await changeOwnPassword(userCtx(db, back.user), { current: temporary, next: 'Their-own-choice-7', keepToken: back.token });
+    const again = await recoverAdmin(db, { email: admin.email, password: temporary });
+    expect(again).toEqual({ outcome: 'used', email: admin.email, at: new Date('2026-12-26T03:00:00Z') });
+    expect(describeAdminRecovery(again)).toContain('was used on 2026-12-26 and is not applied a second time');
+    expect(await getSessionUser(db, back.token)).not.toBeNull();
+    await login(db, { email: admin.email, password: 'Their-own-choice-7' });
+    await expect(login(db, { email: admin.email, password: temporary })).rejects.toMatchObject({ message: 'Incorrect email or password.' });
+
+    // Another temporary password is a new pair, for the next time it is needed.
+    expect(await recoverAdmin(db, { email: admin.email, password: 'Temporary-pass-42' })).toMatchObject({ outcome: 'set' });
+    await login(db, { email: admin.email, password: 'Temporary-pass-42' });
+
+    // An account that was switched off stays so, and the log says it.
+    const second = await makeUser(['ADMIN'], 'Ben Backup');
+    await updateUser(as(admin), { userId: second.id, name: second.name, roles: ['ADMIN'], isActive: false });
+    const off = await recoverAdmin(db, { email: second.email, password: temporary });
+    expect(off).toEqual({ outcome: 'set', email: second.email, active: false });
+    expect(describeAdminRecovery(off)).toContain('this account is deactivated');
   });
 
   it('always keeps one active admin', async () => {
