@@ -181,6 +181,67 @@ const BLANK_PARAGRAPH_AT_END = new RegExp(`<p style="${EMAIL_PARAGRAPH_STYLE}"><
  * nothing was written. Throws nothing: whatever the input, the result is safe to send.
  */
 export function messageFromEditor(raw: string): { html: string; text: string } {
+  const { body, text } = cleaned(raw);
+  return { html: `<div style="${EMAIL_FRAME_STYLE}">${body}</div>`, text };
+}
+
+const PARAGRAPH = `<p style="${EMAIL_PARAGRAPH_STYLE}">`;
+
+/**
+ * The lines of a signature stand close together, as in a letter: paragraphs that follow each
+ * other become the lines of one, and an empty one between them a single blank line. Lists stay.
+ */
+function closeLines(body: string): string {
+  return body
+    .split(`${PARAGRAPH}<br></p>`)
+    .join(`${PARAGRAPH}</p>`)
+    .split(`</p>${PARAGRAPH}`)
+    .join('<br>')
+    .replace(/(<br>\s*){3,}/g, '<br><br>')
+    .replace(new RegExp(`(${PARAGRAPH})(?:\\s|<br>)+`, 'g'), '$1')
+    .replace(/(?:<br>\s*)+<\/p>/g, '</p>')
+    .split(`${PARAGRAPH}</p>`)
+    .join('');
+}
+
+/**
+ * A signature written in the editor, cleaned by the same rules as a message. What comes out goes
+ * back into the editor under each new message, and is cleaned once more with the message it is
+ * sent in. Empty when nothing was written.
+ */
+export function signatureFromEditor(raw: string): { html: string; text: string } {
+  const { body, text } = cleaned(raw);
+  return { html: text ? closeLines(body) : '', text };
+}
+
+/** What tells a signature written as HTML from one in plain text, which may hold an address in angle brackets. */
+const MARKUP = /<\/?(?:div|p|br|span|b|i|u|a|strong|em|font|table|tr|td|img|ul|ol|li|h[1-6])\b[^>]*>/i;
+const BLOCK_END = /<\/(?:div|p|tr|table|li|h[1-6]|blockquote|center)\s*>/gi;
+const BLOCK_TAG = /<\/?(?:div|p|table|tbody|thead|tfoot|tr|td|th|ul|ol|li|h[1-6]|blockquote|center|section|article)\b[^>]*>/gi;
+
+/**
+ * A signature as a mail service holds it: lines made of div and br elements, a table, or plain
+ * text. Each line is kept as a line; pictures and the layout of a table are not. The result is
+ * cleaned like everything else that is sent.
+ */
+export function signatureFromService(raw: string): { html: string; text: string } {
+  const source = raw.slice(0, MAX_MESSAGE_HTML_CHARS);
+  const lines = MARKUP.test(source)
+    ? source
+        .replace(/\s*\r?\n\s*/g, ' ')
+        .replace(/<\/t[dh]\s*>/gi, ' ')
+        // A line break that ends a block is the end of that line, not a second one.
+        .replace(/<br\s*\/?>\s*(?=<\/(?:div|p|li|h[1-6])\s*>)/gi, '')
+        .replace(BLOCK_END, '<br>')
+        .replace(BLOCK_TAG, '')
+        .replace(/\s*<br\s*\/?>\s*/gi, '<br>')
+        .trim()
+    : escapeText(source.trim()).replace(/[ \t]*(?:\r\n?|\n)[ \t]*/g, '<br>');
+  const { body, text } = cleaned(`<p>${lines}</p>`);
+  return { html: text ? closeLines(body) : '', text };
+}
+
+function cleaned(raw: string): { body: string; text: string } {
   const doc = parseDocument(raw.slice(0, MAX_MESSAGE_HTML_CHARS).replace(/\r\n?/g, '\n'), { decodeEntities: true, lowerCaseTags: true, lowerCaseAttributeNames: true });
   let body = children(doc.children, { depth: 0, inItem: false, inList: false }).trim();
   // Blank lines at the start and the end are left over from editing, not meant to be sent.
@@ -188,12 +249,11 @@ export function messageFromEditor(raw: string): { html: string; text: string } {
     before = body;
     body = body.replace(BLANK_PARAGRAPH, '').replace(BLANK_PARAGRAPH_AT_END, '').trim();
   }
-  const html = `<div style="${EMAIL_FRAME_STYLE}">${body}</div>`;
   const text = plain(doc.children)
     .split('\n')
     .map((line) => line.replace(/[ \t]+$/g, ''))
     .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
-  return { html, text };
+  return { body, text };
 }

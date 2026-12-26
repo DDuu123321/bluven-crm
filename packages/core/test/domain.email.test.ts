@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { baseSubject, decodeEntities, emailSnippet, htmlToText, normalizeEmailAddress, openSecret, parseAddressList, parseMessageIds, replySubject, sealSecret, stripQuotedReply, textToHtml } from '../src';
+import { baseSubject, decodeEntities, emailSnippet, htmlToText, normalizeEmailAddress, openSecret, parseAddressList, parseMessageIds, replySubject, sealSecret, stripQuotedReply, textToHtml, withoutOwnSignOff } from '../src';
 
 describe('addresses', () => {
   it('reads recipient lists the way mail systems write them', () => {
@@ -149,5 +149,22 @@ describe('sealed secrets', () => {
     expect(openSecret(parts.join('.'), 'client-secret', 'mail-token')).toBeNull();
     expect(openSecret('garbage', 'client-secret', 'mail-token')).toBeNull();
     expect(() => sealSecret('x', '', 'mail-token')).toThrow();
+  });
+});
+
+describe('a text that ends with the writer’s name', () => {
+  it('loses the name and the company at its end when a signature follows, and nothing else', () => {
+    expect(withoutOwnSignOff('Hi Jane,\n\nThanks.\n\nRegards,\nSam\nBluven', 'Sam Sales')).toBe('Hi Jane,\n\nThanks.\n\nRegards,');
+    expect(withoutOwnSignOff('Hi Jane,\r\n\r\nThanks.\r\n\r\nKind regards,\r\nSam Sales\r\n\r\n', 'Sam Sales')).toBe('Hi Jane,\n\nThanks.\n\nKind regards,');
+    expect(withoutOwnSignOff('Hi Jane,\n\nI will come by on [day].\n\nsam', ' Sam  Sales ')).toBe('Hi Jane,\n\nI will come by on [day].');
+    // The company alone at the end may be the end of a sentence.
+    expect(withoutOwnSignOff('Thanks for choosing\nBluven', 'Sam Sales')).toBe('Thanks for choosing\nBluven');
+    // The name inside a line is part of what is said.
+    expect(withoutOwnSignOff('Ask for Sam\n\nCall me any time, Sam', 'Sam Sales')).toBe('Ask for Sam\n\nCall me any time, Sam');
+    expect(withoutOwnSignOff('See you then.', 'Sam Sales')).toBe('See you then.');
+    // Never the whole text.
+    expect(withoutOwnSignOff('Sam', 'Sam Sales')).toBe('Sam');
+    expect(withoutOwnSignOff('Sam\nBluven', 'Sam Sales')).toBe('Sam\nBluven');
+    expect(withoutOwnSignOff('', 'Sam Sales')).toBe('');
   });
 });

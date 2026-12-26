@@ -24,6 +24,8 @@ export interface ComposeData {
   attachNote?: string;
   /** Said in place of the list of files where none can go with the message. */
   noFiles?: string;
+  /** The writer's own signature, as HTML. It stands under every message they start. */
+  signature?: string;
 }
 
 /**
@@ -64,7 +66,7 @@ export function Compose({ data, idPrefix, subject = '', replyTo }: { data: Compo
       <TemplatePicker templates={data.templates.map((template) => ({ ...template, name: t(template.name) }))} subjectId={`${idPrefix}-subject`} bodyId={`${idPrefix}-body`} keepSubject={!!replyTo} />
       {data.draft && <AiDraft action={data.draft} replyTo={replyTo} subjectId={`${idPrefix}-subject`} bodyId={`${idPrefix}-body`} needsWords={!replyTo} />}
       <div>
-        <MessageEditor id={`${idPrefix}-body`} />
+        <MessageEditor id={`${idPrefix}-body`} signature={data.signature} />
         <FieldError name="body" />
       </div>
       <div>

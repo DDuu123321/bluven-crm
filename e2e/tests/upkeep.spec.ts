@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { E2E } from '../env';
-import { messageText, runScript, shot, signIn, state } from './helpers';
+import { messageText, runScript, sentByCrm, shot, signIn, state } from './helpers';
 
 // What keeps the CRM in order over time: ready-made e-mail texts, notifications by kind and the
 // daily summary, the report with its export, and what happens to documents when their time is up.
@@ -62,6 +62,76 @@ test('a manager adds an e-mail template and a salesperson writes from it', async
   await compose.getByLabel(/Start from a template/).selectOption({ label: 'Site visit' });
   await expect(compose.getByLabel('Subject', { exact: true })).toHaveValue('Your site visit at 4 Archive Ave, Hornsby NSW 2077');
   await expect.poll(() => messageText(compose.getByLabel('Message', { exact: true }))).toBe('Hi Rex,\n\nI will come by on [day].\n\nSam');
+  await context.close();
+});
+
+test('a signature stands under every message a person starts, and a template goes above it', async ({ browser }) => {
+  const { context, page } = await signIn(browser, 'sam');
+  await page.goto('/account/email');
+  const card = page.locator('#signature');
+  const own = card.getByLabel('Signature', { exact: true });
+  await expect(own).toHaveText('');
+  // Taken over as it is kept in the mail service: line by line, without its picture.
+  await card.getByRole('button', { name: 'Take the one from Zoho Mail' }).click();
+  await expect(card.getByText('Taken from Zoho Mail. Pictures are left out. Change it here as you like.')).toBeVisible();
+  await expect.poll(() => messageText(own)).toBe('Sam Sales\nSolar consultant');
+  await expect(own.locator('strong')).toHaveText('Sam Sales');
+  // Changed by hand. Lines of a signature stand close together, however they were typed.
+  await own.click();
+  await own.press('ControlOrMeta+End');
+  await own.press('Enter');
+  await page.keyboard.insertText('1300 000 000');
+  await card.getByRole('button', { name: 'Save signature' }).click();
+  await expect(card.getByText('Saved. It is under every e-mail you start from now on.')).toBeVisible();
+  await expect.poll(() => messageText(own)).toBe('Sam Sales\nSolar consultant\n1300 000 000');
+  await shot(page, '59-signature');
+
+  await page.goto(`${orderUrl}?tab=email`);
+  const before = (await sentByCrm()).length;
+  await page.getByRole('button', { name: 'Write an email' }).click();
+  const compose = page.getByRole('dialog');
+  const message = compose.getByLabel('Message', { exact: true });
+  await expect.poll(() => messageText(message)).toBe('Sam Sales\nSolar consultant\n1300 000 000');
+  // The signature alone is not a message.
+  await compose.getByLabel('Subject', { exact: true }).fill('Hello');
+  await compose.getByRole('button', { name: 'Send' }).click();
+  await expect(compose.getByText('Write the message.')).toBeVisible();
+  // The first click goes to the line above the signature, wherever it lands.
+  await message.getByText('Solar consultant').click();
+  await page.keyboard.insertText('Hello Rex,');
+  await expect.poll(() => messageText(message)).toBe('Hello Rex,\n\nSam Sales\nSolar consultant\n1300 000 000');
+  // A template replaces what was written, not the signature, and does not sign with the name a second time.
+  page.once('dialog', (dialog) => void dialog.accept());
+  await compose.getByLabel(/Start from a template/).selectOption({ label: 'Site visit' });
+  await expect.poll(() => messageText(message)).toBe('Hi Rex,\n\nI will come by on [day].\n\nSam Sales\nSolar consultant\n1300 000 000');
+  await shot(page, '60-message-with-signature');
+  await compose.getByRole('button', { name: 'Send' }).click();
+  await expect(compose).toBeHidden();
+
+  const sent = await sentByCrm();
+  expect(sent).toHaveLength(before + 1);
+  const out = sent.at(-1)!;
+  expect(out).toMatchObject({ to: [lead.email], subject: 'Your site visit at 4 Archive Ave, Hornsby NSW 2077' });
+  expect(out.content).toContain('<p style="margin:0 0 12px">I will come by on [day].</p><p style="margin:0 0 12px"><strong>Sam Sales</strong><br>Solar consultant<br>1300 000 000</p>');
+  expect(out.content.match(/Sam/g)).toHaveLength(1);
+
+  // The next message starts with the signature again, and nothing else.
+  await page.getByRole('button', { name: 'Write an email' }).click();
+  await expect.poll(() => messageText(message)).toBe('Sam Sales\nSolar consultant\n1300 000 000');
+  await expect(compose.getByLabel(/Start from a template/)).toHaveValue('');
+
+  // Taken away by leaving it empty: messages start empty as before.
+  await page.goto('/account/email');
+  await own.click();
+  await own.press('ControlOrMeta+a');
+  await own.press('Delete');
+  await card.getByRole('button', { name: 'Save signature' }).click();
+  await expect(card.getByText('Saved. No signature is added to your e-mails.')).toBeVisible();
+  await page.goto(`${orderUrl}?tab=email`);
+  await page.getByRole('button', { name: 'Write an email' }).click();
+  await expect(message).toHaveText('');
+  await compose.getByLabel(/Start from a template/).selectOption({ label: 'Site visit' });
+  await expect.poll(() => messageText(message)).toBe('Hi Rex,\n\nI will come by on [day].\n\nSam');
   await context.close();
 });
 

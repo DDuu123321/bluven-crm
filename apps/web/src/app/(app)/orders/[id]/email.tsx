@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { CURRENT_DOCUMENT, documentsVisibleTo, fullName, replySubject, type Ctx, type OrderHeader } from '@bluven/core';
-import { NO_FOLDER, assistantConfigured, getOrderMail, getOwnMailbox, templatesForOrder, zohoSettings, type EmailAttachmentView, type EmailView } from '@bluven/integrations';
+import { NO_FOLDER, assistantConfigured, getOrderMail, getOwnMailbox, getOwnSignature, templatesForOrder, zohoSettings, type EmailAttachmentView, type EmailView } from '@bluven/integrations';
 import { pageLanguage, retell, t } from '#i18n';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
 import { senderOf } from '@/components/email-list';
@@ -177,7 +177,7 @@ function Message({ email, compose, filing, labels }: { email: EmailView; compose
 export async function EmailTab({ ctx, header, staff, editable }: { ctx: Ctx; header: OrderHeader; staff: boolean; editable: boolean }) {
   const { order } = header;
   const configured = !!zohoSettings();
-  const [mail, mailbox, documents, types, quotes, contract, templates] = await Promise.all([
+  const [mail, mailbox, documents, types, quotes, contract, templates, signature] = await Promise.all([
     getOrderMail(ctx, order.id, pageLanguage()),
     staff && configured ? getOwnMailbox(ctx) : Promise.resolve(null),
     staff ? ctx.db.document.findMany({ where: { orderId: order.id, ...CURRENT_DOCUMENT, ...documentsVisibleTo(ctx) }, include: { type: { select: { label: true } } }, orderBy: { createdAt: 'desc' }, take: 100 }) : Promise.resolve([]),
@@ -185,6 +185,7 @@ export async function EmailTab({ ctx, header, staff, editable }: { ctx: Ctx; hea
     editable ? ctx.db.quote.findMany({ where: { orderId: order.id }, orderBy: { version: 'desc' }, select: { id: true, version: true, title: true } }) : Promise.resolve([]),
     editable ? ctx.db.contract.findFirst({ where: { orderId: order.id, voidedAt: null }, select: { id: true } }) : Promise.resolve(null),
     staff && configured ? templatesForOrder(ctx, order.id) : Promise.resolve([]),
+    staff && configured ? getOwnSignature(ctx) : Promise.resolve(''),
   ]);
   const canSend = staff && !!mailbox && !mailbox.needsReconnect;
   const compose: ComposeData | null = canSend
@@ -196,6 +197,7 @@ export async function EmailTab({ ctx, header, staff, editable }: { ctx: Ctx; hea
         // Files from the computer are added to the order first, while it is the salesperson's to work on.
         upload: editable ? composeUpload(order.id, types) : null,
         templates,
+        signature,
         attachNote: t('Attaching the file of a quote version records that version as sent to the customer.'),
       }
     : null;

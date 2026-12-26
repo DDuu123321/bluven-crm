@@ -158,6 +158,10 @@ const server = http.createServer(async (req, res) => {
     if (path === '/api/accounts') {
       return ok([{ accountId: box.account, primaryEmailAddress: box.address, emailAddress: [{ mailId: box.address, isPrimary: true, isAlias: false }], displayName: box.owner, type: 'ZOHO_ACCOUNT', enabled: true }]);
     }
+    // The signatures a person keeps, as Zoho writes them: lines as blocks, a picture among them. The first mailbox has one.
+    if (path === '/api/accounts/signature') {
+      return ok(box === MAILBOXES[0] ? [{ id: '2442552000000167007', name: 'Work', signatureType: 'USER_SIGNATURE', position: 0, content: '<div><b>Sam Sales</b><br /></div><div>Solar consultant</div><div><img src="/zm/ImageSignature?fileName=logo.png" /></div>' }] : []);
+    }
     const base = `/api/accounts/${box.account}`;
     const held = messages.filter((m) => m.account === box.account);
     if (path === `${base}/folders`) {

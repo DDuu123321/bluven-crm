@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { ensureReferenceData, fillTemplate, pushOrder, unknownTemplateFields } from '@bluven/core';
 import { as, resetDb, testDb } from '../../core/test/helpers';
 import { makeWorld, orderAt, type World } from '../../core/test/setup-order';
-import { createEmailTemplate, deleteEmailTemplate, listEmailTemplates, templatesForOrder, updateEmailTemplate } from '../src';
+import { createEmailTemplate, deleteEmailTemplate, listEmailTemplates, setOwnSignature, templatesForOrder, updateEmailTemplate } from '../src';
 
 const db = testDb();
 let w: World;
@@ -37,6 +37,18 @@ describe('ready-made e-mail texts', () => {
     const ready = await orderAt(w, 'READY', { firstName: 'Pia', phone: '0400 111 222', email: 'pia@example.com', address: '3 Push St' });
     await pushOrder(as(w.sam, w.clock), { orderId: ready.orderId });
     expect(await templatesForOrder(as(w.ops, w.clock), ready.orderId)).toEqual([]);
+  });
+
+  it('do not end with the writer’s name for somebody whose signature follows', async () => {
+    const { orderId } = await orderAt(w, 'OPENED');
+    await setOwnSignature(as(w.sam, w.clock), { html: '<p>Sam Sales</p><p>Bluven</p>' });
+    const first = (await templatesForOrder(as(w.sam, w.clock), orderId))[0]!;
+    expect(first.body).toContain('Hi Jane,');
+    expect(first.body.endsWith('A photo is fine.\n\nRegards,')).toBe(true);
+    // Each person's own: the manager, who has no signature, still gets the name.
+    expect((await templatesForOrder(as(w.manager, w.clock), orderId))[0]!.body).toMatch(/Regards,\n\S+\nBluven$/);
+    await setOwnSignature(as(w.sam, w.clock), { html: '' });
+    expect((await templatesForOrder(as(w.sam, w.clock), orderId))[0]!.body).toContain('Regards,\nSam\nBluven');
   });
 
   it('are maintained by managers, and a misspelt field is caught before it reaches a customer', async () => {

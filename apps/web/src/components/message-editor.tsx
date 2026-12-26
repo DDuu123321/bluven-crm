@@ -9,7 +9,7 @@ import StarterKit from '@tiptap/starter-kit';
 import { Color, FontFamily, FontSize, TextStyle } from '@tiptap/extension-text-style';
 import { Placeholder } from '@tiptap/extensions';
 import { Baseline, Bold, Italic, Link2, List, ListOrdered, RemoveFormatting, Underline } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { t } from '#i18n';
 import { registerMessageBody, textToParagraphs } from './message-body';
 import { cx } from './ui';
@@ -304,16 +304,43 @@ function Toolbar({ editor, onLink }: { editor: Editor; onLink: () => void }) {
 }
 
 /**
- * The message field of a compose form. `id` is how a template or a draft finds it. The HTML goes to the server in the field `name`.
+ * The message field of a compose form. `id` is how a template or a draft finds it. The HTML goes
+ * to the server in the field `name`.
+ *
+ * With a `signature`, the field starts with an empty line and the signature under it. That alone
+ * is nothing written: the form sends an empty message until something is typed, and a template
+ * or a draft goes above the signature without asking.
+ *
+ * With `value`, the field edits a text that exists already, such as the signature itself, and
+ * sends it whether or not it was changed.
  */
-export function MessageEditor({ id, name = 'bodyHtml' }: { id: string; name?: string }) {
+export function MessageEditor({ id, name = 'bodyHtml', signature = '', value, label, placeholder, short }: { id: string; name?: string; signature?: string; value?: string; label?: string; placeholder?: string; short?: boolean }) {
   const labelId = useId();
   const box = useRef<HTMLDivElement>(null);
   const [html, setHtml] = useState('');
   const [linking, setLinking] = useState(false);
+  const editing = value !== undefined;
+  const start = editing ? value : signature ? `<p></p>${signature}` : '';
+  // What the field holds while nothing is written, as the editor itself spells it.
+  const untouched = useRef('');
+  const startsWith = useRef(start);
+  const shown = useRef(start);
+  const current = useRef<Editor | null>(null);
+  // The first click into a message that holds only the signature goes to the empty line above it.
+  const firstClick = useRef(true);
+
+  const written = useCallback(
+    (e: Editor): string => {
+      if (e.isEmpty) return '';
+      const now = e.getHTML();
+      return !editing && now === untouched.current ? '' : now;
+    },
+    [editing],
+  );
 
   const editor = useEditor({
     immediatelyRender: false,
+    content: start,
     extensions: [
       StarterKit.configure({
         heading: false,
@@ -328,7 +355,7 @@ export function MessageEditor({ id, name = 'bodyHtml' }: { id: string; name?: st
       Color,
       FontFamily,
       FontSize,
-      Placeholder.configure({ placeholder: t('Write your message…') }),
+      Placeholder.configure({ placeholder: placeholder ?? t('Write your message…') }),
     ],
     editorProps: {
       attributes: {
@@ -336,24 +363,58 @@ export function MessageEditor({ id, name = 'bodyHtml' }: { id: string; name?: st
         role: 'textbox',
         'aria-multiline': 'true',
         'aria-labelledby': labelId,
-        class: 'message-editor min-h-48 max-h-[55vh] overflow-y-auto px-3 py-2.5 focus:outline-none',
+        class: `message-editor ${short ? 'min-h-28' : 'min-h-48'} max-h-[55vh] overflow-y-auto px-3 py-2.5 focus:outline-none`,
+      },
+      // A click lands wherever the mouse is, which in a short message is on the signature or below
+      // it. Writing starts above the signature, so the first click is taken there. Later clicks go
+      // where they point: the signature can be changed like the rest.
+      handleClick: () => {
+        const e = current.current;
+        if (!firstClick.current || !e || editing || !signature) return false;
+        firstClick.current = false;
+        if (written(e) !== '') return false;
+        e.commands.setTextSelection(1);
+        return true;
       },
     },
-    onUpdate: ({ editor: e }) => setHtml(e.isEmpty ? '' : e.getHTML()),
+    onCreate: ({ editor: e }) => {
+      current.current = e;
+      untouched.current = e.getHTML();
+      setHtml(written(e));
+    },
+    onUpdate: ({ editor: e }) => setHtml(written(e)),
   });
+
+  // A text that was saved, or taken from elsewhere, comes back from the server and is shown as it is kept.
+  useEffect(() => {
+    startsWith.current = start;
+    if (!editor || editor.isDestroyed || !editing || shown.current === start) return;
+    shown.current = start;
+    editor.commands.setContent(start, { emitUpdate: true });
+  }, [editor, editing, start]);
 
   // A template or a draft is put in from outside; a sent message leaves an empty form behind.
   useEffect(() => {
     if (!editor) return;
     const unregister = registerMessageBody(id, {
-      isEmpty: () => editor.isEmpty,
+      isEmpty: () => written(editor) === '',
       setText: (text) => {
-        if (!editor.isDestroyed) editor.chain().setContent(textToParagraphs(text), { emitUpdate: true }).focus('end').run();
+        if (editor.isDestroyed) return;
+        const paragraphs = textToParagraphs(text);
+        if (editing || !signature) {
+          editor.chain().setContent(paragraphs, { emitUpdate: true }).focus('end').run();
+          return;
+        }
+        // The text first, to learn where it ends: the cursor goes there, above the signature.
+        editor.commands.setContent(paragraphs, { emitUpdate: false });
+        const end = editor.state.doc.content.size;
+        editor.chain().insertContentAt(end, signature).focus(Math.max(1, end - 1)).run();
       },
     });
     const form = box.current?.closest('form');
     const clear = () => {
-      editor.commands.clearContent(true);
+      editor.commands.setContent(startsWith.current, { emitUpdate: true });
+      firstClick.current = true;
       setLinking(false);
     };
     form?.addEventListener('reset', clear);
@@ -361,19 +422,19 @@ export function MessageEditor({ id, name = 'bodyHtml' }: { id: string; name?: st
       unregister();
       form?.removeEventListener('reset', clear);
     };
-  }, [editor, id]);
+  }, [editor, id, editing, signature, written]);
 
   return (
     <div ref={box}>
       <span id={labelId} className="mb-1.5 block text-xs font-medium text-slate-600">
-        {t('Message|letter')}
+        {label ?? t('Message|letter')}
       </span>
       <div className="overflow-hidden rounded-lg border border-slate-300 shadow-xs focus-within:border-brand-500 focus-within:ring-3 focus-within:ring-brand-500/15">
         {editor && <Toolbar editor={editor} onLink={() => setLinking((l) => !l)} />}
         {editor && linking && <LinkRow editor={editor} onDone={() => setLinking(false)} />}
         {/* The message on white, in the mail's own type, as the customer will see it. */}
         <div className="message-paper border-t border-slate-200">
-          {editor ? <EditorContent editor={editor} /> : <div className="message-editor min-h-48 px-3 py-2.5" aria-hidden />}
+          {editor ? <EditorContent editor={editor} /> : <div className={cx('message-editor px-3 py-2.5', short ? 'min-h-28' : 'min-h-48')} aria-hidden />}
         </div>
       </div>
       <input type="hidden" name={name} value={html} />

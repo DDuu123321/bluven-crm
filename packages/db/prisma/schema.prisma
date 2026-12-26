@@ -181,6 +181,8 @@ model User {
   failedLoginCount   Int       @default(0)
   lockedUntil        DateTime?
   lastLoginAt        DateTime?
+  /// What goes under the e-mails this person writes from the CRM, as cleaned HTML. Null: nothing.
+  emailSignature     String?
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
 

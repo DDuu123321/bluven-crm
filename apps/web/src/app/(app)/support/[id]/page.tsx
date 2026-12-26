@@ -18,7 +18,7 @@ import {
   type CustomerCard,
   type RequestDetail,
 } from '@bluven/core';
-import { getRequestMail, requestSender, zohoSettings } from '@bluven/integrations';
+import { getOwnSignature, getRequestMail, requestSender, zohoSettings } from '@bluven/integrations';
 import { pageLanguage, retell, t } from '#i18n';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
 import { NewsAlert } from '@/components/customer-news';
@@ -212,6 +212,7 @@ async function composeFor(ctx: Ctx, r: RequestDetail, card: CustomerCard | null)
   const opens = !!r.order && !!card?.orders.some((o) => o.id === r.order!.id && o.opens);
   const [files, mayAdd] = opens ? await Promise.all([getOrderDocuments(ctx, r.order!.id), canAddToFolder(ctx, r.order!.id)]) : [null, false];
   return {
+    signature: await getOwnSignature(ctx),
     send: sendRequestEmailAction.bind(null, r.id),
     to: r.contact.email || (r.customer?.emails.find((e) => !e.unconfirmed)?.email ?? ''),
     documents: (files?.documents ?? []).map((d) => ({ id: d.id, fileName: d.fileName, label: t(files!.types.find((type) => type.id === d.typeId)?.label ?? ''), sizeBytes: d.sizeBytes })),

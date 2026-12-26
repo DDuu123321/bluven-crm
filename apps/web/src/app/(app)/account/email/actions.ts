@@ -1,6 +1,6 @@
 'use server';
 
-import { checkSender, disconnectMailbox, setMailboxScope, setSupportAddress, type MailOutcome, type SenderCheck } from '@bluven/integrations';
+import { checkSender, disconnectMailbox, setMailboxScope, setOwnSignature, setSupportAddress, takeSignatureFromMailbox, type MailOutcome, type SenderCheck } from '@bluven/integrations';
 import { INVALID_REQUEST, runAction, validArgs } from '@/lib/action';
 import type { ActionResult } from '@/lib/action-types';
 import { fmtDateTime } from '@/lib/fmt';
@@ -57,6 +57,23 @@ export async function setSupportAddressAction(form: FormData): Promise<ActionRes
   return runAction(async (ctx) => {
     const { address } = await setSupportAddress(ctx, { mode: str(form, 'mode'), address: str(form, 'address') });
     return { message: address ? 'Saved. What arrived in the last two weeks is looked through again within a few minutes.' : 'Saved.' };
+  });
+}
+
+/** The signed-in person sets what stands under the e-mails they write, or takes it away by leaving it empty. */
+export async function saveSignatureAction(form: FormData): Promise<ActionResult> {
+  if (!validArgs(form)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    const { signature } = await setOwnSignature(ctx, { html: str(form, 'signatureHtml') });
+    return { message: signature ? 'Saved. It is under every e-mail you start from now on.' : 'Saved. No signature is added to your e-mails.' };
+  });
+}
+
+/** Takes over the signature the person keeps in Zoho Mail. */
+export async function takeSignatureAction(): Promise<ActionResult> {
+  return runAction(async (ctx) => {
+    const { others } = await takeSignatureFromMailbox(ctx);
+    return { message: others > 0 ? 'Taken from Zoho Mail: the first of the signatures you keep there. Pictures are left out. Change it here as you like.' : 'Taken from Zoho Mail. Pictures are left out. Change it here as you like.' };
   });
 }
 

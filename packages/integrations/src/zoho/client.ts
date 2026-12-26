@@ -196,6 +196,15 @@ export interface MailAccountInfo {
   displayName: string;
 }
 
+/** A signature the person keeps in the mail service. `content` is theirs as written: HTML or plain text, not cleaned. */
+export interface MailSignature {
+  id: string;
+  name: string;
+  content: string;
+  /** The order they stand in at the mail service: the lowest is the first. */
+  position: number;
+}
+
 export interface MailFolder {
   id: string;
   name: string;
@@ -251,6 +260,8 @@ export interface OutgoingMail {
 export interface MailApi {
   listAccounts(): Promise<MailAccountInfo[]>;
   listFolders(accountId: string): Promise<MailFolder[]>;
+  /** The signatures the signed-in person keeps in the mail service. */
+  listSignatures(): Promise<MailSignature[]>;
   /** Newest first. `start` counts from 1. `sent` says that it is the folder of sent mail. */
   listMessages(accountId: string, folderId: string, opts: { start: number; limit: number; sent?: boolean }): Promise<MailPage>;
   getContent(accountId: string, folderId: string, messageId: string): Promise<string>;
@@ -399,6 +410,16 @@ export class ZohoMailClient implements MailApi {
     return arr(await this.data('/accounts'))
       .map(parseAccount)
       .filter((a): a is MailAccountInfo => a !== null);
+  }
+
+  async listSignatures(): Promise<MailSignature[]> {
+    const out: MailSignature[] = [];
+    for (const item of arr(await this.data('/accounts/signature'))) {
+      const s = obj(item);
+      const content = typeof s.content === 'string' ? s.content : '';
+      if (content.trim()) out.push({ id: text(s.id) ?? '', name: text(s.name) ?? '', content, position: typeof s.position === 'number' ? s.position : Number.MAX_SAFE_INTEGER });
+    }
+    return out.sort((a, b) => a.position - b.position);
   }
 
   async listFolders(accountId: string): Promise<MailFolder[]> {

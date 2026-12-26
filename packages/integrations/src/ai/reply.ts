@@ -1,8 +1,9 @@
 // A draft for an e-mail to the customer. It is put into the form for the salesperson to read,
 // change and send; nothing is ever sent by itself.
-import { ForbiddenError, NotFoundError, ValidationError, isOrderStaff, replySubject, requireOrderView, requireUser, stripQuotedReply, type Ctx } from '@bluven/core';
+import { ForbiddenError, NotFoundError, ValidationError, isOrderStaff, replySubject, requireOrderView, requireUser, stripQuotedReply, withoutOwnSignOff, type Ctx } from '@bluven/core';
 import { FENCED_TEXT, buildOrderContext, quoted, quotedLine } from './context';
 import { mailVisibleTo } from '../mail/messages';
+import { signatureOf } from '../mail/signature';
 import type { AiModel } from './model';
 import { runAi } from './runs';
 import { S, record, text } from './shape';
@@ -70,6 +71,8 @@ export async function draftReply(ctx: Ctx, input: { orderId: string; replyToEmai
     { system: REPLY_SYSTEM_PROMPT, content: [{ type: 'text', text: parts.join('\n\n') }], schema: REPLY_SCHEMA, effort: 'medium', interactive: true },
     parseReply,
   );
+  // The draft is signed with the first name. Under it comes the writer's signature, where they have one, and says the same.
+  const body = (await signatureOf(ctx.db, actor.id)) ? withoutOwnSignOff(value.body, actor.name) : value.body;
   // A reply keeps its subject whatever the model wrote, so the conversation stays together.
-  return { subject: answering ? replySubject(answering.subject) : value.subject || 'Your solar enquiry', body: value.body };
+  return { subject: answering ? replySubject(answering.subject) : value.subject || 'Your solar enquiry', body };
 }

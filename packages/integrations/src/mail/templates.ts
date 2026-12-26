@@ -1,7 +1,8 @@
 // Ready-made texts for e-mails written in the CRM. Managers maintain them; whoever writes to a
 // customer picks one and gets it with the customer's name and address already in place.
 import type { EmailTemplate } from '@bluven/db';
-import { FieldErrors, ForbiddenError, NotFoundError, TEMPLATE_FIELDS, actorId, audit, can, fillTemplate, formatAddress, fullName, inTx, isOrderStaff, newId, nowOf, requireOrderView, requireUser, unknownTemplateFields, type Ctx } from '@bluven/core';
+import { FieldErrors, ForbiddenError, NotFoundError, TEMPLATE_FIELDS, actorId, audit, can, fillTemplate, formatAddress, fullName, inTx, isOrderStaff, newId, nowOf, requireOrderView, requireUser, unknownTemplateFields, withoutOwnSignOff, type Ctx } from '@bluven/core';
+import { signatureOf } from './signature';
 
 const MAX_TEMPLATES = 100;
 
@@ -98,8 +99,9 @@ export async function templatesForOrder(ctx: Ctx, orderId: string): Promise<Fill
   const actor = requireUser(ctx);
   const { order } = await requireOrderView(ctx.db, ctx, orderId);
   if (!isOrderStaff(actor, order)) return [];
-  const [templates, facts] = await Promise.all([
+  const [templates, signature, facts] = await Promise.all([
     ctx.db.emailTemplate.findMany({ where: { isActive: true }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }),
+    signatureOf(ctx.db, actor.id),
     ctx.db.order.findUniqueOrThrow({ where: { id: orderId }, select: { orderNo: true, customer: { select: { firstName: true, lastName: true } }, property: true } }),
   ]);
   const values = {
@@ -110,5 +112,7 @@ export async function templatesForOrder(ctx: Ctx, orderId: string): Promise<Fill
     my_name: actor.name,
     my_first_name: actor.name.split(/\s+/)[0] ?? actor.name,
   };
-  return templates.map((t) => ({ id: t.id, name: t.name, subject: fillTemplate(t.subject, values), body: fillTemplate(t.body, values) }));
+  // Somebody whose signature follows does not sign with their name a second time.
+  const body = (text: string) => (signature ? withoutOwnSignOff(text, actor.name) : text);
+  return templates.map((t) => ({ id: t.id, name: t.name, subject: fillTemplate(t.subject, values), body: body(fillTemplate(t.body, values)) }));
 }

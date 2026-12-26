@@ -26,6 +26,7 @@ import {
   compareAddresses,
   dismissSummaryHint,
   draftReply,
+  setOwnSignature,
   estimateCostUsd,
   getAssistantSettings,
   getAssistantUsage,
@@ -585,6 +586,10 @@ describe('a draft for an e-mail to the customer', () => {
     model.answers.reply = { subject: 'Your installation date', body: 'Hi Jane,\n\nWe can install on [installation date].\n\nSam' };
     expect(await draftReply(sam(), { orderId, instruction: 'Ask which week suits for the install' }, model)).toEqual({ subject: 'Your installation date', body: 'Hi Jane,\n\nWe can install on [installation date].\n\nSam' });
     expect(model.textOf(model.of('reply')[0]!)).toContain('## There is no message to answer');
+
+    // Somebody with a signature gets the draft without their name at its end: the signature says it.
+    await setOwnSignature(sam(), { html: '<p>Sam Sales</p><p>Bluven</p>' });
+    expect((await draftReply(sam(), { orderId, instruction: 'Ask which week suits for the install' }, model)).body).toBe('Hi Jane,\n\nWe can install on [installation date].');
   });
 
   it('reports a failure in words staff can act on, and keeps the detail for the administrator', async () => {

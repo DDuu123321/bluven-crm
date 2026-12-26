@@ -2031,4 +2031,11 @@ export const pages: Catalogue = {
   'Somebody who forgot theirs asks for a link on the sign-in page. It goes to their address, from {address}.': '忘了密码的人在登录页要一个链接，链接从 {address} 发到对方的邮箱。',
   'Somebody who forgot theirs asks you to reset it. Once an administrator has connected a mailbox of their own, the sign-in page sends a link instead.': '忘了密码的人要找你重置。有管理员连接了自己的邮箱之后，登录页就能直接把链接发给对方。',
   'Sending the link…': '正在发送…',
+  'Your signature': '你的签名',
+  'It stands under every e-mail you start in the CRM, and you can still change it in each one. Pictures are not kept.': '在 CRM 里新写的每封邮件，下面都会带上它，每封信里还可以再改。图片不会保留。',
+  Signature: '签名',
+  'Your name, your role, how to reach you…': '你的姓名、职位、联系方式…',
+  'Replace the signature here with the one from Zoho Mail?': '用 Zoho Mail 里的签名换掉这里的签名吗？',
+  'Take the one from Zoho Mail': '取用 Zoho Mail 里的签名',
+  'Save signature': '保存签名',
 };

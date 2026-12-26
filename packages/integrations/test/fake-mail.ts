@@ -1,7 +1,7 @@
 // A stand-in for a connected mailbox: the tests put messages into it and look at what was asked of it.
 import { Readable } from 'node:stream';
 import type { Mailbox } from '@bluven/core';
-import { MailApiError, type MailApi, type MailAttachmentInfo, type MailFolder, type OutgoingMail } from '../src';
+import { MailApiError, type MailApi, type MailAttachmentInfo, type MailFolder, type MailSignature, type OutgoingMail } from '../src';
 
 export interface FakeMessage {
   id: string;
@@ -38,6 +38,7 @@ export class FakeMail implements MailApi {
     { id: 'f_filed', name: 'Customers', type: 'Inbox', path: '/Customers' },
   ];
   messages: FakeMessage[] = [];
+  signatures: MailSignature[] = [];
   sent: OutgoingMail[] = [];
   uploads: { name: string; bytes: number }[] = [];
   calls: string[] = [];
@@ -72,6 +73,10 @@ export class FakeMail implements MailApi {
   async listFolders() {
     this.check('folders');
     return this.folders;
+  }
+  async listSignatures() {
+    this.check('signatures');
+    return this.signatures;
   }
   async listMessages(_account: string, folderId: string, opts: { start: number; limit: number }) {
     this.check(`list:${folderId}:${opts.start}`);

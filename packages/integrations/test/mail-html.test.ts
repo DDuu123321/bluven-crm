@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { messageFromEditor } from '../src/mail/html';
+import { messageFromEditor, signatureFromEditor, signatureFromService } from '../src/mail/html';
 
 const FRAME = '<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#1f2937">';
 const P = '<p style="margin:0 0 12px">';
@@ -80,5 +80,40 @@ describe('a formatted message, made safe to send', () => {
     expect(messageFromEditor(deep).text).toBe('deep');
     expect(messageFromEditor('<p>open <strong>bold <em>both').html).toBe(`${FRAME}${P}open <strong>bold <em>both</em></strong></p></div>`);
     expect(messageFromEditor('<li>stray item</li><ul>no items</ul>').html).toBe(`${FRAME}stray itemno items</div>`);
+  });
+});
+
+describe('a signature', () => {
+  it('keeps its lines close together, with the formatting of a message and nothing more', () => {
+    const { html, text } = signatureFromEditor('<p><strong>Sam Sales</strong></p><p>Solar consultant</p><p></p><p><a href="https://bluven.example" onclick="x()">bluven.example</a><img src="https://bluven.example/logo.png"></p><script>alert(1)</script>');
+    expect(html).toBe(`${P}<strong>Sam Sales</strong><br>Solar consultant<br><br><a href="https://bluven.example">bluven.example</a></p>`);
+    expect(text).toBe('Sam Sales\n\nSolar consultant\n\nbluven.example');
+    // Cleaning what was cleaned changes nothing, so it can go back into the editor and out again.
+    expect(signatureFromEditor(html).html).toBe(html);
+    // Under a message it is one more paragraph.
+    expect(messageFromEditor(`<p>Hello</p>${html}`).html).toBe(`${FRAME}${P}Hello</p>${html}</div>`);
+    // A list stays a list, and the lines around it stay lines.
+    expect(signatureFromEditor('<p>Sam</p><ul><li><p>Solar</p></li></ul><p>Bluven</p><p>Sydney</p>').html).toBe(`${P}Sam</p><ul style="margin:0 0 12px;padding-left:24px"><li style="margin:0 0 4px"><p style="margin:0">Solar</p></li></ul>${P}Bluven<br>Sydney</p>`);
+  });
+
+  it('is nothing when nothing was written', () => {
+    expect(signatureFromEditor('')).toEqual({ html: '', text: '' });
+    expect(signatureFromEditor('<p></p><p><br></p>')).toEqual({ html: '', text: '' });
+    expect(signatureFromEditor('<p><img src="https://bluven.example/logo.png"></p>')).toEqual({ html: '', text: '' });
+  });
+
+  it('is taken from a mail service line by line, without its pictures and its table', () => {
+    // Lines as blocks, each ended by a line break of its own, a picture and an empty line between them.
+    expect(signatureFromService('<div><b>Sam Sales</b><br /></div>\n<div>Solar consultant</div><div><img src="/zm/ImageSignature?fileName=logo.png"></div><div><br></div><div>M: 0400 000 000 | <a href="https://bluven.example">bluven.example</a></div>').html).toBe(
+      `${P}<strong>Sam Sales</strong><br>Solar consultant<br><br>M: 0400 000 000 | <a href="https://bluven.example">bluven.example</a></p>`,
+    );
+    expect(signatureFromService('<table><tr><td><img src="logo.png"></td><td><span style="color:#08498d;font-size:16px">Sam Sales</span><br>Solar consultant</td></tr><tr><td colspan="2">1300 000 000</td></tr></table>').html).toBe(
+      `${P}<span style="color:#08498d;font-size:16px">Sam Sales</span><br>Solar consultant<br>1300 000 000</p>`,
+    );
+    // Plain text, where an address in angle brackets is text and not markup.
+    expect(signatureFromService('Regards,\r\nSam Sales <sam@bluven.example>\n  Bluven  ')).toEqual({ html: `${P}Regards,<br>Sam Sales &lt;sam@bluven.example&gt;<br>Bluven</p>`, text: 'Regards,\nSam Sales <sam@bluven.example>\nBluven' });
+    // What could run is gone, as in everything that is sent.
+    expect(signatureFromService('<div onclick="x()">Sam<script>alert(1)</script></div><a href="javascript:alert(1)">Bluven</a>').html).toBe(`${P}Sam<br>Bluven</p>`);
+    expect(signatureFromService('<div><img src="logo.png"></div>')).toEqual({ html: '', text: '' });
   });
 });

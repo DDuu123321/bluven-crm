@@ -12,6 +12,7 @@ export * from './mail/website';
 export * from './mail/check';
 export * from './mail/notices';
 export * from './mail/password-link';
+export * from './mail/signature';
 export * from './ai/model';
 export * from './ai/gemini';
 export * from './ai/provider';

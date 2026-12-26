@@ -1,12 +1,13 @@
 import { can } from '@bluven/core';
-import { MAILBOX_SCOPE_LABEL, getOwnMailbox, passwordLinkMailbox, zohoSettings, type SupportMailMode } from '@bluven/integrations';
+import { MAILBOX_SCOPE_LABEL, getOwnMailbox, getOwnSignature, passwordLinkMailbox, zohoSettings, type SupportMailMode } from '@bluven/integrations';
 import { retell, t } from '#i18n';
 import { ActionButton, ActionForm, FieldError, FormMessage, SubmitButton } from '@/components/client';
+import { MessageEditor } from '@/components/message-editor';
 import { Alert, Badge, Card, CardBody, CardHeader, Dl, Input, Label, PageHeader, buttonClass } from '@/components/ui';
 import { fmtDateTime, sentenceGap } from '@/lib/fmt';
 import { one } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
-import { checkSenderAction, disconnectMailboxAction, setMailboxScopeAction, setSupportAddressAction } from './actions';
+import { checkSenderAction, disconnectMailboxAction, saveSignatureAction, setMailboxScopeAction, setSupportAddressAction, takeSignatureAction } from './actions';
 import { MailCheckResult } from './check';
 
 export const generateMetadata = pageTitle('Your mailbox');
@@ -35,6 +36,7 @@ export default async function EmailAccountPage({ searchParams }: { searchParams:
   const onlyAfterSales = answersRequests && !operations && !can(user, 'orders.work');
   // Whatever the person's role is now: a mailbox that is still connected is theirs to see and to disconnect.
   const mailbox = await getOwnMailbox(ctx);
+  const signature = mailbox ? await getOwnSignature(ctx) : '';
   // An administrator's mailbox is also where the links for forgotten passwords go out from. They should know.
   const sendsPasswordLinks = !!mailbox && (await passwordLinkMailbox(ctx.db))?.address === mailbox.address;
   const problem = PROBLEMS[one(sp.problem) ?? ''];
@@ -110,6 +112,29 @@ export default async function EmailAccountPage({ searchParams }: { searchParams:
           )}
         </CardBody>
       </Card>
+
+      {mailbox && (
+        <Card id="signature" className="mt-4 max-w-2xl">
+          <CardHeader title={t('Your signature')} description={t('It stands under every e-mail you start in the CRM, and you can still change it in each one. Pictures are not kept.')} />
+          <CardBody>
+            <ActionForm action={saveSignatureAction} keepValues className="space-y-3">
+              <MessageEditor id="own-signature" name="signatureHtml" value={signature} short label={t('Signature')} placeholder={t('Your name, your role, how to reach you…')} />
+              <FieldError name="signature" />
+              <FormMessage />
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                {configured && !mailbox.needsReconnect ? (
+                  <ActionButton action={takeSignatureAction} variant="secondary" confirm={signature ? t('Replace the signature here with the one from Zoho Mail?') : undefined}>
+                    {t('Take the one from Zoho Mail')}
+                  </ActionButton>
+                ) : (
+                  <span />
+                )}
+                <SubmitButton pendingLabel={t('Saving…')}>{t('Save signature')}</SubmitButton>
+              </div>
+            </ActionForm>
+          </CardBody>
+        </Card>
+      )}
 
       {mailbox && answersRequests && (
         <Card id="after-sales" className="mt-4 max-w-2xl">

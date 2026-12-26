@@ -254,6 +254,25 @@ export function textToHtml(text: string): string {
   return `<div style="${EMAIL_FRAME_STYLE}">${body}</div>`;
 }
 
+/**
+ * A text that ends with the writer's own name, as the templates and the assistant's drafts do
+ * ("Regards," then the name, then "Bluven"), without those last lines: for somebody whose
+ * signature follows and says the same. Only lines that are nothing but the name or the company
+ * are taken off, only when the name is among them, and never the whole text.
+ */
+export function withoutOwnSignOff(text: string, writerName: string): string {
+  const name = writerName.trim().toLowerCase();
+  const names = new Set([name, name.split(/\s+/)[0] ?? name].filter(Boolean));
+  const company = new Set(['bluven', 'bluven energy']);
+  const lines = text.replace(/\r\n?/g, '\n').trimEnd().split('\n');
+  const last = (i: number) => lines[i - 1]!.trim().toLowerCase();
+  let end = lines.length;
+  while (end > 1 && (last(end) === '' || names.has(last(end)) || company.has(last(end)))) end--;
+  // Without the writer's name at the end, the text stays as it was written.
+  if (!lines.slice(end).some((line) => names.has(line.trim().toLowerCase()))) return text;
+  return lines.slice(0, end).join('\n').trimEnd();
+}
+
 /** The start of a message, on one line, for lists. */
 export function emailSnippet(text: string, max = 160): string {
   const flat = text.replace(/\s+/g, ' ').trim();
