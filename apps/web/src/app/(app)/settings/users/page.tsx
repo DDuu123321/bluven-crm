@@ -1,5 +1,6 @@
 import { notFound } from 'next/navigation';
 import { PASSWORD_MIN_LENGTH, ROLES, ROLE_LABEL, can, listSalespeople, unfinishedOrdersByOwner, type Role } from '@bluven/core';
+import { passwordLinkMailbox } from '@bluven/integrations';
 import { t } from '#i18n';
 import { ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
 import { Badge, Card, Checkbox, Input, Label, PageHeader, Select, Table, Td } from '@/components/ui';
@@ -45,17 +46,25 @@ function RoleBoxes({ selected }: { selected: readonly string[] }) {
 export default async function UsersPage() {
   const { user, ctx } = await requireSession();
   if (!can(user, 'admin.users')) notFound();
-  const [users, salespeople, unfinished] = await Promise.all([
+  const [users, salespeople, unfinished, linksFrom] = await Promise.all([
     ctx.db.user.findMany({ where: { deletedAt: null }, orderBy: [{ isActive: 'desc' }, { name: 'asc' }] }),
     listSalespeople(ctx.db),
     unfinishedOrdersByOwner(ctx.db),
+    passwordLinkMailbox(ctx.db),
   ]);
 
   return (
     <>
       <PageHeader
         title={t('Users')}
-        description={t('People sign in with their email and a password. You set a temporary password; they choose their own at first sign-in.')}
+        description={
+          <>
+            {t('People sign in with their email and a password. You set a temporary password; they choose their own at first sign-in.')}{' '}
+            {linksFrom
+              ? t('Somebody who forgot theirs asks for a link on the sign-in page. It goes to their address, from {address}.', { address: linksFrom.address })
+              : t('Somebody who forgot theirs asks you to reset it. Once an administrator has connected a mailbox of their own, the sign-in page sends a link instead.')}
+          </>
+        }
         actions={
           <Modal trigger={t('Add user')} title={t('Add a user')} variant="primary">
             <ActionForm action={createUserAction} className="space-y-4">

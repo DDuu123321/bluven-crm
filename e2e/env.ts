@@ -24,6 +24,8 @@ export const E2E = {
   mailbox: 'sam.mailbox@bluven.example',
   /** The mailbox customers write to after the sale. */
   supportMailbox: 'support@bluven.example',
+  /** An administrator's own mailbox, which the links for forgotten passwords go out from. */
+  adminMailbox: 'ada.mailbox@bluven.example',
   /** A stand-in for the language model's service. */
   modelPort: port + 60,
   modelUrl: `http://127.0.0.1:${port + 60}`,

@@ -1,5 +1,5 @@
 import { createHash, randomBytes, scrypt as scryptCb, timingSafeEqual } from 'node:crypto';
-import { Prisma, type Db, type Role } from '@bluven/db';
+import { Prisma, type Db, type DbOrTx, type Role } from '@bluven/db';
 import { FailureLimiter } from '../attempts';
 import { inTx, type Ctx, type UserActor } from '../context';
 import { ROLES, normalizeEmail } from '../domain';
@@ -281,6 +281,109 @@ export async function changeOwnPassword(ctx: Ctx, input: { current: string; next
     await tx.session.deleteMany({ where: { userId: user.id, ...(keepHash ? { tokenHash: { not: keepHash } } : {}) } });
     await audit(tx, ctx, { action: 'auth.password_change', entityType: 'User', entityId: user.id, summary: `${user.name} changed their password` });
   });
+}
+
+// ---------------------------------------------------------------------------
+// A forgotten password
+// ---------------------------------------------------------------------------
+
+/** How long a link that went out by e-mail can be used. */
+export const PASSWORD_LINK_MINUTES = 60;
+/** Links for one account within an hour: enough for somebody who looks in the wrong folder first, too few to fill a mailbox. */
+const PASSWORD_LINKS_PER_HOUR = 3;
+/** What is in the link: 32 random bytes, written with 43 letters, digits, "-" and "_". */
+const LINK_TOKEN = /^[A-Za-z0-9_-]{43}$/;
+
+export const PASSWORD_LINK_GONE = 'This link no longer works: it was used, or it is more than an hour old. Ask for a new one.';
+
+export interface PasswordLink {
+  /** Goes into the e-mail and nowhere else. Only its hash is kept. */
+  token: string;
+  expiresAt: Date;
+  user: { id: string; name: string; email: string; language: Language | null };
+}
+
+/**
+ * Makes the link by which the person of this address chooses a new password. Null when there is
+ * nobody to send one to: no account of that address, one that is deactivated, or one that has been
+ * sent enough links for now. The sign-in page answers the same in all of these cases, so that it
+ * does not tell which addresses are accounts.
+ */
+export async function requestPasswordReset(db: Db, input: { email: string; ip?: string | null; now?: Date }): Promise<PasswordLink | null> {
+  const now = input.now ?? new Date();
+  const email = normalizeEmail(input.email);
+  const user = email ? await db.user.findUnique({ where: { email }, select: { id: true, name: true, email: true, language: true, isActive: true, deletedAt: true } }) : null;
+  if (!user || !user.isActive || user.deletedAt) return null;
+  const lately = await db.passwordReset.count({ where: { userId: user.id, createdAt: { gt: new Date(now.getTime() - 60 * 60_000) } } });
+  if (lately >= PASSWORD_LINKS_PER_HOUR) return null;
+  const token = randomBytes(32).toString('base64url');
+  const expiresAt = new Date(now.getTime() + PASSWORD_LINK_MINUTES * 60_000);
+  await db.passwordReset.create({ data: { id: newId('pwl'), tokenHash: hashToken(token), userId: user.id, createdAt: now, expiresAt, ip: input.ip ?? null } });
+  return { token, expiresAt, user: { id: user.id, name: user.name, email: user.email, language: parseLanguage(user.language) } };
+}
+
+/** Writes down what became of a link: that it went out, or why it did not. Administrators read it in the audit log. */
+export async function notePasswordLink(db: Db, link: PasswordLink, sent: { from: string } | { problem: string }, meta: Pick<Ctx, 'ip' | 'userAgent' | 'now'> = {}): Promise<void> {
+  const ctx: Ctx = { db, actor: { kind: 'system', label: 'Sign-in page' }, ...meta };
+  const summary =
+    'from' in sent
+      ? `A link to choose a new password was sent to ${link.user.email}, from ${sent.from}`
+      : `The link to choose a new password could not be sent to ${link.user.email}: ${sent.problem.slice(0, 300)}`;
+  await audit(db, ctx, { action: 'from' in sent ? 'auth.password_link' : 'auth.password_link_failed', entityType: 'User', entityId: link.user.id, summary });
+  // One that never left does not count against the three an hour, and cannot be used by anybody.
+  if (!('from' in sent)) await db.passwordReset.deleteMany({ where: { tokenHash: hashToken(link.token) } });
+}
+
+const linkOf = (db: DbOrTx, token: string) =>
+  LINK_TOKEN.test(token) ? db.passwordReset.findUnique({ where: { tokenHash: hashToken(token) }, include: { user: { select: { id: true, name: true, email: true, roles: true, isActive: true, deletedAt: true } } } }) : null;
+
+/**
+ * Whose link this is, as long as it can be used. Looking does not use it up: mail programs and
+ * virus scanners open the links in a message before the person does.
+ */
+export async function passwordLinkOwner(db: Db, token: string, now: Date = new Date()): Promise<{ email: string; name: string } | null> {
+  const link = await linkOf(db, token);
+  if (!link || link.usedAt || link.expiresAt <= now || !link.user.isActive || link.user.deletedAt) return null;
+  return { email: link.user.email, name: link.user.name };
+}
+
+/**
+ * Sets the password the person chose, by the link from the e-mail. The link works once; with it
+ * every other link of the account ends, every session of it too, and a lock on the account is
+ * lifted, because who holds the mailbox is who the account belongs to.
+ */
+export async function redeemPasswordReset(db: Db, input: { token: string; password: string; ip?: string | null; userAgent?: string | null; now?: Date }): Promise<{ email: string }> {
+  const now = input.now ?? new Date();
+  const owner = await passwordLinkOwner(db, input.token, now);
+  if (!owner) throw new ValidationError(PASSWORD_LINK_GONE);
+  const errors = new FieldErrors();
+  const problem = passwordProblem(input.password, owner.email);
+  if (problem) errors.add('next', problem);
+  errors.throwIfAny();
+
+  const passwordHash = await hashPassword(input.password);
+  const email = await inTx(db, async (tx) => {
+    // Marked as used first, and only if it is not yet: of two people with the same link, one gets in.
+    const taken = await tx.passwordReset.updateMany({ where: { tokenHash: hashToken(input.token), usedAt: null, expiresAt: { gt: now } }, data: { usedAt: now } });
+    const link = taken.count === 1 ? await linkOf(tx, input.token) : null;
+    if (!link || !link.user.isActive || link.user.deletedAt) throw new ValidationError(PASSWORD_LINK_GONE);
+    const user = link.user;
+    await tx.user.update({ where: { id: user.id }, data: { passwordHash, mustChangePassword: false, failedLoginCount: 0, lockedUntil: null } });
+    await tx.session.deleteMany({ where: { userId: user.id } });
+    await tx.passwordReset.updateMany({ where: { userId: user.id, usedAt: null }, data: { usedAt: now } });
+    const ctx: Ctx = { db, actor: { kind: 'user', id: user.id, name: user.name, email: user.email, roles: user.roles }, ip: input.ip, userAgent: input.userAgent, now: () => now };
+    await audit(tx, ctx, { action: 'auth.password_change', entityType: 'User', entityId: user.id, summary: `${user.name} chose a new password by the link sent to ${user.email}` });
+    return user.email;
+  });
+  signInFailures.clear(email);
+  return { email };
+}
+
+/** Removes the links nobody can use any more. Called by the worker. */
+export async function purgePasswordLinks(db: Db, now: Date = new Date()): Promise<number> {
+  // Kept for a day past their hour, so that the count of links within an hour never misses one.
+  const { count } = await db.passwordReset.deleteMany({ where: { expiresAt: { lte: new Date(now.getTime() - 24 * 60 * 60_000) } } });
+  return count;
 }
 
 // ---------------------------------------------------------------------------

@@ -2,7 +2,7 @@
 // idle reminders, holds that end, task reminders, the reminders after an installation and
 // before a supplier is to be paid,
 // notification emails, the e-mails to customers and Pylon events.
-import { AI_KEY_VARIABLE, AI_PROVIDER_LABEL, getConfig, hostOf, missingOfPair, purgeExpiredSessions, runDocumentRetention, runHoldExpiry, runIdleRules, runOperationsReminders, runPurchasingReminders, runTaskReminders, systemCtx } from '@bluven/core';
+import { AI_KEY_VARIABLE, AI_PROVIDER_LABEL, getConfig, hostOf, missingOfPair, purgeExpiredSessions, purgePasswordLinks, runDocumentRetention, runHoldExpiry, runIdleRules, runOperationsReminders, runPurchasingReminders, runTaskReminders, systemCtx } from '@bluven/core';
 import { getDb } from '@bluven/db';
 import { PylonClient, assistantModel, createPacer, mailApiFactory, pollPylonEvents, processPylonEvents, pullBluvenLeads, purgePylonEvents, reconcilePylonEvents, runAssistantWork, sendCustomerNotices, setAsideCustomerNotices, syncAllMailboxes, zohoSettings } from '@bluven/integrations';
 import { describeMailSetup, sendDailySummaries, sendNotificationEmails } from './mailer';
@@ -94,7 +94,7 @@ const jobs: Job[] = [
   {
     name: 'session-cleanup',
     everyMs: 6 * HOUR,
-    run: async () => some([[await purgeExpiredSessions(db), 'expired sessions removed']]),
+    run: async () => some([[await purgeExpiredSessions(db), 'expired sessions removed'], [await purgePasswordLinks(db), 'old password links removed']]),
   },
 ];
 

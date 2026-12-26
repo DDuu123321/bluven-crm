@@ -185,6 +185,7 @@ model User {
   updatedAt          DateTime  @updatedAt
 
   sessions          Session[]
+  passwordResets    PasswordReset[]
   ownedOrders       Order[]          @relation("OrderOwner")
   activities        Activity[]
   uploadedDocuments Document[]       @relation("DocumentUploader")
@@ -222,6 +223,23 @@ model Session {
   expiresAt  DateTime
   ip         String?
   userAgent  String?
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+/// A link by which somebody who forgot their password chooses a new one. It went by e-mail to the
+/// address of the account. Only a hash of what is in the link is kept. It works once, for an hour.
+model PasswordReset {
+  id        String    @id
+  tokenHash String    @unique
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime  @default(now())
+  expiresAt DateTime
+  usedAt    DateTime?
+  /// Where it was asked for from.
+  ip        String?
 
   @@index([userId])
   @@index([expiresAt])

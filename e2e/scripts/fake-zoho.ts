@@ -47,6 +47,7 @@ interface Mailbox {
 const MAILBOXES: Mailbox[] = [
   { account: '9001', address: E2E.mailbox, owner: 'Sam Sales', code: 'fake-code', access: 'at-1', refresh: 'rt-1' },
   { account: '9002', address: E2E.supportMailbox, owner: 'Bluven Support', code: 'support-code', access: 'at-2', refresh: 'rt-2' },
+  { account: '9003', address: E2E.adminMailbox, owner: 'Ada Admin', code: 'admin-code', access: 'at-3', refresh: 'rt-3' },
 ];
 /** The mailbox the next person signs in to, which a test chooses beforehand. */
 let signingInTo = MAILBOXES[0]!;

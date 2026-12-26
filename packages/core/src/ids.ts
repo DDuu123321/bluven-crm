@@ -78,6 +78,7 @@ export type IdPrefix =
   | 'whs'
   | 'stk'
   | 'jco'
+  | 'pwl'
   | 'qrd'
   | 'inv';
 

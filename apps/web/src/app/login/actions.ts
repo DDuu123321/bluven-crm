@@ -1,13 +1,15 @@
 'use server';
 
 import { cookies } from 'next/headers';
-import { changeOwnPassword, login, logout, networkKey, setOwnLanguage, userCtx, type SessionUser } from '@bluven/core';
+import { after } from 'next/server';
+import { changeOwnPassword, login, logout, networkKey, normalizeEmail, redeemPasswordReset, requestPasswordReset, setOwnLanguage, userCtx, type SessionUser } from '@bluven/core';
 import { parseLanguage, type Language } from '@bluven/core/i18n';
 import { getDb } from '@bluven/db';
+import { passwordLinkMailbox, sendPasswordLink } from '@bluven/integrations';
 import { INVALID_REQUEST, inTheirLanguage, toActionError, validArgs } from '@/lib/action';
 import type { ActionResult } from '@/lib/action-types';
 import { allow, retryAfter } from '@/lib/rate-limit';
-import { LANGUAGE_COOKIE, SESSION_COOKIE, ctxFor, getCurrentUser, requestMeta, sessionCookieOptions } from '@/lib/session';
+import { LANGUAGE_COOKIE, SESSION_COOKIE, ctxFor, getCurrentUser, languageOf, requestMeta, sessionCookieOptions } from '@/lib/session';
 
 const WINDOW_MS = 10 * 60_000;
 // The cookie outlives the server-side session, which is what actually decides (14 days, sliding).
@@ -58,6 +60,62 @@ async function signIn(formData: FormData): Promise<ActionResult> {
     if (session.user.language) await rememberLanguage(session.user.language);
     else if (chosenHere) await setOwnLanguage(userCtx(getDb(), session.user, meta), chosenHere);
     return { ok: true, redirectTo: session.user.mustChangePassword ? '/account/password' : '/' };
+  } catch (e) {
+    return toActionError(e);
+  }
+}
+
+/** How often somebody may try from one network within ten minutes, or null when they have to wait: the minutes. */
+function waitFor(what: string, network: string | null, limit: number): number | null {
+  if (!network) return null;
+  const key = `${what}:${network}`;
+  return allow(key, limit, WINDOW_MS) ? null : Math.ceil(retryAfter(key, WINDOW_MS) / 60);
+}
+
+/** Somebody forgot their password and asks for a link to their address. */
+export async function askForPasswordLinkAction(formData: FormData): Promise<ActionResult> {
+  if (!validArgs(formData)) return INVALID_REQUEST;
+  return inTheirLanguage(await askForPasswordLink(formData), null);
+}
+
+async function askForPasswordLink(formData: FormData): Promise<ActionResult> {
+  const meta = await requestMeta();
+  const minutes = waitFor('forgot', networkKey(meta.ip), 5);
+  if (minutes !== null) return { ok: false, error: `Too many requests from this network. Try again in ${minutes} minutes.` };
+  const email = normalizeEmail(String(formData.get('email') ?? ''));
+  if (!email) return { ok: false, error: 'Enter the email address you sign in with.' };
+  const db = getDb();
+  if (!(await passwordLinkMailbox(db))) return { ok: false, error: 'The CRM cannot send the link at the moment. Ask an administrator to reset your password.' };
+  const language = await languageOf(null);
+  // Looked up and sent once the answer is on its way: how long that takes says nothing about whether the address is an account.
+  after(async () => {
+    try {
+      const link = await requestPasswordReset(db, { email, ip: meta.ip });
+      if (link) await sendPasswordLink(db, link, { language, ...meta });
+    } catch (e) {
+      console.error('[auth] a password link could not be made', e);
+    }
+  });
+  return { ok: true, redirectTo: '/login/forgot?sent' };
+}
+
+/** Somebody came by the link in the e-mail and sets their new password. */
+export async function chooseNewPasswordAction(formData: FormData): Promise<ActionResult> {
+  if (!validArgs(formData)) return INVALID_REQUEST;
+  return inTheirLanguage(await chooseNewPassword(formData), null);
+}
+
+async function chooseNewPassword(formData: FormData): Promise<ActionResult> {
+  const meta = await requestMeta();
+  const minutes = waitFor('reset', networkKey(meta.ip), 20);
+  if (minutes !== null) return { ok: false, error: `Too many requests from this network. Try again in ${minutes} minutes.` };
+  const next = String(formData.get('next') ?? '');
+  if (next !== String(formData.get('confirm') ?? '')) {
+    return { ok: false, error: 'Please correct the highlighted fields.', fieldErrors: { confirm: 'The two new passwords do not match.' } };
+  }
+  try {
+    await redeemPasswordReset(getDb(), { token: String(formData.get('token') ?? ''), password: next, ...meta });
+    return { ok: true, redirectTo: '/login?changed' };
   } catch (e) {
     return toActionError(e);
   }

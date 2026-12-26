@@ -1,5 +1,5 @@
 import { can } from '@bluven/core';
-import { MAILBOX_SCOPE_LABEL, getOwnMailbox, zohoSettings, type SupportMailMode } from '@bluven/integrations';
+import { MAILBOX_SCOPE_LABEL, getOwnMailbox, passwordLinkMailbox, zohoSettings, type SupportMailMode } from '@bluven/integrations';
 import { retell, t } from '#i18n';
 import { ActionButton, ActionForm, FieldError, FormMessage, SubmitButton } from '@/components/client';
 import { Alert, Badge, Card, CardBody, CardHeader, Dl, Input, Label, PageHeader, buttonClass } from '@/components/ui';
@@ -35,6 +35,8 @@ export default async function EmailAccountPage({ searchParams }: { searchParams:
   const onlyAfterSales = answersRequests && !operations && !can(user, 'orders.work');
   // Whatever the person's role is now: a mailbox that is still connected is theirs to see and to disconnect.
   const mailbox = await getOwnMailbox(ctx);
+  // An administrator's mailbox is also where the links for forgotten passwords go out from. They should know.
+  const sendsPasswordLinks = !!mailbox && (await passwordLinkMailbox(ctx.db))?.address === mailbox.address;
   const problem = PROBLEMS[one(sp.problem) ?? ''];
 
   return (
@@ -89,6 +91,7 @@ export default async function EmailAccountPage({ searchParams }: { searchParams:
             <li>{t('What the website writes to this mailbox about a chat visitor who left an e-mail address and no phone number becomes a lead.')}</li>
             <li>{t('The CRM reads your inbox, your sent folder and folders of your own. It does not delete, move or mark anything.')}</li>
             <li>{t('You can disconnect at any time. What is already on customers’ orders stays there.')}</li>
+            {sendsPasswordLinks && <li>{t('The link for somebody who forgot their password goes out from this mailbox, because you are an administrator. It is not kept in the CRM.')}</li>}
           </ul>
           {((allowed && configured) || mailbox) && (
             <div className="flex flex-wrap items-center gap-3">
