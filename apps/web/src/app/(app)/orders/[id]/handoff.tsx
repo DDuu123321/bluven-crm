@@ -143,7 +143,7 @@ export async function HandoffTab({ ctx, header, editable, staff }: { ctx: Ctx; h
           </CardBody>
         </Card>
 
-        {latest && <BriefCard brief={storedBrief(latest.brief, pageLanguage())} writtenAt={latest.briefAt} available={assistant} automatic={briefOnItsWay} writesIn={assistantSettings.writesIn} write={staff ? writeBriefAction.bind(null, order.id) : undefined} />}
+        {latest && <BriefCard brief={storedBrief(latest.brief, pageLanguage())} writtenAt={latest.briefAt} available={assistant} automatic={briefOnItsWay} writesIn={assistantSettings.writesIn} write={staff ? writeBriefAction.bind(null, order.id) : undefined} orderId={order.id} />}
 
         {packages.length > 0 && (
           <Card>

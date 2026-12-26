@@ -166,5 +166,5 @@ export async function OpsBrief({ o }: { o: OpsOrder }) {
   const available = assistantConfigured();
   // Shortly after a push the brief is on its way; later, a missing one has to be asked for.
   const onItsWay = available && latest.decision === 'PENDING' && new Date().getTime() - latest.pushedAt.getTime() < 10 * 60_000 && settings.autoBrief;
-  return <BriefCard brief={storedBrief(latest.brief, pageLanguage())} writtenAt={latest.briefAt} available={available} automatic={onItsWay} writesIn={settings.writesIn} write={writeBriefAction.bind(null, order.id)} />;
+  return <BriefCard brief={storedBrief(latest.brief, pageLanguage())} writtenAt={latest.briefAt} available={available} automatic={onItsWay} writesIn={settings.writesIn} write={writeBriefAction.bind(null, order.id)} orderId={order.id} />;
 }

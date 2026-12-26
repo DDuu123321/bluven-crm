@@ -15,6 +15,26 @@ interface Seen {
 }
 const seen: Seen[] = [];
 
+// A test can have the next answer held back until it lets it go, the way the real service takes
+// its time. It is let go by itself after a while, so a test that fails does not leave the others waiting.
+const HELD_AT_MOST_MS = 20_000;
+let hold: { wait: Promise<void>; letGo: () => void } | null = null;
+let holdNext = false;
+function heldBack(): Promise<void> {
+  if (!holdNext) return Promise.resolve();
+  holdNext = false;
+  let letGo = () => {};
+  const wait = new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, HELD_AT_MOST_MS);
+    letGo = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+  });
+  hold = { wait, letGo };
+  return wait;
+}
+
 function readBody(req: http.IncomingMessage): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
@@ -181,6 +201,7 @@ async function gemini(req: http.IncomingMessage, url: URL, model: string, send: 
     return file ? [`${file.mimeType === 'application/pdf' ? 'document' : 'image'}:${fileName}`] : [];
   });
   seen.push({ kind, model, effort: level ? level.toLowerCase() : null, files, text });
+  await heldBack();
   return send(200, {
     candidates: [{ content: { role: 'model', parts: [{ text: JSON.stringify(answer(kind, text)) }] }, finishReason: 'STOP', index: 0 }],
     usageMetadata: { promptTokenCount: 1500 + text.length, candidatesTokenCount: 250, thoughtsTokenCount: 0, totalTokenCount: 1750 + text.length },
@@ -199,6 +220,16 @@ const server = http.createServer(async (req, res) => {
     const path = url.pathname;
     if (path === '/health') return send(200, { ok: true });
     if (path === '/__test/requests') return send(200, seen);
+    if (path === '/__test/hold') {
+      holdNext = true;
+      return send(200, { ok: true });
+    }
+    if (path === '/__test/release') {
+      holdNext = false;
+      hold?.letGo();
+      hold = null;
+      return send(200, { ok: true });
+    }
     const geminiModel = /^\/v1\/models\/([^/:]+):generateContent$/.exec(path)?.[1];
     if (geminiModel && req.method === 'POST') return await gemini(req, url, decodeURIComponent(geminiModel), send);
     if (path !== '/v1/messages' || req.method !== 'POST') return send(404, { type: 'error', error: { type: 'not_found_error', message: 'not found' } });

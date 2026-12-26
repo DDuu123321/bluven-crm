@@ -1,10 +1,11 @@
 'use client';
 
-import { useEffect, useTransition } from 'react';
+import { useEffect } from 'react';
 import { LANGUAGES, LANGUAGE_LABEL, type Language } from '@bluven/core/i18n';
 import { pageLanguage, t } from '#i18n';
 import { chooseLanguageAction } from '@/app/login/actions';
 import { cx } from './ui';
+import { useWaiting } from './waiting';
 
 /**
  * English or Chinese, each by its own name so that it can be found from either. The page is loaded
@@ -12,11 +13,11 @@ import { cx } from './ui';
  */
 export function LanguageSwitch({ bare }: { /** Without the heading, for the sign-in page. */ bare?: boolean }) {
   const current = pageLanguage();
-  const [pending, startTransition] = useTransition();
+  const [pending, start] = useWaiting();
 
   const choose = (next: Language) => {
     if (next === current) return;
-    startTransition(async () => {
+    start(async () => {
       const result = await chooseLanguageAction(next).catch(() => null);
       if (result?.ok) window.location.reload();
     });

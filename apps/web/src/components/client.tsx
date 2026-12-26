@@ -2,10 +2,11 @@
 
 // Interactive pieces: forms that call Server Actions or form endpoints, dialogs and one-click actions.
 import { useRouter } from 'next/navigation';
-import { createContext, useContext, useId, useRef, useState, useTransition, type FormEvent, type ReactNode } from 'react';
+import { createContext, useContext, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { t } from '#i18n';
 import type { ActionFn, ActionResult } from '@/lib/action-types';
 import { buttonClass, cx, type ButtonSize, type ButtonVariant } from './ui';
+import { useWaiting } from './waiting';
 
 interface FormState {
   pending: boolean;
@@ -50,7 +51,7 @@ export interface ActionFormProps {
 export function ActionForm({ action, endpoint, children, id, className, keepValues, confirm, stayOpen }: ActionFormProps) {
   const router = useRouter();
   const dialog = useContext(DialogContext);
-  const [pending, startTransition] = useTransition();
+  const [pending, start] = useWaiting();
   const [result, setResult] = useState<ActionResult | null>(null);
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
@@ -60,7 +61,7 @@ export function ActionForm({ action, endpoint, children, id, className, keepValu
     const form = event.currentTarget;
     const submitter = (event.nativeEvent as SubmitEvent).submitter;
     const data = new FormData(form, submitter);
-    startTransition(async () => {
+    start(async (stillHere) => {
       let next: ActionResult;
       try {
         next = endpoint ? await postForm(endpoint, data) : await action!(data);
@@ -74,8 +75,10 @@ export function ActionForm({ action, endpoint, children, id, className, keepValu
       }
       if (!keepValues) form.reset();
       if (!stayOpen) dialog?.close();
-      if (next.redirectTo) router.push(next.redirectTo);
-      else if (endpoint) router.refresh();
+      // Somebody who has gone on to something else meanwhile is not taken away from it.
+      if (next.redirectTo) {
+        if (stillHere()) router.push(next.redirectTo);
+      } else if (endpoint) router.refresh();
     });
   }
 
@@ -189,6 +192,7 @@ export function Modal({
   description?: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const pressedBeside = useRef(false);
   const titleId = useId();
   return (
     <>
@@ -199,8 +203,14 @@ export function Modal({
         ref={ref}
         aria-labelledby={titleId}
         className="text-left" // whatever the alignment of the table cell it is opened from
+        onPointerDown={(e) => {
+          pressedBeside.current = e.target === ref.current;
+        }}
         onClick={(e) => {
-          if (e.target === ref.current) ref.current?.close(); // click on the backdrop
+          // A click beside the window closes it: one that began there too. Selecting text by dragging and
+          // letting go beside the window also ends as a click there, and must not close what is being written.
+          if (pressedBeside.current && e.target === ref.current) ref.current?.close();
+          pressedBeside.current = false;
         }}
       >
         <DialogContext.Provider value={{ close: () => ref.current?.close() }}>
@@ -233,6 +243,7 @@ export function ActionButton({
   confirm,
   className,
   title,
+  workName,
 }: {
   action: () => Promise<ActionResult>;
   children: ReactNode;
@@ -241,9 +252,11 @@ export function ActionButton({
   confirm?: string;
   className?: string;
   title?: string;
+  /** For work that takes long: its name, by which the button still says “Working…” when the person comes back to it. */
+  workName?: string;
 }) {
   const router = useRouter();
-  const [pending, startTransition] = useTransition();
+  const [pending, start] = useWaiting(workName);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   return (
@@ -257,7 +270,7 @@ export function ActionButton({
           if (confirm && !window.confirm(confirm)) return;
           setError(null);
           setDone(null);
-          startTransition(async () => {
+          start(async (stillHere) => {
             let result: ActionResult;
             try {
               result = await action();
@@ -265,8 +278,9 @@ export function ActionButton({
               result = NETWORK_ERROR;
             }
             if (!result.ok) setError(result.error);
-            else if (result.redirectTo) router.push(result.redirectTo);
-            else if (result.message) setDone(result.message);
+            else if (result.redirectTo) {
+              if (stillHere()) router.push(result.redirectTo);
+            } else if (result.message) setDone(result.message);
           });
         }}
       >

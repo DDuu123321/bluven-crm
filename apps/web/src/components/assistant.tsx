@@ -36,9 +36,11 @@ function OtherLanguageNote() {
 
 /**
  * The summary of an order. `write` is the action that writes it (again); without it the card is
- * read-only. `hintAction` takes or dismisses a suggested property detail.
+ * read-only. `hintAction` takes or dismisses a suggested property detail. Writing takes about half
+ * a minute, in which the person may well look at another tab: `orderId` is what the button knows
+ * the work by when they come back.
  */
-export function SummaryCard({ summary, available, write, hintAction }: { summary: OrderSummaryView | null; available: boolean; write?: Action; hintAction?: (formData: FormData) => Promise<ActionResult> }) {
+export function SummaryCard({ summary, available, write, hintAction, orderId }: { summary: OrderSummaryView | null; available: boolean; write?: Action; hintAction?: (formData: FormData) => Promise<ActionResult>; orderId?: string }) {
   if (!summary && (!available || !write)) return null;
   return (
     <Card id="summary">
@@ -52,7 +54,7 @@ export function SummaryCard({ summary, available, write, hintAction }: { summary
         actions={
           available &&
           write && (
-            <ActionButton action={write} size="sm">
+            <ActionButton action={write} size="sm" workName={orderId && `summary:${orderId}`}>
               {summary ? t('Write again') : t('Write a summary')}
             </ActionButton>
           )
@@ -145,7 +147,7 @@ export function BriefSections({ brief }: { brief: HandoffBrief }) {
 }
 
 /** The brief of one submission with its small print, or what to expect while there is none yet. */
-export function BriefCard({ brief, writtenAt, available, automatic, writesIn, write }: { brief: HandoffBrief | null; writtenAt: Date | null; available: boolean; automatic: boolean; writesIn: WritesIn; write?: Action }) {
+export function BriefCard({ brief, writtenAt, available, automatic, writesIn, write, orderId }: { brief: HandoffBrief | null; writtenAt: Date | null; available: boolean; automatic: boolean; writesIn: WritesIn; write?: Action; orderId?: string }) {
   if (!brief && !available) return null;
   return (
     <Card id="brief">
@@ -158,7 +160,7 @@ export function BriefCard({ brief, writtenAt, available, automatic, writesIn, wr
         actions={
           available &&
           write && (
-            <ActionButton action={write} size="sm">
+            <ActionButton action={write} size="sm" workName={orderId && `brief:${orderId}`}>
               {brief ? t('Write again') : t('Write it now')}
             </ActionButton>
           )
@@ -220,7 +222,7 @@ export function BillsCard({ bills, available, read, takeValue }: { bills: OrderB
                 {r.fileName}
               </a>
               {available && read && (
-                <ActionButton action={read(r.documentId)} size="sm" variant="ghost">
+                <ActionButton action={read(r.documentId)} size="sm" variant="ghost" workName={`bill:${r.documentId}`}>
                   {t('Read again')}
                 </ActionButton>
               )}
@@ -266,7 +268,7 @@ export function BillsCard({ bills, available, read, takeValue }: { bills: OrderB
                 {u.fileName} <span className="text-xs text-slate-400">· {u.readable ? t('not read yet') : t('only PDFs and pictures can be read')}</span>
               </span>
               {u.readable && read && (
-                <ActionButton action={read(u.documentId)} size="sm">
+                <ActionButton action={read(u.documentId)} size="sm" workName={`bill:${u.documentId}`}>
                   {t('Read now')}
                 </ActionButton>
               )}

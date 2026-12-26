@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { E2E, modelEnv } from '../env';
-import { messageText, pdf, readMailboxes, runScript, sentByCrm, shot, signIn, state, writeMessage } from './helpers';
+import { messageText, openTab, pdf, readMailboxes, runScript, sentByCrm, shot, signIn, state, writeMessage } from './helpers';
 
 // The assistant, against a stand-in for the language model: a summary and a suggestion taken
 // over, a bill recognised, filed and read, a reply drafted and sent by a person, the brief for
@@ -218,6 +218,38 @@ test('operations get a brief with the order', async ({ browser }) => {
   await sam.page.goto(`${orderUrl}?tab=handoff`);
   await expect(sam.page.locator('#brief')).toContainText('Ava Assist bought a 6.6 kW solar system');
   await sam.context.close();
+});
+
+test('while the assistant writes, the rest of the order can be opened, and the summary shows when it is written', async ({ browser }) => {
+  const { context, page } = await signIn(browser, 'sam');
+  await page.goto(orderUrl);
+  const summary = page.locator('#summary');
+  const writing = summary.getByRole('button', { name: 'Working…' });
+  // The last one was written without anyone asking.
+  await expect(summary).not.toContainText('at Sam Sales’s request');
+  const before = (await modelRequests()).filter((r) => r.kind === 'summary').length;
+  // The service takes its time, as the real one does with a summary: about half a minute.
+  await fetch(`${E2E.modelUrl}/__test/hold`, { method: 'POST' });
+  try {
+    await summary.getByRole('button', { name: 'Write again' }).click();
+    await expect(writing).toBeDisabled();
+    await expect.poll(async () => (await modelRequests()).filter((r) => r.kind === 'summary').length).toBe(before + 1);
+
+    // Meanwhile the e-mail with the customer can be read …
+    await openTab(page, 'Email');
+    await expect(page.getByText('My electricity bill').first()).toBeVisible();
+    // … and back on the overview it is still being written, so nobody asks for it a second time.
+    await openTab(page, 'Overview');
+    await expect(writing).toBeDisabled();
+    await expect(summary).not.toContainText('at Sam Sales’s request');
+  } finally {
+    await fetch(`${E2E.modelUrl}/__test/release`, { method: 'POST' });
+  }
+  // Once it is written it is there, without loading the page again.
+  await expect(summary).toContainText('at Sam Sales’s request');
+  await expect(summary.getByRole('button', { name: 'Write again' })).toBeEnabled();
+  expect((await modelRequests()).filter((r) => r.kind === 'summary')).toHaveLength(before + 1);
+  await context.close();
 });
 
 test('the administrator decides what it does by itself, and managers see what it used', async ({ browser }) => {

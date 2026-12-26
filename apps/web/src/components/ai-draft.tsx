@@ -2,14 +2,15 @@
 
 // Asks the assistant for a draft and puts it into the subject and message fields of the form it
 // sits in. The salesperson reads it, changes it and sends it themselves.
-import { useState, useTransition } from 'react';
+import { useState } from 'react';
 import { t } from '#i18n';
 import type { ActionResult } from '@/lib/action-types';
 import { messageBody } from './message-body';
 import { buttonClass } from './ui';
+import { useWaiting } from './waiting';
 
 export function AiDraft({ action, replyTo, subjectId, bodyId, needsWords }: { action: (formData: FormData) => Promise<ActionResult>; replyTo?: string; subjectId: string; bodyId: string; needsWords: boolean }) {
-  const [pending, startTransition] = useTransition();
+  const [pending, start] = useWaiting();
   const [words, setWords] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
@@ -19,7 +20,7 @@ export function AiDraft({ action, replyTo, subjectId, bodyId, needsWords }: { ac
     if (body && !body.isEmpty() && !window.confirm(t('Replace what you have written with a draft?'))) return;
     setError(null);
     setDone(false);
-    startTransition(async () => {
+    start(async () => {
       const data = new FormData();
       data.set('instruction', words);
       if (replyTo) data.set('replyTo', replyTo);

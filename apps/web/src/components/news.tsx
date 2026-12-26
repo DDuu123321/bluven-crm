@@ -4,7 +4,7 @@
 // page, the notice that pops up when something arrives, and the number in the browser's tab.
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { useEffect, useRef, useState, useSyncExternalStore, useTransition } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { Bell, Headset, Mail, X, type LucideIcon } from 'lucide-react';
 import { announcedAtStart, toAnnounce } from '@bluven/core/domain';
@@ -13,6 +13,7 @@ import { markAllReadAction, seenAction } from '@/app/(app)/notifications/actions
 import type { News, NewsEntry } from '@/lib/news';
 import { refreshCounts } from './app-nav';
 import { buttonClass, cx } from './ui';
+import { useWaiting } from './waiting';
 
 /** How long a notice stays that is not about a customer. One about a customer stays until it is closed or opened. */
 const NOTICE_SECONDS = 12;
@@ -262,7 +263,7 @@ export function NewsBell({ initial, userId }: { initial: News; userId: string })
   const [openOn, setOpenOn] = useState<string | null>(null);
   // The list closes by itself when the person goes to another page.
   const open = openOn === pathname;
-  const [marking, startMarking] = useTransition();
+  const [marking, startMarking] = useWaiting();
   const box = useRef<HTMLDivElement>(null);
   const here = useRef(pathname);
   const behind = useRef(false);

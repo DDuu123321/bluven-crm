@@ -200,6 +200,12 @@ Things worth knowing before changing the code:
   calculator it was copied from: a change that breaks them changes what the business agreed on.
 - **Permissions live in the services.** Every function in `packages/core/src/services` checks who is
   acting. Pages and Server Actions only establish the signed-in user and call a service.
+- **Waiting for the server does not hold the page.** React keeps every transition back until an
+  asynchronous one has ended, and going to another page or tab is a transition. So a browser
+  component never awaits an action inside `startTransition`: it uses `useWaiting` from
+  `apps/web/src/components/waiting.ts`, as `ActionForm` and `ActionButton` do. Work that takes long
+  (the assistant's) is given a name, by which its button still reads "Working…" when the person
+  comes back to it.
 - **Operations' side of an order is hidden from its salesperson.** Timeline entries, files and
   e-mails carry `opsSide`, set by the path that writes them (operations' functions, a file or a
   message added in the role of operations, the e-mails that go to customers by themselves). Whoever

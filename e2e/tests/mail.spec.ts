@@ -64,6 +64,19 @@ test('writes to the customer from the order, with a file of the order attached',
   await dialog.getByLabel('To', { exact: true }).fill('mia.mailer@exmaple.com');
   await dialog.getByLabel('Subject', { exact: true }).fill(SUBJECT);
   await writeMessage(dialog.getByLabel('Message', { exact: true }), 'Hi Mia,\n\nHere is the roof we talked about. Could you send me a recent electricity bill?\n\nSam');
+  // Selecting what was written with the mouse, and letting go beside the window, leaves the window open.
+  const written = (await dialog.getByLabel('Message', { exact: true }).boundingBox())!;
+  await page.mouse.move(written.x + written.width - 12, written.y + written.height - 12);
+  await page.mouse.down();
+  await page.mouse.move(6, 6, { steps: 6 });
+  await page.mouse.up();
+  await expect(dialog).toBeVisible();
+  // A click beside it closes it as before, and what was written is still there when it is opened again.
+  await page.mouse.click(6, 6);
+  await expect(dialog).toBeHidden();
+  await page.getByRole('button', { name: 'Write an email' }).click();
+  await expect(dialog.getByLabel('Subject', { exact: true })).toHaveValue(SUBJECT);
+  expect(await messageText(dialog.getByLabel('Message', { exact: true }))).toContain('Here is the roof we talked about.');
   await dialog.getByRole('checkbox', { name: /roof-north\.png/ }).check();
   await dialog.getByRole('button', { name: 'Send' }).click();
   await expect(dialog.getByText('At least one recipient must be an address on this customer’s record')).toBeVisible();

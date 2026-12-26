@@ -76,7 +76,7 @@ export async function OverviewTab({ ctx, header, editable, staff, opened }: { ct
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
       <div className="space-y-4">
-        <SummaryCard summary={summary} available={assistant} write={staff ? summariseAction.bind(null, order.id) : undefined} hintAction={editable ? summaryHintAction.bind(null, order.id) : undefined} />
+        <SummaryCard summary={summary} available={assistant} write={staff ? summariseAction.bind(null, order.id) : undefined} hintAction={editable ? summaryHintAction.bind(null, order.id) : undefined} orderId={order.id} />
         {staff && opened && (
           <Card>
             <CardHeader title={t('Log activity')} description={t('Calls and messages are not captured automatically. Record them here so the timeline tells the whole story.')} />

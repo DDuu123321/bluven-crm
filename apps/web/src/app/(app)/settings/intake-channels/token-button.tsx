@@ -1,13 +1,14 @@
 'use client';
 
-import { useState, useTransition } from 'react';
+import { useState } from 'react';
 import { t } from '#i18n';
 import type { ActionResult } from '@/lib/action-types';
 import { buttonClass } from '@/components/ui';
+import { useWaiting } from '@/components/waiting';
 
 /** Issues or rotates an intake token and shows it exactly once. */
 export function TokenButton({ action, hasToken, sourceName }: { action: () => Promise<ActionResult>; hasToken: boolean; sourceName: string }) {
-  const [pending, startTransition] = useTransition();
+  const [pending, start] = useWaiting();
   const [token, setToken] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -18,7 +19,7 @@ export function TokenButton({ action, hasToken, sourceName }: { action: () => Pr
       : t('Issue a token for {sourceName}?', { sourceName });
     if (!window.confirm(question)) return;
     setError(null);
-    startTransition(async () => {
+    start(async () => {
       const result = await action();
       if (!result.ok) setError(result.error);
       else setToken(typeof result.data?.token === 'string' ? result.data.token : null);
