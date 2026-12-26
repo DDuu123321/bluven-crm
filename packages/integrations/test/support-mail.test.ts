@@ -358,6 +358,36 @@ describe('somebody who is not on record writes to after-sales', () => {
   });
 });
 
+describe('a customer who writes to somebody in after-sales at their own address', () => {
+  it('has the message on the order, and that person hears of it', async () => {
+    // Sue's own mailbox. Customers are given another address that arrives in it.
+    const own = box('sue@bluven.example', [SUPPORT], 'acc_sue');
+    await connect(sue, own);
+    await setSupportAddress(as(sue, w.clock), { mode: 'address', address: SUPPORT });
+    const { orderId } = await job('INSTALLED');
+    // Jane asks after-sales and Sue answers from the request: from then on Sue writes with her.
+    own.add({ from: JANE, to: [who(SUPPORT)], subject: 'No power', threadId: 't-a' });
+    await run(own);
+    const [r] = await requests();
+    await sendRequestEmail(as(sue, w.clock), { requestId: r!.id, to: [JANE.address], subject: 'Re: No power', body: 'We will call you today.' }, { apiFor: () => own });
+    await db.notification.deleteMany();
+
+    // Later Jane writes to Sue herself, about something else.
+    w.clock.advanceMinutes(40);
+    own.add({ from: JANE, to: [who('sue@bluven.example')], subject: 'One more thing about the panels', threadId: 't-b' });
+    w.clock.advanceMinutes(1);
+    await run(own);
+    expect(await db.emailMessage.findFirstOrThrow({ where: { subject: 'One more thing about the panels' } })).toMatchObject({ requestId: null, orderId, opsSide: true });
+    const told = await db.notification.findMany({ where: { type: 'mail.received' }, select: { userId: true, href: true, orderId: true } });
+    // Operations hear it while the job is theirs, and Sue because it was written to her. Sales does not.
+    expect(told).toHaveLength(2);
+    expect(told).toEqual(expect.arrayContaining([
+      { userId: w.ops.id, href: `/ops/orders/${orderId}?tab=email#mail`, orderId },
+      { userId: sue.id, href: `/support/orders/${orderId}?tab=email`, orderId },
+    ]));
+  });
+});
+
 describe('answering from a request', () => {
   const send = (who: TestUser, over: Partial<Parameters<typeof sendRequestEmail>[1]> & { requestId: string }) =>
     sendRequestEmail(as(who, w.clock), { to: [JANE.address], subject: 'Re: No power', body: 'We will call you today.', ...over }, { apiFor: () => mail });

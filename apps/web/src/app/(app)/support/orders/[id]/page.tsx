@@ -1,7 +1,8 @@
 import { notFound, redirect } from 'next/navigation';
-import { can, getOrderTimeline, requestsOf } from '@bluven/core';
+import { can, getOrderTimeline, orderNews, requestsOf } from '@bluven/core';
 import { getOrderMail, type EmailView } from '@bluven/integrations';
 import { pageLanguage, t } from '#i18n';
+import { NewsAlert } from '@/components/customer-news';
 import { EmailList } from '@/components/email-list';
 import { InvoiceReading } from '@/components/invoices';
 import { AfterInstallation, OpsItemList, OpsNotes, SupplyLines } from '@/components/operations';
@@ -39,6 +40,8 @@ export default async function SupportOrderPage({ params, searchParams }: { param
   const tab: Tab = TABS.find((key) => key === asked && (key !== 'invoice' || invoices)) ?? 'overview';
   const base = `/support/orders/${order.id}`;
   const c = order.customer;
+  // What the customer sent that this person was told about and has not looked at. Being here is looking at it.
+  const news = (await orderNews(ctx, [order.id])).get(order.id);
 
   return (
     <>
@@ -56,6 +59,7 @@ export default async function SupportOrderPage({ params, searchParams }: { param
       />
 
       <div className="mb-4 space-y-2 empty:hidden">
+        <NewsAlert news={news} mailHref={tab === 'email' ? undefined : `${base}?tab=email`} />
         {order.sideState === 'CANCELLED' && <Alert tone="red" title={t('This order was cancelled')}>{order.cancelNote}</Alert>}
         {order.stage === 'RETURNED' && <Alert tone="amber">{t('Operations sent this order back to sales. It shows as it was when it was last pushed.')}</Alert>}
         {o.pending && <Alert tone="blue">{t('Sales has pushed this order, and operations has not accepted it yet.')}</Alert>}

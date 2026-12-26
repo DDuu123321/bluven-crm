@@ -8,8 +8,10 @@ import { ROLE_LABEL, can, isManager } from '@bluven/core';
 import { pageLanguage, t } from '#i18n';
 import { AppNav, type NavSection } from '@/components/app-nav';
 import { LanguageCheck } from '@/components/language-switch';
+import { NewsBell } from '@/components/news';
 import { UserMenu } from '@/components/user-menu';
 import { navCounts } from '@/lib/counts';
+import { newsFor } from '@/lib/news';
 import { requireSession } from '@/lib/session';
 import { THEME_COOKIE, parseThemePref } from '@/lib/theme';
 
@@ -27,10 +29,11 @@ function Brand({ className }: { className?: string }) {
 
 export default async function AppLayout({ children }: { children: ReactNode }) {
   const { user, ctx } = await requireSession();
-  const counts = await navCounts(ctx, user);
+  const [counts, news] = await Promise.all([navCounts(ctx, user), newsFor(ctx, pageLanguage())]);
   const theme = parseThemePref((await cookies()).get(THEME_COOKIE)?.value);
 
-  const sections: NavSection[] = [];
+  // What is new comes first: it is the one entry everybody has, and it must not sit below the fold of a long menu.
+  const sections: NavSection[] = [{ items: [{ href: '/notifications', label: t('Notifications'), countKey: 'notifications', urgent: true }] }];
   if (can(user, 'orders.work')) {
     sections.push({
       title: t('Sales'),
@@ -81,7 +84,6 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
       ],
     });
   }
-  sections.push({ items: [{ href: '/notifications', label: t('Notifications'), countKey: 'notifications' }] });
   const admin = [
     ...(can(user, 'config.manage')
       ? [
@@ -137,7 +139,10 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           ) : (
             <span />
           )}
-          <UserMenu name={user.name} roles={user.roles.map((r) => t(ROLE_LABEL[r])).join(', ')} mailbox={can(user, 'mail.connect')} theme={theme} />
+          <div className="flex items-center gap-1.5">
+            <NewsBell initial={news} userId={user.id} />
+            <UserMenu name={user.name} roles={user.roles.map((r) => t(ROLE_LABEL[r])).join(', ')} mailbox={can(user, 'mail.connect')} theme={theme} />
+          </div>
         </header>
         {/* Small screens get the navigation as a strip under the header. */}
         <div className="border-b border-slate-200/70 bg-sidebar px-2 py-2 md:hidden">

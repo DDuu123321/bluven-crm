@@ -1,6 +1,7 @@
 import { notFound } from 'next/navigation';
-import { can, getOrderTimeline, type Ctx } from '@bluven/core';
+import { can, getOrderTimeline, orderNews, type Ctx } from '@bluven/core';
 import { t } from '#i18n';
+import { NewsAlert } from '@/components/customer-news';
 import { Timeline } from '@/components/timeline';
 import { Alert, Card, CardHeader, PageHeader, StageBadge, Tabs } from '@/components/ui';
 import { fmtDateTime } from '@/lib/fmt';
@@ -33,6 +34,8 @@ export default async function OpsOrderPage({ params, searchParams }: { params: P
   const base = `/ops/orders/${order.id}`;
   const earlierReturns = packages.filter((p) => p.decision === 'RETURNED' && p.id !== latest.id);
   const labelFor = new Map(snap.checklist.map((i) => [i.key, i.label]));
+  // What the customer sent that this person was told about and has not looked at. Being here is looking at it.
+  const news = (await orderNews(ctx, [order.id])).get(order.id);
 
   return (
     <>
@@ -50,6 +53,7 @@ export default async function OpsOrderPage({ params, searchParams }: { params: P
       />
 
       <div className="mb-4 space-y-2">
+        <NewsAlert news={news} mailHref={tab === 'email' ? undefined : `${base}?tab=email#mail`} />
         {order.sideState === 'CANCELLED' && <Alert tone="red" title={t('This order was cancelled')}>{order.cancelNote}</Alert>}
         {latest.decision === 'ACCEPTED' && active && order.stage === 'COMPLETED' && (
           <Alert tone="green">
@@ -86,7 +90,7 @@ export default async function OpsOrderPage({ params, searchParams }: { params: P
           ...(view ? [{ key: 'goods', label: t('Goods & cost'), href: `${base}?tab=goods` }] : []),
           ...(invoices ? [{ key: 'invoice', label: t('Invoice'), href: `${base}?tab=invoice` }] : []),
           { key: 'documents', label: t('Documents'), href: `${base}?tab=documents` },
-          { key: 'email', label: t('Email|letters'), href: `${base}?tab=email` },
+          { key: 'email', label: t('Email|letters'), href: `${base}?tab=email`, fresh: news?.mail, freshTitle: t('Unread e-mail from the customer') },
           { key: 'customer', label: t('Customer & sale'), href: `${base}?tab=customer` },
           { key: 'history', label: t('Timeline'), href: `${base}?tab=history` },
         ]}

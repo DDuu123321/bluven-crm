@@ -23,6 +23,10 @@ async function arrives(message: { from: string; fromName?: string; subject: stri
 }
 
 const menu = (page: Page): Locator => page.getByRole('navigation', { name: 'Main' });
+/** The page itself, without the notices that pop up about what has just arrived. */
+const on = (page: Page): Locator => page.getByRole('main');
+/** What was said and done on a request, as distinct from the note at the top that something is new. */
+const said = (page: Page): Locator => page.locator('#said');
 /** The state of the request, next to its title. */
 const stateOf = (page: Page, name: string): Locator => page.locator('h1').getByText(name, { exact: true });
 
@@ -62,12 +66,12 @@ test('a customer’s e-mail opens a request with the customer and the order, and
   await page.reload();
   await expect(menu(page).getByRole('link', { name: /After-sales/ })).toContainText('1');
   await shot(page, '41-requests');
-  await page.getByRole('link', { name: SUBJECT }).click();
+  await on(page).getByRole('link', { name: SUBJECT }).click();
   await page.waitForURL(/\/support\/srq_/);
   requestUrl = page.url();
 
   await expect(stateOf(page, 'To do')).toBeVisible();
-  await expect(page.getByText('It says E-204.')).toBeVisible();
+  await expect(said(page).getByText('It says E-204.')).toBeVisible();
   await expect(page.locator('#customer').getByText('Jane Smith')).toBeVisible();
   await expect(page.locator('#customer').getByRole('link', { name: '0412 345 678' })).toHaveAttribute('href', 'tel:0412345678');
   // Jane has one order, so there is no doubt which one it is about.
@@ -92,7 +96,7 @@ test('a customer’s e-mail opens a request with the customer and the order, and
   expect(await arrives({ from: JANE, fromName: 'Jane Smith', subject: `Re: ${SUBJECT}`, inReplyToSubject: `Re: ${SUBJECT}`, html: '<p>No, it is still red.</p>' })).toMatchObject({ stored: 1, failed: 0 });
   await page.reload();
   await expect(stateOf(page, 'To do')).toBeVisible();
-  await expect(page.getByText('No, it is still red.')).toBeVisible();
+  await expect(said(page).getByText('No, it is still red.')).toBeVisible();
 
   // Then she is called, which is kept with the rest.
   await page.getByRole('radio', { name: 'Call' }).click();
@@ -132,7 +136,7 @@ test('somebody who writes from another address is matched to the customer, and a
   expect(await arrives({ from: 'hello@ads.example', fromName: 'Top Ads', subject: 'More customers for you', html: '<p>We bring you to page one.</p>' })).toMatchObject({ stored: 1, failed: 0 });
   await page.goto('/support');
   await expect(page.getByRole('row').filter({ hasText: 'A cracked panel' }).getByText('Not matched to a customer yet')).toBeVisible();
-  await page.getByRole('link', { name: 'A cracked panel' }).click();
+  await on(page).getByRole('link', { name: 'A cracked panel' }).click();
   const who = page.locator('#who');
   await expect(who.getByText('The order number is in the message')).toBeVisible();
   await expect(who.getByLabel(`Put ${HOME} on their record as well`)).toBeChecked();
@@ -142,7 +146,7 @@ test('somebody who writes from another address is matched to the customer, and a
   await expect(who).toHaveCount(0);
 
   await page.goto('/support');
-  await page.getByRole('link', { name: 'More customers for you' }).click();
+  await on(page).getByRole('link', { name: 'More customers for you' }).click();
   page.once('dialog', (dialog) => void dialog.accept());
   await page.getByRole('button', { name: 'This is no customer' }).click();
   await page.waitForURL((url) => url.pathname === '/support');
@@ -166,9 +170,9 @@ test('what a customer writes on the website is their request, not the website’
   expect(await arrives({ ...form, from: 'website@bluven.example', fromName: 'Bluven Energy', html: form.html.replaceAll('0491 570 158', '0412 345 678') })).toMatchObject({ stored: 1, failed: 0 });
   await page.goto('/support');
   await expect(page.getByRole('row').filter({ hasText: 'Battery issue' }).getByText('On the website')).toBeVisible();
-  await page.getByRole('link', { name: 'Battery issue' }).click();
+  await on(page).getByRole('link', { name: 'Battery issue' }).click();
   await expect(page.getByText('From the website')).toBeVisible();
-  await expect(page.getByText('The battery stops at 40%.')).toBeVisible();
+  await expect(said(page).getByText('The battery stops at 40%.')).toBeVisible();
   const who = page.locator('#who');
   await expect(who.getByText('Same phone number')).toBeVisible();
   await shot(page, '48-request-from-the-website');
@@ -224,8 +228,8 @@ test('a call is taken down on the customer’s page, goes to operations, and com
   const ops = await signIn(browser, 'ops');
   await expect(menu(ops.page).getByRole('link', { name: /After-sales/ })).toContainText('1');
   await menu(ops.page).getByRole('link', { name: /After-sales/ }).click();
-  await ops.page.getByRole('link', { name: 'The app shows no production' }).click();
-  await expect(ops.page.getByText('Please look at the data logger.')).toBeVisible();
+  await on(ops.page).getByRole('link', { name: 'The app shows no production' }).click();
+  await expect(on(ops.page).getByText('Please look at the data logger.')).toBeVisible();
   await ops.page.getByRole('button', { name: 'Close', exact: true }).click();
   await ops.page.getByLabel('What was done').fill('Restarted the data logger; it shows production again.');
   await ops.page.getByRole('button', { name: 'Close the request' }).click();
@@ -234,7 +238,7 @@ test('a call is taken down on the customer’s page, goes to operations, and com
 
   // Whoever entered it hears about it.
   await sue.page.goto('/notifications');
-  await expect(sue.page.getByText(`Request ${requestNo} is closed`)).toBeVisible();
+  await expect(on(sue.page).getByText(`Request ${requestNo} is closed`)).toBeVisible();
   await sue.context.close();
 });
 
@@ -273,7 +277,7 @@ test('somebody who is still with sales is found by their number, and passed on t
 
   const alex = await signIn(browser, 'alex');
   await menu(alex.page).getByRole('link', { name: /After-sales/ }).click();
-  await alex.page.getByRole('link', { name: 'Would like the quote with a bigger battery' }).click();
+  await on(alex.page).getByRole('link', { name: 'Would like the quote with a bigger battery' }).click();
   await alex.page.getByRole('button', { name: 'Close', exact: true }).click();
   await alex.page.getByLabel('What was done').fill('Rang her; a new proposal is on its way.');
   await alex.page.getByRole('button', { name: 'Close the request' }).click();

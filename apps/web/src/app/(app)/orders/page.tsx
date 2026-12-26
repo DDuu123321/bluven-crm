@@ -2,8 +2,9 @@ import type { ReactNode } from 'react';
 import Form from 'next/form';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { ORDER_STAGES, ORDER_VIEWS, STAGE_LABEL, can, formatAddress, fullName, getSettings, idleTier, isManager, isWithOperations, listPipelineOrders, listSalespeople, pipelineStageCounts, type OrderListView, type OrderStage } from '@bluven/core';
+import { ORDER_STAGES, ORDER_VIEWS, STAGE_LABEL, can, formatAddress, fullName, getSettings, idleTier, isManager, isWithOperations, listPipelineOrders, listSalespeople, orderNews, pipelineStageCounts, type OrderListView, type OrderStage } from '@bluven/core';
 import { t } from '#i18n';
+import { NewsBadge } from '@/components/customer-news';
 import { Badge, Card, EmptyState, Input, LinkButton, PageHeader, Pagination, Select, StageBadge, Table, Td, buttonClass, cx } from '@/components/ui';
 import { fmtDate, fmtDateTime, relativeTime, taskWords } from '@/lib/fmt';
 import { one, withParams } from '@/lib/params';
@@ -46,6 +47,8 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
     ctx.db.leadOrigin.findMany({ orderBy: [{ sortOrder: 'asc' }, { label: 'asc' }], select: { id: true, label: true, isActive: true } }),
     getSettings(ctx.db),
   ]);
+  // Whose customer was heard from since this person last looked.
+  const news = await orderNews(ctx, result.rows.map((o) => o.id));
   const base = {
     view: view === 'active' ? undefined : view,
     stage: stage ?? undefined,
@@ -179,6 +182,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
                       {fullName(o.customer)}
                     </Link>
                     <div className="text-xs text-slate-500">{o.orderNo}</div>
+                    <NewsBadge news={news.get(o.id)} />
                   </Td>
                   <Td className="text-slate-600">
                     <div>{o.customer.phones[0]?.raw}</div>

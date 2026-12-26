@@ -1,6 +1,7 @@
 import { notFound } from 'next/navigation';
-import { can, formatAddress, fullName, listHandoffs, listOpsJobs, opsJobCounts, type OpsJobRow } from '@bluven/core';
+import { can, formatAddress, fullName, jobNewsCounts, listHandoffs, listOpsJobs, opsJobCounts, orderNews, type OpsJobRow } from '@bluven/core';
 import { t } from '#i18n';
+import { NewsBadge } from '@/components/customer-news';
 import { SupplyBadge } from '@/components/operations';
 import { Badge, Card, EmptyState, LinkButton, PageHeader, Table, Tabs, Td } from '@/components/ui';
 import { fmtDate, fmtDateTime, formatDateOnly, relativeTime } from '@/lib/fmt';
@@ -27,10 +28,14 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
   const sp = await searchParams;
   const requested = one(sp.tab) as Tab | undefined;
   const tab: Tab = requested && TABS.includes(requested) ? requested : 'incoming';
-  const [incoming, returned, counts] = await Promise.all([listHandoffs(ctx, 'PENDING'), listHandoffs(ctx, 'RETURNED'), opsJobCounts(ctx.db)]);
+  const [incoming, returned, counts, heardFrom] = await Promise.all([listHandoffs(ctx, 'PENDING'), listHandoffs(ctx, 'RETURNED'), opsJobCounts(ctx.db), jobNewsCounts(ctx)]);
   const jobs = tab === 'jobs' ? await listOpsJobs(ctx, 'IN_PROGRESS') : tab === 'installed' ? await listOpsJobs(ctx, 'INSTALLED') : tab === 'closed' ? await listOpsJobs(ctx, 'COMPLETED') : [];
   const handoffs = tab === 'incoming' ? incoming : tab === 'returned' ? returned : [];
   const now = new Date();
+  // Whose customer was heard from since this person last looked: marked on the row, and counted on the tab of each list.
+  const news = await orderNews(ctx, [...incoming.map((p) => p.order.id), ...returned.map((p) => p.order.id), ...jobs.map((j) => j.orderId)]);
+  const heardFromIn = (pushes: { order: { id: string } }[]) => pushes.filter((p) => news.has(p.order.id)).length;
+  const freshTitle = t('Orders with news from the customer');
 
   return (
     <>
@@ -41,11 +46,11 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
       <Tabs
         current={tab}
         tabs={[
-          { key: 'incoming', label: t('To accept'), href: '/ops', count: incoming.length },
-          { key: 'jobs', label: t('Being arranged'), href: '/ops?tab=jobs', count: counts.inProgress },
-          { key: 'installed', label: t('Installed, balance due'), href: '/ops?tab=installed', count: counts.installed },
-          { key: 'returned', label: t('Back with sales'), href: '/ops?tab=returned', count: returned.length },
-          { key: 'closed', label: t('Closed'), href: '/ops?tab=closed' },
+          { key: 'incoming', label: t('To accept'), href: '/ops', count: incoming.length, fresh: heardFromIn(incoming), freshTitle },
+          { key: 'jobs', label: t('Being arranged'), href: '/ops?tab=jobs', count: counts.inProgress, fresh: heardFrom.inProgress, freshTitle },
+          { key: 'installed', label: t('Installed, balance due'), href: '/ops?tab=installed', count: counts.installed, fresh: heardFrom.installed, freshTitle },
+          { key: 'returned', label: t('Back with sales'), href: '/ops?tab=returned', count: returned.length, fresh: heardFromIn(returned), freshTitle },
+          { key: 'closed', label: t('Closed'), href: '/ops?tab=closed', fresh: heardFrom.closed, freshTitle },
         ]}
       />
 
@@ -65,7 +70,10 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
                       </div>
                     )}
                   </Td>
-                  <Td className="text-slate-900">{fullName(p.order.customer)}</Td>
+                  <Td className="text-slate-900">
+                    {fullName(p.order.customer)}
+                    <NewsBadge news={news.get(p.order.id)} />
+                  </Td>
                   <Td className="max-w-64 text-slate-600">{formatAddress(p.order.property)}</Td>
                   <Td className="text-slate-600">{p.order.owner?.name ?? p.pushedBy?.name}</Td>
                   <Td className="text-slate-600">
@@ -96,6 +104,7 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
                   <Td>
                     <div className="text-slate-900">{j.customerName}</div>
                     <div className="max-w-64 text-xs text-slate-500">{j.address}</div>
+                    <NewsBadge news={news.get(j.orderId)} />
                   </Td>
                   <Td className="text-slate-600">{j.salesperson}</Td>
                   <Td>
@@ -138,6 +147,7 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
                   <Td>
                     <div className="text-slate-900">{j.customerName}</div>
                     <div className="max-w-64 text-xs text-slate-500">{j.address}</div>
+                    <NewsBadge news={news.get(j.orderId)} />
                   </Td>
                   <Td className="text-slate-600">{j.salesperson}</Td>
                   <Td className="text-slate-700">{fmtDate(j.jobDoneAt)}</Td>
@@ -181,6 +191,7 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
                   <Td>
                     <div className="text-slate-900">{j.customerName}</div>
                     <div className="max-w-64 text-xs text-slate-500">{j.address}</div>
+                    <NewsBadge news={news.get(j.orderId)} />
                   </Td>
                   <Td className="text-slate-600">{j.salesperson}</Td>
                   <Td className="text-slate-700">{fmtDate(j.jobDoneAt)}</Td>

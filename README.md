@@ -46,7 +46,8 @@ spending alert.
   20 December the deployed system reads its events every minute; its webhook was set up on
   21 December, but no real webhook event or gateway payment has been seen there yet. The assistant (Google's Gemini API by default since 16 December,
   Anthropic's API kept as the alternative) has its real key on Railway since 20 December, on a paid
-  project; its six features have not been tried one by one yet. Zoho Mail was registered and a
+  project; a summary it wrote was seen on an order of the live system on 26 December, and its other
+  features have not been tried there one by one yet. Zoho Mail was registered and a
   mailbox connected on 21 December, and a message was sent from an order there; the customer's
   answer, sent from the address on record, did not reach the order at first. On 22 December the cause was
   found: a parameter of the list request, meant to include archived mail, makes Zoho answer with an
@@ -65,17 +66,28 @@ spending alert.
   been run against a local stand-in. The website's lead feed works: on 25 December the first test enquiry came from
   the live website into the live CRM. The website's back end is at `cms.bluven.com.au` since the same day, and
   the website itself was changed over to that address: its pictures, forms and chat no longer use the default
-  address on Railway, which was removed the same day. That the CRM collects from `cms.bluven.com.au` as well has
-  still to be seen on its intake page (section 4 of the deployment guide). Leads from before 21 December stay on the
+  address on Railway, which was removed the same day. On 26 December the CRM's intake page was seen collecting
+  from `cms.bluven.com.au` as well, with a check that had just succeeded. Leads from before 21 December stay on the
   website. Since the same day the website sends the CRM every detail of a lead: what the customer asked for, their
   bill, timeline and notes, and the assessment's answers.
 - **English and Chinese:** since 23 December every page can be read in either, and each person chooses their
   own; what the assistant writes for colleagues is written in both. E-mails to customers stay in English.
-  Merged into `main` the same day; the assistant's Chinese has not been tried with the real service yet.
+  Merged into `main` the same day. On 26 December a summary the real service wrote in Chinese was seen on an
+  order of the live system; what else it writes in Chinese has not been looked at there yet.
   Goods that are not matched to the catalogue yet can now be matched on the Purchasing page itself, and the
   job's page of operations is split into sections, with what there is to do now at the top; both were
   merged into `main` on 23 December, and so was the side menu with stock, equipment, suppliers and
   electricians in it.
+- **Hearing that a customer wrote:** since 26 December nobody has to go and look. A bell at the top of every
+  page counts what is unread and lists it. What arrives while the CRM is open pops up at the bottom right within
+  half a minute, and a notice about a customer stays there until it is closed or opened. The browser's tab carries
+  the number. The order is marked in the list of orders, of leads nobody has yet, of operations' jobs and of
+  after-sales requests until whoever was told has opened it, and opening it shows what came in. Before, a
+  notification was written too, but it only changed a small grey number far down the menu. A customer's e-mail on
+  an order nobody sells now goes to the managers, what a customer writes to operations reaches them at any stage,
+  and the managers are asked to place it when the customer has several orders. A notice on the computer's desktop
+  can be switched on for each browser. Merged into `main` the same day; it has not been watched with real mail on
+  the live system yet.
 - **Taking leads:** since 25 December a salesperson can take a lead nobody has yet: opening the job makes it
   theirs, and of two people the first one gets it. Until then the phone number, the e-mail address and the street
   are not shown to them. Managers assign as before.

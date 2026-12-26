@@ -40,6 +40,55 @@ export const NOTIFICATION_KIND_RULES: Record<Exclude<NotificationKind, 'other'>,
   pylon: { types: [], prefixes: ['pylon.'] },
 };
 
+/**
+ * What a customer did: wrote, enquired again, signed, paid. Whoever is told about it should not
+ * be able to overlook it, so this news stays in front of them until they have looked at it, and
+ * it marks the order in the lists. What a colleague or the CRM itself did is not among it.
+ */
+export const ORDER_NEWS_TYPES = [
+  'mail.received',
+  'mail.unplaced',
+  'lead.duplicate',
+  'pylon.signed',
+  'pylon.accepted',
+  'pylon.signed_other_version',
+  'pylon.signed_not_applied',
+  'pylon.payment_not_applied',
+  'deposit.gateway',
+] as const;
+
+/** The same for what customers get in touch about after the sale. It is read on the page of the request, not of an order. */
+export const REQUEST_NEWS_TYPES = ['support.new', 'support.message'] as const;
+
+const CUSTOMER_NEWS: ReadonlySet<string> = new Set<string>([...ORDER_NEWS_TYPES, ...REQUEST_NEWS_TYPES]);
+
+/** Whether a notification says that a customer did something. */
+export const isCustomerNews = (type: string): boolean => CUSTOMER_NEWS.has(type);
+
+/** What a browser tab has announced, and the moment from which on it announces anything at all. */
+export interface Announced {
+  /** Milliseconds. What was written before that is in the list, and is not announced by this tab. */
+  since: number;
+  ids: ReadonlySet<string>;
+}
+
+/** A notification is written a moment before it can be read: what it belongs to has to be saved first. */
+const WRITTEN_BEFORE_READABLE_MS = 60_000;
+
+/** For a tab that has announced nothing yet: what is unread at that moment is not news to announce. */
+export function announcedAtStart(asOf: string, unreadIds: Iterable<string>): { since: number; ids: Set<string> } {
+  return { since: Date.parse(asOf) - WRITTEN_BEFORE_READABLE_MS, ids: new Set(unreadIds) };
+}
+
+/**
+ * Which of the newest unread notifications a tab has yet to announce. Only the newest are listed,
+ * so reading one brings an older one into the list. That one has not arrived just now, and is
+ * not announced, although the tab has never listed it before.
+ */
+export function toAnnounce<T extends { id: string; at: string }>(listed: readonly T[], seen: Announced): T[] {
+  return listed.filter((item) => !seen.ids.has(item.id) && Date.parse(item.at) > seen.since);
+}
+
 const CLASSIFIED = Object.entries(NOTIFICATION_KIND_RULES) as [Exclude<NotificationKind, 'other'>, NotificationKindRule][];
 
 /** The kind a notification type belongs to. */

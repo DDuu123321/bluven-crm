@@ -44,5 +44,6 @@ export * from './services/requests';
 export * from './services/admin';
 export * from './services/jobs';
 export * from './services/queries';
+export * from './services/news';
 export * from './services/pricing';
 export * from './services/retention';

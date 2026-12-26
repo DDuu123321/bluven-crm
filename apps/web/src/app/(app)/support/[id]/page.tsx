@@ -12,6 +12,7 @@ import {
   getRequestTimeline,
   listSalespeople,
   replySubject,
+  requestNews,
   salespersonFor,
   type Ctx,
   type CustomerCard,
@@ -20,6 +21,7 @@ import {
 import { getRequestMail, requestSender, zohoSettings } from '@bluven/integrations';
 import { pageLanguage, retell, t } from '#i18n';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
+import { NewsAlert } from '@/components/customer-news';
 import { EmailItem } from '@/components/email-list';
 import { Compose, composeUpload, type ComposeData } from '@/components/mail-compose';
 import { RequestBadge, requestWith } from '@/components/requests';
@@ -47,7 +49,9 @@ export default async function RequestPage({ params, searchParams }: { params: Pr
   const sp = await searchParams;
   const r = await getRequest(ctx, id).catch((e: unknown) => orNull<RequestDetail>(e));
   if (!r) notFound();
-  const [mail, entries, card, sender] = await Promise.all([
+  const [news, mail, entries, card, sender] = await Promise.all([
+    // What the customer sent that this person was told about and has not looked at. Being here is looking at it.
+    requestNews(ctx, [r.id]).then((found) => found.get(r.id)),
     getRequestMail(ctx, r.id, pageLanguage()),
     getRequestTimeline(ctx, r.id),
     r.customer && can(user, 'customers.view') ? getCustomerCard(ctx, r.customer.id).catch((e: unknown) => orNull<CustomerCard>(e)) : null,
@@ -137,6 +141,7 @@ export default async function RequestPage({ params, searchParams }: { params: Pr
       />
 
       <div className="mb-4 space-y-2 empty:hidden">
+        <NewsAlert news={news} />
         {closed && (
           <Alert tone="green" title={r.closedBy ? t('Closed {date} by {name}', { date: fmtDateTime(r.closedAt), name: r.closedBy }) : t('Closed {date}', { date: fmtDateTime(r.closedAt) })}>
             <p className="whitespace-pre-wrap">{r.resolution}</p>
@@ -175,7 +180,7 @@ export default async function RequestPage({ params, searchParams }: { params: Pr
               </ActionForm>
             </CardBody>
           </Card>
-          <Card>
+          <Card id="said">
             <CardHeader title={t('What was said and done')} description={t('Newest first.')} />
             <ol className="divide-y divide-slate-100">
               {story.map((item) => (

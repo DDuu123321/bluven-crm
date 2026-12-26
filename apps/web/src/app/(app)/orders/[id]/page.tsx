@@ -21,6 +21,7 @@ import {
   isSalesEditableStage,
   isWithOperations,
   listSalespeople,
+  orderNews,
   seesOperations,
   seesPricing,
   type OrderHeader,
@@ -28,6 +29,7 @@ import {
 import { rich, t } from '#i18n';
 import { ClaimLead } from '@/components/claim-lead';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
+import { NewsAlert } from '@/components/customer-news';
 import { OrderPricing } from '@/components/order-pricing';
 import { Alert, Badge, Card, Input, Label, LinkButton, PageHeader, Select, StageBadge, StageTracker, Tabs, Textarea } from '@/components/ui';
 import { fmtDate, fmtDateTime, inputDate, sentenceGap } from '@/lib/fmt';
@@ -88,7 +90,9 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
   const idle = order.ownerId && order.sideState === 'NONE' && isIdleTrackedStage(order.stage) ? Math.floor(idleDays(order.lastStaffActivityAt, now)) : 0;
 
   const idleThreshold = (await getSettings(ctx.db)).idle.remindOwnerDays;
-  const [salespeople, lostReasons, origins, lastReturn] = await Promise.all([
+  const [news, salespeople, lostReasons, origins, lastReturn] = await Promise.all([
+    // What the customer sent that this person was told about and has not looked at. Being here is looking at it.
+    orderNews(ctx, [order.id]).then((found) => found.get(order.id)),
     manager ? listSalespeople(ctx.db) : Promise.resolve([]),
     staff ? ctx.db.lostReason.findMany({ where: { isActive: true }, orderBy: { sortOrder: 'asc' } }) : Promise.resolve([]),
     staff ? ctx.db.leadOrigin.findMany({ where: { isActive: true }, orderBy: { sortOrder: 'asc' } }) : Promise.resolve([]),
@@ -274,6 +278,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
         <Card className="px-4 py-3">
           <StageTracker stage={order.stage} />
         </Card>
+        <NewsAlert news={news} mailHref={tab === 'email' ? undefined : `${base}?tab=email`} />
         {one(sp.notice) === 'merged' && <Alert tone="blue">{t('This enquiry matched an order that is already in progress, so it was added to this order’s timeline instead of creating a second one.')}</Alert>}
         {!order.ownerId && manager && order.sideState === 'NONE' && !withOps && <Alert tone="amber">{opened
               ? claimable ? t('Nobody is working on this order yet. Assign it to a salesperson, or take it over yourself.') : t('Nobody is working on this order yet. Assign it to a salesperson.')
@@ -429,7 +434,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
         current={tab}
         tabs={[
           { key: 'overview', label: t('Overview'), href: base },
-          { key: 'email', label: t('Email|letters'), href: `${base}?tab=email` },
+          { key: 'email', label: t('Email|letters'), href: `${base}?tab=email`, fresh: news?.mail, freshTitle: t('Unread e-mail from the customer') },
           { key: 'documents', label: t('Documents'), href: `${base}?tab=documents` },
           { key: 'deal', label: t('Proposal & deposit'), href: `${base}?tab=deal` },
           ...(showPricing ? [{ key: 'pricing', label: t('Pricing'), href: `${base}?tab=pricing` }] : []),

@@ -688,10 +688,11 @@ async function storeMessage(ctx: Ctx, api: MailApi, account: SyncAccount, item: 
       }
       if (!orderId) {
         // The customer has several open orders and nobody has said which one this is about. The
-        // people who could say are told; until then it is on no order's timeline.
-        if (direction === 'IN' && recent && !opsSide) {
+        // people who could say are told; until then it is on no order's timeline. What was written
+        // to operations is not sales' to read, so there the managers are the ones who place it.
+        if (direction === 'IN' && recent) {
           const open = (await tx.order.findMany({ where: { customerId: customerId! }, orderBy: { createdAt: 'desc' }, select: { id: true, stage: true, sideState: true, ownerId: true } })).filter(isActiveOrder);
-          const owners = [...new Set(open.map((o) => o.ownerId).filter((o): o is string => !!o))];
+          const owners = opsSide ? [] : [...new Set(open.map((o) => o.ownerId).filter((o): o is string => !!o))];
           for (const ownerId of owners.length ? owners : await managerIds(tx)) {
             const theirs = open.find((o) => o.ownerId === ownerId) ?? open[0];
             await notifyUsers(tx, actor, [ownerId], {
@@ -706,7 +707,10 @@ async function storeMessage(ctx: Ctx, api: MailApi, account: SyncAccount, item: 
         }
         return;
       }
-      const order = await tx.order.findUniqueOrThrow({ where: { id: orderId }, select: { id: true, orderNo: true, ownerId: true, stage: true, sideState: true, leadCreatedAt: true, firstContactedAt: true, lastStaffActivityAt: true } });
+      const order = await tx.order.findUniqueOrThrow({
+        where: { id: orderId },
+        select: { id: true, orderNo: true, ownerId: true, stage: true, sideState: true, leadCreatedAt: true, firstContactedAt: true, lastStaffActivityAt: true, owner: { select: { isActive: true } } },
+      });
       if (direction === 'OUT') {
         // Writing to the customer is contact, and it is work on the deal: counted from when the
         // message was sent, so that old mail read in later earns nobody a fresh idle clock.
@@ -721,30 +725,28 @@ async function storeMessage(ctx: Ctx, api: MailApi, account: SyncAccount, item: 
         if (Object.keys(data).length) await tx.order.update({ where: { id: orderId }, data });
         await syncOrderStage(tx, actor, orderId);
       } else if (recent) {
-        // Shown in the CRM only: the salesperson already has the customer's e-mail itself. What the
-        // customer wrote to operations is not passed on to sales.
-        if (!opsSide) {
-          await notifyUsers(tx, actor, [order.ownerId], {
-            type: 'mail.received',
-            title: `${order.orderNo}: email from ${who}`,
-            body: `${subject}\n${emailSnippet(shown, 200)}`,
-            href: orderHref(orderId),
-            orderId,
-            inAppOnly: true,
-          });
+        // Shown in the CRM only: whoever has the mailbox has the customer's e-mail itself.
+        const news = { type: 'mail.received', title: `${order.orderNo}: email from ${who}`, body: `${subject}\n${emailSnippet(shown, 200)}`, orderId, inAppOnly: true };
+        const forSales = `${orderHref(orderId)}?tab=email`;
+        const told = new Set<string>();
+        const tell = async (people: (string | null)[], href: string) => {
+          const fresh = people.filter((id): id is string => !!id && !told.has(id));
+          await notifyUsers(tx, actor, fresh, { ...news, href });
+          for (const id of fresh) told.add(id);
+        };
+        // Whoever sells the order hears it; while nobody does, the managers, who hand it out. What
+        // the customer wrote to operations is not passed on to sales.
+        if (!opsSide) await tell(order.owner?.isActive ? [order.ownerId] : await managerIds(tx), forSales);
+        // While operations arranges the job they are the ones dealing with the customer, whoever
+        // the customer wrote to. What was written to one of them is theirs to hear at any time.
+        const toOperations = opsSide && inOperations(account.user);
+        if (toOperations || (order.sideState === 'NONE' && (order.stage === 'IN_PROGRESS' || order.stage === 'INSTALLED'))) {
+          await tell(await userIdsWithRoles(tx, ['OPS']), `/ops/orders/${orderId}?tab=email#mail`);
         }
-        // While operations arranges the job they are the ones dealing with the customer, whoever the customer wrote to.
-        if (order.sideState === 'NONE' && (order.stage === 'IN_PROGRESS' || order.stage === 'INSTALLED')) {
-          const operations = (await userIdsWithRoles(tx, ['OPS'])).filter((id) => id !== order.ownerId);
-          await notifyUsers(tx, actor, operations, {
-            type: 'mail.received',
-            title: `${order.orderNo}: email from ${who}`,
-            body: `${subject}\n${emailSnippet(shown, 200)}`,
-            href: `/ops/orders/${orderId}?tab=email#mail`,
-            orderId,
-            inAppOnly: true,
-          });
-        }
+        // Written to somebody in after-sales at their own address, not to the one customers are given: it is theirs.
+        if (opsSide && !toOperations) await tell([account.user.id], `/support/orders/${orderId}?tab=email`);
+        // A customer's message never arrives without anybody hearing of it.
+        if (told.size === 0) await tell(await managerIds(tx), forSales);
       }
     });
   } catch (e) {

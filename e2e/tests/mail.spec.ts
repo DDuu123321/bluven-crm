@@ -104,12 +104,59 @@ test('the customer’s answer arrives with its attachment, which is filed into t
   expect(received.status).toBe(200);
   // Mail from someone the CRM does not know stays in the mailbox and out of the CRM.
   await fetch(`${E2E.zohoUrl}/__test/receive`, { method: 'POST', body: JSON.stringify({ from: 'newsletter@shop.example', subject: 'Big sale', html: '<p>Buy now</p>' }) });
+  // The salesperson has the CRM open, on the list of their orders, when the answer comes in.
+  const { context, page } = await signIn(browser, 'sam');
+  await page.clock.install();
+  await page.goto('/orders');
+  const bell = page.getByRole('button', { name: /^Notifications, / });
+  const unreadBefore = Number(/(\d+) unread/.exec((await bell.getAttribute('aria-label')) ?? '')?.[1] ?? 0);
+  const row = page.getByRole('row').filter({ hasText: 'Mia Mailer' });
+  await expect(row).toBeVisible();
+  await expect(row.getByText('New from the customer')).toHaveCount(0);
   expect(readMailboxes()).toMatchObject({ mailboxes: 1, stored: 1, failed: 0 });
 
-  const { context, page } = await signIn(browser, 'sam');
-  // The salesperson is told in the CRM.
+  // Within half a minute they are told, whatever page they are on: a notice pops up and stays, the
+  // bell and the browser's tab count one more, and the list marks the order the customer wrote on.
+  await page.clock.fastForward(31_000);
+  const notices = page.getByRole('region', { name: 'New notifications' });
+  await expect(notices.getByText(/email from Mia Mailer/)).toBeVisible();
+  await expect(notices.getByText('From a customer')).toBeVisible();
+  await expect(bell).toHaveAccessibleName(`Notifications, ${unreadBefore + 1} unread`);
+  await expect(page).toHaveTitle(`(${unreadBefore + 1}) Orders · Bluven CRM`);
+  await expect(row.getByText('New from the customer')).toBeVisible();
+  await shot(page, '16-customer-wrote');
+  // A notice about a customer does not go away by itself.
+  await page.clock.fastForward(60_000);
+  await expect(notices.getByText(/email from Mia Mailer/)).toBeVisible();
+
+  // The bell lists what is unread, the newest first.
+  await bell.click();
+  const unread = page.getByRole('region', { name: 'Unread notifications' });
+  await expect(unread.getByRole('listitem').first()).toContainText(/email from Mia Mailer/);
+  await expect(unread.getByRole('link', { name: /^See all notifications/ })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(unread).toHaveCount(0);
+
+  // Opening the order shows what came in, and is having seen it: the notice goes, and the bell counts one less.
+  await row.getByRole('link', { name: 'Mia Mailer' }).click();
+  await page.waitForURL(orderUrl);
+  const news = page.getByRole('status').filter({ hasText: 'New from the customer' });
+  await expect(news).toContainText(/email from Mia Mailer/);
+  await expect(news).toContainText(`Re: ${SUBJECT}`);
+  await expect(page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name: /^Email/ })).toContainText('Unread e-mail from the customer');
+  await expect(bell).toHaveAccessibleName(unreadBefore > 0 ? `Notifications, ${unreadBefore} unread` : 'Notifications, none unread');
+  await expect(notices).toHaveCount(0);
+  await expect(page).toHaveTitle(unreadBefore > 0 ? `(${unreadBefore}) Order · Bluven CRM` : 'Order · Bluven CRM');
+  await shot(page, '16-customer-wrote-order');
+  await news.getByRole('link', { name: 'Read the e-mail' }).click();
+  await page.waitForURL(`${orderUrl}?tab=email`);
+  await expect(page.getByRole('status').filter({ hasText: 'New from the customer' })).toHaveCount(0);
+  // The list no longer marks it, and it is kept among the notifications as read.
+  await page.goto('/orders');
+  await expect(row).toBeVisible();
+  await expect(row.getByText('New from the customer')).toHaveCount(0);
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /Notifications/ }).click();
-  await expect(page.getByText(/email from Mia Mailer/)).toBeVisible();
+  await expect(page.getByRole('main').getByText(/email from Mia Mailer/)).toBeVisible();
 
   await page.goto(`${orderUrl}?tab=email`);
   const message = page.locator('li').filter({ hasText: `Re: ${SUBJECT}` }).first();

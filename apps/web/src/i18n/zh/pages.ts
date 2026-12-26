@@ -2005,4 +2005,13 @@ export const pages: Catalogue = {
   'Chat visitors who leave an e-mail address and no phone number come in by e-mail: from the message the website sends to its Lead Notification Email. That mailbox has to be connected to the CRM.': '在网站聊天里只留了邮箱、没留电话的客户，是从邮件里收进来的：网站会发一封通知到后台设置的 Lead Notification Email，那个邮箱要连接到 CRM。',
   'Last one received {date}.': '上次收到是 {date}。',
   'None so far.': '到目前为止还没有。',
+  '{n} new from the customer': '客户有 {n} 条新消息',
+  'New from the customer': '客户有新消息',
+  'Read the e-mail': '看邮件',
+  'Got it': '知道了',
+  'Orders with news from the customer': '客户有新消息的订单',
+  'On this computer': '在这台电脑上',
+  'Whatever arrives shows at the bell at the top of every page and pops up at the bottom right while the CRM is open. The browser can also show a notice on the desktop while you are in another tab or program.': 'CRM 开着的时候，新通知会显示在每个页面顶部的铃铛上，并在右下角弹出。你在别的标签页或程序里时，浏览器还可以在桌面上弹出提醒。',
+  'From a customer': '客户消息',
+  'Unread e-mail from the customer': '客户的新邮件',
 };

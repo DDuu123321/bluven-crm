@@ -32,9 +32,11 @@ import {
   logOnRequest,
   matchRequest,
   newId,
+  notifyUsers,
   orderViewFor,
   passRequest,
   requestForMail,
+  requestHref,
   requestListCounts,
   requestsOf,
   requestsToDo,
@@ -522,7 +524,12 @@ describe('mail to the after-sales address', () => {
     await getStorage().commit(temp.tempPath, 'mail/unmatched/x/flyer.pdf');
     await db.emailAttachment.create({ data: { id: newId('ema'), messageId, fileName: 'flyer.pdf', sizeBytes: 7, storageKey: 'mail/unmatched/x/flyer.pdf' } });
     await expect(dismissSender(as(w.ops), { requestId: id })).rejects.toThrow('You are not allowed to do this.');
+    // After-sales was told that a customer wrote, as the mailbox reader does. That is not left standing once it is clear that nobody did.
+    const told = { href: requestHref(id) };
+    await notifyUsers(db, systemCtx(db, 'Mail'), [sue.id, w.manager.id], { type: 'support.new', title: 'New request from Shop', body: 'Big sale', href: told.href, inAppOnly: true });
+    expect(await db.notification.count({ where: told })).toBe(2);
     expect(await dismissSender(as(sue, w.clock), { requestId: id })).toEqual({ address: 'news@shop.example' });
+    expect(await db.notification.count({ where: told })).toBe(0);
     expect([await db.serviceRequest.count(), await db.emailMessage.count(), await db.activity.count({ where: { summary: 'Big sale' } }), await db.emailAttachment.count()]).toEqual([0, 0, 0, 0]);
     expect(await getStorage().size('mail/unmatched/x/flyer.pdf')).toBeNull();
     expect([await isIgnoredSender(db, 'news@shop.example'), (await listIgnoredSenders(as(sue))).map((s) => s.address)]).toEqual([true, ['news@shop.example']]);

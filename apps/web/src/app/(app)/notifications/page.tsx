@@ -1,8 +1,9 @@
 import Link from 'next/link';
-import { NOTIFICATION_KINDS, NOTIFICATION_KIND_LABEL, getDailySummary, listNotifications, notificationEmailRoute, notificationKindCounts, type NotificationKind } from '@bluven/core';
+import { NOTIFICATION_KINDS, NOTIFICATION_KIND_LABEL, getDailySummary, isCustomerNews, listNotifications, notificationEmailRoute, notificationKindCounts, type NotificationKind } from '@bluven/core';
 import { retell, t } from '#i18n';
 import { ActionButton, ActionForm, FormMessage, SubmitButton } from '@/components/client';
-import { Card, CardBody, CardHeader, Checkbox, EmptyState, PageHeader, cx } from '@/components/ui';
+import { DesktopNotices } from '@/components/news';
+import { Badge, Card, CardBody, CardHeader, Checkbox, EmptyState, PageHeader, cx } from '@/components/ui';
 import { fmtDateTime, relativeTime } from '@/lib/fmt';
 import { one } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
@@ -63,6 +64,11 @@ export default async function NotificationsPage({ searchParams }: { searchParams
             {items.map((n) => {
               const body = (
                 <>
+                  {!n.readAt && isCustomerNews(n.type) && (
+                    <span className="mb-0.5 block">
+                      <Badge tone="blue">{t('From a customer')}</Badge>
+                    </span>
+                  )}
                   <p className={cx('text-sm', n.readAt ? 'text-slate-600' : 'font-medium text-slate-900')}>{retell(n.title)}</p>
                   {n.body && <p className="mt-0.5 line-clamp-2 text-sm text-slate-500">{retell(n.body)}</p>}
                   <p className="mt-0.5 text-xs text-slate-400" title={fmtDateTime(n.createdAt)}>
@@ -88,6 +94,16 @@ export default async function NotificationsPage({ searchParams }: { searchParams
             })}
           </ul>
         )}
+      </Card>
+
+      <Card className="mt-4 max-w-2xl">
+        <CardHeader
+          title={t('On this computer')}
+          description={t('Whatever arrives shows at the bell at the top of every page and pops up at the bottom right while the CRM is open. The browser can also show a notice on the desktop while you are in another tab or program.')}
+        />
+        <CardBody>
+          <DesktopNotices />
+        </CardBody>
       </Card>
 
       {emailSetUp ? (

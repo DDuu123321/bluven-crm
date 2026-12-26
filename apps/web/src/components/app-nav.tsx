@@ -75,9 +75,13 @@ const listeners = new Set<(counts: Counts) => void>();
 let inflight: Promise<void> | null = null;
 let lastLoadedAt = 0;
 
-function refreshCounts(): Promise<void> {
-  if (inflight) return inflight;
-  if (Date.now() - lastLoadedAt < 3_000) return Promise.resolve();
+/**
+ * Asks for the numbers in the menu again, unless they have just been asked for. `now` is for
+ * after something has changed them: an answer that is on its way may still carry the old numbers.
+ */
+export function refreshCounts(now = false): Promise<void> {
+  if (inflight) return now ? inflight.then(() => refreshCounts(true)) : inflight;
+  if (!now && Date.now() - lastLoadedAt < 3_000) return Promise.resolve();
   inflight = fetch('/api/me/counts', { cache: 'no-store' })
     .then(async (res) => {
       if (!res.ok) return;

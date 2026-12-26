@@ -1,10 +1,11 @@
 import Form from 'next/form';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { REQUEST_CHANNEL_LABEL, REQUEST_LISTS, REQUEST_LIST_LABEL, can, listIgnoredSenders, listRequests, requestListCounts, type RequestList } from '@bluven/core';
+import { REQUEST_CHANNEL_LABEL, REQUEST_LISTS, REQUEST_LIST_LABEL, can, listIgnoredSenders, listRequests, requestListCounts, requestNews, type RequestList } from '@bluven/core';
 import { supportMailboxes, zohoSettings } from '@bluven/integrations';
 import { rich, t } from '#i18n';
 import { ActionForm, FormMessage, SubmitButton } from '@/components/client';
+import { NewsBadge } from '@/components/customer-news';
 import { NewRequest, RequestBadge, requestWith } from '@/components/requests';
 import { Alert, Badge, Card, EmptyState, Input, PageHeader, Pagination, Table, Tabs, Td, buttonClass } from '@/components/ui';
 import { fmtDate, fmtDateTime, relativeTime, sentenceGap } from '@/lib/fmt';
@@ -31,6 +32,8 @@ export default async function RequestsPage({ searchParams }: { searchParams: Pro
   ]);
   const now = new Date();
   const out = mailboxes?.filter((m) => m.needsReconnect) ?? [];
+  // Which of them a customer wrote on since this person last looked.
+  const news = await requestNews(ctx, result.rows.map((r) => r.id));
 
   return (
     <>
@@ -94,6 +97,7 @@ export default async function RequestsPage({ searchParams }: { searchParams: Pro
                     <div className="text-xs text-slate-500">
                       {r.requestNo} · {t(REQUEST_CHANNEL_LABEL[r.channel])} · {fmtDate(r.openedAt)}
                     </div>
+                    <NewsBadge news={news.get(r.id)} />
                   </Td>
                   <Td className="max-w-64 text-slate-700">
                     <div className="truncate">{r.who}</div>

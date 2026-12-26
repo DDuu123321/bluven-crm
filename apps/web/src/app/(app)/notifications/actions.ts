@@ -11,6 +11,20 @@ export async function markAllReadAction() {
   });
 }
 
+/**
+ * Reads the notifications about something the person has just been shown, or says they have seen.
+ * `quietly` leaves the page as it is: it is the page that has just shown them.
+ */
+export async function seenAction(ids: string[], quietly?: boolean): Promise<ActionResult> {
+  if (!Array.isArray(ids) || ids.length === 0 || ids.length > 200 || !ids.every((id) => validArgs(id))) return INVALID_REQUEST;
+  return runAction(
+    async (ctx) => {
+      await markNotificationsRead(ctx, ids);
+    },
+    { refresh: quietly !== true },
+  );
+}
+
 export async function dailySummaryAction(formData: FormData): Promise<ActionResult> {
   if (!validArgs(formData)) return INVALID_REQUEST;
   return runAction(async (ctx) => {

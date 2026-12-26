@@ -432,7 +432,10 @@ export async function dismissSender(ctx: Ctx, input: { requestId: string }): Pro
     const attachments = await tx.emailAttachment.findMany({ where: { message: { is: { customerId: null, ...which } }, storageKey: { not: null } }, select: { storageKey: true } });
     await tx.emailMessage.deleteMany({ where: { customerId: null, ...which } });
     await tx.activity.deleteMany({ where: { customerId: null, ...which } });
-    await tx.serviceRequest.deleteMany({ where: { customerId: null, contactEmail: r.contactEmail } });
+    const gone = await tx.serviceRequest.findMany({ where: { customerId: null, contactEmail: r.contactEmail }, select: { id: true } });
+    await tx.serviceRequest.deleteMany({ where: { id: { in: gone.map((g) => g.id) } } });
+    // What people were told about them goes too: it would lead nowhere, and stay in front of them as news from a customer.
+    await tx.notification.deleteMany({ where: { href: { in: gone.map((g) => requestHref(g.id)) } } });
     await tx.ignoredSender.upsert({ where: { address: r.contactEmail }, create: { address: r.contactEmail, createdById: actor.id, createdAt: nowOf(ctx) }, update: {} });
     await audit(tx, ctx, { ...auditOf(r, 'support.not_customer', `not a customer: ${r.contactEmail}; the request was deleted`), before: { subject: r.subject, contactName: r.contactName, contactEmail: r.contactEmail } });
     return { address: r.contactEmail, files: attachments.map((a) => a.storageKey!) };

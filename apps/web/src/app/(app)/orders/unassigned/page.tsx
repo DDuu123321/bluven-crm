@@ -1,10 +1,11 @@
 import Form from 'next/form';
 import Link from 'next/link';
-import { can, formatAddress, fullName, listClaimableLeads, listSalespeople, listUnassignedOrders, type Ctx, type LeadDetails } from '@bluven/core';
+import { can, formatAddress, fullName, listClaimableLeads, listSalespeople, listUnassignedOrders, orderNews, type Ctx, type LeadDetails } from '@bluven/core';
 import { notFound } from 'next/navigation';
 import { t } from '#i18n';
 import { ClaimLead } from '@/components/claim-lead';
 import { ActionForm, FormMessage, SubmitButton } from '@/components/client';
+import { NewsBadge } from '@/components/customer-news';
 import { Badge, Card, EmptyState, Input, PageHeader, Pagination, Select, Table, Tabs, Td, buttonClass } from '@/components/ui';
 import { fmtDateTime, relativeTime } from '@/lib/fmt';
 import { one, withParams } from '@/lib/params';
@@ -26,6 +27,8 @@ export default async function UnassignedPage({ searchParams }: { searchParams: P
   const history = one(sp.tab) === 'history';
   const [result, salespeople, origins] = await Promise.all([listUnassignedOrders(ctx, { history, q, page, pageSize: 50 }), listSalespeople(ctx.db), claims ? leadOrigins(ctx) : []]);
   const now = new Date();
+  // A lead nobody has yet whose customer wrote or enquired again: the managers are the ones who were told.
+  const news = await orderNews(ctx, result.rows.map((o) => o.id));
 
   return (
     <>
@@ -92,6 +95,7 @@ export default async function UnassignedPage({ searchParams }: { searchParams: P
                         {fullName(o.customer)}
                       </Link>
                       <div className="text-xs text-slate-500">{o.orderNo}</div>
+                      <NewsBadge news={news.get(o.id)} />
                       {o.possibleDuplicateOfId && !o.duplicateDismissedAt && (
                         <div className="mt-1">
                           <Badge tone="amber">{t('Possible duplicate')}</Badge>

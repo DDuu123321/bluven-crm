@@ -1,6 +1,6 @@
 import { Readable } from 'node:stream';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { acceptHandoff, assignOrders, confirmCustomerEmail, confirmFinalPayment, createQuote, getConfig, getOrderTimeline, ingestLeads, markJobDone, openSecret, parseDateOnly, pushOrder, resetConfigCache, systemCtx, updateCustomer, uploadDocument, type Ctx, type Mailbox } from '@bluven/core';
+import { acceptHandoff, assignOrders, confirmCustomerEmail, confirmFinalPayment, createQuote, getConfig, getOrderTimeline, ingestLeads, markJobDone, openSecret, parseDateOnly, pushOrder, resetConfigCache, returnOrdersToPool, systemCtx, updateCustomer, uploadDocument, type Ctx, type Mailbox } from '@bluven/core';
 import { as, docType, lead, makeUser, pdf, png, resetDb, source, stream, testDb } from '../../core/test/helpers';
 import { makeWorld, orderAt, type World } from '../../core/test/setup-order';
 import { FakeMail, SAM_MAIL, numbering, who, type FakeMessage } from './fake-mail';
@@ -1266,6 +1266,88 @@ describe('operations and the customer', () => {
     const alexMail = await alexMailbox();
     alexMail.add({ from: JANE, to: [who('alex@bluven.example')], subject: 'Wrong salesperson?' });
     expect((await run(alexMail)).stored).toBe(0);
+  });
+});
+
+describe('who hears that a customer wrote', () => {
+  const heard = () => db.notification.findMany({ where: { type: { in: ['mail.received', 'mail.unplaced'] } }, orderBy: [{ createdAt: 'asc' }, { userId: 'asc' }], select: { userId: true, type: true, href: true, orderId: true, emailStatus: true } });
+
+  it('leads the salesperson to the e-mail, and tells the managers while nobody sells the order', async () => {
+    const { orderId } = await orderAt(w, 'OPENED');
+    await connect();
+    const forSales = { type: 'mail.received', href: `/orders/${orderId}?tab=email`, orderId, emailStatus: 'NONE' };
+    mail.add({ from: JANE, to: [who(SAM_MAIL)], subject: 'A question' });
+    w.clock.advanceMinutes(1);
+    expect((await run()).stored).toBe(1);
+    expect(await heard()).toEqual([{ userId: w.sam.id, ...forSales }]);
+
+    // Back in the pool. The customer goes on writing to the salesperson they know, and the
+    // managers, who hand the lead out, are the ones who hear it.
+    await returnOrdersToPool(as(w.manager, w.clock), { orderIds: [orderId] });
+    mail.add({ from: JANE, to: [who(SAM_MAIL)], subject: 'Is anybody there?' });
+    w.clock.advanceMinutes(1);
+    expect((await run()).stored).toBe(1);
+    expect((await heard()).slice(1)).toEqual([{ userId: w.manager.id, ...forSales }]);
+
+    // Given to somebody who has left since: the managers again, not the one who is gone.
+    await assignOrders(as(w.manager, w.clock), { orderIds: [orderId], ownerId: w.alex.id });
+    await db.user.update({ where: { id: w.alex.id }, data: { isActive: false } });
+    mail.add({ from: JANE, to: [who(SAM_MAIL)], subject: 'Hello?' });
+    w.clock.advanceMinutes(1);
+    expect((await run()).stored).toBe(1);
+    expect((await heard()).slice(2)).toEqual([{ userId: w.manager.id, ...forSales }]);
+  });
+
+  it('tells operations what a customer writes to them, at whatever stage the order is', async () => {
+    const { orderId } = await orderAt(w, 'INSTALLED');
+    const opsMail = await opsMailbox();
+    await confirmFinalPayment(as(w.ops, w.clock), { orderId, receivedOn: parseDateOnly('2026-11-10')!, amountCents: null, note: '' });
+    expect((await db.order.findUniqueOrThrow({ where: { id: orderId } })).stage).toBe('COMPLETED');
+    opsMail.add({ from: JANE, to: [who(OPS_MAIL)], subject: 'The inverter shows an error' });
+    w.clock.advanceMinutes(1);
+    expect((await run(opsMail)).stored).toBe(1);
+    expect(await db.emailMessage.findFirstOrThrow()).toMatchObject({ orderId, opsSide: true });
+    // The job is closed and still the customer wrote to operations: they hear it, and sales does not.
+    expect(await heard()).toEqual([{ userId: w.ops.id, type: 'mail.received', href: `/ops/orders/${orderId}?tab=email#mail`, orderId, emailStatus: 'NONE' }]);
+  });
+
+  it('tells both sides once what a customer writes to sales while operations arranges the job', async () => {
+    const { orderId } = await orderAt(w, 'ACCEPTED');
+    await connect();
+    // Somebody who sells and arranges jobs as well hears it once, as the one who sells.
+    const both = await makeUser(['SALES', 'OPS'], 'Billie Both');
+    await assignOrders(as(w.manager, w.clock), { orderIds: [orderId], ownerId: both.id });
+    mail.add({ from: JANE, to: [who(SAM_MAIL)], subject: 'When do you come?' });
+    w.clock.advanceMinutes(1);
+    expect((await run()).stored).toBe(1);
+    const told = await heard();
+    expect(told).toHaveLength(2);
+    expect(told).toEqual(expect.arrayContaining([
+      { userId: both.id, type: 'mail.received', href: `/orders/${orderId}?tab=email`, orderId, emailStatus: 'NONE' },
+      { userId: w.ops.id, type: 'mail.received', href: `/ops/orders/${orderId}?tab=email#mail`, orderId, emailStatus: 'NONE' },
+    ]));
+  });
+
+  it('asks the managers to place what a customer with several orders wrote to operations', async () => {
+    const first = await orderAt(w, 'ACCEPTED');
+    const second = await orderAt(w, 'ACCEPTED', { address: '9 Other Rd', suburb: 'Ryde', postcode: '2112' });
+    expect(second.orderId).not.toBe(first.orderId);
+    const opsMail = await opsMailbox();
+    opsMail.add({ from: JANE, to: [who(OPS_MAIL)], subject: 'About one of my houses' });
+    w.clock.advanceMinutes(1);
+    expect((await run(opsMail)).stored).toBe(1);
+    const stored = await db.emailMessage.findFirstOrThrow();
+    expect(stored).toMatchObject({ orderId: null, opsSide: true });
+    // What was written to operations is not the salesperson's to read, so it is not theirs to place either.
+    const told = await heard();
+    expect(told).toEqual([{ userId: w.manager.id, type: 'mail.unplaced', href: expect.stringMatching(/^\/orders\/ord_\w+\?tab=email$/), orderId: expect.any(String), emailStatus: 'NONE' }]);
+    expect([first.orderId, second.orderId]).toContain(told[0]!.orderId);
+    // The manager finds it on the order they are led to, and says which one it is about.
+    const manager = as(w.manager, w.clock);
+    expect((await getOrderMail(manager, told[0]!.orderId!)).unplaced.map((e) => e.subject)).toEqual(['About one of my houses']);
+    expect((await getOrderMail(sam(), told[0]!.orderId!)).unplaced).toEqual([]);
+    await assignEmailToOrder(manager, { emailId: stored.id, orderId: second.orderId });
+    expect((await getOrderMail(as(w.ops, w.clock), second.orderId)).emails.map((e) => e.subject)).toEqual(['About one of my houses']);
   });
 });
 

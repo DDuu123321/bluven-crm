@@ -271,7 +271,21 @@ export function Stat({ label, value, hint, href, tone }: { label: string; value:
   );
 }
 
-export function Tabs({ tabs, current }: { tabs: { key: string; label: ReactNode; href: string; count?: number }[]; current: string }) {
+export function Tabs({
+  tabs,
+  current,
+}: {
+  tabs: {
+    key: string;
+    label: ReactNode;
+    href: string;
+    count?: number;
+    /** How many things in it are new to whoever is looking, and what they are, in words. */
+    fresh?: number;
+    freshTitle?: string;
+  }[];
+  current: string;
+}) {
   return (
     <nav className="mb-5 flex flex-wrap gap-1 border-b border-slate-200" aria-label={t('Sections')}>
       {tabs.map((t) => (
@@ -287,6 +301,12 @@ export function Tabs({ tabs, current }: { tabs: { key: string; label: ReactNode;
         >
           {t.label}
           {t.count !== undefined && t.count > 0 && <span className="rounded-md bg-slate-100 px-1.5 text-[11px] font-medium tabular-nums text-slate-600">{t.count}</span>}
+          {t.fresh !== undefined && t.fresh > 0 && (
+            <span title={t.freshTitle} className="rounded-md bg-brand-600 px-1.5 text-[11px] font-medium tabular-nums text-white">
+              {t.fresh}
+              {t.freshTitle && <span className="sr-only"> {t.freshTitle}</span>}
+            </span>
+          )}
         </Link>
       ))}
     </nav>

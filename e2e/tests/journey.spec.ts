@@ -212,7 +212,7 @@ test('finance sees the deposit and has nothing to decide', async ({ browser }) =
   await expect(page.getByText('Paid from J Smith, reference SOLAR12.')).toBeVisible();
   await expect(page.getByText('transfer.png')).toBeVisible();
   await expect(page.getByText('There is nothing to decide here.', { exact: false })).toBeVisible();
-  await expect(page.getByRole('button')).toHaveCount(0); // nothing on this page decides anything
+  await expect(page.getByRole('main').getByRole('button')).toHaveCount(0); // nothing on this page decides anything
   await shot(page, '04-finance-deposit');
 
   // Finance sees the money of an order, not the rest of it.

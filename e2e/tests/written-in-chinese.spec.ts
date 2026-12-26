@@ -37,7 +37,8 @@ test('Chinese is chosen on the sign-in page and goes along with the account', as
   await page.getByLabel('密码').fill(E2E.password);
   await page.getByRole('button', { name: '登录' }).click();
   await expect(page.getByRole('heading', { name: '我的订单' })).toBeVisible();
-  await expect(page).toHaveTitle('订单 · Bluven CRM');
+  // The number in front is how many notifications are unread.
+  await expect(page).toHaveTitle(/^(\(\d+\) )?订单 · Bluven CRM$/);
 
   // Another computer, where nobody has chosen anything: the account knows.
   const session = (await context.cookies()).filter((c) => c.name !== 'language');
@@ -129,9 +130,9 @@ test('after-sales reads a request, the customer and the order in Chinese', async
   const { context, page } = await signIn(browser, 'support');
   await useChinese(page);
   await page.goto('/support?q=The+battery+shows');
-  await page.getByRole('link', { name: 'The battery shows an error' }).click();
+  await page.getByRole('main').getByRole('link', { name: 'The battery shows an error' }).click();
   await expect(page.locator('h1').getByText('待处理')).toBeVisible();
-  await expect(page.getByText('It says E-204.')).toBeVisible();
+  await expect(page.locator('#said').getByText('It says E-204.')).toBeVisible();
   expect(await english(page)).toEqual([]);
   await page.getByRole('button', { name: '转交' }).click();
   await expect(page.getByRole('dialog').getByLabel('转给')).toBeVisible();
