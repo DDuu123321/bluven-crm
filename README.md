@@ -7,8 +7,8 @@ lead intake and duplicate detection → a manager assigns the lead, or a salespe
 salesperson opens the job and says where the customer came from → follow-up (timeline, tasks, documents) → design in Pylon and
 proposal by e-mail → deposit → push to operations → operations accept the order (ticking that the
 deposit has arrived) or refuse it, check the list of what the customer bought (read from the quote
-by the assistant), order the goods or take them from a warehouse, book the electrician and the date
-once the goods are in, and mark the job as done → the
+by the assistant), order what the warehouses do not hold (what is free on a shelf is kept for the
+job by the CRM itself), book the electrician and the date once the goods are in, and mark the job as done → the
 certificate of compliance goes on file and sales is asked to collect the balance → final payment,
 job closed, tax invoice sent. The customer is written to automatically at four points. From the push onwards the
 salesperson sees the order's stage and its turning points, not what operations arrange.
@@ -37,8 +37,10 @@ spending alert.
   reads the progress of the job after the handover. Sales lists and order pages show one status
   per order with whose move it is. A final payment can be corrected and taken back. A purchase
   order can say when its goods are expected. The pricing page fills in sizes and purchase prices
-  from the equipment chosen. Still to come from the same request: stock reserved for jobs by
-  itself, a way back from every step, a workbench per role and the pages laid out anew.
+  from the equipment chosen. Free stock is kept for the jobs that wait for it by the CRM itself,
+  the job accepted first before the others, so that only what stock does not cover is left to
+  order; a person can still decide a line by hand. Still to come from the same request: a way
+  back from every step, a workbench per role and the pages laid out anew.
 - **Deployed on Railway on 20 December:** in a project of its own, on the Hobby plan, in Southeast
   Asia, from the `main` branch. On the temporary address: the four start-up markers, the first
   admin, sign-in and password change, the audit log with the right visitor address, a lead, uploads
@@ -226,6 +228,11 @@ Things worth knowing before changing the code:
   order lines earmarked for it. Until it reads `ARRIVED`, the services refuse a new installer or
   installation date for the job. Jobs that were already being arranged before 15 December carry
   `OpsJob.supplyTracked = false` and keep their old stock status until their first line is listed.
+  What is free in a warehouse is kept for the lines that wait by `keepStockForJobs`
+  (`packages/core/src/services/stockkeep.ts`), after the transaction of the step that made stock
+  free or a line wait, and in a transaction of its own; the rule is the pure `keepFreeStock` in
+  `domain/stock.ts`. A step that frees stock or makes a line wait has to call it for the items it
+  touched. Lines with `JobEquipment.stockByHand` are left to the person who set them.
   Whatever marks a list to be checked (`OpsJob.listCheckDue`) also says why in `listCheckReason`:
   the page words its alert by it, and points below only to the differences or the points in doubt
   that it shows. `quoteDifferences` reports a line in doubt (`UNSURE`: the list has the number

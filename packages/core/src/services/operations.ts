@@ -50,7 +50,8 @@ import { CERTIFICATE_DOC_TYPE, CURRENT_DOCUMENT } from './reference';
 import { fixJobPrices } from './costs';
 import { cleanupStaged, type StagedFile } from './documents';
 import { getCompanyDetails, holdInvoiceAfterFailure, resettleInvoice, settleInvoice } from './invoices';
-import { settleStockAtJobDone } from './joblist';
+import { itemsOfJob, settleStockAtJobDone } from './joblist';
+import { keepStockForJobs } from './stockkeep';
 import { jobSupplies, loadJobSupply, supplyOfJob, type JobSupplyView } from './supply';
 import { completeSystemTasks } from './timeline';
 
@@ -411,9 +412,10 @@ export async function markJobDone(ctx: Ctx, input: JobDoneInput): Promise<void> 
     errors.add('balance', 'Enter what the customer still has to pay, or leave it empty.');
     errors.throwIfAny();
   }
-  await inTx(ctx.db, async (tx) => {
+  const freed = await inTx(ctx.db, async (tx) => {
     const order = await lockForOperations(tx, input.orderId, ['IN_PROGRESS']);
     const now = nowOf(ctx);
+    const items = await itemsOfJob(tx, order.id);
     // While the job still holds its goods: what it used leaves the warehouse, the rest is free stock.
     // What goes to stock does so at the moment written as the job done.
     const stock = await settleStockAtJobDone(tx, ctx, order.id, now);
@@ -449,7 +451,10 @@ export async function markJobDone(ctx: Ctx, input: JobDoneInput): Promise<void> 
     if (asked !== 0 && !customerIsAsked) {
       await handBalanceToSales(tx, ctx, order, { byId: null, note: unasked.note, body: unasked.body });
     }
+    return items;
   });
+  // What the job held and did not use is free stock again: the jobs that wait for it get it.
+  await keepStockForJobs(ctx, freed);
 }
 
 export interface RebateInput {

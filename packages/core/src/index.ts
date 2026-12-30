@@ -34,6 +34,7 @@ export * from './services/status';
 export * from './services/operations';
 export * from './services/purchasing';
 export * from './services/stock';
+export * from './services/stockkeep';
 export * from './services/quotelist';
 export * from './services/costs';
 export * from './services/invoices';

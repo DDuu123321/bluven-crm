@@ -1,12 +1,14 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { can, formatCents, listEquipment, listOpenNeeds, listPurchaseOrders, listStock, purchasingCounts, type PurchaseOrderRow } from '@bluven/core';
+import { can, formatCents, listEquipment, listOpenNeeds, listPurchaseOrders, listStock, purchasingCounts, stockToKeep, type PurchaseOrderRow } from '@bluven/core';
 import { rich, t } from '#i18n';
 import { formatDateOnly } from '@/lib/fmt';
+import { ActionButton } from '@/components/client';
 import { PaymentBadge } from '@/components/operations';
-import { Badge, Card, EmptyState, LinkButton, PageHeader, Table, Tabs, Td, buttonClass } from '@/components/ui';
+import { Alert, Badge, Card, EmptyState, LinkButton, PageHeader, Table, Tabs, Td, buttonClass } from '@/components/ui';
 import { one } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
+import { keepFreeStockAction } from '../actions';
 import { MatchLine } from '../catalogue';
 
 export const generateMetadata = pageTitle('Purchasing');
@@ -63,14 +65,20 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
   const [needs, open, counts] = await Promise.all([listOpenNeeds(ctx), listPurchaseOrders(ctx, 'OPEN'), purchasingCounts(ctx)]);
   const catalogue = tab === 'needs' && needs.some((n) => n.blocked === 'UNLINKED') ? await listEquipment(ctx.db) : [];
   const canTick = needs.some((n) => !n.blocked);
-  // What is on the shelves of the goods that wait: nobody should order what is already there.
+  // What is on the shelves of the goods that wait: nobody should order what is already there. The CRM keeps free stock
+  // for the jobs by itself, so what still shows here is what it leaves to a person: stock at a warehouse that serves
+  // another state than the job's, or at a second warehouse.
   const onShelf = new Map<string, string[]>();
   if (tab === 'needs' && needs.some((n) => n.equipmentId)) {
     for (const w of await listStock(ctx)) {
       if (!w.warehouse.isActive) continue;
-      for (const item of w.items) if (item.free > 0) onShelf.set(item.equipmentId, [...(onShelf.get(item.equipmentId) ?? []), t('{free} at {warehouse}', { free: item.free, warehouse: w.warehouse.name })]);
+      const place = w.warehouse.state ? t('{warehouse} (serves {state})', { warehouse: w.warehouse.name, state: w.warehouse.state }) : w.warehouse.name;
+      for (const item of w.items) if (item.free > 0) onShelf.set(item.equipmentId, [...(onShelf.get(item.equipmentId) ?? []), t('{free} at {warehouse}', { free: item.free, warehouse: place })]);
     }
   }
+  // Free stock that jobs wait for and the CRM would keep for them: there after a step that did not get that far, and
+  // for stock and jobs from before it kept stock by itself.
+  const toKeep = tab === 'needs' && needs.length > 0 ? await stockToKeep(ctx.db) : { jobs: 0, units: 0 };
   const done = tab === 'done' ? await listPurchaseOrders(ctx, 'DONE') : [];
 
   return (
@@ -93,10 +101,23 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
         ]}
       />
 
+      {tab === 'needs' && toKeep.units > 0 && (
+        <div className="mb-4">
+          <Alert tone="green" title={t('Stock is free for jobs that wait')}>
+            <p>{t('{units} of what is listed below are free in stock and not kept for a job yet. Keep them, and only what stock does not cover is left to order.', { units: toKeep.units })}</p>
+            <div className="mt-2">
+              <ActionButton action={keepFreeStockAction} variant="primary" size="sm" saysOnPage>
+                {t('Keep free stock for the jobs that wait')}
+              </ActionButton>
+            </div>
+          </Alert>
+        </div>
+      )}
+
       {tab === 'needs' && (
         <Card>
           {needs.length === 0 ? (
-            <EmptyState title={t('Nothing is waiting to be ordered')}>{t('Goods appear here when they are on the list of a job that is being arranged, and are neither taken from stock, nor supplied another way, nor on a purchase order.')}</EmptyState>
+            <EmptyState title={t('Nothing is waiting to be ordered')}>{t('Goods appear here when they are on the list of a job that is being arranged, and are neither covered by stock, nor supplied another way, nor on a purchase order.')}</EmptyState>
           ) : (
             <>
               <Table head={['', t('Order'), t('Customer'), t('Goods'), t('To order')]}>

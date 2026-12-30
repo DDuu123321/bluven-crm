@@ -18,6 +18,7 @@ import {
   createSupplier,
   createWarehouse,
   deletePurchaseOrder,
+  keepStockForWaitingJobs,
   linkJobLine,
   linkJobLineToNew,
   markJobDone,
@@ -46,9 +47,11 @@ import {
   updatePurchaseOrder,
   updateSupplier,
   updateWarehouse,
+  ConflictError,
   ValidationError,
 } from '@bluven/core';
 import { readQuoteNow, sendOrderEmail } from '@bluven/integrations';
+import { refresh } from 'next/cache';
 import { INVALID_REQUEST, runAction, validArgs } from '@/lib/action';
 import type { ActionResult } from '@/lib/action-types';
 import { requireAssistant } from '@/lib/assistant';
@@ -275,10 +278,15 @@ export async function retryNoticeAction(noticeId: string): Promise<ActionResult>
 
 // ---- what the customer bought: the job's list
 
-/** Where the units of a goods line come from, as the form gives it. Work and fees come from nowhere. */
+/**
+ * Where the units of a goods line come from, as the form gives it. Work and fees come from
+ * nowhere. What comes from stock is the CRM's to keep, unless the box that a person decides it is
+ * ticked: then the two fields under it say how many and where.
+ */
 const lineSupply = (formData: FormData) => {
+  const stockByHand = bool(formData, 'stockByHand');
   const fromStock = int(formData, 'fromStock') ?? 0;
-  return { fromStock, stockWarehouseId: fromStock > 0 ? str(formData, 'stockWarehouseId') || null : null, otherSupply: int(formData, 'otherSupply') ?? 0 };
+  return { stockByHand, fromStock, stockWarehouseId: fromStock > 0 ? str(formData, 'stockWarehouseId') || null : null, otherSupply: int(formData, 'otherSupply') ?? 0 };
 };
 
 /** Puts goods from the catalogue on the job's list. */
@@ -423,7 +431,7 @@ export async function heldGoodsOutAction(orderId: string, formData: FormData): P
 export async function createWarehouseAction(formData: FormData): Promise<ActionResult> {
   if (!validArgs(formData)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
-    const warehouse = await createWarehouse(ctx, { name: str(formData, 'name') });
+    const warehouse = await createWarehouse(ctx, { name: str(formData, 'name'), state: str(formData, 'state') });
     return { message: `${warehouse.name} is on the list.` };
   });
 }
@@ -431,7 +439,7 @@ export async function createWarehouseAction(formData: FormData): Promise<ActionR
 export async function updateWarehouseAction(warehouseId: string, formData: FormData): Promise<ActionResult> {
   if (!validArgs(warehouseId, formData)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
-    await updateWarehouse(ctx, { warehouseId, name: str(formData, 'name'), isActive: bool(formData, 'isActive') });
+    await updateWarehouse(ctx, { warehouseId, name: str(formData, 'name'), state: str(formData, 'state'), isActive: bool(formData, 'isActive') });
   });
 }
 
@@ -445,9 +453,11 @@ export async function recordStockCountAction(warehouseId: string, formData: Form
       const counted = int(formData, key);
       if (counted !== null) counts.push({ equipmentId: key.slice('count-'.length), counted });
     }
-    const result = await recordStockCount(ctx, { warehouseId, counts, note: str(formData, 'note') });
+    const result = await recordStockCount(ctx, { warehouseId, counts, note: str(formData, 'note'), takeBackKept: bool(formData, 'takeBackKept') });
     const items = `${result.counted} item${result.counted === 1 ? '' : 's'} counted`;
-    return { message: result.changed === 0 ? `${items}, all as on record.` : `${items}. ${result.changed} differed from the record, which now reads as counted.` };
+    const said = result.changed === 0 ? `${items}, all as on record.` : `${items}. ${result.changed} differed from the record, which now reads as counted.`;
+    // Stock the CRM had kept for jobs that is not on the shelf: the jobs have been told, and the person who counted is too.
+    return { message: result.givenBack > 0 ? `${said} Kept for jobs but not on the shelf: ${result.givenBack}. Those jobs are told, and what they miss is to order again.` : said };
   });
 }
 
@@ -499,8 +509,26 @@ const purchaseOrderFields = (formData: FormData) => ({
 export async function createPurchaseOrderAction(formData: FormData): Promise<ActionResult> {
   if (!validArgs(formData)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
-    const created = await createPurchaseOrder(ctx, { ...purchaseOrderFields(formData), needIds: list(formData, 'needIds') });
-    return { redirectTo: `/ops/purchasing/${created.id}` };
+    const needIds = list(formData, 'needIds');
+    // How many each ticked line had to order when the page was drawn: the order was placed for those.
+    const expected = Object.fromEntries(needIds.flatMap((id) => (/^[0-9]{1,5}$/.test(str(formData, `missing-${id}`)) ? [[id, Number(str(formData, `missing-${id}`))]] : [])));
+    try {
+      const created = await createPurchaseOrder(ctx, { ...purchaseOrderFields(formData), needIds, expected });
+      return { redirectTo: `/ops/purchasing/${created.id}` };
+    } catch (e) {
+      // What is to order changed under the page. It is drawn again, so that the lines beside the ticks, and their numbers, are today's.
+      if (e instanceof ConflictError) refresh();
+      throw e;
+    }
+  });
+}
+
+/** Keeps what is free in stock for every job that waits for it. */
+export async function keepFreeStockAction(): Promise<ActionResult> {
+  return runAction(async (ctx) => {
+    const kept = await keepStockForWaitingJobs(ctx);
+    if (kept.units === 0) return { message: 'Nothing free in stock is waited for by a job.' };
+    return { message: `Kept ${kept.units} from stock for ${kept.jobs} job${kept.jobs === 1 ? '' : 's'}.` };
   });
 }
 

@@ -5,6 +5,9 @@
 // marked done, or found damaged or lost). Of what is on the shelf, part is held for jobs: what a
 // job takes from stock there, and what arrived there for it, less what has left for it. A job
 // holds goods only while it is open: once it is done or cancelled, what it still had there is free.
+//
+// What is free is kept for the jobs that wait for it by the CRM itself: the rules for that are at
+// the end of this file.
 
 /** Why goods were booked against a warehouse, beside arrivals. */
 export const STOCK_REASONS = ['COUNT', 'SENT', 'USED', 'LOST'] as const;
@@ -108,4 +111,96 @@ export function usedAtJobDone(need: { quantity: number; otherSupply: number; onS
     rest -= take;
   }
   return used;
+}
+
+// ---------------------------------------------------------------------------
+// Stock the CRM keeps for jobs by itself
+// ---------------------------------------------------------------------------
+
+/** A goods line of a job being arranged that still has units to order, as far as keeping stock for it goes. */
+export interface WaitingLine {
+  lineId: string;
+  orderId: string;
+  equipmentId: string;
+  /** How many it still wants: neither from stock, nor another way, nor on a purchase order. */
+  missing: number;
+  /** The warehouse it takes from already: a line takes from one warehouse. Null: from none yet. */
+  warehouseId: string | null;
+  /** The state the job's address is in, such as "NSW". Empty: not known. */
+  state: string;
+}
+
+/** What is free of one item at one warehouse. */
+export interface FreeUnits {
+  equipmentId: string;
+  warehouseId: string;
+  /** The state the warehouse serves. Empty: jobs anywhere. */
+  state: string;
+  free: number;
+}
+
+/** Units of a warehouse that go to a line. */
+export interface KeptUnits {
+  lineId: string;
+  orderId: string;
+  equipmentId: string;
+  warehouseId: string;
+  quantity: number;
+}
+
+/**
+ * Gives free stock to the lines that wait for it, in the order they are given: the job accepted
+ * first comes first. A line takes from one warehouse. One it takes from already stays its
+ * warehouse. Otherwise the warehouse has to serve the job's state, or jobs anywhere; of those, one
+ * that covers the line comes before one that does not, among those that cover it the state's own
+ * before one for jobs anywhere, and then the one with more free units. Of two alike, the one given
+ * first. Where no warehouse covers the line it takes what is there, and the rest stays to order.
+ */
+export function keepFreeStock(waiting: readonly WaitingLine[], free: readonly FreeUnits[]): KeptUnits[] {
+  const left = free.map((f) => ({ ...f, free: Math.max(0, Math.floor(f.free)) }));
+  const kept: KeptUnits[] = [];
+  for (const line of waiting) {
+    const want = Math.floor(line.missing);
+    if (!(want > 0)) continue;
+    const places = left.filter((f) => f.equipmentId === line.equipmentId && f.free > 0 && (line.warehouseId !== null ? f.warehouseId === line.warehouseId : f.state === '' || f.state === line.state));
+    let from: (typeof left)[number] | undefined;
+    for (const place of places) {
+      if (!from) from = place;
+      else if (place.free >= want !== from.free >= want) from = place.free >= want ? place : from;
+      else if (place.free >= want && (place.state !== '') !== (from.state !== '')) from = place.state !== '' ? place : from;
+      else if (place.free > from.free) from = place;
+    }
+    if (!from) continue;
+    const quantity = Math.min(want, from.free);
+    from.free -= quantity;
+    kept.push({ lineId: line.lineId, orderId: line.orderId, equipmentId: line.equipmentId, warehouseId: from.warehouseId, quantity });
+  }
+  return kept;
+}
+
+/**
+ * Takes kept units back, for when a shelf turns out to hold fewer than were kept for jobs. The
+ * lines are given in the order they give up: the job accepted last first. `canGiveBack`: what the
+ * CRM keeps for the line there that has not left the shelf. Returns what each line gives back:
+ * `short` units together, or fewer where the lines do not have that many.
+ */
+export function giveBackKept(lines: readonly { lineId: string; canGiveBack: number }[], short: number): { lineId: string; quantity: number }[] {
+  let rest = Math.max(0, Math.floor(short));
+  const back: { lineId: string; quantity: number }[] = [];
+  for (const line of lines) {
+    if (rest <= 0) break;
+    const quantity = Math.min(Math.max(0, Math.floor(line.canGiveBack)), rest);
+    if (quantity > 0) back.push({ lineId: line.lineId, quantity });
+    rest -= quantity;
+  }
+  return back;
+}
+
+/**
+ * What a line the CRM keeps stock for takes from stock once its numbers change: never more than it
+ * needs, with what was written off for it. So lowering how many a job needs, or saying that more
+ * come another way, frees what the line no longer wants by itself.
+ */
+export function keptWithin(need: { quantity: number; fromStock: number; otherSupply: number }, writtenOff: number): number {
+  return Math.max(0, Math.min(need.fromStock, need.quantity + writtenOff - need.otherSupply));
 }

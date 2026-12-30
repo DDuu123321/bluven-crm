@@ -2,11 +2,12 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { NotFoundError, can, getWarehouse, type WarehouseView } from '@bluven/core';
 import { rich, t } from '#i18n';
-import { ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
+import { ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton, WhenFieldError } from '@/components/client';
 import { Badge, Card, CardBody, CardHeader, Checkbox, EmptyState, Input, Label, PageHeader, Table, Td } from '@/components/ui';
 import { fmtDateTime, formatDateOnly } from '@/lib/fmt';
 import { pageTitle, requireSession } from '@/lib/session';
 import { recordStockCountAction, updateWarehouseAction } from '../../../actions';
+import { ServesField } from '../serves';
 
 export const generateMetadata = pageTitle('Warehouse');
 
@@ -35,18 +36,20 @@ export default async function WarehousePage({ params }: { params: Promise<{ id: 
         title={
           <span className="flex flex-wrap items-center gap-3">
             {warehouse.name}
+            {warehouse.state && <Badge tone="blue">{t('Serves jobs in {state}', { state: warehouse.state })}</Badge>}
             {!warehouse.isActive && <Badge>{t('Switched off')}</Badge>}
           </span>
         }
         description={t('What is on the shelves here, what of it is held for jobs, and how it got there.')}
         actions={
-          <Modal trigger={t('Rename or switch off')} title={t('Edit {name}', { name: warehouse.name })} size="sm">
+          <Modal trigger={t('Edit the warehouse')} title={t('Edit {name}', { name: warehouse.name })} size="sm">
             <ActionForm action={updateWarehouseAction.bind(null, warehouse.id)} keepValues className="space-y-4">
               <div>
                 <Label htmlFor="warehouse-name">{t('Name')}</Label>
                 <Input id="warehouse-name" name="name" defaultValue={warehouse.name} required maxLength={80} />
                 <FieldError name="name" />
               </div>
+              <ServesField id="warehouse-state" state={warehouse.state} />
               <Checkbox name="isActive" defaultChecked={warehouse.isActive} label={t('In use: goods come in here and jobs take from here. A warehouse can be switched off once nothing is on record on its shelves.')} />
               <FormMessage />
               <div className="flex justify-end gap-2">
@@ -86,6 +89,8 @@ export default async function WarehousePage({ params }: { params: Promise<{ id: 
                       <Td className={i.isActive ? 'text-slate-900' : 'text-slate-500'}>
                         {i.equipment}
                         {!i.isActive && <span className="text-xs">{t('(switched off)')}</span>}
+                        {/* Under the name, where there is room for a sentence: the column of the count is narrow. */}
+                        {warehouse.isActive && <FieldError name={`count-${i.equipmentId}`} />}
                       </Td>
                       <Td className="tabular-nums text-slate-700">{i.onShelf}</Td>
                       <Td className="tabular-nums text-slate-700">{i.held}</Td>
@@ -93,7 +98,6 @@ export default async function WarehousePage({ params }: { params: Promise<{ id: 
                       {warehouse.isActive && (
                         <Td className="w-32">
                           <Input name={`count-${i.equipmentId}`} inputMode="numeric" aria-label={t('Counted: {equipment}', { equipment: i.equipment })} className="w-24" />
-                          <FieldError name={`count-${i.equipmentId}`} />
                         </Td>
                       )}
                     </tr>
@@ -102,6 +106,13 @@ export default async function WarehousePage({ params }: { params: Promise<{ id: 
                 {warehouse.isActive && (
                   <div className="space-y-3 border-t border-slate-100 px-5 py-3">
                     <FieldError name="counts" />
+                    {/* Offered when a count is below what is held for jobs: the CRM cannot know whether the goods are on a site. */}
+                    <WhenFieldError name="takeBackKept">
+                      <div className="rounded-lg bg-amber-50 px-3.5 py-3 ring-1 ring-inset ring-amber-600/25">
+                        <Checkbox name="takeBackKept" label={t('None of them went to a site: they are not there. Take the difference back from what the CRM kept for jobs, the job accepted last first. Those jobs are told, and what they miss is to order again.')} />
+                        <FieldError name="takeBackKept" />
+                      </div>
+                    </WhenFieldError>
                     <div className="flex flex-wrap items-end gap-3">
                       <div className="min-w-64 flex-1">
                         <Label htmlFor="count-note" optional>

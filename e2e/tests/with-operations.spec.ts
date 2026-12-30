@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { E2E } from '../env';
-import { expectStage, readMailboxes, runScript, sentByCrm, shot, signIn, writeMessage } from './helpers';
+import { expectSaid, expectStage, readMailboxes, runScript, sentByCrm, shot, signIn, writeMessage } from './helpers';
 
 // What operations does with the customer while an order is theirs: the welcome a customer gets
 // can differ by state, operations connect a mailbox of their own, write from the order and read
@@ -240,11 +240,14 @@ test('goods that are not in the catalogue yet are matched where they are ordered
   await context.close();
 });
 
-test('what is free on the shelves stands on the line, and is taken from there', async ({ browser }) => {
+test('what comes onto the shelves is kept for the job that waits, and a person can still decide', async ({ browser }) => {
   const { context, page } = await signIn(browser, 'ops');
   await page.goto(`${orderUrl}?tab=goods`);
   const list = page.locator('section').filter({ has: page.getByRole('heading', { name: 'What the customer bought', exact: true }) });
   const panels = list.getByRole('listitem').filter({ has: page.getByText('15 × Mono 440W solar panels', { exact: true }) });
+  const counted = (n: string) => page.getByRole('textbox', { name: 'Counted: Mono 440W solar panels' }).fill(n);
+  /** The item's row on the warehouse page: on record, held for jobs, free. */
+  const shelf = () => page.getByRole('row').filter({ has: page.getByRole('textbox', { name: 'Counted: Mono 440W solar panels' }) }).getByRole('cell');
 
   // Nothing of it is in stock yet, and the line says so: that is why it is to be ordered.
   await expect(panels.getByText('None free in stock.')).toBeVisible();
@@ -252,29 +255,96 @@ test('what is free on the shelves stands on the line, and is taken from there', 
   await expect(list.getByRole('listitem').filter({ hasText: 'Backup circuit for the fridge' })).not.toContainText('in stock');
   await panels.getByRole('link', { name: 'See the stock' }).click();
   await page.getByRole('link', { name: 'Open and count' }).click();
-  await page.getByRole('textbox', { name: 'Counted: Mono 440W solar panels' }).fill('6');
+  await counted('6');
   await page.getByRole('button', { name: 'Save the count' }).click();
   await expect(page.getByText('1 item counted. 1 differed from the record, which now reads as counted.')).toBeVisible();
+  // Six came onto the shelf, and the job that waits for them has them at once: nobody had to take them.
+  await expect(shelf().nth(1)).toHaveText('6');
+  await expect(shelf().nth(2)).toHaveText('6');
+  await expect(shelf().nth(3)).toHaveText('0');
 
-  // Where goods wait to be ordered, the shelf is in view too: nobody orders what is already there.
+  // Where goods wait to be ordered, only what stock does not cover is left: nobody orders what is already there.
   await page.goto('/ops/purchasing');
   const row = page.getByRole('row').filter({ hasText: 'Mono 440W solar panels' });
-  await expect(row).toContainText('Free in stock: 6 at Main warehouse');
-  await row.getByRole('link', { name: 'Take them on the job’s page' }).click();
-  await expect(page).toHaveURL(/\?tab=goods#equipment$/);
+  await expect(row.getByRole('cell').last()).toHaveText('9');
+  await expect(row).not.toContainText('Free in stock');
+  await expect(page.getByText('Stock is free for jobs that wait')).toHaveCount(0);
 
-  // On the job the line shows what is free and takes it in one step.
-  await expect(panels.getByText('Free in stock: 6 at Main warehouse')).toBeVisible();
-  await shot(page, '61-stock-on-the-line');
-  await panels.getByRole('button', { name: 'Take 6 from Main warehouse' }).click();
-  const taken = list.getByRole('listitem').filter({ hasText: '15 × Mono 440W solar panels' });
-  await expect(taken.getByText('6 from stock at Main warehouse')).toBeVisible();
-  // The shelf is empty now: the other nine are to be ordered.
-  await expect(taken.getByRole('button', { name: /^Take / })).toHaveCount(0);
-  await expect(taken.getByText('None free in stock.')).toBeVisible();
+  // The job's line says where its six come from, and the job's own timeline that the CRM kept them.
+  await page.goto(`${orderUrl}?tab=goods`);
+  await expect(panels.getByText('6 from stock at Main warehouse')).toBeVisible();
+  await expect(panels.getByText('None free in stock.')).toBeVisible();
+  await expect(panels.getByRole('button', { name: /^Take / })).toHaveCount(0);
+  await shot(page, '61-stock-kept-for-the-job');
+  await page.goto(`${orderUrl}?tab=history`);
+  await expect(page.getByText('Stock kept for the job').first()).toBeVisible();
+  await expect(page.getByText('Kept at Main warehouse: 6 × Mono 440W solar panels').first()).toBeVisible();
+
+  // A later count finds four. They may have gone to the site with the electrician, or be gone: the CRM asks.
+  await page.goto(`${orderUrl}?tab=goods`);
+  await panels.getByRole('link', { name: 'See the stock' }).click();
+  await page.getByRole('link', { name: 'Open and count' }).click();
+  await counted('4');
+  await page.getByRole('button', { name: 'Save the count' }).click();
+  await expect(page.getByText(/^6 are held here for BLV-/)).toBeVisible();
+  await expect(page.getByText('Or, if none of them went to a site, tick this and count again.')).toBeVisible();
+  await shot(page, '71-count-below-what-is-held');
+  await page.getByLabel(/^None of them went to a site/).check();
+  await page.getByRole('button', { name: 'Save the count' }).click();
+  await expect(page.getByText(/Kept for jobs but not on the shelf: 2\. Those jobs are told/)).toBeVisible();
+  await expect(shelf().nth(1)).toHaveText('4');
+  await expect(shelf().nth(2)).toHaveText('4');
+  // The job is told, and has eleven to order again.
+  await page.goto(`${orderUrl}?tab=goods`);
+  await expect(panels.getByText('4 from stock at Main warehouse')).toBeVisible();
+  await expect(panels.getByText('11 to order')).toBeVisible();
+  // The two turn up after all: counted again, they go straight back to the job.
+  await panels.getByRole('link', { name: 'See the stock' }).click();
+  await page.getByRole('link', { name: 'Open and count' }).click();
+  await counted('6');
+  await page.getByRole('button', { name: 'Save the count' }).click();
+  await expect(shelf().nth(2)).toHaveText('6');
+
+  // A person can take the line into their own hands: four from the shelf, and the CRM leaves it at that.
+  await page.goto(`${orderUrl}?tab=goods`);
+  await expect(panels.getByText('6 from stock at Main warehouse')).toBeVisible();
+  await panels.getByRole('button', { name: 'Change' }).click();
+  const change = page.getByRole('dialog');
+  await expect(change.getByText(/Kept now: 6 at Main warehouse\./)).toBeVisible();
+  await expect(change.getByLabel('Of them from stock')).toBeHidden();
+  await change.getByLabel('I decide what comes from stock').check();
+  await expect(change.getByLabel('Taken at')).toHaveValue(/.+/);
+  await change.getByLabel('Of them from stock').fill('4');
+  await shot(page, '72-stock-by-hand');
+  await change.getByRole('button', { name: 'Save' }).click();
+  await expect(panels.getByText('4 from stock at Main warehouse')).toBeVisible();
+  await expect(panels.getByText('Set by hand: the CRM keeps no stock for this line by itself.')).toBeVisible();
+  // The two it let go stay free beside it, and one click takes them again.
+  await expect(panels.getByText('Free in stock: 2 at Main warehouse')).toBeVisible();
+  await panels.getByRole('button', { name: 'Take 2 from Main warehouse' }).click();
+  await expect(panels.getByText('6 from stock at Main warehouse')).toBeVisible();
+  // Handed back to the CRM, the line follows the stock again.
+  await panels.getByRole('button', { name: 'Change' }).click();
+  await page.getByRole('dialog').getByLabel('I decide what comes from stock').uncheck();
+  await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
+  await expect(panels.getByText('Set by hand', { exact: false })).toHaveCount(0);
+  await expect(panels.getByText('6 from stock at Main warehouse')).toBeVisible();
   await page.goto('/ops/purchasing');
-  await expect(page.getByRole('row').filter({ hasText: 'Mono 440W solar panels' }).getByRole('cell').last()).toHaveText('9');
-  await expect(page.getByRole('row').filter({ hasText: 'Mono 440W solar panels' })).not.toContainText('Free in stock');
+  const toOrder = page.getByRole('row').filter({ hasText: 'Mono 440W solar panels' }).getByRole('cell').last();
+  await expect(toOrder).toHaveText('9');
+
+  // Two more stand on the shelf from before the CRM kept stock by itself: no step has looked at them. Where goods wait
+  // to be ordered, the CRM says so and offers to keep them, so that they are not ordered a second time.
+  runScript('shelve-unseen.ts', ['Mono 440W solar panels', 'Main warehouse', '2']);
+  await page.reload();
+  await expect(page.getByText('Stock is free for jobs that wait')).toBeVisible();
+  await expect(page.getByText(/^2 of what is listed below are free in stock and not kept for a job yet\./)).toBeVisible();
+  await expect(toOrder).toHaveText('9');
+  await shot(page, '73-free-stock-to-keep');
+  await page.getByRole('button', { name: 'Keep free stock for the jobs that wait' }).click();
+  await expectSaid(page, 'Kept 2 from stock for 1 job.');
+  await expect(page.getByText('Stock is free for jobs that wait')).toHaveCount(0);
+  await expect(toOrder).toHaveText('7');
   await context.close();
 });
 

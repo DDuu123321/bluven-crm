@@ -41,6 +41,8 @@ export interface JobLine extends SupplyNeed {
   source: LineSource;
   stockWarehouseId: string | null;
   stockWarehouse: string | null;
+  /** A person decides what the line takes from stock. False: the CRM keeps free stock for it by itself. */
+  stockByHand: boolean;
   /** Still to order. */
   missing: number;
   /** Ordered, not here yet. */
@@ -69,6 +71,7 @@ export async function jobLines(db: DbOrTx, orderIds: readonly string[]): Promise
       fromStock: true,
       stockWarehouseId: true,
       otherSupply: true,
+      stockByHand: true,
       equipment: { select: { name: true, category: true } },
       stockWarehouse: { select: { name: true } },
     },
@@ -105,6 +108,7 @@ export async function jobLines(db: DbOrTx, orderIds: readonly string[]): Promise
       source: r.source === 'QUOTE' ? 'QUOTE' : 'MANUAL',
       stockWarehouseId: r.stockWarehouseId,
       stockWarehouse: r.stockWarehouse?.name ?? null,
+      stockByHand: r.stockByHand,
       missing: kind === 'GOODS' ? needMissing(need) : 0,
       awaited: kind === 'GOODS' ? needAwaited(need) : 0,
     });

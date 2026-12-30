@@ -12,7 +12,7 @@ export async function GoodsTab({ o, view }: { o: OpsOrder; view: OperationsView 
   const freeStock: FreeStock = new Map();
   for (const w of stock) {
     if (!w.warehouse.isActive) continue;
-    for (const item of w.items) freeStock.set(item.equipmentId, [...(freeStock.get(item.equipmentId) ?? []), { warehouseId: w.warehouse.id, warehouse: w.warehouse.name, free: item.free }]);
+    for (const item of w.items) freeStock.set(item.equipmentId, [...(freeStock.get(item.equipmentId) ?? []), { warehouseId: w.warehouse.id, warehouse: w.warehouse.name, state: w.warehouse.state, free: item.free }]);
   }
   // The quote operations accepted, as it was read, and where the list differs from it. A line in
   // doubt shows only while the list is to be checked: marking it as checked settles it, or a quote
@@ -27,6 +27,7 @@ export async function GoodsTab({ o, view }: { o: OpsOrder; view: OperationsView 
         catalogue={catalogue}
         warehouses={warehouses}
         freeStock={freeStock}
+        jobState={order.property.state}
         quote={quote}
         reader={reader}
         legacyStock={view.items.find((i) => i.key === 'purchase')!.detail}

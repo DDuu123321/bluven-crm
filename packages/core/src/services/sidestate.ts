@@ -7,9 +7,10 @@ import { ConflictError, FieldErrors, ForbiddenError, NotFoundError, ValidationEr
 import { newId } from '../ids';
 import { addActivity } from './activity';
 import { audit } from './audit';
-import { releaseStockOfCancelledJob } from './joblist';
+import { itemsOfJob, releaseStockOfCancelledJob } from './joblist';
 import { managerIds, notifyRoles, notifyUsers } from './notify';
 import { accessFacts, lockOrder, lockOrderForStaff, loadOrderState, orderHref, syncOrderStage, touchStaffActivity, type OrderState } from './orders';
+import { keepStockForJobs } from './stockkeep';
 
 function ensure(check: { ok: true } | { ok: false; reason: string }): void {
   if (!check.ok) throw new ConflictError(check.reason);
@@ -203,10 +204,11 @@ export async function cancelOrder(ctx: Ctx, input: { orderId: string; note: stri
   if (!refundStatus) errors.add('refundStatus', 'Choose the refund status.');
   errors.throwIfAny();
 
-  await inTx(ctx.db, async (tx) => {
+  const freed = await inTx(ctx.db, async (tx) => {
     const order = await lockOrderForCancel(tx, ctx, input.orderId);
     ensure(canCancel(order));
     const now = nowOf(ctx);
+    const items = await itemsOfJob(tx, order.id);
     // If operations has it in their inbox, take it out.
     const pending = await tx.handoffPackage.findFirst({ where: { orderId: order.id, decision: 'PENDING' } });
     if (pending) {
@@ -276,7 +278,10 @@ export async function cancelOrder(ctx: Ctx, input: { orderId: string; note: stri
         orderId: order.id,
       });
     }
+    return items;
   });
+  // What the order held is free stock again: the jobs that wait for it get it.
+  await keepStockForJobs(ctx, freed);
 }
 
 /** Finance or a manager records how the refund of a cancelled order stands. */

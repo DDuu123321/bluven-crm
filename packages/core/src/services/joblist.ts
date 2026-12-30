@@ -96,6 +96,17 @@ export async function movePurchaseLinesToStock(tx: Tx, ctx: Ctx, orderId: string
   return moved.count;
 }
 
+/**
+ * The catalogue entries a job has on its list or on purchase orders. Read before the job lets its
+ * goods go (done, or cancelled): what it frees is of these, and is then kept for the jobs that
+ * wait for it.
+ */
+export async function itemsOfJob(tx: Tx, orderId: string): Promise<string[]> {
+  const listed = await tx.jobEquipment.findMany({ where: { orderId, equipmentId: { not: null } }, select: { equipmentId: true } });
+  const ordered = await tx.purchaseOrderLine.findMany({ where: { orderId }, select: { equipmentId: true }, distinct: ['equipmentId'] });
+  return [...new Set([...listed.flatMap((l) => (l.equipmentId ? [l.equipmentId] : [])), ...ordered.map((l) => l.equipmentId)])];
+}
+
 /** The warehouses' names, for the notes. */
 async function warehouseNames(tx: Tx, ids: Iterable<string>): Promise<Map<string, string>> {
   const list = [...new Set(ids)];

@@ -100,7 +100,7 @@ export default async function NewPurchaseOrderPage({ searchParams }: { searchPar
             </CardBody>
           </Card>
           <Card>
-            <CardHeader title={t('What it covers')} description={t('What the jobs being arranged still need ordered. For each ticked line, what is missing goes on the order, marked for that job.')} />
+            <CardHeader title={t('What it covers')} description={t('What the jobs being arranged still need ordered, after what stock covers. For each ticked line, what is missing goes on the order, marked for that job.')} />
             {needs.length === 0 ? (
               <EmptyState title={t('No job is waiting for an order')}>{t('The order can be entered all the same: add its lines, for stock, on the next page.')}</EmptyState>
             ) : (
@@ -117,6 +117,8 @@ export default async function NewPurchaseOrderPage({ searchParams }: { searchPar
                         aria-label={`${n.orderNo}: ${n.missing} × ${n.equipment}`}
                         className="size-4 rounded border-slate-300 accent-brand-600 disabled:cursor-not-allowed disabled:opacity-60"
                       />
+                      {/* What the line had to order when this page was drawn: the order is entered for that many, or not at all. */}
+                      {!n.blocked && <input type="hidden" name={`missing-${n.needId}`} value={n.missing} />}
                     </Td>
                     <Td className="font-medium text-slate-900">{n.orderNo}</Td>
                     <Td className="text-slate-700">{n.customerName}</Td>

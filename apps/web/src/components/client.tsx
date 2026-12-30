@@ -146,6 +146,16 @@ export function FieldError({ name }: { name: string }) {
   );
 }
 
+/**
+ * A part of a form that shows only while the server's answer names the given field: a choice that
+ * is put to the person at the moment it is needed, and not before. What stands in it is not sent
+ * while it does not show.
+ */
+export function WhenFieldError({ name, children }: { name: string; children: ReactNode }) {
+  const { result } = useContext(FormContext);
+  return result && !result.ok && result.fieldErrors?.[name] ? <>{children}</> : null;
+}
+
 /** Form-level outcome: the error, or the success message when there is one. */
 export function FormMessage({ className }: { className?: string }) {
   const { result } = useContext(FormContext);
@@ -287,6 +297,7 @@ export function ActionButton({
   className,
   title,
   workName,
+  saysOnPage,
 }: {
   action: () => Promise<ActionResult>;
   children: ReactNode;
@@ -297,6 +308,8 @@ export function ActionButton({
   title?: string;
   /** For work that takes long: its name, by which the button still says “Working…” when the person comes back to it. */
   workName?: string;
+  /** For a button that goes away with what it did: what it says is said on the page, where it stays to be read. */
+  saysOnPage?: boolean;
 }) {
   const router = useRouter();
   const [pending, start] = useWaiting(workName);
@@ -323,7 +336,10 @@ export function ActionButton({
             if (!result.ok) setError(result.error);
             else if (result.redirectTo) {
               if (stillHere()) router.push(result.redirectTo);
-            } else if (result.message) setDone(result.message);
+            } else if (result.message) {
+              if (saysOnPage) sayOnPage(result.message);
+              else setDone(result.message);
+            }
           });
         }}
       >

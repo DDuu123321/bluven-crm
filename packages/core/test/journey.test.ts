@@ -308,7 +308,7 @@ describe('the journey from a lead to a closed job', () => {
     await recordStockCount(as(ops, clock), { warehouseId: warehouse.id, counts: [{ equipmentId: inverter.id, counted: 3 }], note: 'Opening stock' });
     await expect(setJobEquipment(as(sam, clock), { orderId, equipmentId: panels.id, quantity: 15, fromStock: 0 })).rejects.toMatchObject({ code: 'forbidden' });
     await setJobEquipment(as(ops, clock), { orderId, equipmentId: panels.id, quantity: 15, fromStock: 0 });
-    await setJobEquipment(as(ops, clock), { orderId, equipmentId: inverter.id, quantity: 1, fromStock: 1, stockWarehouseId: warehouse.id });
+    await setJobEquipment(as(ops, clock), { orderId, equipmentId: inverter.id, quantity: 1, stockByHand: true, fromStock: 1, stockWarehouseId: warehouse.id });
     // Work on site is on the list too, with nothing to order for it.
     await addJobLine(as(ops, clock), { orderId, kind: 'WORK', text: 'Backup circuit for the fridge', quantity: 1 });
     expect((await getOperationsView(as(ops, clock), orderId))!).toMatchObject({ waitsForGoods: true, supply: { state: 'TO_ORDER' } });

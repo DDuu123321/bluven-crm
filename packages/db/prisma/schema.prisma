@@ -985,6 +985,9 @@ model JobEquipment {
   stockWarehouse   Warehouse? @relation(fields: [stockWarehouseId], references: [id], onDelete: Restrict)
   /// How many come another way: the electrician brings them, the customer has them, or they come with another item.
   otherSupply      Int        @default(0)
+  /// A person decides what this line takes from stock. False: the CRM keeps free stock for it by
+  /// itself, and gives back what the line no longer needs.
+  stockByHand      Boolean    @default(false)
   /// The price of one, ex GST, as it stood when the final payment was confirmed. Null: the catalogue's price.
   unitPriceCents   Int?
   createdAt        DateTime   @default(now())
@@ -999,6 +1002,9 @@ model JobEquipment {
 model Warehouse {
   id          String   @id
   name        String
+  /// The state whose jobs the CRM keeps this warehouse's stock for by itself, such as "NSW".
+  /// Empty: jobs anywhere. A person can take from any warehouse for any job.
+  state       String   @default("")
   isActive    Boolean  @default(true)
   createdAt   DateTime @default(now())
   createdById String?

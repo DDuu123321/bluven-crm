@@ -406,16 +406,17 @@ test('operations accepts the order, arranges the job and marks it as done', asyn
   await expect(page).toHaveURL(/\?tab=goods#equipment$/);
   const equipment = page.locator('section').filter({ has: page.getByRole('heading', { name: 'What the customer bought', exact: true }) });
   await expect(equipment.getByText('Nothing listed yet', { exact: true })).toBeVisible();
-  for (const [name, needed, fromStock] of [['Helio 440 W panel', '15', '0'], ['Corona 6 kW inverter', '1', '1']] as const) {
+  for (const [name, needed] of [['Helio 440 W panel', '15'], ['Corona 6 kW inverter', '1']] as const) {
     await equipment.getByRole('button', { name: 'Add goods' }).click();
     const need = page.getByRole('dialog');
     await need.getByLabel('Goods', { exact: true }).selectOption({ label: name + (name === 'Corona 6 kW inverter' ? ' (free: 3 at Main warehouse)' : '') });
     await need.getByLabel('How many').fill(needed);
-    await need.getByLabel('Of them from stock').fill(fromStock);
-    if (fromStock !== '0') await need.getByLabel('Taken at').selectOption({ label: 'Main warehouse' });
+    // Nothing is filled in about stock: what is free on a shelf is kept for the job by the CRM itself.
+    await expect(need.getByLabel('Of them from stock')).toBeHidden();
     await need.getByRole('button', { name: 'Add to this job' }).click();
     await expect(equipment.getByText(`${needed} × ${name}`, { exact: true })).toBeVisible();
   }
+  // An inverter was on the shelf: it is the job's without anybody taking it, and only the panels are to order.
   await expect(equipment.getByText('1 from stock at Main warehouse')).toBeVisible();
   await equipment.getByRole('button', { name: 'Add work, a fee or other goods' }).click();
   const work = page.getByRole('dialog');

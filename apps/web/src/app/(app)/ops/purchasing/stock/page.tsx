@@ -6,6 +6,7 @@ import { ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton 
 import { Badge, Card, CardHeader, EmptyState, Input, Label, LinkButton, PageHeader, Table, Td } from '@/components/ui';
 import { pageTitle, requireSession } from '@/lib/session';
 import { createWarehouseAction } from '../../actions';
+import { ServesField } from './serves';
 
 export const generateMetadata = pageTitle('Stock');
 
@@ -20,13 +21,14 @@ export default async function StockPage() {
         title={t('Stock')}
         description={t('What is on the shelves of each warehouse, worked out from the counts, the goods that came in and the goods that went out for jobs. Part of it is held for jobs: what they take from stock there, and what came in for them. The rest is free to take.')}
         actions={
-          <Modal trigger={t('Add a warehouse')} title={t('Add a warehouse')} variant="primary" size="md" description={t('A place where goods are kept. Once it is on the list, it is chosen when goods come in and when a job takes from stock.')}>
+          <Modal trigger={t('Add a warehouse')} title={t('Add a warehouse')} variant="primary" size="md" description={t('A place where goods are kept. Once it is on the list, goods come in there, and what is free there is kept for the jobs that wait for it.')}>
             <ActionForm action={createWarehouseAction} className="space-y-4">
               <div>
                 <Label htmlFor="new-warehouse-name">{t('Name')}</Label>
                 <Input id="new-warehouse-name" name="name" required maxLength={80} placeholder={t('For example: Main warehouse')} />
                 <FieldError name="name" />
               </div>
+              <ServesField id="new-warehouse-state" state="" />
               <FormMessage />
               <div className="flex justify-end gap-2">
                 <CancelButton />
@@ -50,6 +52,7 @@ export default async function StockPage() {
                     <Link href={`/ops/purchasing/stock/${warehouse.id}`} className="hover:underline">
                       {warehouse.name}
                     </Link>
+                    {warehouse.state && <Badge tone="blue">{t('Serves jobs in {state}', { state: warehouse.state })}</Badge>}
                     {!warehouse.isActive && <Badge>{t('Switched off')}</Badge>}
                   </span>
                 }

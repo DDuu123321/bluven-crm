@@ -67,25 +67,28 @@ describe('demo data', () => {
     expect(states.get(byStage.get('COMPLETED')!.orderId)).toBe('ARRIVED');
     // Some of what was ordered went to stock rather than to a job.
     expect(await db.purchaseOrderLine.count({ where: { orderId: null } })).toBe(1);
-    // One job's goods were delivered to the site, the rest came in at the main warehouse.
+    // One job's goods were delivered to the site; the panels for stock and the other job's inverter came in at the main
+    // warehouse, and its battery is still to come.
     expect((await db.purchaseOrderLine.groupBy({ by: ['arrivedPlace'], _count: { _all: true }, orderBy: { arrivedPlace: 'asc' } })).map((g) => [g.arrivedPlace, g._count._all])).toEqual([
       ['SITE', 3],
-      ['WAREHOUSE', 3],
+      ['WAREHOUSE', 2],
       [null, 1],
     ]);
 
     // The quote of the order waiting to be accepted has been read, and so had the quote the job being arranged has its list from:
-    // goods, the work and the fee, the bollard taken from stock.
+    // goods, the work and the fee. Its thirty panels and its bollard were on the shelf, and the CRM kept them for it by itself.
     expect(await db.quoteReading.count()).toBe(2);
-    const list = await db.jobEquipment.findMany({ where: { orderId: arranging.orderId }, select: { kind: true, source: true, fromStock: true } });
+    const list = await db.jobEquipment.findMany({ where: { orderId: arranging.orderId }, select: { kind: true, source: true, fromStock: true, stockByHand: true } });
     expect(list.map((l) => l.kind).sort()).toEqual(['FEE', 'GOODS', 'GOODS', 'GOODS', 'GOODS', 'WORK']);
     expect(list.every((l) => l.source === 'QUOTE')).toBe(true);
-    expect(list.reduce((n, l) => n + l.fromStock, 0)).toBe(1);
+    expect(list.map((l) => l.fromStock).sort((a, b) => a - b)).toEqual([0, 0, 0, 0, 1, 30]);
+    expect(list.every((l) => !l.stockByHand)).toBe(true);
+    expect(await db.activity.count({ where: { orderId: arranging.orderId, summary: 'Stock kept for the job' } })).toBe(1);
     const arrangingJob = await db.opsJob.findUniqueOrThrow({ where: { orderId: arranging.orderId }, select: { listCheckDue: true, listCheckedAt: true } });
     expect(arrangingJob).toMatchObject({ listCheckDue: false, listCheckedAt: expect.any(Date) });
 
-    // Two warehouses with their opening stock. What the installed job took from the shelf was used when it was done; what
-    // came in for the job being arranged, and the bollard it takes, are held for it.
+    // Two warehouses with their opening stock. What the installed job took from the shelf was used when it was done; the
+    // panels and the bollard kept for the job being arranged, and the inverter that came in for it, are held for it.
     const warehouses = new Map((await db.warehouse.findMany({ select: { id: true, name: true } })).map((w) => [w.id, w.name]));
     const items = new Map((await db.equipment.findMany({ select: { id: true, name: true } })).map((e) => [e.id, e.name]));
     const stock = [...(await loadStockBalances(db)).values()]
@@ -94,7 +97,7 @@ describe('demo data', () => {
     expect(stock).toEqual([
       ['Main warehouse', 'Corona 15 kW three-phase hybrid inverter', 1, 1, 0],
       ['Main warehouse', 'Corona 8 kW inverter', 1, 0, 1],
-      ['Main warehouse', 'Helio 440 W panel', 64, 30, 34],
+      ['Main warehouse', 'Helio 440 W panel', 34, 30, 4],
       ['North store', 'Battery bollard', 4, 1, 3],
     ]);
     expect((await db.stockMovement.groupBy({ by: ['reason'], _count: { _all: true }, orderBy: { reason: 'asc' } })).map((g) => [g.reason, g._count._all])).toEqual([

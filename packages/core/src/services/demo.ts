@@ -19,12 +19,13 @@ import { ingestLeads } from './intake';
 import { addOpsNote, confirmFinalPayment, confirmInstallDate, markJobDone, runOperationsReminders, sayBalancePaid, setRebateApplied, setRebateReceived, updateOpsJob } from './operations';
 import { openJob, setIntent } from './pipeline';
 import { addJobCost } from './costs';
-import { addPurchaseLine, arrivalGroup, changeJobLine, createEquipment, createPurchaseOrder, createSupplier, markListChecked, markPurchaseArrived, markPurchasePaid, setJobEquipment } from './purchasing';
+import { addPurchaseLine, arrivalGroup, createEquipment, createPurchaseOrder, createSupplier, markListChecked, markPurchaseArrived, markPurchasePaid, setJobEquipment } from './purchasing';
 import { createQuote, markQuoteSent } from './quotes';
 import { BILL_DOC_TYPE, CERTIFICATE_DOC_TYPE, SOURCE_KEY, ensureReferenceData } from './reference';
 import { closeRequest, createRequest, passRequest } from './requests';
 import { holdOrder, markLost } from './sidestate';
 import { createWarehouse, recordStockCount } from './stock';
+import { jobSupplies } from './supply';
 import { createTask, logActivity } from './timeline';
 
 /** Every demo account signs in with this. It is written in the README, so it protects nothing. */
@@ -189,9 +190,13 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
   await recordStockCount(as('ops', ago(50)), { warehouseId: main, counts: [{ equipmentId: panel, counted: 40 }, { equipmentId: inverter8, counted: 2 }], note: 'Opening stock' });
   await recordStockCount(as('ops', ago(50)), { warehouseId: north, counts: [{ equipmentId: bollard, counted: 4 }], note: 'Opening stock' });
 
-  /** What a job needs, each line as [equipment, how many, how many of them from stock, and the warehouse they are taken at]. */
-  const needs = async (orderId: string, when: Date, lines: [string, number, number?, string?][]): Promise<void> => {
-    for (const [equipmentId, quantity, fromStock = 0, stockWarehouseId = null] of lines) await setJobEquipment(as('ops', when), { orderId, equipmentId, quantity, fromStock, stockWarehouseId });
+  /**
+   * What a job needs, each line as [equipment, how many]. What is free in stock is kept for it by
+   * the CRM itself. `ordered`: operations decided that all of it is bought for this job, so nothing
+   * is taken from the shelf.
+   */
+  const needs = async (orderId: string, when: Date, lines: [string, number][], ordered = false): Promise<void> => {
+    for (const [equipmentId, quantity] of lines) await setJobEquipment(as('ops', when), { orderId, equipmentId, quantity, ...(ordered ? { stockByHand: true, fromStock: 0, stockWarehouseId: null } : {}) });
   };
   /** The assistant's reading of the quote of the order's latest submission, saved as the assistant saves it. */
   const quoteRead = async (orderId: string, when: Date, items: { text: string; quantity: number; kind: 'GOODS' | 'WORK' | 'FEE'; catalogueId: string | null }[]): Promise<void> => {
@@ -201,8 +206,8 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
   };
   /** An order placed with a supplier for everything the job still needs. */
   const purchase = async (orderId: string, when: Date, po: { supplierId: string; poNumber: string; quoteNumber: string }): Promise<string> => {
-    const lines = await db.jobEquipment.findMany({ where: { orderId }, select: { id: true } });
-    return (await createPurchaseOrder(as('ops', when), { ...po, orderedOn: dateOnly(when), payBy: null, needIds: lines.map((l) => l.id) })).id;
+    const lines = (await jobSupplies(db, [orderId])).get(orderId)?.lines ?? [];
+    return (await createPurchaseOrder(as('ops', when), { ...po, orderedOn: dateOnly(when), payBy: null, needIds: lines.filter((l) => l.kind === 'GOODS' && l.equipmentId && l.missing > 0).map((l) => l.id) })).id;
   };
   /**
    * Goods of a purchase order come in: all of it, or only the equipment named. What is for a job
@@ -284,41 +289,6 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
     { text: 'Backup circuit for essential loads', quantity: 1, kind: 'WORK', catalogueId: null },
   ]);
 
-  // Accepted by operations, who are arranging the installation.
-  const william = await enquiry(ago(20, 2), { firstName: 'William', lastName: 'Harris', phone: '0491 571 804', email: 'william.harris@example.com', address: '17 Bluegum Cl', suburb: 'Kellyville', postcode: '2155', components: ['Solar', 'Battery'], monthlyBill: 520 });
-  await take(william, 'sam', ago(20, 1));
-  await call(william, 'sam', ago(19, 2), 'Decided quickly: a neighbour already has a Bluven system.');
-  await sell(william, 'sam', 'William Harris', { title: '13 kW solar with 13.5 kWh battery', kw: 13, kwh: 13.5, total: 25_300 }, { quoted: 17, paid: 12, files: 8, pushed: 6 }, 'Three-phase supply. Access through the side gate.');
-  // The assistant read the quote when it was pushed, and accepting the order wrote the job's list from it.
-  await quoteRead(william, ago(6, 3), [
-    { text: 'Helio 440W mono panel', quantity: 30, kind: 'GOODS', catalogueId: panel },
-    { text: 'Corona 15kW 3-phase hybrid inverter', quantity: 1, kind: 'GOODS', catalogueId: hybrid15 },
-    { text: 'Stratus 13.5kWh battery', quantity: 1, kind: 'GOODS', catalogueId: battery },
-    { text: 'Battery bollard', quantity: 1, kind: 'GOODS', catalogueId: bollard },
-    { text: 'Backup circuit for essential loads', quantity: 1, kind: 'WORK', catalogueId: null },
-    { text: 'Delivery and freight', quantity: 1, kind: 'FEE', catalogueId: null },
-  ]);
-  await acceptHandoff(as('ops', ago(5, 2)), { orderId: william, depositReceived: true });
-  // Operations went through the list: the bollard is taken from the North store, the rest is ordered.
-  const williamBollard = await db.jobEquipment.findFirstOrThrow({ where: { orderId: william, equipmentId: bollard }, select: { id: true } });
-  await changeJobLine(as('ops', ago(5, 1)), { orderId: william, lineId: williamBollard.id, quantity: 1, fromStock: 1, stockWarehouseId: north });
-  await markListChecked(as('ops', ago(5, 1)), { orderId: william });
-  // The panels and the inverter have come in at the warehouse; the battery has not, so nothing is booked yet.
-  const williamPo = await purchase(william, ago(4, 3), { supplierId: harbour, poNumber: 'PO-1058', quoteNumber: 'HEW-77154' });
-  await updateOpsJob(as('ops', ago(3, 2)), {
-    orderId: william,
-    caStatus: 'APPLIED',
-    caReference: 'Endeavour Energy 2026-118833',
-    stcPlatform: 'greendeal',
-    stcReference: '',
-    installerId: '',
-    installDate: null,
-    deliveryMode: 'DELIVERY',
-    deliveryEta: dateOnly(new Date(today.getTime() + 6 * DAY_MS)),
-  });
-  await arrive(williamPo, ago(1, 3), null, { job: main }, [panel, hybrid15]);
-  await addOpsNote(as('ops', ago(1, 2)), { orderId: william, body: 'Battery is on back order with the supplier: confirmed for the delivery date, check again two days before.' });
-
   // Installed last week. The letter that thanked the customer asked for the balance as well. It was not paid by its
   // day, so it went to the salesperson to collect. The certificate went on file the day after the job; it holds nothing up.
   const ava = await enquiry(ago(40, 2), { firstName: 'Ava', lastName: 'Mitchell', phone: '0491 573 118', email: 'ava.mitchell@example.com', address: '52 Stringybark Rd', suburb: 'Hornsby Heights', postcode: '2077', components: ['Solar'], monthlyBill: 310 });
@@ -326,8 +296,9 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
   await call(ava, 'alex', ago(39, 2), 'Straightforward single-storey job. Wants it done before the school holidays.');
   await sell(ava, 'alex', 'Ava Mitchell', { title: '8 kW solar', kw: 8, kwh: null, total: 8_900 }, { quoted: 37, paid: 33, files: 31, pushed: 30 }, 'Dog in the back yard. Park on the street.');
   await acceptHandoff(as('ops', ago(29, 2)), { orderId: ava, depositReceived: true });
-  // Everything for this one was on the shelf. Marking the job done took it off the shelf.
-  await needs(ava, ago(28, 2), [[panel, 18, 18, main], [inverter8, 1, 1, main]]);
+  // Everything for this one was on the shelf, so the CRM kept it for the job and nothing was ordered. Marking the job done
+  // took it off the shelf.
+  await needs(ava, ago(28, 2), [[panel, 18], [inverter8, 1]]);
   await updateOpsJob(as('ops', ago(25, 2)), { orderId: ava, caStatus: 'NOT_REQUIRED', caReference: '', stcPlatform: 'formbay', stcReference: 'FB-204471', installerId: voltline, installDate: dateOnly(ago(9)), deliveryMode: 'PICKUP', deliveryEta: null });
   await confirmInstallDate(as('ops', ago(24, 2)), { orderId: ava, confirmed: true });
   await markJobDone(as('ops', ago(9, 1)), { orderId: ava });
@@ -341,9 +312,9 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
   await call(oliver, 'sam', ago(59, 2), 'Wants backup power for the home office.');
   await sell(oliver, 'sam', 'Oliver King', { title: '10 kW solar with 13.5 kWh battery', kw: 10, kwh: 13.5, total: 22_900 }, { quoted: 56, paid: 52, files: 50, pushed: 49 }, 'Backup circuit for the study and the fridge.');
   await acceptHandoff(as('ops', ago(48, 2)), { orderId: oliver, depositReceived: true });
-  // Ordered for this job, with some more of the panels for stock. The job's goods were delivered to the site, the panels for
-  // stock to the warehouse. The electrician and the date were booked once the goods were in.
-  await needs(oliver, ago(47, 3), [[panel, 23], [hybrid10, 1], [battery, 1]]);
+  // Operations decided to buy everything for this job and have it delivered to the site, with some more of the panels for
+  // stock, which went to the warehouse. The electrician and the date were booked once the goods were in.
+  await needs(oliver, ago(47, 3), [[panel, 23], [hybrid10, 1], [battery, 1]], true);
   const oliverPo = await purchase(oliver, ago(47, 2), { supplierId: southern, poNumber: 'PO-1041', quoteNumber: 'SQ-58120' });
   await addPurchaseLine(as('ops', ago(47, 2)), { purchaseOrderId: oliverPo, equipmentId: panel, quantity: 12, orderId: null });
   const oliverJob = { orderId: oliver, caStatus: 'APPROVED', caReference: 'Endeavour Energy 2026-101207', stcPlatform: 'bridgeselect', stcReference: '', deliveryMode: 'DELIVERY', deliveryEta: dateOnly(ago(31)) };
@@ -360,6 +331,41 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
   await setRebateApplied(as('ops', ago(24, 3)), { orderId: oliver, applied: true, amountCents: 285_000, method: 'NEXT_DAY' });
   await setRebateReceived(as('ops', ago(22, 3)), { orderId: oliver, received: true });
   await confirmFinalPayment(as('finance', ago(21, 2)), { orderId: oliver, amountCents: 2_061_000, receivedOn: dateOnly(ago(21)), note: 'DEMO' });
+
+  // Accepted by operations, who are arranging the installation. Written after the two jobs before it, in the order things
+  // happened: what they took from the shelves, and what came in for stock with one of them, is what this one finds there.
+  const william = await enquiry(ago(20, 2), { firstName: 'William', lastName: 'Harris', phone: '0491 571 804', email: 'william.harris@example.com', address: '17 Bluegum Cl', suburb: 'Kellyville', postcode: '2155', components: ['Solar', 'Battery'], monthlyBill: 520 });
+  await take(william, 'sam', ago(20, 1));
+  await call(william, 'sam', ago(19, 2), 'Decided quickly: a neighbour already has a Bluven system.');
+  await sell(william, 'sam', 'William Harris', { title: '13 kW solar with 13.5 kWh battery', kw: 13, kwh: 13.5, total: 25_300 }, { quoted: 17, paid: 12, files: 8, pushed: 6 }, 'Three-phase supply. Access through the side gate.');
+  // The assistant read the quote when it was pushed, and accepting the order wrote the job's list from it.
+  await quoteRead(william, ago(6, 3), [
+    { text: 'Helio 440W mono panel', quantity: 30, kind: 'GOODS', catalogueId: panel },
+    { text: 'Corona 15kW 3-phase hybrid inverter', quantity: 1, kind: 'GOODS', catalogueId: hybrid15 },
+    { text: 'Stratus 13.5kWh battery', quantity: 1, kind: 'GOODS', catalogueId: battery },
+    { text: 'Battery bollard', quantity: 1, kind: 'GOODS', catalogueId: bollard },
+    { text: 'Backup circuit for essential loads', quantity: 1, kind: 'WORK', catalogueId: null },
+    { text: 'Delivery and freight', quantity: 1, kind: 'FEE', catalogueId: null },
+  ]);
+  await acceptHandoff(as('ops', ago(5, 2)), { orderId: william, depositReceived: true });
+  // Operations went through the list. The panels and the bollard were on the shelf, so the CRM kept them for the job by
+  // itself; the inverter and the battery are ordered.
+  await markListChecked(as('ops', ago(5, 1)), { orderId: william });
+  // The inverter has come in at the warehouse; the battery has not, so nothing is booked yet.
+  const williamPo = await purchase(william, ago(4, 3), { supplierId: harbour, poNumber: 'PO-1058', quoteNumber: 'HEW-77154' });
+  await updateOpsJob(as('ops', ago(3, 2)), {
+    orderId: william,
+    caStatus: 'APPLIED',
+    caReference: 'Endeavour Energy 2026-118833',
+    stcPlatform: 'greendeal',
+    stcReference: '',
+    installerId: '',
+    installDate: null,
+    deliveryMode: 'DELIVERY',
+    deliveryEta: dateOnly(new Date(today.getTime() + 6 * DAY_MS)),
+  });
+  await arrive(williamPo, ago(1, 3), null, { job: main }, [hybrid15]);
+  await addOpsNote(as('ops', ago(1, 2)), { orderId: william, body: 'Battery is on back order with the supplier: confirmed for the delivery date, check again two days before.' });
 
   // Lost to a competitor after the proposal.
   const grace = await enquiry(ago(11, 5), { firstName: 'Grace', lastName: 'Lee', phone: '0491 572 549', email: 'grace.lee@example.com', address: '2 Paperbark Lane', suburb: 'Bankstown', postcode: '2200', components: ['Solar'], monthlyBill: 240 });

@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   compareWithList,
   differenceWords,
+  giveBackKept,
   jobCost,
+  keepFreeStock,
+  keptWithin,
   likelyCategory,
   likelyWattHours,
   likelyWatts,
@@ -23,6 +26,7 @@ import {
   type CatalogueEntry,
   type ComparedLine,
   type CostLine,
+  type FreeUnits,
   type FreightOrder,
   type JobClosed,
   type JobCostBreakdown,
@@ -34,6 +38,7 @@ import {
   type StockBalance,
   type StockFact,
   type StockFacts,
+  type WaitingLine,
 } from '../src/domain';
 
 const day = (s: string) => new Date(`${s}T00:00:00Z`);
@@ -1364,5 +1369,73 @@ describe('the size a name states', () => {
   it('is a battery’s size in watt-hours', () => {
     expect(['Stratus 13.5 kWh battery', 'Battery Storage Alpha ESS SMILE-BAT-13.3P (13.34kWh / 13.34kWh usable)', 'Nimbus 5kWh', 'Cumulus 10.24 KWH'].map(likelyWattHours)).toEqual([13_500, 13_340, 5_000, 10_240]);
     expect(['Corona 10 kW hybrid inverter', 'Stratus battery', 'Tank 5000 kWh', 'Cell 0.05 kWh', 'Helio 440 W panel'].map(likelyWattHours)).toEqual([null, null, null, null, null]);
+  });
+});
+
+describe('free stock kept for the lines that wait', () => {
+  const line = (lineId: string, over: Partial<WaitingLine> = {}): WaitingLine => ({ lineId, orderId: `job-${lineId}`, equipmentId: 'panel', missing: 10, warehouseId: null, state: 'NSW', ...over });
+  const shelf = (warehouseId: string, free: number, over: Partial<FreeUnits> = {}): FreeUnits => ({ equipmentId: 'panel', warehouseId, state: '', free, ...over });
+  const kept = (waiting: WaitingLine[], free: FreeUnits[]) => keepFreeStock(waiting, free).map((k) => [k.lineId, k.quantity, k.warehouseId]);
+
+  it('goes to the lines in the order they are given, as far as it reaches', () => {
+    expect(kept([line('a'), line('b'), line('c')], [shelf('main', 15)])).toEqual([['a', 10, 'main'], ['b', 5, 'main']]);
+    expect(keepFreeStock([line('a')], [shelf('main', 3)])).toEqual([{ lineId: 'a', orderId: 'job-a', equipmentId: 'panel', warehouseId: 'main', quantity: 3 }]);
+    // Nothing wanted, nothing free, or free of something else.
+    expect(kept([line('a', { missing: 0 })], [shelf('main', 5)])).toEqual([]);
+    expect(kept([line('a')], [])).toEqual([]);
+    expect(kept([line('a')], [shelf('main', 0), shelf('north', -2)])).toEqual([]);
+    expect(kept([line('a')], [shelf('main', 5, { equipmentId: 'inverter' })])).toEqual([]);
+    // What is given is not changed.
+    const free = [shelf('main', 15)];
+    keepFreeStock([line('a')], free);
+    expect(free[0]!.free).toBe(15);
+  });
+
+  it('takes a line from one warehouse: one that covers it, the state’s own first, then the fuller', () => {
+    // One covers the line, the other does not.
+    expect(kept([line('a')], [shelf('main', 6), shelf('north', 12)])).toEqual([['a', 10, 'north']]);
+    // Both cover it: the warehouse of the job's state before one for jobs anywhere.
+    expect(kept([line('a')], [shelf('main', 40), shelf('sydney', 12, { state: 'NSW' })])).toEqual([['a', 10, 'sydney']]);
+    // Both cover it and are alike: the fuller one, and of two equals the one given first.
+    expect(kept([line('a')], [shelf('main', 12), shelf('north', 30)])).toEqual([['a', 10, 'north']]);
+    expect(kept([line('a')], [shelf('main', 12), shelf('north', 12)])).toEqual([['a', 10, 'main']]);
+    // Neither covers it: the fuller shelf gives what it has, the rest stays to order. The state's own has no say here.
+    expect(kept([line('a')], [shelf('sydney', 4, { state: 'NSW' }), shelf('main', 7)])).toEqual([['a', 7, 'main']]);
+    // What an earlier line took is gone for the next.
+    expect(kept([line('a'), line('b')], [shelf('main', 12), shelf('north', 9)])).toEqual([['a', 10, 'main'], ['b', 9, 'north']]);
+  });
+
+  it('leaves a warehouse that serves another state alone', () => {
+    expect(kept([line('a')], [shelf('perth', 50, { state: 'WA' })])).toEqual([]);
+    expect(kept([line('a', { state: 'WA' })], [shelf('perth', 50, { state: 'WA' })])).toEqual([['a', 10, 'perth']]);
+    // An address without a state is served by the warehouses for jobs anywhere only.
+    expect(kept([line('a', { state: '' })], [shelf('perth', 50, { state: 'WA' }), shelf('main', 3)])).toEqual([['a', 3, 'main']]);
+  });
+
+  it('keeps to the warehouse a line takes from already, whichever state that serves', () => {
+    expect(kept([line('a', { warehouseId: 'north', missing: 4 })], [shelf('main', 50), shelf('north', 3)])).toEqual([['a', 3, 'north']]);
+    expect(kept([line('a', { warehouseId: 'north', missing: 4 })], [shelf('main', 50)])).toEqual([]);
+    expect(kept([line('a', { warehouseId: 'perth', missing: 4 })], [shelf('perth', 9, { state: 'WA' })])).toEqual([['a', 4, 'perth']]);
+  });
+
+  it('is given back by the lines in the order they are given, up to what is short', () => {
+    expect(giveBackKept([{ lineId: 'b', canGiveBack: 5 }, { lineId: 'a', canGiveBack: 5 }], 7)).toEqual([{ lineId: 'b', quantity: 5 }, { lineId: 'a', quantity: 2 }]);
+    expect(giveBackKept([{ lineId: 'b', canGiveBack: 5 }, { lineId: 'a', canGiveBack: 5 }], 3)).toEqual([{ lineId: 'b', quantity: 3 }]);
+    // A line with nothing left on the shelf is passed over; where the lines do not have enough, they give what they have.
+    expect(giveBackKept([{ lineId: 'b', canGiveBack: 0 }, { lineId: 'a', canGiveBack: 2 }], 9)).toEqual([{ lineId: 'a', quantity: 2 }]);
+    expect(giveBackKept([{ lineId: 'a', canGiveBack: 2 }], 0)).toEqual([]);
+    expect(giveBackKept([], 4)).toEqual([]);
+  });
+
+  it('never stays above what the line needs once its numbers change', () => {
+    expect(keptWithin({ quantity: 10, fromStock: 10, otherSupply: 0 }, 0)).toBe(10);
+    // Fewer are needed, or more come another way: the line lets go of the rest.
+    expect(keptWithin({ quantity: 6, fromStock: 10, otherSupply: 0 }, 0)).toBe(6);
+    expect(keptWithin({ quantity: 6, fromStock: 10, otherSupply: 4 }, 0)).toBe(2);
+    expect(keptWithin({ quantity: 2, fromStock: 5, otherSupply: 4 }, 0)).toBe(0);
+    // Units written off for the job are replaced from stock on top of what it needs.
+    expect(keptWithin({ quantity: 6, fromStock: 10, otherSupply: 0 }, 2)).toBe(8);
+    // It never takes more than it took.
+    expect(keptWithin({ quantity: 20, fromStock: 10, otherSupply: 0 }, 0)).toBe(10);
   });
 });

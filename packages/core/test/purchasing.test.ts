@@ -76,12 +76,14 @@ const ops = () => as(w.ops, w.clock);
 // The clock starts on 10 November 2026, around midday in Sydney.
 const po = (over: Partial<PurchaseOrderInput> = {}): PurchaseOrderInput => ({ supplierId, poNumber: 'PO-1', quoteNumber: 'SQ-1', orderedOn: day('2026-11-10'), payBy: null, ...over });
 /** Lists goods on a job; what comes from stock comes from the main warehouse. */
-const need = (orderId: string, equipmentId: string, quantity: number, fromStock = 0) => setJobEquipment(ops(), { orderId, equipmentId, quantity, fromStock, stockWarehouseId: fromStock > 0 ? store : null });
+// A person decides what these lines take from stock: what the CRM keeps by itself is in stock-kept.test.ts.
+const need = (orderId: string, equipmentId: string, quantity: number, fromStock = 0) => setJobEquipment(ops(), { orderId, equipmentId, quantity, stockByHand: true, fromStock, stockWarehouseId: fromStock > 0 ? store : null });
 const state = async (orderId: string) => (await getOperationsView(ops(), orderId))!.supply.state;
 const lineIds = async (purchaseOrderId: string) => (await getPurchaseOrder(ops(), purchaseOrderId)).lines.map((l) => l.id);
 /** Orders everything the given jobs still need, on one purchase order. */
 const orderFor = async (orderIds: string[], over: Partial<PurchaseOrderInput> = {}) => {
-  const open = (await listOpenNeeds(ops())).filter((n) => orderIds.includes(n.orderId));
+  // What can be ticked on the purchasing page: goods not matched to the catalogue yet cannot.
+  const open = (await listOpenNeeds(ops())).filter((n) => orderIds.includes(n.orderId) && !n.blocked);
   return (await createPurchaseOrder(ops(), { ...po(over), needIds: open.map((n) => n.needId) })).id;
 };
 /** Where each group of an order's lines came in: what is for a job at `place` (the warehouse unless said), what is for stock at the warehouse. */
@@ -205,7 +207,7 @@ describe('what a job needs', () => {
     await expect(need(orderId, 'eqp_nothing', 15)).rejects.toMatchObject({ fieldErrors: { equipmentId: expect.any(String) } });
 
     // Taking from stock needs a warehouse, and the units have to be free there.
-    await expect(setJobEquipment(ops(), { orderId, equipmentId: inverter, quantity: 1, fromStock: 1 })).rejects.toMatchObject({ fieldErrors: { stockWarehouseId: expect.any(String) } });
+    await expect(setJobEquipment(ops(), { orderId, equipmentId: inverter, quantity: 1, stockByHand: true, fromStock: 1 })).rejects.toMatchObject({ fieldErrors: { stockWarehouseId: expect.any(String) } });
     await expect(need(orderId, inverter, 1, 1)).rejects.toMatchObject({ fieldErrors: { fromStock: 'None are free at Main warehouse.' } });
     await recordStockCount(ops(), { warehouseId: store, counts: [{ equipmentId: inverter, counted: 2 }, { equipmentId: panel, counted: 20 }] });
 
@@ -355,8 +357,14 @@ describe('a purchase order', () => {
     for (const orderId of [a.orderId, b.orderId]) {
       expect(await db.activity.findFirstOrThrow({ where: { orderId, summary: 'Equipment ordered' } })).toMatchObject({ opsSide: true, body: expect.stringContaining('PO PO-1 from Southern Supply') });
     }
-    // Ticking a line that is covered by now orders nothing twice.
-    const again = await createPurchaseOrder(ops(), { ...po({ poNumber: 'PO-2' }), needIds: open.map((n) => n.needId) });
+    // A page drawn before that order still shows the panels. Ticking them again is refused, by name: what is ticked is
+    // what was ordered from the supplier, so nothing is left out without a word, and nothing is ordered twice.
+    await expect(createPurchaseOrder(ops(), { ...po({ poNumber: 'PO-2' }), needIds: open.map((n) => n.needId) })).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('nothing of Helio 440 W panel is left to order') });
+    expect(await db.purchaseOrder.count()).toBe(1);
+    // So is a line whose number changed since the page was drawn: the page said two batteries, the list says one.
+    const stillOpen = (await listOpenNeeds(ops())).filter((n) => n.orderId === b.orderId);
+    await expect(createPurchaseOrder(ops(), { ...po({ poNumber: 'PO-2' }), needIds: stillOpen.map((n) => n.needId), expected: { [stillOpen[0]!.needId]: 2 } })).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('1 of Stratus 13.5 kWh battery are left to order now, not 2') });
+    const again = await createPurchaseOrder(ops(), { ...po({ poNumber: 'PO-2' }), needIds: stillOpen.map((n) => n.needId), expected: { [stillOpen[0]!.needId]: 1 } });
     expect((await getPurchaseOrder(ops(), again.id)).lines.map((l) => [l.equipment, l.quantity])).toEqual([['Stratus 13.5 kWh battery', 1]]);
     expect(await state(b.orderId)).toBe('ORDERED');
   });
@@ -647,12 +655,12 @@ describe('the list of what the customer bought', () => {
     expect(await state(orderId)).toBe('TO_ORDER');
     expect(await listOpenNeeds(ops())).toMatchObject([{ orderId, equipmentId: null, equipment: 'Bollard', missing: 1, blocked: 'UNLINKED' }]);
     const bollard = await lineOf(orderId, 'Bollard');
-    const nothing = await createPurchaseOrder(ops(), { ...po(), needIds: [bollard.id] });
-    expect((await getPurchaseOrder(ops(), nothing.id)).lines).toEqual([]);
+    await expect(createPurchaseOrder(ops(), { ...po(), needIds: [bollard.id] })).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('Bollard is not matched to the catalogue yet') });
+    expect(await db.purchaseOrder.count()).toBe(0);
     // Only goods come from stock or another way, and only goods from the catalogue from stock.
     const work = await lineOf(orderId, 'Backup circuit for the fridge');
     await expect(changeJobLine(ops(), { orderId, lineId: work.id, quantity: 1, otherSupply: 1 })).rejects.toMatchObject({ fieldErrors: { kind: expect.any(String) } });
-    await expect(changeJobLine(ops(), { orderId, lineId: bollard.id, quantity: 1, fromStock: 1, stockWarehouseId: store })).rejects.toMatchObject({ fieldErrors: { fromStock: expect.stringContaining('catalogue') } });
+    await expect(changeJobLine(ops(), { orderId, lineId: bollard.id, quantity: 1, stockByHand: true, fromStock: 1, stockWarehouseId: store })).rejects.toMatchObject({ fieldErrors: { fromStock: expect.stringContaining('catalogue') } });
     // The electrician brings it: nothing to order after all.
     await changeJobLine(ops(), { orderId, lineId: bollard.id, quantity: 1, otherSupply: 1 });
     expect(await state(orderId)).toBe('ARRIVED');
@@ -1117,7 +1125,7 @@ describe('the list of what the customer bought', () => {
     await markListChecked(ops(), { orderId });
     const line = await lineOf(orderId, 'Helio 440W Mono (black)');
     // Three from stock; eight on one order, come in at the warehouse; four on another, still to come.
-    await changeJobLine(ops(), { orderId, lineId: line.id, quantity: 15, fromStock: 3, stockWarehouseId: store });
+    await changeJobLine(ops(), { orderId, lineId: line.id, quantity: 15, stockByHand: true, fromStock: 3, stockWarehouseId: store });
     const first = (await createPurchaseOrder(ops(), po())).id;
     await addPurchaseLine(ops(), { purchaseOrderId: first, equipmentId: panel, quantity: 8, orderId });
     await arrive(first);

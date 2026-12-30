@@ -38,6 +38,8 @@ import { MatchLine, catalogueOptions } from '../../catalogue';
 export interface FreeAt {
   warehouseId: string;
   warehouse: string;
+  /** The state whose jobs the warehouse serves. Empty: jobs anywhere. */
+  state: string;
   free: number;
 }
 
@@ -72,7 +74,12 @@ export function AssistantNotes({ notes, className }: { notes: string; className?
   );
 }
 
-/** Where goods come from: so many from stock at a warehouse, so many another way. */
+/**
+ * Where goods come from: so many another way, and the rest from stock as far as there is any.
+ * What is free in stock is kept for the job by the CRM itself, so there is nothing to fill in for
+ * it. Ticking the box hands that to the person: the two fields under it then say how many come
+ * from stock and where, and the CRM leaves the line alone.
+ */
 function SupplyFields({
   id,
   warehouses,
@@ -87,7 +94,7 @@ function SupplyFields({
 }) {
   const options = [...warehouses];
   // A warehouse that was switched off stays a choice on the line that takes from it.
-  if (line?.stockWarehouseId && !options.some((w) => w.id === line.stockWarehouseId)) options.push({ id: line.stockWarehouseId, name: t('{stockWarehouse} (switched off)', { stockWarehouse: line.stockWarehouse ?? t('Warehouse') }), isActive: false });
+  if (line?.stockWarehouseId && !options.some((w) => w.id === line.stockWarehouseId)) options.push({ id: line.stockWarehouseId, name: t('{stockWarehouse} (switched off)', { stockWarehouse: line.stockWarehouse ?? t('Warehouse') }), state: '', isActive: false });
   const freeAt = (warehouseId: string): string => {
     if (!free) return '';
     const n = free.find((f) => f.warehouseId === warehouseId)?.free ?? 0;
@@ -95,43 +102,59 @@ function SupplyFields({
     return mine > 0 ? ` ${t('({n} free, besides the {mine} this job takes)', { n, mine })}` : ` ${t('({n} free)', { n })}`;
   };
   return (
-    <div className="grid gap-3 sm:grid-cols-2">
+    <div className="space-y-4">
       <div>
-        <Label htmlFor={`${id}-stock`}>{t('Of them from stock')}</Label>
-        <Input id={`${id}-stock`} name="fromStock" defaultValue={line?.fromStock ?? 0} required inputMode="numeric" />
-        {line && line.lost > 0 && <p className="mt-1 text-xs text-slate-500">{t('{lost} written off: that many more can come from stock, to replace them.', { lost: line.lost })}</p>}
-        <FieldError name="fromStock" />
-      </div>
-      <div>
-        <Label htmlFor={`${id}-warehouse`}>{t('Taken at')}</Label>
-        {options.length === 0 ? (
-          <p className="mt-2 text-sm text-slate-600">
-            {rich(t('No warehouse is on the list yet. <a>Add one</a> to take goods from stock.'), {
-              a: (text) => (
-                <Link href="/ops/purchasing/stock" className="font-medium text-brand-700 hover:underline">
-                  {text}
-                </Link>
-              ),
-            })}
-          </p>
-        ) : (
-          <Select id={`${id}-warehouse`} name="stockWarehouseId" defaultValue={line?.stockWarehouseId ?? ''}>
-            <option value="">{t('Only when some come from stock')}</option>
-            {options.map((w) => (
-              <option key={w.id} value={w.id}>
-                {w.name}
-                {freeAt(w.id)}
-              </option>
-            ))}
-          </Select>
-        )}
-        <FieldError name="stockWarehouseId" />
-      </div>
-      <div className="sm:col-span-2">
         <Label htmlFor={`${id}-other`}>{t('Of them supplied another way')}</Label>
         <Input id={`${id}-other`} name="otherSupply" defaultValue={line?.otherSupply ?? 0} required inputMode="numeric" />
         <p className="mt-1 text-xs text-slate-500">{t('The electrician brings them, the customer has them, or they come with another item. Nothing is ordered for them.')}</p>
         <FieldError name="otherSupply" />
+      </div>
+      {/* The box, its label, the words and the fields are siblings: the fields show while the box is ticked. */}
+      <div className="rounded-lg border border-slate-200 px-3 py-2.5">
+        <p className="mb-1.5 text-xs font-medium text-slate-600">{t('From stock')}</p>
+        <input type="checkbox" id={`${id}-by-hand`} name="stockByHand" defaultChecked={line?.stockByHand ?? false} className="peer mr-2 size-4 rounded border-slate-300 align-middle accent-brand-600" />
+        <label htmlFor={`${id}-by-hand`} className="align-middle text-sm text-slate-700">
+          {t('I decide what comes from stock')}
+        </label>
+        <p className="mt-1.5 text-xs text-slate-500 peer-checked:hidden">
+          {line && line.fromStock > 0
+            ? t('What is free in stock is kept for this job by itself. Kept now: {fromStock} at {warehouse}.', { fromStock: line.fromStock, warehouse: line.stockWarehouse ?? t('Warehouse') })
+            : t('What is free in stock is kept for this job by itself, the job accepted first before the others. Only what stock does not cover is left to order.')}
+        </p>
+        <div className="mt-3 hidden gap-3 peer-checked:grid sm:grid-cols-[9rem_1fr]">
+          <div>
+            <Label htmlFor={`${id}-stock`}>{t('Of them from stock')}</Label>
+            <Input id={`${id}-stock`} name="fromStock" defaultValue={line?.fromStock ?? 0} required inputMode="numeric" />
+            {line && line.lost > 0 && <p className="mt-1 text-xs text-slate-500">{t('{lost} written off: that many more can come from stock, to replace them.', { lost: line.lost })}</p>}
+            <FieldError name="fromStock" />
+          </div>
+          <div>
+            <Label htmlFor={`${id}-warehouse`}>{t('Taken at')}</Label>
+            {options.length === 0 ? (
+              <p className="mt-2 text-sm text-slate-600">
+                {rich(t('No warehouse is on the list yet. <a>Add one</a> to take goods from stock.'), {
+                  a: (text) => (
+                    <Link href="/ops/purchasing/stock" className="font-medium text-brand-700 hover:underline">
+                      {text}
+                    </Link>
+                  ),
+                })}
+              </p>
+            ) : (
+              <Select id={`${id}-warehouse`} name="stockWarehouseId" defaultValue={line?.stockWarehouseId ?? ''}>
+                <option value="">{t('Only when some come from stock')}</option>
+                {options.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.name}
+                    {freeAt(w.id)}
+                  </option>
+                ))}
+              </Select>
+            )}
+            <FieldError name="stockWarehouseId" />
+          </div>
+          <p className="text-xs text-slate-500 sm:col-span-2">{t('The CRM leaves this line as you set it: it neither keeps more stock for it nor takes any back.')}</p>
+        </div>
       </div>
     </div>
   );
@@ -207,6 +230,7 @@ export function JobListCard({
   catalogue,
   warehouses,
   freeStock,
+  jobState,
   quote,
   reader,
   legacyStock,
@@ -219,6 +243,8 @@ export function JobListCard({
   /** The warehouses in use. */
   warehouses: WarehouseRow[];
   freeStock: FreeStock;
+  /** The state the job's address is in. Empty when the address does not say. */
+  jobState: string;
   /** The reading of the quote operations accepted, and where it and the list differ: lines in doubt as well, while the list is to be checked. */
   quote: { reading: AcceptedReading | null; differences: QuoteDifference[] };
   /** The button that has the quote read, where the assistant reads quotes. */
@@ -242,13 +268,21 @@ export function JobListCard({
     return at.length === 0 ? '' : ` ${t('(free: {places})', { places: at.map((f) => t('{free} at {warehouse}', { free: f.free, warehouse: f.warehouse })).join(t(', ')) })}`;
   };
 
+  /** A warehouse by name, saying which state's jobs it serves where that is not this job's. */
+  const place = (f: FreeAt): string => (f.state && f.state !== jobState ? t('{warehouse} (serves {state})', { warehouse: f.warehouse, state: f.state }) : f.warehouse);
+
   /**
-   * Under a line of goods that still wants units: what is free of it on the shelves, and a button
-   * that takes them. Saying that nothing is free is as much use as the button: it is why the
-   * line has to be ordered.
+   * Under a line of goods: that a person decides what it takes from stock, where one does, and,
+   * while the line still wants units, what is free of it on the shelves. What is free is kept
+   * for the job by the CRM itself once the list is checked, so the buttons are for what it
+   * leaves to a person: a warehouse that serves another state, a second warehouse, a line set
+   * by hand. Saying that nothing is free is as much use as a button: it is why the line has to
+   * be ordered.
    */
   const stockOf = (l: JobLine): ReactNode => {
-    if (l.kind !== 'GOODS' || !l.equipmentId || l.missing <= 0) return null;
+    if (l.kind !== 'GOODS' || !l.equipmentId) return null;
+    const byHand = l.stockByHand ? <p className="mt-1 text-xs text-slate-500">{t('Set by hand: the CRM keeps no stock for this line by itself.')}</p> : null;
+    if (l.missing <= 0) return byHand;
     if (warehouses.length === 0) {
       return (
         <p className="mt-1 text-xs text-slate-500">
@@ -265,36 +299,54 @@ export function JobListCard({
     const free = (freeStock.get(l.equipmentId) ?? []).filter((f) => f.free > 0);
     if (free.length === 0) {
       return (
-        <p className="mt-1 text-xs text-slate-500">
-          {t('None free in stock.')}{' '}
-          <Link href="/ops/purchasing/stock" className="font-medium text-brand-700 hover:underline">
-            {t('See the stock')}
-          </Link>
+        <>
+          {byHand}
+          <p className="mt-1 text-xs text-slate-500">
+            {t('None free in stock.')}{' '}
+            <Link href="/ops/purchasing/stock" className="font-medium text-brand-700 hover:underline">
+              {t('See the stock')}
+            </Link>
+          </p>
+        </>
+      );
+    }
+    const freeWordsOf = t('Free in stock: {places}', { places: free.map((f) => t('{free} at {warehouse}', { free: f.free, warehouse: place(f) })).join(t(', ')) });
+    // While the list is to be checked nothing is kept yet: checking it is the step that keeps what is free, at a
+    // warehouse that serves this job.
+    if (supply.checkDue && !l.stockByHand) {
+      return (
+        <p className="mt-1 text-xs font-medium text-emerald-700">
+          {freeWordsOf}
+          {free.some((f) => !f.state || f.state === jobState) && <span className="font-normal text-slate-500"> {t('Kept for this job once the list is checked.')}</span>}
         </p>
       );
     }
     // A line takes from one warehouse: once it does, more comes from the same one.
     const open = l.fromStock > 0 && l.stockWarehouseId ? free.filter((f) => f.warehouseId === l.stockWarehouseId) : free;
     return (
-      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
-        <span className="text-xs font-medium text-emerald-700">{t('Free in stock: {places}', { places: free.map((f) => t('{free} at {warehouse}', { free: f.free, warehouse: f.warehouse })).join(t(', ')) })}</span>
-        {open.map((f) => {
-          const n = Math.min(l.missing, f.free);
-          return (
-            <ActionButton key={f.warehouseId} action={takeFromStockAction.bind(null, orderId, l.id, f.warehouseId, String(n))} size="sm">
-              {t('Take {n} from {warehouse}', { n, warehouse: f.warehouse })}
-            </ActionButton>
-          );
-        })}
-        {open.length === 0 && <span className="text-xs text-slate-500">{t('This line takes from {warehouse}. Use Change to take from another warehouse.', { warehouse: l.stockWarehouse ?? t('Warehouse') })}</span>}
-      </div>
+      <>
+        {byHand}
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <span className="text-xs font-medium text-emerald-700">{freeWordsOf}</span>
+          {open.map((f) => {
+            const n = Math.min(l.missing, f.free);
+            return (
+              <ActionButton key={f.warehouseId} action={takeFromStockAction.bind(null, orderId, l.id, f.warehouseId, String(n))} size="sm">
+                {t('Take {n} from {warehouse}', { n, warehouse: f.warehouse })}
+              </ActionButton>
+            );
+          })}
+          {open.length === 0 && <span className="text-xs text-slate-500">{t('This line takes from {warehouse}. Use Change to take from another warehouse.', { warehouse: l.stockWarehouse ?? t('Warehouse') })}</span>}
+        </div>
+      </>
     );
   };
 
   const lineActions = (l: JobLine) => (
     <span className="flex items-center gap-2 whitespace-nowrap">
       <Modal trigger={t('Change')} title={l.name} size="sm" variant="link">
-        <ActionForm action={changeJobLineAction.bind(null, orderId, l.id)} keepValues className="space-y-4">
+        {/* Keyed by what the line is: once it has changed, by this form or by itself, the window starts from the new numbers. */}
+        <ActionForm key={[l.kind, l.text, l.quantity, l.fromStock, l.stockWarehouseId, l.otherSupply, l.stockByHand].join('|')} action={changeJobLineAction.bind(null, orderId, l.id)} keepValues className="space-y-4">
           {!l.equipmentId && (
             <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
               <div>
@@ -371,7 +423,7 @@ export function JobListCard({
         title={t('What the customer bought')}
         description={
           canChange
-            ? t('Everything on the quote the customer accepted: goods, work on site and fees. Goods are ordered, taken from stock or come another way. The electrician and the installation date are booked once all of them are here.')
+            ? t('Everything on the quote the customer accepted: goods, work on site and fees. What is free in stock is kept for the job by itself; the rest is ordered, or comes another way. The electrician and the installation date are booked once all the goods are here.')
             : t('Everything on the quote the customer accepted, and how the goods came.')
         }
         actions={supply.tracked ? <SupplyBadge state={supply.state} label={supplyLabel(supply.supply)} /> : undefined}
@@ -387,7 +439,7 @@ export function JobListCard({
         <div className="border-b border-slate-100 px-5 py-3">
           <Alert tone="violet" title={t('Check this list against the quote')}>
             <p>
-              {sentences(checkWords(supply.checkReason, fromQuote, { differences: differences.length > 0, doubts: unsure.length > 0 }), t('Nothing is ordered for this job, and nobody is booked, until it is checked.'))}
+              {sentences(checkWords(supply.checkReason, fromQuote, { differences: differences.length > 0, doubts: unsure.length > 0 }), t('Nothing is ordered or kept from stock for this job, and nobody is booked, until it is checked.'))}
             </p>
             <AssistantNotes notes={notes} className="mt-2" />
             <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">

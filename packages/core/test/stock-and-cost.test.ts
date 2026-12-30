@@ -63,11 +63,13 @@ const ops = () => as(w.ops, w.clock);
 const fin = () => as(w.fin, w.clock);
 const po = (over: Partial<PurchaseOrderInput> = {}): PurchaseOrderInput => ({ supplierId, poNumber: `PO-${++poSeq}`, quoteNumber: 'SQ-1', orderedOn: day('2026-11-10'), payBy: null, ...over });
 /** Lists goods on a job; what comes from stock comes from the main warehouse unless said. */
-const need = (orderId: string, equipmentId: string, quantity: number, fromStock = 0, at = store) => setJobEquipment(ops(), { orderId, equipmentId, quantity, fromStock, stockWarehouseId: fromStock > 0 ? at : null });
+// A person decides what these lines take from stock: what the CRM keeps by itself is in stock-kept.test.ts.
+const need = (orderId: string, equipmentId: string, quantity: number, fromStock = 0, at = store) => setJobEquipment(ops(), { orderId, equipmentId, quantity, stockByHand: true, fromStock, stockWarehouseId: fromStock > 0 ? at : null });
 const count = (warehouseId: string, counts: Record<string, number>) => recordStockCount(ops(), { warehouseId, counts: Object.entries(counts).map(([equipmentId, counted]) => ({ equipmentId, counted })) });
 /** Orders what the job still needs on a new purchase order. */
 const orderFor = async (orderId: string, over: Partial<PurchaseOrderInput> = {}) => {
-  const open = (await listOpenNeeds(ops())).filter((n) => n.orderId === orderId);
+  // What can be ticked on the purchasing page: goods not matched to the catalogue yet cannot.
+  const open = (await listOpenNeeds(ops())).filter((n) => n.orderId === orderId && !n.blocked);
   return (await createPurchaseOrder(ops(), { ...po(over), needIds: open.map((n) => n.needId) })).id;
 };
 /** Marks lines of an order as arrived: what is for a job at `job` (a warehouse or SITE), what is for stock at the main warehouse. */
@@ -163,7 +165,7 @@ describe('the stock', () => {
     await expect(recordStockCount(ops(), { warehouseId: store, counts: [{ equipmentId: panel, counted: 1 }, { equipmentId: panel, counted: 2 }] })).rejects.toMatchObject({ fieldErrors: { counts: expect.any(String) } });
 
     // The first count is the opening stock.
-    expect(await recordStockCount(ops(), { warehouseId: store, counts: [{ equipmentId: panel, counted: 10 }], note: 'Opening stock' })).toEqual({ counted: 1, changed: 1 });
+    expect(await recordStockCount(ops(), { warehouseId: store, counts: [{ equipmentId: panel, counted: 10 }], note: 'Opening stock' })).toEqual({ counted: 1, changed: 1, givenBack: 0 });
     expect(await stockAt(store, panel)).toEqual({ onShelf: 10, held: 0, free: 10 });
     expect((await listStock(ops())).map((s) => [s.warehouse.name, s.items.length])).toEqual([['Main warehouse', 1], ['North store', 0]]);
 
@@ -189,7 +191,7 @@ describe('the stock', () => {
     expect(view.movements).toMatchObject([{ reason: 'COUNT', label: 'Counted', quantity: 10, counted: 10, note: 'Opening stock', by: 'Olly Ops' }]);
 
     // Counted again: one is missing. The difference comes off the free stock.
-    expect(await count(store, { [panel]: 23 })).toEqual({ counted: 1, changed: 1 });
+    expect(await count(store, { [panel]: 23 })).toEqual({ counted: 1, changed: 1, givenBack: 0 });
     expect(await stockAt(store, panel)).toEqual({ onShelf: 23, held: 15, free: 8 });
     expect((await getWarehouse(ops(), store)).movements[0]).toMatchObject({ quantity: -1, counted: 23 });
     // What is held for jobs is on the shelf too. Fewer than that is said on the jobs first.
