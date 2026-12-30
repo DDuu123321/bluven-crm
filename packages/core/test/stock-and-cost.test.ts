@@ -35,6 +35,7 @@ import {
   removeJobCost,
   removeJobLine,
   setJobEquipment,
+  takeJobLineFromStock,
   undoPurchaseArrival,
   updateEquipment,
   updateJobCost,
@@ -195,6 +196,49 @@ describe('the stock', () => {
     const orderNo = (await db.order.findUniqueOrThrow({ where: { id: a.orderId } })).orderNo;
     await expect(count(store, { [panel]: 14 })).rejects.toMatchObject({ fieldErrors: { [`count-${panel}`]: expect.stringContaining(`15 are held here for ${orderNo}`) } });
     expect(await db.auditLog.count({ where: { action: 'stock.count' } })).toBe(2);
+  });
+
+  it('lets a job take what is on the shelf in one step, up to what is free and what it needs', async () => {
+    await count(store, { [panel]: 6 });
+    await count(north, { [panel]: 3 });
+    const a = await orderAt(w, 'ACCEPTED');
+    await need(a.orderId, panel, 10);
+    const line = async () => (await getOperationsView(ops(), a.orderId))!.supply.lines.find((l) => l.equipmentId === panel)!;
+    const lineId = (await line()).id;
+    const take = (warehouseId: string, n: number, who = ops()) => takeJobLineFromStock(who, { orderId: a.orderId, lineId, warehouseId, count: n });
+    expect(await line()).toMatchObject({ quantity: 10, fromStock: 0, missing: 10 });
+
+    await expect(take(store, 4, as(w.sam, w.clock))).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(take(store, 0)).rejects.toThrow('Enter how many come from stock, as a whole number.');
+    await expect(take(store, 1.5)).rejects.toThrow('Enter how many come from stock, as a whole number.');
+    // No more than is free there.
+    await expect(take(store, 7)).rejects.toMatchObject({ fieldErrors: { fromStock: 'Only 6 of them can be taken at Main warehouse.' } });
+
+    await take(store, 4);
+    expect(await line()).toMatchObject({ quantity: 10, fromStock: 4, stockWarehouseId: store, missing: 6 });
+    expect(await stockAt(store, panel)).toEqual({ onShelf: 6, held: 4, free: 2 });
+    // More from the same shelf goes on top of what the line takes there.
+    await take(store, 2);
+    expect(await line()).toMatchObject({ fromStock: 6, missing: 4 });
+    expect(await stockAt(store, panel)).toEqual({ onShelf: 6, held: 6, free: 0 });
+    await expect(take(store, 1)).rejects.toMatchObject({ fieldErrors: { fromStock: 'Only 6 of them can be taken at Main warehouse.' } });
+    // A line takes from one warehouse: the other one is for the Change form to move it to.
+    await expect(take(north, 3)).rejects.toThrow('This line takes from another warehouse already. Use Change to move it.');
+    expect(await stockAt(north, panel)).toEqual({ onShelf: 3, held: 0, free: 3 });
+
+    // The rest is ordered; nothing more can come from the shelf than the job needs.
+    const b = await orderAt(w, 'ACCEPTED', second);
+    await need(b.orderId, panel, 2);
+    const other = (await getOperationsView(ops(), b.orderId))!.supply.lines[0]!;
+    await expect(takeJobLineFromStock(ops(), { orderId: b.orderId, lineId: other.id, warehouseId: north, count: 3 })).rejects.toMatchObject({ fieldErrors: { fromStock: 'No more can come from stock and another way than the job needs.' } });
+    await takeJobLineFromStock(ops(), { orderId: b.orderId, lineId: other.id, warehouseId: north, count: 2 });
+    expect(await state(b.orderId)).toBe('ARRIVED');
+    // Each step is on the record like any other change of the list.
+    expect(await db.auditLog.count({ where: { action: 'ops.line_change', orderId: a.orderId } })).toBe(2);
+    // A line that is not in the catalogue has no shelf to come from.
+    const loose = await addJobLine(ops(), { orderId: a.orderId, kind: 'GOODS', text: 'Mounting rails', quantity: 2 });
+    await expect(takeJobLineFromStock(ops(), { orderId: a.orderId, lineId: loose.id, warehouseId: store, count: 1 })).rejects.toMatchObject({ fieldErrors: { fromStock: 'Match it to the catalogue before taking it from stock.' } });
+    await expect(takeJobLineFromStock(ops(), { orderId: a.orderId, lineId: 'jeq_none', warehouseId: store, count: 1 })).rejects.toThrow('This line is no longer on the list.');
   });
 
   it('lets goods held for a job leave for the site, or be written off and replaced', async () => {

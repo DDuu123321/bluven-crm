@@ -34,6 +34,7 @@ import {
   setJobEquipment,
   setRebateApplied,
   setRebateReceived,
+  takeJobLineFromStock,
   undoPurchaseArrival,
   updateEquipment,
   updateInstaller,
@@ -270,6 +271,14 @@ export async function changeJobLineAction(orderId: string, lineId: string, formD
       ...(formData.has('fromStock') ? lineSupply(formData) : {}),
       ...(formData.has('otherSupply') ? { otherSupply: goods ? (int(formData, 'otherSupply') ?? 0) : 0 } : {}),
     });
+  });
+}
+
+/** Takes so many of a line from stock at a warehouse: the button on the line itself. */
+export async function takeFromStockAction(orderId: string, lineId: string, warehouseId: string, count: string): Promise<ActionResult> {
+  if (!validArgs(orderId, lineId, warehouseId, count) || !/^[0-9]{1,4}$/.test(count)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await takeJobLineFromStock(ctx, { orderId, lineId, warehouseId, count: Number(count) });
   });
 }
 

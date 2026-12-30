@@ -29,6 +29,7 @@ import {
   markListCheckedAction,
   removeJobLineAction,
   setJobEquipmentAction,
+  takeFromStockAction,
   unlinkJobLineAction,
 } from '../../actions';
 import { MatchLine, catalogueOptions } from '../../catalogue';
@@ -241,6 +242,55 @@ export function JobListCard({
     return at.length === 0 ? '' : ` ${t('(free: {places})', { places: at.map((f) => t('{free} at {warehouse}', { free: f.free, warehouse: f.warehouse })).join(t(', ')) })}`;
   };
 
+  /**
+   * Under a line of goods that still wants units: what is free of it on the shelves, and a button
+   * that takes them. Saying that nothing is free is as much use as the button: it is why the
+   * line has to be ordered.
+   */
+  const stockOf = (l: JobLine): ReactNode => {
+    if (l.kind !== 'GOODS' || !l.equipmentId || l.missing <= 0) return null;
+    if (warehouses.length === 0) {
+      return (
+        <p className="mt-1 text-xs text-slate-500">
+          {rich(t('No warehouse is on the list yet. <a>Add one</a> to take goods from stock.'), {
+            a: (text) => (
+              <Link href="/ops/purchasing/stock" className="font-medium text-brand-700 hover:underline">
+                {text}
+              </Link>
+            ),
+          })}
+        </p>
+      );
+    }
+    const free = (freeStock.get(l.equipmentId) ?? []).filter((f) => f.free > 0);
+    if (free.length === 0) {
+      return (
+        <p className="mt-1 text-xs text-slate-500">
+          {t('None free in stock.')}{' '}
+          <Link href="/ops/purchasing/stock" className="font-medium text-brand-700 hover:underline">
+            {t('See the stock')}
+          </Link>
+        </p>
+      );
+    }
+    // A line takes from one warehouse: once it does, more comes from the same one.
+    const open = l.fromStock > 0 && l.stockWarehouseId ? free.filter((f) => f.warehouseId === l.stockWarehouseId) : free;
+    return (
+      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <span className="text-xs font-medium text-emerald-700">{t('Free in stock: {places}', { places: free.map((f) => t('{free} at {warehouse}', { free: f.free, warehouse: f.warehouse })).join(t(', ')) })}</span>
+        {open.map((f) => {
+          const n = Math.min(l.missing, f.free);
+          return (
+            <ActionButton key={f.warehouseId} action={takeFromStockAction.bind(null, orderId, l.id, f.warehouseId, String(n))} size="sm">
+              {t('Take {n} from {warehouse}', { n, warehouse: f.warehouse })}
+            </ActionButton>
+          );
+        })}
+        {open.length === 0 && <span className="text-xs text-slate-500">{t('This line takes from {warehouse}. Use Change to take from another warehouse.', { warehouse: l.stockWarehouse ?? t('Warehouse') })}</span>}
+      </div>
+    );
+  };
+
   const lineActions = (l: JobLine) => (
     <span className="flex items-center gap-2 whitespace-nowrap">
       <Modal trigger={t('Change')} title={l.name} size="sm" variant="link">
@@ -392,7 +442,7 @@ export function JobListCard({
         supply.tracked && <SupplyLines supply={supply} linked />
       ) : (
         <>
-          {supply.lines.length > 0 && <JobLineList lines={supply.lines} actions={lineActions} />}
+          {supply.lines.length > 0 && <JobLineList lines={supply.lines} actions={lineActions} below={stockOf} />}
           <CardBody className="space-y-3">
             {supply.tracked && supply.lines.length === 0 && (
               <p className="text-sm text-slate-600">{t('Nothing is listed yet. Put everything on the quote here: the goods, work such as a backup circuit, and fees such as freight.')}</p>

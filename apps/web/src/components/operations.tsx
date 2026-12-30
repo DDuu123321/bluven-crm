@@ -66,7 +66,17 @@ export function lineSources(line: JobLine): string {
 }
 
 /** The lines of a job's list: how many of what, where goods come from, and how each stands. */
-export function JobLineList({ lines, actions }: { lines: JobLine[]; /** For operations: what can be done with each line. */ actions?: (line: JobLine) => ReactNode }) {
+export function JobLineList({
+  lines,
+  actions,
+  below,
+}: {
+  lines: JobLine[];
+  /** For operations: what can be done with each line. */
+  actions?: (line: JobLine) => ReactNode;
+  /** For operations: what stands under a line, such as what is free of it in stock. */
+  below?: (line: JobLine) => ReactNode;
+}) {
   return (
     <ul className="divide-y divide-slate-100">
       {lines.map((l) => {
@@ -82,6 +92,7 @@ export function JobLineList({ lines, actions }: { lines: JobLine[]; /** For oper
               {own && <p className="text-xs text-slate-500">{own}</p>}
               {l.kind === 'GOODS' && !l.equipmentId && <p className="text-xs text-amber-700">{t('Not matched to the catalogue yet')}</p>}
               {sources && <p className="text-sm text-slate-500">{sources}</p>}
+              {below?.(l)}
             </div>
             <div className="flex shrink-0 items-center gap-3">
               <LineBadge line={l} />

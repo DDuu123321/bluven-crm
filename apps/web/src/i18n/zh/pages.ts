@@ -2038,4 +2038,10 @@ export const pages: Catalogue = {
   'Replace the signature here with the one from Zoho Mail?': '用 Zoho Mail 里的签名换掉这里的签名吗？',
   'Take the one from Zoho Mail': '取用 Zoho Mail 里的签名',
   'Save signature': '保存签名',
+  'None free in stock.': '库存里没有可用的。',
+  'See the stock': '看库存',
+  'Free in stock: {places}': '库存有货：{places}',
+  'Take {n} from {warehouse}': '从{warehouse}出 {n} 件',
+  'This line takes from {warehouse}. Use Change to take from another warehouse.': '这一行从{warehouse}出货。要换仓库，请点“修改”。',
+  'Take them on the job’s page': '到工单上从库存出',
 };

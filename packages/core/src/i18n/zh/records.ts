@@ -1742,4 +1742,5 @@ export const records: Catalogue = {
   'Zoho Mail did not hand out the signature. Try again in a moment, or write it here.': 'Zoho Mail 没有把签名给出来。请稍后再试，或者在这里写。',
   'The signature in Zoho Mail holds no text, only pictures. Write it here.': 'Zoho Mail 里的签名没有文字，只有图片。请在这里写。',
   'There is no signature in Zoho Mail. Write it here.': 'Zoho Mail 里没有签名。请在这里写。',
+  'This line takes from another warehouse already. Use Change to move it.': '这一行已经从另一个仓库出货。要换仓库，请点“修改”。',
 };

@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { can, formatCents, listEquipment, listOpenNeeds, listPurchaseOrders, purchasingCounts, type PurchaseOrderRow } from '@bluven/core';
+import { can, formatCents, listEquipment, listOpenNeeds, listPurchaseOrders, listStock, purchasingCounts, type PurchaseOrderRow } from '@bluven/core';
 import { rich, t } from '#i18n';
 import { formatDateOnly } from '@/lib/fmt';
 import { PaymentBadge } from '@/components/operations';
@@ -62,6 +62,14 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
   const [needs, open, counts] = await Promise.all([listOpenNeeds(ctx), listPurchaseOrders(ctx, 'OPEN'), purchasingCounts(ctx)]);
   const catalogue = tab === 'needs' && needs.some((n) => n.blocked === 'UNLINKED') ? await listEquipment(ctx.db) : [];
   const canTick = needs.some((n) => !n.blocked);
+  // What is on the shelves of the goods that wait: nobody should order what is already there.
+  const onShelf = new Map<string, string[]>();
+  if (tab === 'needs' && needs.some((n) => n.equipmentId)) {
+    for (const w of await listStock(ctx)) {
+      if (!w.warehouse.isActive) continue;
+      for (const item of w.items) if (item.free > 0) onShelf.set(item.equipmentId, [...(onShelf.get(item.equipmentId) ?? []), t('{free} at {warehouse}', { free: item.free, warehouse: w.warehouse.name })]);
+    }
+  }
   const done = tab === 'done' ? await listPurchaseOrders(ctx, 'DONE') : [];
 
   return (
@@ -112,6 +120,14 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
                     <Td className="text-slate-700">{n.customerName}</Td>
                     <Td>
                       <div className={n.blocked ? 'text-slate-500' : 'text-slate-900'}>{n.equipment}</div>
+                      {n.equipmentId && onShelf.has(n.equipmentId) && (
+                        <div className="text-xs font-medium text-emerald-700">
+                          {t('Free in stock: {places}', { places: onShelf.get(n.equipmentId)!.join(t(', ')) })}{' '}
+                          <Link href={`/ops/orders/${n.orderId}?tab=goods#equipment`} className="underline">
+                            {t('Take them on the job’s page')}
+                          </Link>
+                        </div>
+                      )}
                       {n.blocked === 'CHECK' && (
                         <div className="text-xs text-amber-700">
                           {rich(t('To tick it, first <a>check the job’s list against the quote</a>.'), {

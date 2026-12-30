@@ -450,6 +450,25 @@ export async function changeJobLine(ctx: Ctx, input: JobLineChange): Promise<voi
 }
 
 /**
+ * Takes units of a goods line from stock at a warehouse, on top of what the line takes there
+ * already: the one step for goods that are on the shelf. Everything else about the line stays.
+ * The units have to be free at the warehouse, and the line can take from one warehouse only.
+ */
+export async function takeJobLineFromStock(ctx: Ctx, input: { orderId: string; lineId: string; warehouseId: string; count: number }): Promise<void> {
+  const actor = requireOps(ctx);
+  await inTx(ctx.db, async (tx) => {
+    const { order, job } = await lockListOf(tx, input.orderId);
+    const current = await tx.jobEquipment.findFirst({ where: { id: input.lineId, orderId: order.id } });
+    if (!current) throw new NotFoundError('This line is no longer on the list.');
+    const was = stateOf(current);
+    if (!Number.isInteger(input.count) || input.count < 1) throw new ValidationError('Enter how many come from stock, as a whole number.');
+    if (was.fromStock > 0 && was.stockWarehouseId && was.stockWarehouseId !== input.warehouseId) throw new ConflictError('This line takes from another warehouse already. Use Change to move it.');
+    const next = cleanLine({ ...was, fromStock: was.fromStock + input.count, stockWarehouseId: input.warehouseId }, await writtenOffFor(tx, order.id, was.equipmentId));
+    await saveLine(tx, ctx, actor, order, job, current, next, current.source === 'QUOTE' ? 'QUOTE' : 'MANUAL');
+  });
+}
+
+/**
  * Says which catalogue entry a goods line is, or that it is none after all. The list holds each
  * entry once: when the job already has the entry, change that line and take this one off instead.
  * A line of which something was ordered for the job or taken from stock is made none first (see

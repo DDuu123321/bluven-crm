@@ -240,6 +240,44 @@ test('goods that are not in the catalogue yet are matched where they are ordered
   await context.close();
 });
 
+test('what is free on the shelves stands on the line, and is taken from there', async ({ browser }) => {
+  const { context, page } = await signIn(browser, 'ops');
+  await page.goto(`${orderUrl}?tab=goods`);
+  const list = page.locator('section').filter({ has: page.getByRole('heading', { name: 'What the customer bought', exact: true }) });
+  const panels = list.getByRole('listitem').filter({ has: page.getByText('15 × Mono 440W solar panels', { exact: true }) });
+
+  // Nothing of it is in stock yet, and the line says so: that is why it is to be ordered.
+  await expect(panels.getByText('None free in stock.')).toBeVisible();
+  // Work and fees have no shelf.
+  await expect(list.getByRole('listitem').filter({ hasText: 'Backup circuit for the fridge' })).not.toContainText('in stock');
+  await panels.getByRole('link', { name: 'See the stock' }).click();
+  await page.getByRole('link', { name: 'Open and count' }).click();
+  await page.getByRole('textbox', { name: 'Counted: Mono 440W solar panels' }).fill('6');
+  await page.getByRole('button', { name: 'Save the count' }).click();
+  await expect(page.getByText('1 item counted. 1 differed from the record, which now reads as counted.')).toBeVisible();
+
+  // Where goods wait to be ordered, the shelf is in view too: nobody orders what is already there.
+  await page.goto('/ops/purchasing');
+  const row = page.getByRole('row').filter({ hasText: 'Mono 440W solar panels' });
+  await expect(row).toContainText('Free in stock: 6 at Main warehouse');
+  await row.getByRole('link', { name: 'Take them on the job’s page' }).click();
+  await expect(page).toHaveURL(/\?tab=goods#equipment$/);
+
+  // On the job the line shows what is free and takes it in one step.
+  await expect(panels.getByText('Free in stock: 6 at Main warehouse')).toBeVisible();
+  await shot(page, '61-stock-on-the-line');
+  await panels.getByRole('button', { name: 'Take 6 from Main warehouse' }).click();
+  const taken = list.getByRole('listitem').filter({ hasText: '15 × Mono 440W solar panels' });
+  await expect(taken.getByText('6 from stock at Main warehouse')).toBeVisible();
+  // The shelf is empty now: the other nine are to be ordered.
+  await expect(taken.getByRole('button', { name: /^Take / })).toHaveCount(0);
+  await expect(taken.getByText('None free in stock.')).toBeVisible();
+  await page.goto('/ops/purchasing');
+  await expect(page.getByRole('row').filter({ hasText: 'Mono 440W solar panels' }).getByRole('cell').last()).toHaveText('9');
+  await expect(page.getByRole('row').filter({ hasText: 'Mono 440W solar panels' })).not.toContainText('Free in stock');
+  await context.close();
+});
+
 test('the welcome goes out by itself, and the order shows it without being reloaded', async ({ browser }) => {
   const { context, page } = await signIn(browser, 'ops');
   await page.goto(`${orderUrl}?tab=email`);
