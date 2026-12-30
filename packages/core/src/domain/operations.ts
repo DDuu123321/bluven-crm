@@ -159,14 +159,25 @@ export function rebateApplies(hasRebate: boolean | null | undefined): boolean {
   return hasRebate !== false;
 }
 
+/**
+ * How the e-mail that tells the customer the installation date and the delivery stands. It is one
+ * way of asking the customer about the date, so it is not asked for once they have agreed.
+ *  - OFF: switched off in the settings.
+ *  - TO_SEND: the customer has not been sent the date as it stands now.
+ *  - SENT: they have, or it is on its way, and what it says still holds.
+ *  - DELIVERY_MOVED: they were sent this date, and the delivery it told them of has changed since.
+ */
+export const DATES_EMAIL_STATES = ['OFF', 'TO_SEND', 'SENT', 'DELIVERY_MOVED'] as const;
+export type DatesEmail = (typeof DATES_EMAIL_STATES)[number];
+
 /** What the list of things to do is worked out from: the job's record, and what follows the installation. */
 export interface OpsTodoFacts {
   stage: 'IN_PROGRESS' | 'INSTALLED' | 'COMPLETED';
   job: OpsJobFacts;
   /** Today where the business is, as a date without a time. */
   today: Date;
-  /** The e-mail with the dates is switched on, and the customer has not been sent them as they stand now. */
-  datesToSend: boolean;
+  /** How the e-mail with the dates stands. */
+  datesEmail: DatesEmail;
   /** The automatic e-mails to the customer whose last attempt did not go out. */
   notSent: readonly NoticeKind[];
   rebate: { applies: boolean; applied: boolean; received: boolean; dueOn: Date | null };
@@ -220,8 +231,13 @@ export function opsTodo(facts: OpsTodoFacts): OpsTodo[] {
       if (!job.installDate) now('installDate', { title: 'Book the installation date' });
     } else if (open('installer') || !job.installDate) waiting('installer', { title: 'The electrician and the date', detail: 'Booked once the goods are here' });
     if (job.installDate && today <= job.installDate) {
-      if (!job.installDateConfirmed) now('confirmDate', { title: 'Confirm the date with the customer', detail: dateOnly(job.installDate) }, due(job.installDate));
-      else if (!open('delivery') && facts.datesToSend) now('tellDates', { title: 'Tell the customer the dates' });
+      if (!job.installDateConfirmed) {
+        // The dates e-mail asks the customer. Once it has gone out their answer is waited for, until the day itself.
+        if (facts.datesEmail === 'SENT' && !due(job.installDate)) waiting('confirmDate', { title: 'The customer’s answer on the date', detail: `${dateOnly(job.installDate)}. The dates e-mail has gone out.` });
+        else now('confirmDate', { title: 'Confirm the date with the customer', detail: dateOnly(job.installDate) }, due(job.installDate));
+      }
+      // A customer who has agreed knows the date: nothing more is to be sent, unless they were told of a delivery that has changed.
+      else if (!open('delivery') && facts.datesEmail === 'DELIVERY_MOVED') now('tellDates', { title: 'Tell the customer the delivery has changed', detail: 'The dates e-mail they were sent says otherwise.' });
     }
     if (job.installDate && due(job.installDate)) now('jobDone', { title: 'Mark the job as done', detail: `Booked for ${dateOnly(job.installDate)}. Press “Job done” at the top once it is finished.` });
   } else {

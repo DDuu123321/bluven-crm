@@ -488,14 +488,32 @@ test('operations accepts the order, arranges the job and marks it as done', asyn
   await electrician.getByRole('button', { name: 'Add to the list and to this job' }).click();
   await expect(job.getByLabel('Installer', { exact: true })).toHaveValue(/^ins_/);
   await expect(job.getByText('1 open')).toBeVisible();
-  // The date counts as settled once the customer has agreed to it.
-  await job.getByRole('button', { name: 'The customer has confirmed the date' }).click();
-  await expect(job.getByText('All settled')).toBeVisible();
-
-  // ---- the customer is told the dates when operations says so
+  // ---- the customer is asked about the date once: by the dates e-mail, or another way
   page.on('dialog', (d) => d.accept());
-  await page.getByRole('button', { name: 'Send the dates to the customer' }).click();
-  await expect(page.getByText('The customer has been told the dates as they stand now.')).toBeVisible();
+  const dates = job.locator('#job-dates');
+  await expect(todo.getByRole('link', { name: 'Confirm the date with the customer' })).toBeVisible();
+  await expect(dates.getByRole('button', { name: 'Send the dates to the customer' })).toBeVisible();
+  // Asked another way, and they agreed: the date counts as settled, and nothing asks for an e-mail on top.
+  await dates.getByRole('button', { name: 'The customer has confirmed the date' }).click();
+  await expect(job.getByText('All settled')).toBeVisible();
+  await expect(dates.getByText('The customer has agreed, so no dates e-mail is needed. It can still be sent.')).toBeVisible();
+  await expect(todo.getByText('Nothing for you to do on this job at the moment.').or(todo.getByText('Everything on this job is done.'))).toBeVisible();
+  await expect(todo).not.toContainText('Tell the customer');
+  await shot(page, '62-date-agreed-no-email');
+  // The other way round: the e-mail asks them, and their answer is waited for.
+  await dates.getByRole('button', { name: 'Not confirmed after all' }).click();
+  await expect(dates.getByText('Has the customer agreed to 12 Jan 2027?')).toBeVisible();
+  await shot(page, '63-date-to-confirm');
+  await dates.getByRole('button', { name: 'Send the dates to the customer' }).click();
+  await expect(dates.getByText('The dates e-mail has gone out. Mark the date as confirmed once the customer agrees.')).toBeVisible();
+  await expect(dates.getByRole('button', { name: 'Send the dates to the customer' })).toHaveCount(0);
+  await expect(todo.getByText('The customer’s answer on the date')).toBeVisible();
+  await expect(todo.getByText('Nothing for you to do on this job at the moment.')).toBeVisible();
+  await dates.getByRole('button', { name: 'The customer has confirmed the date' }).click();
+  await expect(job.getByText('All settled')).toBeVisible();
+  await expect(dates.getByText('The customer has been told the dates as they stand now.')).toBeVisible();
+  await expect(dates.getByRole('button', { name: 'Send the dates to the customer' })).toHaveCount(0);
+  await expect(todo).not.toContainText('The customer’s answer on the date');
   await expect(todo.getByText('Nothing for you to do on this job at the moment.').or(todo.getByText('Everything on this job is done.'))).toBeVisible();
   await openTab(page, 'Email');
   await expect(notices.getByText('Installation and delivery dates')).toBeVisible();

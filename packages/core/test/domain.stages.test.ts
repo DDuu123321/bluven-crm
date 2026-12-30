@@ -277,7 +277,7 @@ describe('what operations has to do now', () => {
     stage: 'IN_PROGRESS',
     job,
     today: day('2027-01-04'),
-    datesToSend: true,
+    datesEmail: 'TO_SEND',
     notSent: [],
     rebate: { applies: true, applied: false, received: false, dueOn: null },
     balance: { certificateOnFile: false, asked: false, dueOn: null },
@@ -296,17 +296,35 @@ describe('what operations has to do now', () => {
     const here = { ...settled, installerName: '', installDate: null, installDateConfirmed: false };
     expect(says({ job: here })).toEqual(['NOW installer', 'NOW installDate']);
     expect(says({ job: { ...settled, installDateConfirmed: false } })).toEqual(['NOW confirmDate']);
-    expect(says({ job: settled })).toEqual(['NOW tellDates']);
-    expect(says({ job: settled, datesToSend: false })).toEqual([]);
+    expect(says({ job: settled, datesEmail: 'SENT' })).toEqual([]);
     // A job from before its goods were listed goes by what was noted about its stock, and holds nobody up.
     expect(says({ job: { ...here, supply: null } })).toEqual(['NOW purchase', 'NOW installer', 'NOW installDate']);
   });
 
+  it('asks the customer about the date once, by the dates e-mail or another way', () => {
+    const open = { ...settled, installDateConfirmed: false };
+    // Not asked yet, as far as the record goes: the e-mail asks, or operations does and marks the answer.
+    expect(opsTodo({ ...facts, job: open })).toMatchObject([{ state: 'NOW', key: 'confirmDate', title: 'Confirm the date with the customer', detail: '12 Jan 2027' }]);
+    expect(says({ job: open, datesEmail: 'OFF' })).toEqual(['NOW confirmDate']);
+    // The e-mail has gone out: the answer is the customer's to give.
+    expect(opsTodo({ ...facts, job: open, datesEmail: 'SENT' })).toMatchObject([{ state: 'WAITING', key: 'confirmDate', title: 'The customer’s answer on the date', detail: '12 Jan 2027. The dates e-mail has gone out.' }]);
+    // What it said of the delivery has changed since: they are told again, which asks again.
+    expect(says({ job: open, datesEmail: 'DELIVERY_MOVED' })).toEqual(['NOW confirmDate']);
+
+    // A customer who has agreed knows the date. Nothing more is to be sent, whether or not the e-mail ever went out.
+    for (const datesEmail of ['OFF', 'TO_SEND', 'SENT'] as const) expect(says({ job: settled, datesEmail })).toEqual([]);
+    // Except where they were told of a delivery that has changed.
+    expect(opsTodo({ ...facts, job: settled, datesEmail: 'DELIVERY_MOVED' })).toMatchObject([{ state: 'NOW', key: 'tellDates', title: 'Tell the customer the delivery has changed' }]);
+    // While the delivery is open again there is nothing to tell yet: arranging it comes first.
+    expect(says({ job: { ...settled, deliveryMode: null }, datesEmail: 'DELIVERY_MOVED' })).toEqual(['NOW delivery']);
+  });
+
   it('asks for the job to be marked as done from the day of the installation', () => {
-    expect(says({ job: settled, datesToSend: false, today: day('2027-01-11') })).toEqual([]);
-    expect(says({ job: settled, datesToSend: false, today: day('2027-01-12') })).toEqual(['NOW jobDone']);
+    expect(says({ job: settled, today: day('2027-01-11') })).toEqual([]);
+    expect(says({ job: settled, today: day('2027-01-12') })).toEqual(['NOW jobDone']);
     // On the day itself a date nobody confirmed comes first; afterwards there is nothing to confirm or to announce.
     expect(says({ job: { ...settled, installDateConfirmed: false }, today: day('2027-01-12') })).toEqual(['URGENT confirmDate', 'NOW jobDone']);
+    expect(says({ job: { ...settled, installDateConfirmed: false }, datesEmail: 'SENT', today: day('2027-01-12') })).toEqual(['URGENT confirmDate', 'NOW jobDone']);
     expect(says({ job: { ...settled, installDateConfirmed: false }, today: day('2027-01-13') })).toEqual(['NOW jobDone']);
   });
 

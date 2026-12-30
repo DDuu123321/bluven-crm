@@ -16,7 +16,7 @@ const PLACE = 'scroll-mt-24 rounded-md outline-brand-400 target:outline-2 target
  * date wait until the goods are here. What is booked already can still be taken back.
  */
 export async function JobCard({ o, view }: { o: OpsOrder; view: OperationsView }) {
-  const { ctx, order, settings, arranging, installed } = o;
+  const { ctx, order, arranging, installed } = o;
   const { job, waitsForGoods } = view;
   const canChange = arranging || installed;
   const openItems = view.items.filter((i) => !i.done);
@@ -27,6 +27,13 @@ export async function JobCard({ o, view }: { o: OpsOrder; view: OperationsView }
   const listFirst = waitsForGoods && view.supply.state === 'TO_CHECK';
   const goodsFirst = listFirst ? t('Once the list is checked against the quote and everything has arrived.') : t('Once everything this job needs has arrived.');
   const heldBack = listFirst ? t('The list is to be checked against the quote') : t('The goods are not all here');
+  // The dates e-mail needs the date and the delivery, and goes out only while the job is being arranged.
+  const canSendDates = arranging && view.datesEmail !== 'OFF' && view.datesSettled;
+  const sendDates = (variant: 'primary' | 'secondary') => (
+    <ActionButton action={sendScheduleNoticeAction.bind(null, order.id)} size="sm" variant={variant} confirm={t('Send the customer the installation date and the delivery as they stand now?')}>
+      {t('Send the dates to the customer')}
+    </ActionButton>
+  );
   return (
     <Card id="job">
       <CardHeader
@@ -155,36 +162,49 @@ export async function JobCard({ o, view }: { o: OpsOrder; view: OperationsView }
               </Link>
             </div>
             {job.installDate && (
-              <div id="job-dates" className={cx('flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-slate-700', PLACE)}>
+              <div id="job-dates" className={cx('space-y-2 text-sm text-slate-700', PLACE)}>
                 {view.installDateConfirmedAt ? (
                   <>
-                    <span>
-                      {rich(t('The customer agreed to {date} <small>({confirmed})</small>.', { date: formatDateOnly(job.installDate), confirmed: fmtDateTime(view.installDateConfirmedAt) }), { small: (text) => <span className="text-slate-500">{text}</span> })}
-                    </span>
-                    <ActionButton action={confirmInstallDateAction.bind(null, order.id, 'no')} size="sm" confirm={t('Mark the installation date as not confirmed with the customer?')}>
-                      {t('Not confirmed after all')}
-                    </ActionButton>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                      <span>
+                        {rich(t('The customer agreed to {date} <small>({confirmed})</small>.', { date: formatDateOnly(job.installDate), confirmed: fmtDateTime(view.installDateConfirmedAt) }), { small: (text) => <span className="text-slate-500">{text}</span> })}
+                      </span>
+                      <ActionButton action={confirmInstallDateAction.bind(null, order.id, 'no')} size="sm" confirm={t('Mark the installation date as not confirmed with the customer?')}>
+                        {t('Not confirmed after all')}
+                      </ActionButton>
+                    </div>
+                    {/* A customer who has agreed knows the date: the e-mail is asked for only where it told them of a delivery that has changed. */}
+                    {canSendDates && view.datesEmail === 'SENT' && <p className="text-slate-500">{t('The customer has been told the dates as they stand now.')}</p>}
+                    {canSendDates && view.datesEmail === 'DELIVERY_MOVED' && (
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                        <span>{t('The delivery has changed since the customer was sent the dates.')}</span>
+                        {sendDates('primary')}
+                      </div>
+                    )}
+                    {canSendDates && view.datesEmail === 'TO_SEND' && (
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-slate-500">
+                        <span>{t('The customer has agreed, so no dates e-mail is needed. It can still be sent.')}</span>
+                        {sendDates('secondary')}
+                      </div>
+                    )}
                   </>
                 ) : (
                   <>
-                    <span>{t('Has the customer agreed to {date}?', { date: formatDateOnly(job.installDate) })}</span>
-                    <ActionButton action={confirmInstallDateAction.bind(null, order.id, 'yes')} size="sm" variant="primary">
-                      {t('The customer has confirmed the date')}
-                    </ActionButton>
-                  </>
-                )}
-              </div>
-            )}
-            {arranging && settings.notices.SCHEDULE.enabled && view.datesSettled && (
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-slate-700">
-                {view.scheduleUpToDate ? (
-                  <span>{t('The customer has been told the dates as they stand now.')}</span>
-                ) : (
-                  <>
-                    <span>{t('An e-mail tells the customer the date and how the equipment arrives.')}</span>
-                    <ActionButton action={sendScheduleNoticeAction.bind(null, order.id)} size="sm" variant={view.installDateConfirmedAt ? 'primary' : 'secondary'} confirm={t('Send the customer the installation date and the delivery as they stand now?')}>
-                      {t('Send the dates to the customer')}
-                    </ActionButton>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                      <span>{t('Has the customer agreed to {date}?', { date: formatDateOnly(job.installDate) })}</span>
+                      {/* Two ways to the same end: the e-mail asks them, or they were asked another way and have agreed. */}
+                      {canSendDates && view.datesEmail !== 'SENT' && sendDates('primary')}
+                      <ActionButton action={confirmInstallDateAction.bind(null, order.id, 'yes')} size="sm" variant={canSendDates && view.datesEmail !== 'SENT' ? 'secondary' : 'primary'}>
+                        {t('The customer has confirmed the date')}
+                      </ActionButton>
+                    </div>
+                    {canSendDates && (
+                      <p className="text-slate-500">
+                        {view.datesEmail === 'SENT'
+                          ? t('The dates e-mail has gone out. Mark the date as confirmed once the customer agrees.')
+                          : t('The e-mail tells the customer the date and how the equipment arrives, and asks them to reply if the date does not suit. If you asked them another way, mark the date as confirmed once they agree: no e-mail is needed then.')}
+                      </p>
+                    )}
                   </>
                 )}
               </div>

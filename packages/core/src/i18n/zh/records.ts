@@ -63,7 +63,6 @@ export const records: Catalogue = {
   'The electrician and the date': '电工和安装日期',
   'Booked once the goods are here': '货到齐后再约',
   'Confirm the date with the customer': '跟客户确认安装日期',
-  'Tell the customer the dates': '把日期告诉客户',
   'Mark the job as done': '标记完工',
   'Booked for {date}. Press “Job done” at the top once it is finished.': '约的是{date}。装完后点页面上方的“完工”。',
   'Apply for the rebate': '申请补贴',
@@ -1743,4 +1742,8 @@ export const records: Catalogue = {
   'The signature in Zoho Mail holds no text, only pictures. Write it here.': 'Zoho Mail 里的签名没有文字，只有图片。请在这里写。',
   'There is no signature in Zoho Mail. Write it here.': 'Zoho Mail 里没有签名。请在这里写。',
   'This line takes from another warehouse already. Use Change to move it.': '这一行已经从另一个仓库出货。要换仓库，请点“修改”。',
+  'The customer’s answer on the date': '等客户答复安装日期',
+  '{date}. The dates e-mail has gone out.': '{date}。日期邮件已经发出。',
+  'Tell the customer the delivery has changed': '告诉客户到货安排变了',
+  'The dates e-mail they were sent says otherwise.': '发给客户的日期邮件上写的是原来的安排。',
 };

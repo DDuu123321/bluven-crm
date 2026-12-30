@@ -28,6 +28,7 @@ import {
   workingDaysBetween,
   type OpsItem,
   type OpsJobFacts,
+  type DatesEmail,
   type OpsTodo,
   type OrderStage,
   type RebateMethod,
@@ -541,6 +542,8 @@ export interface OperationsView {
   notices: NoticeView[];
   /** The dates e-mail has gone out, or is on its way, with the dates as they stand now. */
   scheduleUpToDate: boolean;
+  /** How the dates e-mail stands, for what the page offers next to the date. */
+  datesEmail: DatesEmail;
   /** What operations wrote about the job, newest first. */
   notes: { id: string; body: string; at: Date; by: string }[];
 }
@@ -577,8 +580,9 @@ export async function getOperationsView(ctx: Ctx, orderId: string): Promise<Oper
   });
   const lastSchedule = notices.find((n) => n.kind === 'SCHEDULE' && (n.status === 'SENT' || n.status === 'PENDING'));
   const day = (d: Date | null) => d?.toISOString().slice(0, 10) ?? null;
-  const scheduleUpToDate =
-    !!lastSchedule && lastSchedule.payload.installDate === day(job.installDate) && (lastSchedule.payload.deliveryMode ?? null) === job.deliveryMode && (lastSchedule.payload.deliveryEta ?? null) === day(job.deliveryEta);
+  const toldDate = !!lastSchedule && lastSchedule.payload.installDate === day(job.installDate);
+  const scheduleUpToDate = toldDate && (lastSchedule.payload.deliveryMode ?? null) === job.deliveryMode && (lastSchedule.payload.deliveryEta ?? null) === day(job.deliveryEta);
+  const datesEmail: DatesEmail = !settings.notices.SCHEDULE.enabled ? 'OFF' : scheduleUpToDate ? 'SENT' : toldDate ? 'DELIVERY_MOVED' : 'TO_SEND';
   const hasCertificate = await certificateOnFile(ctx.db, order.id);
   // Newest first: the first of each kind is its last attempt.
   const notSent = NOTICE_KINDS.filter((kind) => ['FAILED', 'SKIPPED'].includes(notices.find((n) => n.kind === kind)?.status ?? ''));
@@ -591,7 +595,7 @@ export async function getOperationsView(ctx: Ctx, orderId: string): Promise<Oper
             stage: order.stage,
             job: opsJobFacts(job, supply.supply),
             today,
-            datesToSend: settings.notices.SCHEDULE.enabled && !scheduleUpToDate,
+            datesEmail,
             notSent,
             rebate: { applies, applied: !!job.rebateAppliedAt, received: !!job.rebateReceivedAt, dueOn: applies ? rebateDue : null },
             balance: { certificateOnFile: hasCertificate, asked: !!job.balanceChaseAskedAt, dueOn: balanceDue },
@@ -625,6 +629,7 @@ export async function getOperationsView(ctx: Ctx, orderId: string): Promise<Oper
     },
     notices,
     scheduleUpToDate,
+    datesEmail,
     notes: notes.map((n) => ({ id: n.id, body: n.body, at: n.occurredAt, by: n.actor?.name ?? 'Operations' })),
   };
 }
