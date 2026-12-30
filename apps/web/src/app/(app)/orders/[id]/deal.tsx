@@ -127,17 +127,18 @@ export async function DealTab({ ctx, header, editable, staff, manager }: { ctx: 
                 </Modal>
               )}
               {order.pylonProjectUrl ? (
-                <a href={order.pylonProjectUrl} target="_blank" rel="noreferrer" className={buttonClass('secondary')}>
+                <a href={order.pylonProjectUrl} target="_blank" rel="noreferrer" className={buttonClass(pylonConnected ? 'primary' : 'secondary')}>
                   {t('Open in Pylon')}
                 </a>
               ) : pylonLink ? (
-                <a href={pylonLink} target="_blank" rel="noreferrer" className={buttonClass('secondary')} title={t('Opens Pylon at this address with reference {orderNo}', { orderNo: order.orderNo })}>
+                <a href={pylonLink} target="_blank" rel="noreferrer" className={buttonClass(pylonConnected ? 'primary' : 'secondary')} title={t('Opens Pylon at this address with reference {orderNo}', { orderNo: order.orderNo })}>
                   {t('Design in Pylon')}
                 </a>
               ) : (
                 <span className="text-xs text-slate-400">{t('Add the address to design in Pylon')}</span>
               )}
-              {editable && (
+              {/* With Pylon connected the quote versions come from there by themselves: typing them in a second time only invites two versions that disagree. */}
+              {editable && !pylonConnected && (
                 <Modal trigger={t('Add quote version')} title={t('Add a quote version')} variant="primary" description={t('Enter the figures from the Pylon proposal and attach the file you send to the customer. Check that the terms and conditions are in it before it goes out.')}>
                   <ActionForm endpoint={`${api}/quotes`} className="space-y-4">
                     <QuoteFields idPrefix="new-quote" />
@@ -159,7 +160,9 @@ export async function DealTab({ ctx, header, editable, staff, manager }: { ctx: 
           }
         />
         {quotes.length === 0 ? (
-          <EmptyState title={t('No proposal yet')}>{t('Design the system in Pylon, then record the version you send to the customer here.')}</EmptyState>
+          <EmptyState title={t('No proposal yet')}>
+            {pylonConnected ? t('Design the system in Pylon. Each priced design appears here by itself as a quote version, and follows what you change in Pylon.') : t('Design the system in Pylon, then record the version you send to the customer here.')}
+          </EmptyState>
         ) : (
           <Table head={[t('Version'), t('System|solar'), t('Total'), t('Deposit'), t('File'), t('Status'), '']}>
             {quotes.map((q) => (

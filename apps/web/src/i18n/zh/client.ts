@@ -342,4 +342,5 @@ export const client: Catalogue = {
   'New notifications': '新通知',
   'and {n} more': '还有 {n} 条',
   'Close them all': '全部关闭',
+  Dismiss: '知道了',
 };

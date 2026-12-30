@@ -4,7 +4,7 @@ import { pages } from '../../../apps/web/src/i18n/zh/pages';
 import { NO_COMPANY_DETAILS, NOTICE_FIELDS, whyNoInvoice } from '../src/domain';
 import { createTranslator } from '../src/i18n';
 import { records } from '../src/i18n/records';
-import { forPeople, pageTexts, serviceTexts, untranslatable, type TextInCode } from './texts-in-code';
+import { forPeople, labelTexts, pageTexts, serviceTexts, untranslatable, type TextInCode } from './texts-in-code';
 
 const everything = { ...records, ...client, ...pages };
 const list = (texts: TextInCode[]) => [...new Map(texts.map((x) => [x.text, `${x.where}  ${JSON.stringify(x.text)}`])).values()].sort();
@@ -34,6 +34,12 @@ describe('the Chinese texts', () => {
     const shapes = new Set(Object.keys(records).map(shape));
     const told = (text: string) => ['甲', '7'].some((value) => !forPeople(retell(text.replace(/\{\w+\}/g, value)).replace(SAME, '')));
     const missing = serviceTexts().filter((x) => x.text.split('\n').some((line) => forPeople(line.replace(SAME, '').replace(/\{\w+\}/g, '')) && !shapes.has(shape(line)) && !told(line)));
+    expect(list(missing)).toEqual([]);
+  });
+
+  it('are there word for word for the labels a page looks up by their key', () => {
+    // "Goods to order" is not "Goods" and "{missing} to order": a label is one entry of its own.
+    const missing = labelTexts().filter((x) => forPeople(x.text.replace(SAME, '')) && !(x.text in everything));
     expect(list(missing)).toEqual([]);
   });
 

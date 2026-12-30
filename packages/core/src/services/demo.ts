@@ -16,7 +16,7 @@ import { stageUpload, uploadDocument } from './documents';
 import { acceptHandoff, pushOrder } from './handoff';
 import { createInstaller } from './installers';
 import { ingestLeads } from './intake';
-import { addOpsNote, askForBalance, confirmFinalPayment, confirmInstallDate, markJobDone, setRebateApplied, setRebateReceived, updateOpsJob } from './operations';
+import { addOpsNote, confirmFinalPayment, confirmInstallDate, markJobDone, runOperationsReminders, sayBalancePaid, setRebateApplied, setRebateReceived, updateOpsJob } from './operations';
 import { openJob, setIntent } from './pipeline';
 import { addJobCost } from './costs';
 import { addPurchaseLine, arrivalGroup, changeJobLine, createEquipment, createPurchaseOrder, createSupplier, markListChecked, markPurchaseArrived, markPurchasePaid, setJobEquipment } from './purchasing';
@@ -319,7 +319,8 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
   await arrive(williamPo, ago(1, 3), null, { job: main }, [panel, hybrid15]);
   await addOpsNote(as('ops', ago(1, 2)), { orderId: william, body: 'Battery is on back order with the supplier: confirmed for the delivery date, check again two days before.' });
 
-  // Installed last week. The certificate went on file the next day and sales was asked to collect the balance: it has not come in.
+  // Installed last week. The letter that thanked the customer asked for the balance as well. It was not paid by its
+  // day, so it went to the salesperson to collect. The certificate went on file the day after the job; it holds nothing up.
   const ava = await enquiry(ago(40, 2), { firstName: 'Ava', lastName: 'Mitchell', phone: '0491 573 118', email: 'ava.mitchell@example.com', address: '52 Stringybark Rd', suburb: 'Hornsby Heights', postcode: '2077', components: ['Solar'], monthlyBill: 310 });
   await take(ava, 'alex', ago(40, 1), 'advertising');
   await call(ava, 'alex', ago(39, 2), 'Straightforward single-storey job. Wants it done before the school holidays.');
@@ -331,8 +332,8 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
   await confirmInstallDate(as('ops', ago(24, 2)), { orderId: ava, confirmed: true });
   await markJobDone(as('ops', ago(9, 1)), { orderId: ava });
   await certificate(ava, ago(8, 3));
-  await askForBalance(as('ops', ago(8, 2)), { orderId: ava });
   await setRebateApplied(as('ops', ago(7, 3)), { orderId: ava, applied: true, amountCents: 228_000, method: 'STANDARD' });
+  await runOperationsReminders(systemCtx(db, 'System', () => ago(1, 2)));
 
   // All the way through: installed, paid, closed.
   const oliver = await enquiry(ago(60, 2), { firstName: 'Oliver', lastName: 'King', phone: '0491 574 902', email: 'oliver.king@example.com', address: '8 Scribbly Gum Pl', suburb: 'Baulkham Hills', postcode: '2153', components: ['Solar', 'Battery'], monthlyBill: 480 });
@@ -354,7 +355,8 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
   await markJobDone(as('ops', ago(25, 1)), { orderId: oliver });
   await addJobCost(as('finance', ago(24, 6)), { orderId: oliver, kind: 'INSTALLATION', amountCents: 97_500, note: 'Electrician’s invoice' });
   await certificate(oliver, ago(24, 5));
-  await askForBalance(as('ops', ago(24, 4)), { orderId: oliver });
+  // The salesperson heard from the customer that the balance was paid; finance found it in the account.
+  await sayBalancePaid(as('sam', ago(21, 4)), { orderId: oliver, note: 'Paid by transfer this morning.' });
   await setRebateApplied(as('ops', ago(24, 3)), { orderId: oliver, applied: true, amountCents: 285_000, method: 'NEXT_DAY' });
   await setRebateReceived(as('ops', ago(22, 3)), { orderId: oliver, received: true });
   await confirmFinalPayment(as('finance', ago(21, 2)), { orderId: oliver, amountCents: 2_061_000, receivedOn: dateOnly(ago(21)), note: 'DEMO' });

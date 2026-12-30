@@ -1,7 +1,7 @@
 // What operations does with an order after accepting it: keeping the record of what has been
 // arranged, telling the customer the dates, marking the job as done, and closing it when the
-// final payment has arrived. The managers read all of it and change none of it; sales does not
-// follow it.
+// final payment has arrived. The managers read all of it and change none of it. The salesperson
+// reads how far the job has got (services/status.ts) and collects a balance that was not paid.
 import type { Db, DbOrTx, OpsJob, Prisma, Tx } from '@bluven/db';
 import { inTx, nowOf, systemCtx, type Ctx, type UserActor } from '../context';
 import { getConfig } from '../config';
@@ -15,6 +15,7 @@ import {
   addWorkingDays,
   can,
   formatAddress,
+  formatBsb,
   formatCents,
   formatDateOnly,
   fullName,
@@ -32,6 +33,7 @@ import {
   type OpsTodo,
   type OrderStage,
   type RebateMethod,
+  type CompanyDetails,
   type JobSupply,
   type SupplyState,
 } from '../domain';
@@ -41,13 +43,13 @@ import { addActivity } from './activity';
 import { audit, diff } from './audit';
 import { createInstaller, type InstallerInput } from './installers';
 import { withJobLock } from './jobs';
-import { getOperationsSettings, listNotices, queueNotice, type NoticeView, type QueueOutcome } from './notices';
-import { managerIds, notifyRoles, notifyUsers } from './notify';
-import { lockOrder, loadOrderState, orderHref, readsOpsSide, requireOrderView, syncOrderStage, type OrderState } from './orders';
+import { asksForBalance, customerAskedForBalance, getOperationsSettings, listNotices, queueNotice, type NoticeView, type OperationsSettings, type QueueOutcome } from './notices';
+import { managerIds, notifyRoles, notifyUsers, userIdsWithRoles } from './notify';
+import { lockOrder, lockOrderForStaff, loadOrderState, orderHref, readsOpsSide, requireOrderView, syncOrderStage, type OrderState } from './orders';
 import { CERTIFICATE_DOC_TYPE, CURRENT_DOCUMENT } from './reference';
 import { fixJobPrices } from './costs';
 import { cleanupStaged, type StagedFile } from './documents';
-import { settleInvoice } from './invoices';
+import { getCompanyDetails, holdInvoiceAfterFailure, resettleInvoice, settleInvoice } from './invoices';
 import { settleStockAtJobDone } from './joblist';
 import { jobSupplies, loadJobSupply, supplyOfJob, type JobSupplyView } from './supply';
 import { completeSystemTasks } from './timeline';
@@ -296,39 +298,157 @@ export async function sendScheduleNotice(ctx: Ctx, input: { orderId: string }): 
 // Job done, the balance and the rebate
 // ---------------------------------------------------------------------------
 
-/** Whether the certificate of compliance is on the order. The balance is asked for once it is. */
+/** Whether the certificate of compliance is on the order. It is filed when it is ready and holds nothing up. */
 export async function certificateOnFile(db: DbOrTx, orderId: string): Promise<boolean> {
   return !!(await db.document.findFirst({ where: { orderId, type: { key: CERTIFICATE_DOC_TYPE }, ...CURRENT_DOCUMENT }, select: { id: true } }));
 }
 
 /**
- * Operations marks the installation as done. The customer is thanked and the managers are told.
- * The balance is not asked for here: that waits for the certificate of compliance. Two clocks
- * start: for the reminder to apply for the rebate, and for the one that the balance has not been
- * asked for yet.
+ * How long the thank-you e-mail waits before it goes out. A job that was marked as done by
+ * mistake can be put back in that time without the customer having been asked for money.
  */
-export async function markJobDone(ctx: Ctx, input: { orderId: string }): Promise<void> {
+export const THANK_YOU_DELAY_MINUTES = 10;
+
+export interface ExpectedBalance {
+  /** The total of the proposal the customer accepted. Null: the CRM does not know it. */
+  totalCents: number | null;
+  /** The deposit as it came in. Null: none on record. */
+  depositCents: number | null;
+  /** The total less the deposit: what should still come in. Null when either is not known. */
+  balanceCents: number | null;
+}
+
+/** What should still come in for a job once it is installed. */
+export async function expectedBalance(db: DbOrTx, orderId: string): Promise<ExpectedBalance> {
+  const order = await db.order.findUniqueOrThrow({
+    where: { id: orderId },
+    select: {
+      quotes: { where: { isAccepted: true }, take: 1, select: { totalCents: true } },
+      deposits: { where: { status: { in: ['PENDING', 'CONFIRMED'] } }, orderBy: { submittedAt: 'desc' }, take: 1, select: { amountCents: true, receivedAmountCents: true } },
+    },
+  });
+  const totalCents = order.quotes[0]?.totalCents || null;
+  const depositCents = order.deposits[0] ? (order.deposits[0].receivedAmountCents ?? order.deposits[0].amountCents) : null;
+  return { totalCents, depositCents, balanceCents: totalCents !== null && depositCents !== null ? Math.max(0, totalCents - depositCents) : null };
+}
+
+/** The day by which the customer is asked to pay the balance: the working days they are given, from the day the job was done. */
+export function balanceDueOn(jobDoneAt: Date | null, settings: Pick<OperationsSettings, 'balanceDays'>, timeZone: string): Date | null {
+  return jobDoneAt ? addWorkingDays(todayDateOnly(jobDoneAt, timeZone), settings.balanceDays) : null;
+}
+
+/**
+ * Why nobody asks the customer for the balance when a job is done: the company's own thank-you
+ * says nothing of it, the e-mail is switched off, or it cannot go out. What the timeline says, the
+ * note on the salesperson's task, and what the salesperson is told.
+ */
+const NOBODY_ASKED = {
+  SILENT: {
+    said: 'The thank-you e-mail does not ask for the balance, so the salesperson is to ask for it.',
+    note: 'The thank-you e-mail does not ask for the balance.',
+    body: 'The installation is done. The thank-you e-mail does not ask for the balance: please ask the customer for the balance.',
+  },
+  OFF: {
+    said: 'The thank-you e-mail is switched off, so the salesperson is to ask for it.',
+    note: 'The thank-you e-mail is switched off.',
+    body: 'The installation is done. The thank-you e-mail is switched off: please ask the customer for the balance.',
+  },
+  HELD: {
+    said: 'The e-mail that asks the customer for the balance could not go out, so the salesperson is to ask for it.',
+    note: 'The e-mail that asks the customer for the balance could not go out.',
+    body: 'The installation is done. The e-mail that asks the customer for the balance could not go out: please ask the customer for the balance.',
+  },
+} as const;
+
+/** What the thank-you e-mail says about the balance and how to pay it. */
+function balanceWords(orderNo: string, askedCents: number | null, dueOn: Date, company: CompanyDetails): { balance: string; payment_details: string } {
+  if (askedCents === 0) return { balance: 'Your system is paid in full: there is nothing left to pay.', payment_details: 'Thank you for your payment.' };
+  const by = formatDateOnly(dueOn);
+  return {
+    balance: askedCents === null ? `The remaining balance is now due. Please pay it by ${by}.` : `The remaining balance of ${formatCents(askedCents)} is now due. Please pay it by ${by}.`,
+    payment_details:
+      company.bsb && company.accountNumber
+        ? [`Please pay by bank transfer to ${company.accountName || company.legalName || 'our account'}:`, `BSB ${formatBsb(company.bsb)}, account ${company.accountNumber}`, `Reference ${orderNo}`].join('\n')
+        : `Please pay to the account on your contract and give ${orderNo} as the reference. If you do not have the details at hand, reply to this e-mail and we will send them to you.`,
+  };
+}
+
+/** The balance goes to the salesperson to collect: they get a task for it and are told. */
+async function handBalanceToSales(tx: Tx, ctx: Ctx, order: Pick<OrderState, 'id' | 'orderNo' | 'ownerId'>, how: { byId: string | null; note: string; body: string }): Promise<void> {
+  const now = nowOf(ctx);
+  const job = await tx.opsJob.findUniqueOrThrow({ where: { orderId: order.id }, select: { balanceChaseAskedAt: true } });
+  // The day it first went to them stays: that is how long they have had it.
+  await tx.opsJob.update({ where: { orderId: order.id }, data: { ...(job.balanceChaseAskedAt ? {} : { balanceChaseAskedAt: now, balanceChaseAskedById: how.byId }), balancePaidSaidAt: null, balancePaidSaidById: null } });
+  await tx.task.create({
+    data: { id: newId('tsk'), orderId: order.id, assigneeId: order.ownerId, title: 'Ask the customer for the balance', notes: how.note, dueAt: now, kind: 'BALANCE', remindedAt: now, createdById: how.byId, createdAt: now },
+  });
+  await notifyUsers(tx, ctx, order.ownerId ? [order.ownerId] : await managerIds(tx), {
+    type: 'ops.balance_chase',
+    title: `${order.orderNo}: please ask the customer for the balance`,
+    body: how.body,
+    href: orderHref(order.id),
+    orderId: order.id,
+  });
+}
+
+export interface JobDoneInput {
+  orderId: string;
+  /** What the customer is asked to pay. Left out: what the order says is still open. Null: asked without an amount. Zero: nothing is left to pay. */
+  balanceCents?: number | null;
+}
+
+/**
+ * Operations marks the installation as done. The customer is thanked by e-mail and asked for the
+ * balance in the same letter, to be paid within the working days set for it; the salesperson and
+ * the managers are told. The certificate of compliance is filed when it is ready and holds
+ * nothing up. When the e-mail cannot go out, nobody has asked the customer: then the balance is
+ * the salesperson's to collect from the start.
+ */
+export async function markJobDone(ctx: Ctx, input: JobDoneInput): Promise<void> {
   const actor = requireOps(ctx);
+  if (input.balanceCents != null && (!Number.isInteger(input.balanceCents) || input.balanceCents < 0)) {
+    const errors = new FieldErrors();
+    errors.add('balance', 'Enter what the customer still has to pay, or leave it empty.');
+    errors.throwIfAny();
+  }
   await inTx(ctx.db, async (tx) => {
     const order = await lockForOperations(tx, input.orderId, ['IN_PROGRESS']);
     const now = nowOf(ctx);
     // While the job still holds its goods: what it used leaves the warehouse, the rest is free stock.
     // What goes to stock does so at the moment written as the job done.
     const stock = await settleStockAtJobDone(tx, ctx, order.id, now);
+    const asked = input.balanceCents === undefined ? (await expectedBalance(tx, order.id)).balanceCents : input.balanceCents;
     await tx.order.update({ where: { id: order.id }, data: { jobDoneAt: now, jobDoneById: actor.id } });
-    await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'HANDOFF', summary: 'Job done' });
+    await tx.opsJob.update({
+      where: { orderId: order.id },
+      data: { balanceAskedCents: asked, balanceChaseAskedAt: null, balanceChaseAskedById: null, balancePaidSaidAt: null, balancePaidSaidById: null, balanceRemindedAt: null, rebateRemindedAt: null, updatedById: actor.id },
+    });
+    const settings = await getOperationsSettings(tx);
+    const dueOn = balanceDueOn(now, settings, getConfig().timeZone)!;
+    // The company's own text may thank the customer without a word about the balance: then nobody has asked them.
+    const inWriting = asksForBalance(settings.notices.JOB_DONE.body);
+    const outcome = await queueNotice(tx, ctx, order.id, 'JOB_DONE', {
+      values: balanceWords(order.orderNo, asked, dueOn, await getCompanyDetails(tx)),
+      payload: { balance: asked === 0 ? 'none' : inWriting ? 'asked' : 'not_asked' },
+      sendAt: new Date(now.getTime() + THANK_YOU_DELAY_MINUTES * 60_000),
+    });
+    const customerIsAsked = outcome === 'queued' && inWriting;
+    const unasked = NOBODY_ASKED[outcome === 'queued' ? 'SILENT' : outcome === 'off' ? 'OFF' : 'HELD'];
+    const asks = asked === 0 ? 'Nothing is left to pay.' : customerIsAsked ? `The customer is asked by e-mail to pay ${asked === null ? 'the balance' : `the balance of ${formatCents(asked)}`} by ${formatDateOnly(dueOn)}.` : unasked.said;
+    await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'HANDOFF', summary: 'Job done', body: asks });
     if (stock.length > 0) await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'HANDOFF', summary: 'Stock after the job', body: stock.join('\n'), payload: { items: ['purchase'] }, opsSide: true });
     await syncOrderStage(tx, ctx, order.id);
-    await audit(tx, ctx, { action: 'ops.job_done', entityType: 'Order', entityId: order.id, orderId: order.id, customerId: order.customerId, summary: `${order.orderNo}: job done`, after: { jobDoneAt: now } });
-    await queueNotice(tx, ctx, order.id, 'JOB_DONE');
-    // What operations has done on a job is theirs and the managers' to see, not the salesperson's.
-    await notifyUsers(tx, ctx, await managerIds(tx), {
+    await audit(tx, ctx, { action: 'ops.job_done', entityType: 'Order', entityId: order.id, orderId: order.id, customerId: order.customerId, summary: `${order.orderNo}: job done`, after: { jobDoneAt: now, balanceAskedCents: asked, balanceDueOn: dueOn } });
+    await notifyUsers(tx, ctx, [order.ownerId, ...(await managerIds(tx))], {
       type: 'ops.job_done',
       title: `${order.orderNo}: the installation is done`,
-      body: 'The balance is asked for once the certificate of compliance is on file.',
+      body: asks,
       href: orderHref(order.id),
       orderId: order.id,
     });
+    if (asked !== 0 && !customerIsAsked) {
+      await handBalanceToSales(tx, ctx, order, { byId: null, note: unasked.note, body: unasked.body });
+    }
   });
 }
 
@@ -404,81 +524,198 @@ function requireAccountAccess(ctx: Ctx): UserActor {
   return ctx.actor;
 }
 
+/** The job is installed and its balance is open: the only time the steps around the balance mean anything. */
+async function lockForBalance(tx: Tx, orderId: string) {
+  const order = await lockForOperations(tx, orderId, ['INSTALLED']);
+  const job = await tx.opsJob.findUniqueOrThrow({ where: { orderId: order.id } });
+  return { order, job };
+}
+
 /**
- * The balance is asked for once the certificate of compliance is on the order, and not before.
- * Operations (or finance) starts it; it is the salesperson who asks the customer, so they get a
- * task for it, and the certificate to pass on. From that day the customer has the working days
- * set for the balance. When the money has not come in, the same step asks the salesperson again,
- * and the days start afresh.
+ * Operations or finance hands the balance to the salesperson before its day, or asks them again
+ * when they have had it and the money is still not there. On the day the customer was given, a
+ * balance that has not come in goes to the salesperson by itself (see runOperationsReminders).
  */
 export async function askForBalance(ctx: Ctx, input: { orderId: string; note?: string }): Promise<void> {
   const actor = requireAccountAccess(ctx);
   const note = (input.note ?? '').trim().slice(0, 2000);
   await inTx(ctx.db, async (tx) => {
-    const order = await lockForOperations(tx, input.orderId, ['INSTALLED']);
-    if (!(await certificateOnFile(tx, order.id))) throw new ConflictError('File the certificate of compliance first. The balance is asked for once it is on the order.');
+    const { order, job } = await lockForBalance(tx, input.orderId);
+    if (job.balanceAskedCents === 0) throw new ConflictError('Nothing is left to pay on this job. Close it instead.');
+    const again = !!job.balanceChaseAskedAt;
     const now = nowOf(ctx);
     if (await tx.task.findFirst({ where: { orderId: order.id, kind: 'BALANCE', status: 'OPEN' }, select: { id: true } })) {
-      throw new ConflictError('The salesperson already has an open task to ask for the balance.');
+      // Their task to collect it is still open: a second one would only be in the way. They are told again.
+      await notifyUsers(tx, ctx, order.ownerId ? [order.ownerId] : await managerIds(tx), {
+        type: 'ops.balance_chase',
+        title: `${order.orderNo}: the balance has still not arrived`,
+        body: note || 'Please ask the customer for it again.',
+        href: orderHref(order.id),
+        orderId: order.id,
+      });
+    } else {
+      await handBalanceToSales(tx, ctx, order, { byId: actor.id, note, body: note || (again ? 'The final payment has still not arrived.' : 'The installation is done and the final payment has not arrived. Please ask the customer for it.') });
     }
-    const { balanceChaseAskedAt: before } = await tx.opsJob.findUniqueOrThrow({ where: { orderId: order.id }, select: { balanceChaseAskedAt: true } });
-    // Asking again gives the customer the days again, and operations their reminder after them.
-    await tx.opsJob.update({ where: { orderId: order.id }, data: { balanceChaseAskedAt: now, balanceChaseAskedById: actor.id, balanceRemindedAt: null } });
-    await tx.task.create({
-      data: { id: newId('tsk'), orderId: order.id, assigneeId: order.ownerId, title: 'Ask the customer for the balance', notes: note, dueAt: now, kind: 'BALANCE', remindedAt: now, createdById: actor.id, createdAt: now },
-    });
-    const summary = before ? 'Sales asked again to collect the balance' : 'Balance asked for: sales to collect it from the customer';
+    const summary = again ? 'Sales asked again to collect the balance' : 'Balance handed to sales to collect from the customer';
     await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'HANDOFF', summary, body: note });
-    await audit(tx, ctx, { action: 'ops.balance_chase', entityType: 'Order', entityId: order.id, orderId: order.id, customerId: order.customerId, summary: `${order.orderNo}: ${summary.charAt(0).toLowerCase()}${summary.slice(1)}`, before: { askedAt: before }, after: { askedAt: now, note } });
-    await notifyUsers(tx, ctx, order.ownerId ? [order.ownerId] : await managerIds(tx), {
+    await audit(tx, ctx, { action: 'ops.balance_chase', entityType: 'Order', entityId: order.id, orderId: order.id, customerId: order.customerId, summary: `${order.orderNo}: ${summary.charAt(0).toLowerCase()}${summary.slice(1)}`, before: { withSalesAt: job.balanceChaseAskedAt }, after: { withSalesAt: job.balanceChaseAskedAt ?? now, note } });
+  });
+}
+
+/**
+ * Takes back a balance that was handed to the salesperson before its day, by mistake: the
+ * customer's days run on. Once the day has come the balance is the salesperson's by the rule,
+ * and so it is when the thank-you e-mail never asked the customer.
+ */
+export async function takeBalanceBack(ctx: Ctx, input: { orderId: string }): Promise<void> {
+  requireAccountAccess(ctx);
+  await inTx(ctx.db, async (tx) => {
+    const { order, job } = await lockForBalance(tx, input.orderId);
+    if (!job.balanceChaseAskedAt) return;
+    const settings = await getOperationsSettings(tx);
+    const timeZone = getConfig().timeZone;
+    const { jobDoneAt } = await tx.order.findUniqueOrThrow({ where: { id: order.id }, select: { jobDoneAt: true } });
+    const dueOn = balanceDueOn(jobDoneAt, settings, timeZone);
+    if (!dueOn || todayDateOnly(nowOf(ctx), timeZone) >= dueOn) throw new ConflictError('The day the customer was given has come, so the balance stays with the salesperson.');
+    if (!(await customerAskedForBalance(tx, order.id, jobDoneAt))) throw new ConflictError('Nobody has asked the customer for the balance by e-mail, so it stays with the salesperson.');
+    await tx.opsJob.update({ where: { orderId: order.id }, data: { balanceChaseAskedAt: null, balanceChaseAskedById: null, balancePaidSaidAt: null, balancePaidSaidById: null } });
+    await tx.task.updateMany({ where: { orderId: order.id, kind: 'BALANCE', status: 'OPEN' }, data: { status: 'CANCELLED' } });
+    const summary = 'Balance taken back from sales';
+    await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'HANDOFF', summary, body: `The customer has until ${formatDateOnly(dueOn)} to pay.` });
+    await audit(tx, ctx, { action: 'ops.balance_chase_undone', entityType: 'Order', entityId: order.id, orderId: order.id, customerId: order.customerId, summary: `${order.orderNo}: balance taken back from sales`, before: { withSalesAt: job.balanceChaseAskedAt }, after: { withSalesAt: null } });
+    await notifyUsers(tx, ctx, [order.ownerId], {
       type: 'ops.balance_chase',
-      title: `${order.orderNo}: please ask the customer for the balance`,
-      body: note || (before ? 'The final payment has still not arrived.' : 'The installation is done and the certificate of compliance is on file. Pass it on to the customer and ask for the final payment.'),
+      title: `${order.orderNo}: no need to ask for the balance yet`,
+      body: `It was handed to you by mistake. The customer has until ${formatDateOnly(dueOn)} to pay.`,
       href: orderHref(order.id),
       orderId: order.id,
     });
   });
 }
 
+/** Tells whoever sees the account, each once: finance where they find the payments, operations on the job. */
+async function tellAccounts(tx: Tx, ctx: Ctx, order: Pick<OrderState, 'id'>, n: { type: string; title: string; body: string }): Promise<void> {
+  const finance = await userIdsWithRoles(tx, ['FINANCE']);
+  const ops = (await userIdsWithRoles(tx, ['OPS'])).filter((id) => !finance.includes(id));
+  await notifyUsers(tx, ctx, finance, { ...n, href: '/finance?tab=final', orderId: order.id });
+  await notifyUsers(tx, ctx, ops, { ...n, href: `/ops/orders/${order.id}#after`, orderId: order.id });
+}
+
+/**
+ * The salesperson says that the customer has paid the balance. They do not see the account, so
+ * nothing is closed here: operations and finance are asked to check, and confirm the final
+ * payment when it is there. The task to ask the customer is done with this.
+ */
+export async function sayBalancePaid(ctx: Ctx, input: { orderId: string; note?: string }): Promise<void> {
+  const note = (input.note ?? '').trim().slice(0, 1000);
+  await inTx(ctx.db, async (tx) => {
+    const order = await lockOrderForStaff(tx, ctx, input.orderId);
+    if (order.sideState !== 'NONE' || order.stage !== 'INSTALLED') throw new ConflictError(order.stage === 'COMPLETED' ? 'The final payment has been confirmed already.' : 'This order is not waiting for its balance.');
+    const job = await tx.opsJob.findUniqueOrThrow({ where: { orderId: order.id } });
+    if (job.balancePaidSaidAt) return;
+    const now = nowOf(ctx);
+    const by = ctx.actor.kind === 'user' ? ctx.actor.id : null;
+    await tx.opsJob.update({ where: { orderId: order.id }, data: { balancePaidSaidAt: now, balancePaidSaidById: by } });
+    // Closed at the moment that is recorded: taking this back opens them again.
+    await tx.task.updateMany({ where: { orderId: order.id, status: 'OPEN', kind: 'BALANCE' }, data: { status: 'DONE', completedAt: now, completedById: by } });
+    const summary = 'The customer says the balance is paid';
+    await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'DEPOSIT', summary, body: note });
+    await audit(tx, ctx, { action: 'ops.balance_said_paid', entityType: 'Order', entityId: order.id, orderId: order.id, customerId: order.customerId, summary: `${order.orderNo}: the customer says the balance is paid`, after: { saidAt: now, note } });
+    await tellAccounts(tx, ctx, order, { type: 'ops.balance_said_paid', title: `${order.orderNo}: the customer says the balance is paid`, body: note || 'Check the account, and confirm the final payment when it is there.' });
+  });
+}
+
+/** The salesperson takes back that the customer has paid, said by mistake. A task this had closed is open again. */
+export async function unsayBalancePaid(ctx: Ctx, input: { orderId: string }): Promise<void> {
+  await inTx(ctx.db, async (tx) => {
+    const order = await lockOrderForStaff(tx, ctx, input.orderId);
+    if (order.sideState !== 'NONE' || order.stage !== 'INSTALLED') throw new ConflictError(order.stage === 'COMPLETED' ? 'The final payment has been confirmed already.' : 'This order is not waiting for its balance.');
+    const job = await tx.opsJob.findUniqueOrThrow({ where: { orderId: order.id } });
+    if (!job.balancePaidSaidAt) return;
+    await tx.opsJob.update({ where: { orderId: order.id }, data: { balancePaidSaidAt: null, balancePaidSaidById: null } });
+    // Closed at the very moment it was said: that one is open again.
+    await tx.task.updateMany({ where: { orderId: order.id, kind: 'BALANCE', status: 'DONE', completedAt: job.balancePaidSaidAt }, data: { status: 'OPEN', completedAt: null, completedById: null } });
+    const summary = 'Taken back: the balance is not paid after all';
+    await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'DEPOSIT', summary });
+    await audit(tx, ctx, { action: 'ops.balance_said_paid_undone', entityType: 'Order', entityId: order.id, orderId: order.id, customerId: order.customerId, summary: `${order.orderNo}: taken back that the customer has paid the balance`, before: { saidAt: job.balancePaidSaidAt }, after: { saidAt: null } });
+    await tellAccounts(tx, ctx, order, { type: 'ops.balance_said_paid', title: `${order.orderNo}: the balance is not paid after all`, body: 'The salesperson took back that the customer has paid. There is nothing to check.' });
+  });
+}
+
+/**
+ * Whoever sees the account has looked for the payment the salesperson spoke of, and it is not
+ * there. The balance goes back to the salesperson, with a new task to ask the customer.
+ */
+export async function reportBalanceNotArrived(ctx: Ctx, input: { orderId: string; note?: string }): Promise<void> {
+  const actor = requireAccountAccess(ctx);
+  const note = (input.note ?? '').trim().slice(0, 2000);
+  await inTx(ctx.db, async (tx) => {
+    const { order, job } = await lockForBalance(tx, input.orderId);
+    if (!job.balancePaidSaidAt) throw new ConflictError('Nobody has said that this balance is paid.');
+    await handBalanceToSales(tx, ctx, order, { byId: actor.id, note: note || 'The payment the customer spoke of has not arrived.', body: note || 'The payment the customer spoke of is not in the account. Please ask them again.' });
+    const summary = 'The balance has not arrived: back to sales';
+    await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'DEPOSIT', summary, body: note });
+    await audit(tx, ctx, { action: 'ops.balance_not_arrived', entityType: 'Order', entityId: order.id, orderId: order.id, customerId: order.customerId, summary: `${order.orderNo}: the balance the customer spoke of has not arrived`, before: { saidAt: job.balancePaidSaidAt }, after: { saidAt: null, note } });
+  });
+}
+
 export interface FinalPaymentInput {
   orderId: string;
-  /** What arrived. Left out when only the fact is known. */
-  amountCents?: number | null;
+  /** What arrived. */
+  amountCents: number | null;
+  /** Left out: today. */
   receivedOn?: Date | null;
   note?: string;
+}
+
+/** Checks what was typed about a final payment, for confirming it and for correcting it. */
+function cleanFinalPayment(ctx: Ctx, input: FinalPaymentInput): { amountCents: number; receivedOn: Date; note: string } {
+  const errors = new FieldErrors();
+  const today = todayDateOnly(nowOf(ctx), getConfig().timeZone);
+  // Without the amount the invoice would have to make one up: it would say "paid in full" whatever came in.
+  if (input.amountCents === null || !Number.isInteger(input.amountCents) || input.amountCents <= 0) errors.add('amount', 'Enter the amount that arrived.');
+  const receivedOn = input.receivedOn ?? today;
+  if (receivedOn > today) errors.add('receivedOn', 'This date cannot be in the future.');
+  errors.throwIfAny();
+  return { amountCents: input.amountCents!, receivedOn, note: (input.note ?? '').trim().slice(0, 1000) };
+}
+
+/** A payment cannot have come in before there was an order to pay for. */
+async function notBeforeTheOrder(tx: Tx, orderId: string, receivedOn: Date): Promise<void> {
+  const { createdAt } = await tx.order.findUniqueOrThrow({ where: { id: orderId }, select: { createdAt: true } });
+  if (receivedOn < todayDateOnly(createdAt, getConfig().timeZone)) {
+    const errors = new FieldErrors();
+    errors.add('receivedOn', 'This date is before the order came in. Check the year.');
+    errors.throwIfAny();
+  }
 }
 
 /**
  * The final payment has arrived: operations or finance says so, and the job is closed. Finance
  * is told, as are the salesperson and the managers. The customer gets the invoice, unless
- * something about it is in doubt: finance is told what.
+ * something about it is in doubt: finance is told what. The invoice is dealt with after the
+ * payment is on record, so that nothing about an invoice can undo a payment.
  */
 export async function confirmFinalPayment(ctx: Ctx, input: FinalPaymentInput): Promise<void> {
   const actor = requireAccountAccess(ctx);
-  const errors = new FieldErrors();
-  const now = nowOf(ctx);
-  const today = todayDateOnly(now, getConfig().timeZone);
-  const amountCents = input.amountCents ?? null;
-  if (amountCents !== null && amountCents <= 0) errors.add('amount', 'Enter the amount that arrived, or leave it empty.');
-  const receivedOn = input.receivedOn ?? today;
-  if (receivedOn > today) errors.add('receivedOn', 'This date cannot be in the future.');
-  const note = (input.note ?? '').trim().slice(0, 1000);
-  errors.throwIfAny();
-  const written: StagedFile[] = [];
-  await inTx(ctx.db, async (tx) => {
+  const { amountCents, receivedOn, note } = cleanFinalPayment(ctx, input);
+  const order = await inTx(ctx.db, async (tx) => {
     const order = await lockForOperations(tx, input.orderId, ['INSTALLED']);
+    await notBeforeTheOrder(tx, order.id, receivedOn);
+    const now = nowOf(ctx);
     await tx.order.update({ where: { id: order.id }, data: { completedAt: now, completedById: actor.id } });
     // What the job's goods cost is fixed at today's prices; nothing of it goes on the timeline sales sees.
     await fixJobPrices(tx, order.id);
     await tx.opsJob.update({ where: { orderId: order.id }, data: { finalAmountCents: amountCents, finalReceivedOn: receivedOn, finalNote: note, updatedById: actor.id } });
-    await completeSystemTasks(tx, ctx, order.id, ['BALANCE']);
-    const summary = `Final payment${amountCents !== null ? ` of ${formatCents(amountCents)}` : ''} received on ${formatDateOnly(receivedOn)}: job closed`;
+    // Closed at the moment of the payment: taking the payment back opens these again.
+    await tx.task.updateMany({ where: { orderId: order.id, status: 'OPEN', kind: 'BALANCE' }, data: { status: 'DONE', completedAt: now, completedById: actor.id } });
+    const summary = `Final payment of ${formatCents(amountCents)} received on ${formatDateOnly(receivedOn)}: job closed`;
     await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'DEPOSIT', summary, body: note });
     await syncOrderStage(tx, ctx, order.id);
     await audit(tx, ctx, { action: 'ops.final_payment', entityType: 'Order', entityId: order.id, orderId: order.id, customerId: order.customerId, summary: `${order.orderNo}: ${summary.charAt(0).toLowerCase()}${summary.slice(1)}`, after: { amountCents, receivedOn, note } });
     await notifyRoles(tx, ctx, ['FINANCE'], {
       type: 'payment.final',
-      title: `Final payment received: ${order.orderNo}${amountCents !== null ? `, ${formatCents(amountCents)}` : ''}`,
+      title: `Final payment received: ${order.orderNo}, ${formatCents(amountCents)}`,
       body: 'The job is closed.',
       href: '/finance?tab=closed',
       orderId: order.id,
@@ -489,7 +726,113 @@ export async function confirmFinalPayment(ctx: Ctx, input: FinalPaymentInput): P
       href: orderHref(order.id),
       orderId: order.id,
     });
-    await settleInvoice(tx, ctx, order, written);
+    return order;
+  });
+  const written: StagedFile[] = [];
+  try {
+    await inTx(ctx.db, async (tx) => {
+      await lockOrder(tx, order.id);
+      const closed = await loadOrderState(tx, order.id);
+      // Somebody took the payment back in the meantime: then there is nothing to invoice for.
+      if (closed?.stage === 'COMPLETED' && closed.sideState === 'NONE') await settleInvoice(tx, ctx, closed, written);
+    });
+  } catch (e) {
+    await cleanupStaged(written);
+    console.error('[invoice] not settled after the final payment', e);
+    await holdInvoiceAfterFailure(ctx, order).catch(() => undefined);
+  }
+}
+
+/**
+ * Corrects what was recorded about a final payment: the amount, the day, the note. The job stays
+ * closed. The invoice's file is written again with the payment as it now stands, and finance is
+ * told when it no longer adds up or when the customer already holds the invoice as it was.
+ */
+export async function correctFinalPayment(ctx: Ctx, input: FinalPaymentInput): Promise<void> {
+  const actor = requireAccountAccess(ctx);
+  const { amountCents, receivedOn, note } = cleanFinalPayment(ctx, input);
+  const written: StagedFile[] = [];
+  await inTx(ctx.db, async (tx) => {
+    const order = await lockForOperations(tx, input.orderId, ['COMPLETED']);
+    await notBeforeTheOrder(tx, order.id, receivedOn);
+    const job = await tx.opsJob.findUniqueOrThrow({ where: { orderId: order.id } });
+    const before = { amountCents: job.finalAmountCents, receivedOn: job.finalReceivedOn, note: job.finalNote };
+    const change = diff(before, { amountCents, receivedOn, note });
+    if (!change) return;
+    const { completedAt } = await tx.order.findUniqueOrThrow({ where: { id: order.id }, select: { completedAt: true } });
+    await tx.opsJob.update({ where: { orderId: order.id }, data: { finalAmountCents: amountCents, finalReceivedOn: receivedOn, finalNote: note, updatedById: actor.id } });
+    // The note is not on the invoice: where only it changed, the invoice and its e-mail stand as they are.
+    const onInvoice = before.amountCents !== amountCents || before.receivedOn?.getTime() !== receivedOn.getTime();
+    const invoice = onInvoice ? await resettleInvoice(tx, ctx, order, completedAt ?? nowOf(ctx), 'CORRECTED', written) : null;
+    const summary = `Final payment corrected: ${formatCents(amountCents)} received on ${formatDateOnly(receivedOn)}`;
+    await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'DEPOSIT', summary, body: note });
+    await audit(tx, ctx, { action: 'ops.final_payment_corrected', entityType: 'Order', entityId: order.id, orderId: order.id, customerId: order.customerId, summary: `${order.orderNo}: ${summary.charAt(0).toLowerCase()}${summary.slice(1)}`, ...change });
+    await notifyRoles(tx, ctx, ['FINANCE'], {
+      type: 'payment.final',
+      title: `${order.orderNo}: the final payment was corrected to ${formatCents(amountCents)}`,
+      body: !invoice?.sent ? '' : invoice.resent ? 'The customer had been sent the invoice as it was. The corrected one goes to them as well.' : 'The customer has been sent the invoice as it was. Send them the corrected one from the order.',
+      href: `/finance/orders/${order.id}`,
+      orderId: order.id,
+    });
+  }).catch(async (e: unknown) => {
+    await cleanupStaged(written);
+    throw e;
+  });
+}
+
+/**
+ * Takes back a final payment that was confirmed by mistake. The job is open again as it stood,
+ * waiting for its balance: with the salesperson if it was, and their task open again. The prices
+ * of its goods follow the catalogue again. An invoice the CRM made for the payment is voided, one
+ * that was there before is written again without it, and an invoice e-mail that has not gone out
+ * is held back. One that has gone cannot be recalled: finance is told to write to the customer.
+ */
+export async function reopenFinalPayment(ctx: Ctx, input: { orderId: string; reason: string }): Promise<void> {
+  const actor = requireAccountAccess(ctx);
+  const reason = input.reason.trim().slice(0, 500);
+  if (!reason) {
+    const errors = new FieldErrors();
+    errors.add('reason', 'Say why the payment is taken back.');
+    errors.throwIfAny();
+  }
+  const written: StagedFile[] = [];
+  await inTx(ctx.db, async (tx) => {
+    const order = await lockForOperations(tx, input.orderId, ['COMPLETED']);
+    const job = await tx.opsJob.findUniqueOrThrow({ where: { orderId: order.id } });
+    const { completedAt } = await tx.order.findUniqueOrThrow({ where: { id: order.id }, select: { completedAt: true } });
+    await tx.order.update({ where: { id: order.id }, data: { completedAt: null, completedById: null } });
+    await tx.opsJob.update({ where: { orderId: order.id }, data: { finalAmountCents: null, finalReceivedOn: null, finalNote: '', updatedById: actor.id } });
+    // Fixed when the job was closed, and by nothing else.
+    await tx.jobEquipment.updateMany({ where: { orderId: order.id, unitPriceCents: { not: null } }, data: { unitPriceCents: null } });
+    if (completedAt) await tx.task.updateMany({ where: { orderId: order.id, kind: 'BALANCE', status: 'DONE', completedAt }, data: { status: 'OPEN', completedAt: null, completedById: null } });
+    const { sent } = await resettleInvoice(tx, ctx, order, completedAt ?? nowOf(ctx), 'TAKEN_BACK', written);
+    const summary = 'Final payment taken back: the job is open again';
+    await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'DEPOSIT', summary, body: reason });
+    await syncOrderStage(tx, ctx, order.id);
+    await audit(tx, ctx, {
+      action: 'ops.final_payment_undone',
+      entityType: 'Order',
+      entityId: order.id,
+      orderId: order.id,
+      customerId: order.customerId,
+      summary: `${order.orderNo}: final payment taken back, job open again`,
+      before: { completedAt, amountCents: job.finalAmountCents, receivedOn: job.finalReceivedOn, note: job.finalNote },
+      after: { completedAt: null, reason },
+    });
+    await notifyRoles(tx, ctx, ['FINANCE'], {
+      type: 'payment.final',
+      title: `${order.orderNo}: the final payment was taken back`,
+      body: sent ? `${reason} The customer has already been sent an invoice that counts this payment: write to them.` : reason,
+      href: '/finance?tab=final',
+      orderId: order.id,
+    });
+    await notifyUsers(tx, ctx, [order.ownerId, ...(await managerIds(tx))], {
+      type: 'payment.final',
+      title: `${order.orderNo}: the final payment was taken back, the job is open again`,
+      body: reason,
+      href: orderHref(order.id),
+      orderId: order.id,
+    });
   }).catch(async (e: unknown) => {
     await cleanupStaged(written);
     throw e;
@@ -528,13 +871,22 @@ export interface OperationsView {
     overdue: boolean;
   };
   balance: {
-    /** The certificate of compliance is on the order: the balance can be asked for. */
+    /** The certificate of compliance is on the order. It holds nothing up. */
     certificateOnFile: boolean;
-    /** When the salesperson was last asked to collect it. Null: not asked for yet. */
-    askedAt: Date | null;
-    /** The day by which it should have come in, counted from the day it was asked for. */
+    /** What the customer was asked to pay. Null: asked without an amount. Zero: nothing is left to pay. */
+    askedCents: number | null;
+    /** What the order says should still come in, for whoever is about to mark the job as done. */
+    expected: ExpectedBalance;
+    /** The day by which the customer is asked to pay, counted from the day the job was done. */
     dueOn: Date | null;
     overdue: boolean;
+    /** When it went to the salesperson to collect. Null: the customer's days still run. */
+    withSalesAt: Date | null;
+    /** It was handed over before its day and can still be taken back. */
+    canTakeBack: boolean;
+    /** When the salesperson said the customer has paid, and who it was. Null: nobody has. */
+    paidSaidAt: Date | null;
+    paidSaidBy: string | null;
     amountCents: number | null;
     receivedOn: Date | null;
     note: string;
@@ -548,13 +900,10 @@ export interface OperationsView {
   notes: { id: string; body: string; at: Date; by: string }[];
 }
 
-/** The day by which the balance should have come in: the working days the customer is given, from the day it was asked for. */
-const dueAfterAsking = (askedAt: Date | null, days: number, timeZone: string): Date | null => (askedAt ? addWorkingDays(todayDateOnly(askedAt, timeZone), days) : null);
-
 /**
- * How the job stands with operations, for operations themselves and the managers. Null before
- * operations has accepted it, and for the salesperson: once the order is pushed, sales does
- * not follow what operations arrange.
+ * How the job stands with operations, for operations themselves and the managers, with everything
+ * they arrange and note. Null before operations has accepted it, and for the salesperson, who
+ * reads how far the job has got from getOrderProgress instead.
  */
 export async function getOperationsView(ctx: Ctx, orderId: string): Promise<OperationsView | null> {
   const { order, view } = await requireOrderView(ctx.db, ctx, orderId);
@@ -570,7 +919,9 @@ export async function getOperationsView(ctx: Ctx, orderId: string): Promise<Oper
   const today = todayDateOnly(nowOf(ctx), timeZone);
   const doneOn = row.jobDoneAt ? todayDateOnly(row.jobDoneAt, timeZone) : null;
   const rebateDue = doneOn ? addWorkingDays(doneOn, settings.rebateReminderDays) : null;
-  const balanceDue = dueAfterAsking(job.balanceChaseAskedAt, settings.balanceDays, timeZone);
+  const balanceDue = balanceDueOn(row.jobDoneAt, settings, timeZone);
+  const balanceLate = !!balanceDue && today >= balanceDue;
+  const paidSaidBy = job.balancePaidSaidById ? await ctx.db.user.findUnique({ where: { id: job.balancePaidSaidById }, select: { name: true } }) : null;
   const notices = await listNotices(ctx.db, order.id);
   const notes = await ctx.db.activity.findMany({
     where: { orderId: order.id, type: 'NOTE', payload: { path: ['opsNote'], equals: true } },
@@ -598,7 +949,7 @@ export async function getOperationsView(ctx: Ctx, orderId: string): Promise<Oper
             datesEmail,
             notSent,
             rebate: { applies, applied: !!job.rebateAppliedAt, received: !!job.rebateReceivedAt, dueOn: applies ? rebateDue : null },
-            balance: { certificateOnFile: hasCertificate, asked: !!job.balanceChaseAskedAt, dueOn: balanceDue },
+            balance: { certificateOnFile: hasCertificate, dueOn: balanceDue, withSales: !!job.balanceChaseAskedAt, paidSaid: !!job.balancePaidSaidAt, nothingDue: job.balanceAskedCents === 0 },
           })
         : [],
     job: Object.fromEntries(JOB_FIELDS.map((f) => [f, job[f]])) as JobFields,
@@ -620,9 +971,14 @@ export async function getOperationsView(ctx: Ctx, orderId: string): Promise<Oper
     },
     balance: {
       certificateOnFile: hasCertificate,
-      askedAt: job.balanceChaseAskedAt,
+      askedCents: job.balanceAskedCents,
+      expected: await expectedBalance(ctx.db, order.id),
       dueOn: balanceDue,
-      overdue: !!balanceDue && !row.completedAt && today >= balanceDue,
+      overdue: balanceLate && !row.completedAt,
+      withSalesAt: job.balanceChaseAskedAt,
+      canTakeBack: order.stage === 'INSTALLED' && !!job.balanceChaseAskedAt && !balanceLate && (await customerAskedForBalance(ctx.db, order.id, row.jobDoneAt)),
+      paidSaidAt: job.balancePaidSaidAt,
+      paidSaidBy: paidSaidBy?.name ?? null,
       amountCents: job.finalAmountCents,
       receivedOn: job.finalReceivedOn,
       note: job.finalNote,
@@ -660,10 +1016,15 @@ export interface OpsJobRow {
   rebateOverdue: boolean;
   /** The certificate of compliance is on the order. Only looked up for installed jobs. */
   certificateOnFile: boolean;
-  /** When the salesperson was last asked to collect the balance. Null: not asked for yet. */
-  balanceAskedAt: Date | null;
+  /** The day by which the customer is asked to pay the balance. */
   balanceDueOn: Date | null;
   balanceOverdue: boolean;
+  /** When the balance went to the salesperson to collect. Null: the customer's days still run. */
+  balanceWithSalesAt: Date | null;
+  /** When the salesperson said the customer has paid. Null: nobody has. */
+  balancePaidSaidAt: Date | null;
+  /** The customer was told that nothing is left to pay. */
+  balanceNothingDue: boolean;
 }
 
 /**
@@ -706,7 +1067,7 @@ export async function listOpsJobs(ctx: Ctx, stage: 'IN_PROGRESS' | 'INSTALLED' |
     const applies = rebateApplies(o.hasRebate);
     const doneOn = o.jobDoneAt ? todayDateOnly(o.jobDoneAt, timeZone) : null;
     const rebateDue = doneOn ? addWorkingDays(doneOn, settings.rebateReminderDays) : null;
-    const balanceDue = dueAfterAsking(job.balanceChaseAskedAt, settings.balanceDays, timeZone);
+    const balanceDue = balanceDueOn(o.jobDoneAt, settings, timeZone);
     return {
       orderId: o.id,
       orderNo: o.orderNo,
@@ -728,9 +1089,11 @@ export async function listOpsJobs(ctx: Ctx, stage: 'IN_PROGRESS' | 'INSTALLED' |
       rebateReceived: !!job.rebateReceivedAt,
       rebateOverdue: applies && !!rebateDue && !job.rebateAppliedAt && today >= rebateDue,
       certificateOnFile: withCertificate.has(o.id),
-      balanceAskedAt: job.balanceChaseAskedAt,
       balanceDueOn: balanceDue,
       balanceOverdue: !!balanceDue && !o.completedAt && today >= balanceDue,
+      balanceWithSalesAt: job.balanceChaseAskedAt,
+      balancePaidSaidAt: job.balancePaidSaidAt,
+      balanceNothingDue: job.balanceAskedCents === 0,
     };
   });
 }
@@ -753,10 +1116,15 @@ export interface FinalPaymentRow {
   /** The total less the deposit: what should still come in. Null when either is not known. */
   balanceCents: number | null;
   jobDoneAt: Date | null;
-  /** When the salesperson was last asked to collect the balance. Null: not asked for yet. */
-  askedAt: Date | null;
+  /** What the customer was asked to pay when the job was done. Null: asked without an amount, or not kept. */
+  askedCents: number | null;
+  /** The day by which the customer is asked to pay. */
   balanceDueOn: Date | null;
   overdue: boolean;
+  /** When the balance went to the salesperson to collect. Null: the customer's days still run. */
+  withSalesAt: Date | null;
+  /** When the salesperson said the customer has paid: the account is to be checked. Null: nobody has. */
+  paidSaidAt: Date | null;
   receivedCents: number | null;
   receivedOn: Date | null;
   completedAt: Date | null;
@@ -778,7 +1146,7 @@ export async function listFinalPayments(ctx: Ctx, which: 'DUE' | 'RECEIVED'): Pr
       completedAt: true,
       customer: { select: { firstName: true, lastName: true } },
       owner: { select: { name: true } },
-      opsJob: { select: { finalAmountCents: true, finalReceivedOn: true, finalNote: true, balanceChaseAskedAt: true } },
+      opsJob: { select: { finalAmountCents: true, finalReceivedOn: true, finalNote: true, balanceChaseAskedAt: true, balancePaidSaidAt: true, balanceAskedCents: true } },
       quotes: { where: { isAccepted: true }, take: 1, select: { totalCents: true } },
       deposits: { where: { status: { in: ['PENDING', 'CONFIRMED'] } }, orderBy: { submittedAt: 'desc' }, take: 1, select: { amountCents: true, receivedAmountCents: true } },
     },
@@ -791,7 +1159,7 @@ export async function listFinalPayments(ctx: Ctx, which: 'DUE' | 'RECEIVED'): Pr
   return rows.map((o) => {
     const total = o.quotes[0]?.totalCents ?? null;
     const deposit = o.deposits[0] ? (o.deposits[0].receivedAmountCents ?? o.deposits[0].amountCents) : null;
-    const due = dueAfterAsking(o.opsJob?.balanceChaseAskedAt ?? null, settings.balanceDays, timeZone);
+    const due = balanceDueOn(o.jobDoneAt, settings, timeZone);
     return {
       orderId: o.id,
       orderNo: o.orderNo,
@@ -801,9 +1169,11 @@ export async function listFinalPayments(ctx: Ctx, which: 'DUE' | 'RECEIVED'): Pr
       depositCents: deposit,
       balanceCents: total !== null && deposit !== null ? Math.max(0, total - deposit) : null,
       jobDoneAt: o.jobDoneAt,
-      askedAt: o.opsJob?.balanceChaseAskedAt ?? null,
+      askedCents: o.opsJob?.balanceAskedCents ?? null,
       balanceDueOn: due,
       overdue: which === 'DUE' && !!due && today >= due,
+      withSalesAt: o.opsJob?.balanceChaseAskedAt ?? null,
+      paidSaidAt: o.opsJob?.balancePaidSaidAt ?? null,
       receivedCents: o.opsJob?.finalAmountCents ?? null,
       receivedOn: o.opsJob?.finalReceivedOn ?? null,
       completedAt: o.completedAt,
@@ -823,19 +1193,22 @@ export async function finalPaymentsDueCount(db: Db): Promise<number> {
 
 export interface OperationsReminderResult {
   rebateReminders: number;
+  /** Times whoever sees the account was told that a balance falls due the next working day. */
   balanceReminders: number;
+  /** Balances that went to the salesperson because their day had come. */
+  balancesToSales: number;
 }
 
 /**
- * After a job is done, operations is reminded, each time once: to apply for the rebate, where the
- * job comes with one; that the balance has not been asked for yet; and, once it has been, that
- * it has not come in by the day the customer was given. The first two count working days from
- * the day the job was done, the last from the day the balance was asked for. Public holidays are
- * not known here and count as working days.
+ * After a job is done: operations is reminded once to apply for the rebate, where the job comes
+ * with one. For the balance, whoever sees the account is told once, a working day before the
+ * customer's days end, to record a payment that has come in; on the day itself a balance that is
+ * still open goes to the salesperson to collect. Working days are counted from the day the job
+ * was done. Public holidays are not known here and count as working days.
  */
 export async function runOperationsReminders(base: Ctx | Db): Promise<OperationsReminderResult> {
   const ctx: Ctx = 'actor' in base ? base : systemCtx(base);
-  const result: OperationsReminderResult = { rebateReminders: 0, balanceReminders: 0 };
+  const result: OperationsReminderResult = { rebateReminders: 0, balanceReminders: 0, balancesToSales: 0 };
   await withJobLock(ctx.db, 760105, async () => {
     const settings = await getOperationsSettings(ctx.db);
     const timeZone = getConfig().timeZone;
@@ -844,10 +1217,11 @@ export async function runOperationsReminders(base: Ctx | Db): Promise<Operations
       where: {
         sideState: 'NONE',
         jobDoneAt: { not: null },
-        // Only jobs a reminder can still be due for: a job without a rebate, or one that is closed, is not looked at again.
+        // Only jobs something can still be due for: a job without a rebate is not looked at again for one, nor is a
+        // closed job, or one whose balance is with the salesperson or being checked, looked at for its balance.
         OR: [
           { OR: [{ hasRebate: null }, { hasRebate: true }], opsJob: { rebateAppliedAt: null, rebateRemindedAt: null } },
-          { completedAt: null, opsJob: { balanceRemindedAt: null } },
+          { completedAt: null, opsJob: { balanceChaseAskedAt: null, balancePaidSaidAt: null } },
         ],
       },
       select: { id: true },
@@ -857,7 +1231,7 @@ export async function runOperationsReminders(base: Ctx | Db): Promise<Operations
     for (const { id } of candidates) {
       await inTx(ctx.db, async (tx) => {
         await lockOrder(tx, id);
-        const order = await tx.order.findUniqueOrThrow({ where: { id }, select: { id: true, orderNo: true, stage: true, sideState: true, jobDoneAt: true, completedAt: true, hasRebate: true, opsJob: true, customer: { select: { firstName: true, lastName: true } } } });
+        const order = await tx.order.findUniqueOrThrow({ where: { id }, select: { id: true, orderNo: true, ownerId: true, customerId: true, stage: true, sideState: true, jobDoneAt: true, completedAt: true, hasRebate: true, opsJob: true, customer: { select: { firstName: true, lastName: true } } } });
         const job = order.opsJob;
         if (!job || !order.jobDoneAt || order.sideState !== 'NONE' || !isWithOperations(order.stage)) return;
         const passed = workingDaysBetween(todayDateOnly(order.jobDoneAt, timeZone), today);
@@ -868,19 +1242,32 @@ export async function runOperationsReminders(base: Ctx | Db): Promise<Operations
           await notifyRoles(tx, ctx, ['OPS'], { type: 'ops.rebate_due', title: `${order.orderNo}: apply for the rebate`, body: `The job for ${name} was done on ${formatDateOnly(todayDateOnly(order.jobDoneAt, timeZone))}.`, href: `/ops/orders/${id}#after`, orderId: id });
           result.rebateReminders++;
         }
-        // One reminder for each wait: until the balance is asked for, and after it has been. Asking clears the mark.
-        const asked = job.balanceChaseAskedAt;
-        const waited = asked ? workingDaysBetween(todayDateOnly(asked, timeZone), today) : passed;
-        if (!order.completedAt && !job.balanceRemindedAt && waited >= settings.balanceDays) {
+        // The balance: the customer was asked when the job was done. Nothing is done for one that is paid, said to be paid, or with the salesperson already.
+        if (order.stage !== 'INSTALLED' || order.completedAt || job.balanceChaseAskedAt || job.balancePaidSaidAt || job.balanceAskedCents === 0) return;
+        const dueOn = formatDateOnly(addWorkingDays(todayDateOnly(order.jobDoneAt, timeZone), settings.balanceDays));
+        if (!(await customerAskedForBalance(tx, id, order.jobDoneAt))) {
+          // The e-mail that was to ask them failed or was held back, or the job was done before the customer was asked this way.
+          await handBalanceToSales(tx, ctx, order, { byId: null, note: 'Nobody has asked the customer by e-mail.', body: `Nobody has asked ${name} for the balance by e-mail. Please ask them for it.` });
+          const summary = 'Nobody asked the customer for the balance: handed to sales to collect';
+          await addActivity(tx, ctx, { customerId: order.customerId, orderId: id, type: 'HANDOFF', summary });
+          await audit(tx, ctx, { action: 'ops.balance_chase', entityType: 'Order', entityId: id, orderId: id, customerId: order.customerId, summary: `${order.orderNo}: nobody asked the customer for the balance, handed to sales`, after: { withSalesAt: now } });
+          result.balancesToSales++;
+        } else if (passed >= settings.balanceDays) {
+          await handBalanceToSales(tx, ctx, order, {
+            byId: null,
+            note: `The customer was asked to pay by ${dueOn}. No payment has been recorded.`,
+            body: `${name} was asked to pay by ${dueOn}, and no payment has been recorded. Please ask them for it.`,
+          });
+          const summary = 'Balance not paid by its day: handed to sales to collect';
+          await addActivity(tx, ctx, { customerId: order.customerId, orderId: id, type: 'HANDOFF', summary, body: `It was due by ${dueOn}.` });
+          await audit(tx, ctx, { action: 'ops.balance_chase', entityType: 'Order', entityId: id, orderId: id, customerId: order.customerId, summary: `${order.orderNo}: balance not paid by ${dueOn}, handed to sales`, after: { withSalesAt: now } });
+          result.balancesToSales++;
+        } else if (!job.balanceRemindedAt && settings.balanceDays > 1 && passed >= settings.balanceDays - 1) {
           await tx.opsJob.update({ where: { orderId: id }, data: { balanceRemindedAt: now } });
-          await notifyRoles(tx, ctx, ['OPS'], {
+          await tellAccounts(tx, ctx, order, {
             type: 'ops.balance_due',
-            title: asked ? `${order.orderNo}: the balance was due` : `${order.orderNo}: the balance has not been asked for`,
-            body: asked
-              ? `Sales was asked to collect it from ${name} on ${formatDateOnly(todayDateOnly(asked, timeZone))}. Check the account. If the money is not there, ask sales again.`
-              : `The job for ${name} was done on ${formatDateOnly(todayDateOnly(order.jobDoneAt, timeZone))}. ${(await certificateOnFile(tx, id)) ? 'The certificate of compliance is on file: ask for the balance.' : 'File the certificate of compliance, then ask for the balance.'}`,
-            href: `/ops/orders/${id}#after`,
-            orderId: id,
+            title: `${order.orderNo}: the balance falls due on ${dueOn}`,
+            body: `Record the final payment of ${name} if it has come in. A balance that is still open on that day goes to the salesperson to collect.`,
           });
           result.balanceReminders++;
         }

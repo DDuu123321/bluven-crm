@@ -181,7 +181,17 @@ export interface OpsTodoFacts {
   /** The automatic e-mails to the customer whose last attempt did not go out. */
   notSent: readonly NoticeKind[];
   rebate: { applies: boolean; applied: boolean; received: boolean; dueOn: Date | null };
-  balance: { certificateOnFile: boolean; asked: boolean; dueOn: Date | null };
+  balance: {
+    certificateOnFile: boolean;
+    /** The day by which the customer was asked to pay. */
+    dueOn: Date | null;
+    /** It has gone to the salesperson to collect. */
+    withSales: boolean;
+    /** The salesperson says the customer has paid: the account is to be checked. */
+    paidSaid: boolean;
+    /** The customer was told that nothing is left to pay. */
+    nothingDue: boolean;
+  };
 }
 
 export const OPS_TODO_KEYS = ['notice', 'list', 'purchase', 'ca', 'stc', 'delivery', 'installer', 'installDate', 'confirmDate', 'tellDates', 'jobDone', 'rebate', 'certificate', 'balance'] as const;
@@ -199,8 +209,8 @@ export interface OpsTodo {
 /**
  * What operations has to do for a job now, in the order it is best done, what is urgent first; then
  * what is being waited for. Things that cannot be done yet are left out or shown as waiting: the
- * electrician and the date until the goods are here, the balance until the certificate of
- * compliance is on file.
+ * electrician and the date until the goods are here. After the installation the certificate of
+ * compliance and the balance run side by side: neither waits for the other.
  */
 export function opsTodo(facts: OpsTodoFacts): OpsTodo[] {
   const { job, stage, today, rebate, balance } = facts;
@@ -248,10 +258,11 @@ export function opsTodo(facts: OpsTodoFacts): OpsTodo[] {
     if (rebate.applies && !rebate.applied) now('rebate', { title: 'Apply for the rebate', detail: rebate.dueOn ? `By ${dateOnly(rebate.dueOn)}` : '' }, due(rebate.dueOn));
     if (rebate.applies && rebate.applied && !rebate.received) waiting('rebate', { title: 'The rebate', detail: 'Applied for' });
     if (stage === 'INSTALLED') {
-      if (!balance.certificateOnFile) now('certificate', { title: 'File the certificate of compliance', detail: 'The balance is asked for once it is here.' });
-      else if (!balance.asked) now('balance', { title: 'Ask for the balance' });
-      else if (balance.dueOn && due(balance.dueOn)) now('balance', { title: 'See whether the balance has arrived', detail: `It was due by ${dateOnly(balance.dueOn)}. If it is not there, ask sales again.` }, true);
-      else waiting('balance', { title: 'The balance', detail: balance.dueOn ? `By ${dateOnly(balance.dueOn)}` : '' });
+      if (!balance.certificateOnFile) now('certificate', { title: 'File the certificate of compliance', detail: 'The salesperson is told, to pass it on to the customer.' });
+      if (balance.paidSaid) now('balance', { title: 'Check whether the balance has arrived', detail: 'The salesperson says the customer has paid.' }, true);
+      else if (balance.nothingDue) now('balance', { title: 'Close the job', detail: 'Nothing is left to pay.' });
+      else if (balance.withSales) waiting('balance', { title: 'The balance', detail: 'With the salesperson, to collect it from the customer' });
+      else waiting('balance', { title: 'The balance', detail: balance.dueOn ? `The customer was asked to pay by ${dateOnly(balance.dueOn)}` : 'The customer was asked to pay' });
     }
   }
   const rank = { URGENT: 0, NOW: 1, WAITING: 2 };
@@ -271,7 +282,7 @@ export type NoticeKind = (typeof NOTICE_KINDS)[number];
 export const NOTICE_KIND_LABEL: Record<NoticeKind, string> = {
   WELCOME: 'Welcome',
   SCHEDULE: 'Installation and delivery dates',
-  JOB_DONE: 'Thank you',
+  JOB_DONE: 'Thank you and balance',
   INVOICE: 'Invoice',
 };
 

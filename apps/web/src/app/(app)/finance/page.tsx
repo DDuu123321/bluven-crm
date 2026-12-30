@@ -2,13 +2,13 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { DEPOSIT_METHOD_LABEL, can, financeHref, formatAddress, formatCents, fullName, invoiceOutlooks, listDeposits, listFinalPayments, listPendingRefunds } from '@bluven/core';
 import { t } from '#i18n';
-import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
-import { InvoiceHint } from '@/components/invoices';
-import { Badge, Card, CardHeader, EmptyState, Input, Label, PageHeader, Table, Tabs, Td, Textarea } from '@/components/ui';
+import { ActionButton } from '@/components/client';
+import { CorrectFinalPaymentModal, FinalPaymentModal, ReopenFinalPaymentModal } from '@/components/final-payment';
+import { BalanceState } from '@/components/operations';
+import { Card, CardHeader, EmptyState, PageHeader, Table, Tabs, Td } from '@/components/ui';
 import { fmtDate, fmtDateTime, formatDateOnly, inputDate, relativeTime } from '@/lib/fmt';
 import { one } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
-import { finalPaymentAction } from '../ops/actions';
 import { markRefundedAction } from './actions';
 
 export const generateMetadata = pageTitle('Payments');
@@ -112,9 +112,9 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
       {tab === 'final' && (
         <Card>
           {due.length === 0 ? (
-            <EmptyState title={t('No balance is due')}>{t('A job appears here when operations marks the installation as done, and leaves when its final payment has arrived. The customer is asked for the balance once the certificate of compliance is on file.')}</EmptyState>
+            <EmptyState title={t('No balance is due')}>{t('A job appears here when operations marks the installation as done, and leaves when its final payment has arrived. The customer is asked for the balance by the thank-you e-mail; one that is not paid by its day goes to the salesperson.')}</EmptyState>
           ) : (
-            <Table head={[t('Order'), t('Customer'), t('Salesperson'), t('Balance'), t('Job done'), t('Asked for'), '']}>
+            <Table head={[t('Order'), t('Customer'), t('Salesperson'), t('Balance'), t('Job done'), t('How it stands'), '']}>
               {due.map((p) => (
                 <tr key={p.orderId} className="hover:bg-slate-50/60">
                   <Td>
@@ -125,7 +125,7 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
                   <Td className="text-slate-900">{p.customerName}</Td>
                   <Td className="text-slate-600">{p.salesperson}</Td>
                   <Td className="tabular-nums text-slate-900">
-                    {p.balanceCents !== null ? formatCents(p.balanceCents) : <span className="text-slate-400">{t('Not known')}</span>}
+                    {p.askedCents !== null ? formatCents(p.askedCents) : p.balanceCents !== null ? formatCents(p.balanceCents) : <span className="text-slate-400">{t('Not known')}</span>}
                     {p.totalCents !== null && p.depositCents !== null && (
                       <div className="text-xs text-slate-500">
                         {t('{amount} less {amount2} deposit', { amount: formatCents(p.totalCents), amount2: formatCents(p.depositCents) })}
@@ -134,49 +134,10 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
                   </Td>
                   <Td className="text-slate-600">{fmtDate(p.jobDoneAt)}</Td>
                   <Td className="text-slate-700">
-                    {p.askedAt ? (
-                      <>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {fmtDate(p.askedAt)}
-                          {p.overdue && <Badge tone="red">{t('Overdue')}</Badge>}
-                        </div>
-                        <div className="text-xs text-slate-500">{t('Due by {date}', { date: formatDateOnly(p.balanceDueOn) })}</div>
-                      </>
-                    ) : (
-                      <span className="text-slate-400">{t('Not yet')}</span>
-                    )}
+                    <BalanceState b={{ dueOn: p.balanceDueOn, overdue: p.overdue, withSalesAt: p.withSalesAt, paidSaidAt: p.paidSaidAt, nothingDue: p.askedCents === 0 }} />
                   </Td>
                   <Td className="text-right">
-                    <Modal trigger={t('Final payment received')} title={t('Final payment for {orderNo}', { orderNo: p.orderNo })} size="sm" description={t('Say this once the balance is in the account. The job is closed, and operations, the salesperson and the managers can see it.')}>
-                      <ActionForm action={finalPaymentAction.bind(null, p.orderId)} className="space-y-4">
-                        <div className="grid gap-3 sm:grid-cols-2">
-                          <div>
-                            <Label htmlFor={`amount-${p.orderId}`} optional>
-                              {t('Amount received ($)')}
-                            </Label>
-                            <Input id={`amount-${p.orderId}`} name="amount" inputMode="decimal" />
-                            <FieldError name="amount" />
-                          </div>
-                          <div>
-                            <Label htmlFor={`on-${p.orderId}`}>{t('Received on')}</Label>
-                            <Input id={`on-${p.orderId}`} name="receivedOn" type="date" required defaultValue={today} max={today} />
-                            <FieldError name="receivedOn" />
-                          </div>
-                        </div>
-                        <div>
-                          <Label htmlFor={`note-${p.orderId}`} optional>
-                            {t('Note')}
-                          </Label>
-                          <Textarea id={`note-${p.orderId}`} name="note" rows={2} placeholder={t('Bank reference, or anything unusual about the payment')} />
-                        </div>
-                        <InvoiceHint outlook={outlooks?.get(p.orderId)} />
-                        <FormMessage />
-                        <div className="flex justify-end gap-2">
-                          <CancelButton />
-                          <SubmitButton pendingLabel={t('Closing…')}>{t('Close the job')}</SubmitButton>
-                        </div>
-                      </ActionForm>
-                    </Modal>
+                    <FinalPaymentModal orderId={p.orderId} orderNo={p.orderNo} today={today} outlook={outlooks?.get(p.orderId)} expectedCents={p.askedCents ?? p.balanceCents} variant={p.paidSaidAt ? 'primary' : 'secondary'} />
                   </Td>
                 </tr>
               ))}
@@ -190,7 +151,7 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
           {closed.length === 0 ? (
             <EmptyState title={t('No final payment has been received yet')} />
           ) : (
-            <Table head={[t('Order'), t('Customer'), t('Salesperson'), t('Received'), t('On'), t('Note')]}>
+            <Table head={[t('Order'), t('Customer'), t('Salesperson'), t('Received'), t('On'), t('Note'), '']}>
               {closed.map((p) => (
                 <tr key={p.orderId}>
                   <Td>
@@ -203,6 +164,12 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
                   <Td className="tabular-nums text-slate-900">{p.receivedCents !== null ? formatCents(p.receivedCents) : <span className="text-slate-400">{t('Amount not recorded')}</span>}</Td>
                   <Td className="text-slate-600">{formatDateOnly(p.receivedOn)}</Td>
                   <Td className="max-w-sm whitespace-pre-wrap text-slate-600">{p.note}</Td>
+                  <Td className="text-right">
+                    <div className="flex flex-wrap justify-end gap-1.5">
+                      <CorrectFinalPaymentModal orderId={p.orderId} orderNo={p.orderNo} today={today} amountCents={p.receivedCents} receivedOn={p.receivedOn ? inputDate(p.receivedOn) : undefined} note={p.note} />
+                      <ReopenFinalPaymentModal orderId={p.orderId} orderNo={p.orderNo} />
+                    </div>
+                  </Td>
                 </tr>
               ))}
             </Table>

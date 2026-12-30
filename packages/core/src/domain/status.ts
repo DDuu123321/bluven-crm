@@ -1,0 +1,267 @@
+// Where an order stands, said once and in the same words for everybody. The stage is the rough
+// line of a sale; the status says what is happening now, whose move it is, and which milestone
+// it leads to. Nothing here is stored: it is worked out from the facts of the order and its job.
+// Pure functions, safe for browser code.
+
+import type { SupplyState } from './purchasing';
+import { STAGE_LABEL, type OrderStage, type SideState } from './stages';
+
+export const ORDER_STATUSES = [
+  // with sales
+  'NEW_LEAD',
+  'FOLLOW_UP',
+  'DESIGN',
+  'PROPOSAL_SENT',
+  'TO_HAND_OVER',
+  'WAITING_FOR_OPERATIONS',
+  'RETURNED',
+  // with operations, before the installation
+  'LIST_TO_CHECK',
+  'TO_ORDER',
+  'WAITING_FOR_GOODS',
+  'TO_BOOK',
+  'DATE_TO_CONFIRM',
+  'BOOKED',
+  'INSTALLATION_DUE',
+  // after the installation
+  'BALANCE_DUE',
+  'BALANCE_WITH_SALES',
+  'BALANCE_TO_CHECK',
+  'COMPLETED',
+  // off the line
+  'ON_HOLD',
+  'LOST',
+  'CANCELLED',
+] as const;
+export type OrderStatusKey = (typeof ORDER_STATUSES)[number];
+
+/**
+ * A few words, for a chip in a list. While the order is with sales a status is its stage, and is
+ * called what the stage is called: one name for one thing. Once operations has it, the stage is
+ * told apart further.
+ */
+export const STATUS_LABEL: Record<OrderStatusKey, string> = {
+  NEW_LEAD: STAGE_LABEL.NEW,
+  FOLLOW_UP: STAGE_LABEL.FOLLOW_UP,
+  DESIGN: STAGE_LABEL.DESIGN,
+  PROPOSAL_SENT: STAGE_LABEL.PROPOSAL_SENT,
+  TO_HAND_OVER: STAGE_LABEL.DEPOSIT_PAID,
+  WAITING_FOR_OPERATIONS: STAGE_LABEL.PUSHED,
+  RETURNED: STAGE_LABEL.RETURNED,
+  LIST_TO_CHECK: 'List to check',
+  TO_ORDER: 'Goods to order',
+  WAITING_FOR_GOODS: 'Waiting for goods',
+  TO_BOOK: 'Goods ready, installation to book',
+  DATE_TO_CONFIRM: 'Date to confirm',
+  BOOKED: 'Installation booked',
+  INSTALLATION_DUE: 'Installation day reached',
+  BALANCE_DUE: 'Installed, balance due',
+  BALANCE_WITH_SALES: 'Balance with sales',
+  BALANCE_TO_CHECK: 'Balance to check',
+  COMPLETED: STAGE_LABEL.COMPLETED,
+  ON_HOLD: 'On hold',
+  LOST: 'Lost',
+  CANCELLED: 'Cancelled',
+};
+
+/** Whose move it is. Somebody outside the company, or nobody, means the order is being waited for. */
+export const STATUS_HOLDERS = ['SALES', 'OPERATIONS', 'ACCOUNTS', 'CUSTOMER', 'SUPPLIER', 'NOBODY'] as const;
+export type StatusHolder = (typeof STATUS_HOLDERS)[number];
+export const HOLDER_LABEL: Record<StatusHolder, string> = {
+  SALES: 'Sales',
+  OPERATIONS: 'Operations',
+  ACCOUNTS: 'Operations or finance',
+  CUSTOMER: 'The customer',
+  SUPPLIER: 'The supplier',
+  NOBODY: 'Nobody',
+};
+
+/** The points every sale passes, in order. Each is reached on a day, and the status leads to the next one. */
+export const MILESTONES = ['LEAD', 'PROPOSAL', 'DEPOSIT', 'HANDOVER', 'GOODS', 'INSTALLATION', 'BALANCE'] as const;
+export type Milestone = (typeof MILESTONES)[number];
+export const MILESTONE_LABEL: Record<Milestone, string> = {
+  LEAD: 'Lead',
+  PROPOSAL: 'Proposal',
+  DEPOSIT: 'Deposit',
+  HANDOVER: 'Handover',
+  GOODS: 'Goods',
+  INSTALLATION: 'Installation',
+  BALANCE: 'Balance',
+};
+
+/** The milestone a status works towards. Null: all are behind it, or the order is off the line. */
+const LEADS_TO: Record<OrderStatusKey, Milestone | null> = {
+  NEW_LEAD: 'PROPOSAL',
+  FOLLOW_UP: 'PROPOSAL',
+  DESIGN: 'PROPOSAL',
+  PROPOSAL_SENT: 'DEPOSIT',
+  TO_HAND_OVER: 'HANDOVER',
+  WAITING_FOR_OPERATIONS: 'HANDOVER',
+  RETURNED: 'HANDOVER',
+  LIST_TO_CHECK: 'GOODS',
+  TO_ORDER: 'GOODS',
+  WAITING_FOR_GOODS: 'GOODS',
+  TO_BOOK: 'INSTALLATION',
+  DATE_TO_CONFIRM: 'INSTALLATION',
+  BOOKED: 'INSTALLATION',
+  INSTALLATION_DUE: 'INSTALLATION',
+  BALANCE_DUE: 'BALANCE',
+  BALANCE_WITH_SALES: 'BALANCE',
+  BALANCE_TO_CHECK: 'BALANCE',
+  COMPLETED: null,
+  ON_HOLD: null,
+  LOST: null,
+  CANCELLED: null,
+};
+
+/** What is known of a job once operations has accepted the order. */
+export interface JobStatusFacts {
+  /** How the job stands for its goods. Null for a job from before its goods were listed here. */
+  supply: SupplyState | null;
+  /** For such a job: whether its stock was noted as settled. */
+  goodsSettled: boolean;
+  /** The latest day on which goods that are on order are expected. Null: not known, or nothing is awaited. */
+  goodsExpectedOn: Date | null;
+  installerChosen: boolean;
+  installDate: Date | null;
+  /** The customer has agreed to the date as it stands. */
+  installDateConfirmed: boolean;
+  /** The customer has been sent the date as it stands, and their answer is awaited. */
+  dateAsked: boolean;
+  /** The day by which the customer is asked to pay the balance. Null before the job is done. */
+  balanceDueOn: Date | null;
+  /** When the balance went to the salesperson to chase. Null: it has not. */
+  balanceWithSalesAt: Date | null;
+  /** When the salesperson said that the customer has paid. Null: they have not. */
+  balancePaidSaidAt: Date | null;
+  /** The customer was told that nothing is left to pay: the job only has to be closed. */
+  balanceNothingDue: boolean;
+}
+
+export interface StatusFacts {
+  stage: OrderStage;
+  sideState: SideState;
+  /** Somebody has the lead. */
+  assigned: boolean;
+  onHoldUntil: Date | null;
+  /** The job. Null before operations has accepted the order. */
+  job: JobStatusFacts | null;
+  /** Today where the business is, as a date without a time. */
+  today: Date;
+}
+
+export interface OrderStatus {
+  key: OrderStatusKey;
+  label: string;
+  /** A few words more: by when, since when, or what is open. */
+  detail: string;
+  holder: StatusHolder;
+  /** The milestone it works towards. Null once all are behind it, and for an order off the line. */
+  leadsTo: Milestone | null;
+  /** A day that was set for it has passed. */
+  late: boolean;
+}
+
+const dateOnly = (d: Date): string => new Intl.DateTimeFormat('en-AU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(d);
+
+/** The one status of an order. */
+export function orderStatus(facts: StatusFacts): OrderStatus {
+  const { stage, sideState, job, today } = facts;
+  const is = (key: OrderStatusKey, holder: StatusHolder, detail = '', late = false): OrderStatus => ({ key, label: STATUS_LABEL[key], detail, holder, leadsTo: LEADS_TO[key], late });
+  const passed = (day: Date | null): boolean => !!day && today > day;
+  const reached = (day: Date | null): boolean => !!day && today >= day;
+
+  if (sideState === 'LOST') return is('LOST', 'NOBODY');
+  if (sideState === 'CANCELLED') return is('CANCELLED', 'NOBODY');
+  if (sideState === 'ON_HOLD') return is('ON_HOLD', 'NOBODY', facts.onHoldUntil ? `Until ${dateOnly(facts.onHoldUntil)}` : '');
+
+  switch (stage) {
+    case 'NEW':
+      return is('NEW_LEAD', 'SALES', facts.assigned ? 'Not opened yet' : 'Nobody has it yet');
+    case 'FOLLOW_UP':
+      return is('FOLLOW_UP', 'SALES');
+    case 'DESIGN':
+      return is('DESIGN', 'SALES');
+    case 'PROPOSAL_SENT':
+      return is('PROPOSAL_SENT', 'CUSTOMER', 'Waiting for the customer’s answer');
+    case 'DEPOSIT_PAID':
+      return is('TO_HAND_OVER', 'SALES', 'To push to operations');
+    case 'PUSHED':
+      return is('WAITING_FOR_OPERATIONS', 'OPERATIONS', 'Waiting for operations to accept');
+    case 'RETURNED':
+      return is('RETURNED', 'SALES', 'To sort out and push again');
+    case 'COMPLETED':
+      return is('COMPLETED', 'NOBODY');
+    case 'INSTALLED': {
+      if (job?.balancePaidSaidAt) return is('BALANCE_TO_CHECK', 'ACCOUNTS', 'The salesperson says it is paid');
+      if (job?.balanceNothingDue) return is('BALANCE_TO_CHECK', 'ACCOUNTS', 'Nothing is left to pay');
+      const dueOn = job?.balanceDueOn ?? null;
+      if (job?.balanceWithSalesAt) return is('BALANCE_WITH_SALES', 'SALES', `Since ${dateOnly(job.balanceWithSalesAt)}`, reached(dueOn));
+      return is('BALANCE_DUE', 'CUSTOMER', dueOn ? `Due by ${dateOnly(dueOn)}` : '', reached(dueOn));
+    }
+    case 'IN_PROGRESS': {
+      if (!job) return is('LIST_TO_CHECK', 'OPERATIONS');
+      const supply = job.supply;
+      if (supply === 'UNLISTED') return is('LIST_TO_CHECK', 'OPERATIONS', 'Nothing is listed yet');
+      if (supply === 'TO_CHECK') return is('LIST_TO_CHECK', 'OPERATIONS', 'To be checked against the quote');
+      if (supply === 'TO_ORDER' || (supply === null && !job.goodsSettled)) return is('TO_ORDER', 'OPERATIONS');
+      if (supply === 'ORDERED') return is('WAITING_FOR_GOODS', 'SUPPLIER', job.goodsExpectedOn ? `Expected ${dateOnly(job.goodsExpectedOn)}` : 'No day known yet', passed(job.goodsExpectedOn));
+      // The goods are here, or nothing has to come.
+      const date = job.installDate;
+      if (!date) return is('TO_BOOK', 'OPERATIONS', job.installerChosen ? 'Date to book' : 'Electrician and date to book');
+      if (reached(date)) return is('INSTALLATION_DUE', 'OPERATIONS', `Booked for ${dateOnly(date)}`, passed(date));
+      if (!job.installDateConfirmed) return is('DATE_TO_CONFIRM', job.dateAsked ? 'CUSTOMER' : 'OPERATIONS', job.dateAsked ? `${dateOnly(date)}, asked by e-mail` : `${dateOnly(date)}, not confirmed yet`);
+      return is('BOOKED', 'NOBODY', `On ${dateOnly(date)}`);
+    }
+  }
+}
+
+/** The day each milestone was reached. Null: not reached, or passed without a day on record. */
+export interface MilestoneDays {
+  leadAt: Date | null;
+  proposalAt: Date | null;
+  depositAt: Date | null;
+  handoverAt: Date | null;
+  /** The goods carry no day of their own: the job waits for them or it does not. */
+  installedAt: Date | null;
+  balanceAt: Date | null;
+}
+
+export interface MilestoneStep {
+  key: Milestone;
+  label: string;
+  /** DONE: behind the order. NEXT: what the status works towards. AHEAD: after that. */
+  state: 'DONE' | 'NEXT' | 'AHEAD';
+  at: Date | null;
+}
+
+const MILESTONE_DAY: Record<Milestone, keyof MilestoneDays | null> = {
+  LEAD: 'leadAt',
+  PROPOSAL: 'proposalAt',
+  DEPOSIT: 'depositAt',
+  HANDOVER: 'handoverAt',
+  GOODS: null,
+  INSTALLATION: 'installedAt',
+  BALANCE: 'balanceAt',
+};
+
+/**
+ * The milestones of an order, for the line at the top of its page. What lies before the one the
+ * status works towards is done, whether or not its day is on record: a deposit can come in for a
+ * proposal nobody marked as sent. An order off the line keeps what it had reached.
+ */
+export function milestoneSteps(status: Pick<OrderStatus, 'key' | 'leadsTo'>, days: MilestoneDays): MilestoneStep[] {
+  const next = status.leadsTo ? MILESTONES.indexOf(status.leadsTo) : -1;
+  const off = status.key === 'ON_HOLD' || status.key === 'LOST' || status.key === 'CANCELLED';
+  return MILESTONES.map((key, i) => {
+    const day = MILESTONE_DAY[key];
+    const at = day ? days[day] : null;
+    const done = status.key === 'COMPLETED' || (off ? !!at : i < next);
+    return { key, label: MILESTONE_LABEL[key], state: done ? 'DONE' : i === next ? 'NEXT' : 'AHEAD', at: done ? at : null };
+  });
+}
+
+/** The statuses in which the next move is somebody's in the company, for the lists of what there is to do. */
+export function isOurMove(holder: StatusHolder): boolean {
+  return holder === 'SALES' || holder === 'OPERATIONS' || holder === 'ACCOUNTS';
+}

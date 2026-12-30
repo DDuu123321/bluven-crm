@@ -9,6 +9,7 @@ import {
   applyQuoteDifference,
   askForBalance,
   confirmFinalPayment,
+  correctFinalPayment,
   confirmInstallDate,
   createEquipment,
   createInstaller,
@@ -27,6 +28,8 @@ import {
   recordStockCount,
   removeJobLine,
   removePurchaseLine,
+  reopenFinalPayment,
+  reportBalanceNotArrived,
   retryNotice,
   returnHandoff,
   sendScheduleNotice,
@@ -34,6 +37,7 @@ import {
   setJobEquipment,
   setRebateApplied,
   setRebateReceived,
+  takeBalanceBack,
   takeJobLineFromStock,
   undoPurchaseArrival,
   updateEquipment,
@@ -48,7 +52,7 @@ import { readQuoteNow, sendOrderEmail } from '@bluven/integrations';
 import { INVALID_REQUEST, runAction, validArgs } from '@/lib/action';
 import type { ActionResult } from '@/lib/action-types';
 import { requireAssistant } from '@/lib/assistant';
-import { bool, dateOnly, int, kilo, list, money, str } from '@/lib/form';
+import { bool, dateOnly, int, kilo, list, money, requiredDate, str } from '@/lib/form';
 
 // ---- taking an order on, or sending it back
 
@@ -166,10 +170,12 @@ export async function sendScheduleNoticeAction(orderId: string): Promise<ActionR
 
 // ---- after the installation
 
-export async function markJobDoneAction(orderId: string): Promise<ActionResult> {
-  if (!validArgs(orderId)) return INVALID_REQUEST;
+/** The installation is done. What the customer is asked to pay comes from the form: empty asks without an amount, 0 says nothing is left. */
+export async function markJobDoneAction(orderId: string, formData: FormData): Promise<ActionResult> {
+  if (!validArgs(orderId, formData)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
-    await markJobDone(ctx, { orderId });
+    await markJobDone(ctx, { orderId, balanceCents: money(formData, 'balance') });
+    return { message: 'The job is marked as done.' };
   });
 }
 
@@ -212,12 +218,48 @@ export async function askForBalanceAction(orderId: string, formData: FormData): 
   });
 }
 
+/** A balance handed to the salesperson before its day, by mistake: the customer's days run on. */
+export async function takeBalanceBackAction(orderId: string): Promise<ActionResult> {
+  if (!validArgs(orderId)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await takeBalanceBack(ctx, { orderId });
+    return { message: 'Taken back.' };
+  });
+}
+
+/** The payment the salesperson spoke of is not in the account: back to them. */
+export async function balanceNotArrivedAction(orderId: string, formData: FormData): Promise<ActionResult> {
+  if (!validArgs(orderId, formData)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await reportBalanceNotArrived(ctx, { orderId, note: str(formData, 'note') });
+    return { message: 'The salesperson has been asked.' };
+  });
+}
+
 /** The balance is in the account: the job is closed. Operations and finance can both say so. */
 export async function finalPaymentAction(orderId: string, formData: FormData): Promise<ActionResult> {
   if (!validArgs(orderId, formData)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
-    await confirmFinalPayment(ctx, { orderId, amountCents: money(formData, 'amount'), receivedOn: dateOnly(formData, 'receivedOn'), note: str(formData, 'note') });
-    return { message: 'The job is closed.' };
+    await confirmFinalPayment(ctx, { orderId, amountCents: money(formData, 'amount'), receivedOn: requiredDate(formData, 'receivedOn'), note: str(formData, 'note') });
+    return { message: 'Final payment confirmed. The job is closed.' };
+  });
+}
+
+/** A wrong amount, day or note on a final payment that was confirmed. The job stays closed. */
+export async function correctFinalPaymentAction(orderId: string, formData: FormData): Promise<ActionResult> {
+  if (!validArgs(orderId, formData)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await correctFinalPayment(ctx, { orderId, amountCents: money(formData, 'amount'), receivedOn: requiredDate(formData, 'receivedOn'), note: str(formData, 'note') });
+    return { message: 'The payment is corrected.' };
+  });
+}
+
+/** A final payment confirmed by mistake: the job is open again. */
+export async function reopenFinalPaymentAction(orderId: string, formData: FormData): Promise<ActionResult> {
+  if (!validArgs(orderId, formData)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await reopenFinalPayment(ctx, { orderId, reason: str(formData, 'reason') });
+    return { message: 'The payment is taken back. The job is open again.' };
   });
 }
 
@@ -438,6 +480,7 @@ const purchaseOrderFields = (formData: FormData) => ({
   quoteNumber: str(formData, 'quoteNumber'),
   orderedOn: dateOnly(formData, 'orderedOn'),
   payBy: dateOnly(formData, 'payBy'),
+  expectedOn: dateOnly(formData, 'expectedOn'),
   note: str(formData, 'note'),
 });
 

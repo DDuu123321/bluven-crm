@@ -212,6 +212,8 @@ export interface JobSupplyView {
     poNumber: string;
     supplier: string;
     orderedOn: Date;
+    /** The day the supplier says the goods come. Null: not known. */
+    expectedOn: Date | null;
     lines: { id: string; equipmentId: string; equipment: string; quantity: number; arrivedOn: Date | null; arrivedPlace: 'WAREHOUSE' | 'SITE' | null; warehouse: string | null }[];
   }[];
   /** What is held for the job at warehouses, by item and warehouse: what can be sent to the site, or written off. */
@@ -234,7 +236,7 @@ export async function loadJobSupply(db: DbOrTx, job: { orderId: string; supplyTr
       arrivedPlace: true,
       equipment: { select: { name: true } },
       arrivedWarehouse: { select: { name: true } },
-      purchaseOrder: { select: { id: true, poNumber: true, orderedOn: true, supplier: { select: { name: true } } } },
+      purchaseOrder: { select: { id: true, poNumber: true, orderedOn: true, expectedOn: true, supplier: { select: { name: true } } } },
     },
     orderBy: [{ purchaseOrder: { orderedOn: 'desc' } }, { purchaseOrder: { id: 'desc' } }, { createdAt: 'asc' }, { id: 'asc' }],
   });
@@ -242,7 +244,7 @@ export async function loadJobSupply(db: DbOrTx, job: { orderId: string; supplyTr
   for (const l of poLines) {
     let po = purchaseOrders.find((p) => p.id === l.purchaseOrder.id);
     if (!po) {
-      po = { id: l.purchaseOrder.id, poNumber: l.purchaseOrder.poNumber, supplier: l.purchaseOrder.supplier.name, orderedOn: l.purchaseOrder.orderedOn, lines: [] };
+      po = { id: l.purchaseOrder.id, poNumber: l.purchaseOrder.poNumber, supplier: l.purchaseOrder.supplier.name, orderedOn: l.purchaseOrder.orderedOn, expectedOn: l.purchaseOrder.expectedOn, lines: [] };
       purchaseOrders.push(po);
     }
     po.lines.push({ id: l.id, equipmentId: l.equipmentId, equipment: l.equipment.name, quantity: l.quantity, arrivedOn: l.arrivedOn, arrivedPlace: l.arrivedPlace === 'SITE' ? 'SITE' : l.arrivedPlace === 'WAREHOUSE' ? 'WAREHOUSE' : null, warehouse: l.arrivedWarehouse?.name ?? null });

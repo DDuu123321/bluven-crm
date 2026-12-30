@@ -357,8 +357,9 @@ export function unfilledTemplateFields(text: string, fields: Readonly<Record<str
 
 /**
  * What the e-mails the CRM sends to customers by itself can refer to: the welcome when
- * operations accepts an order, the dates of the installation, the thank-you when it is done, and
- * the invoice. The ones that start with "invoice" mean something in the invoice's e-mail only.
+ * operations accepts an order, the dates of the installation, the thank-you when it is done, which
+ * asks for the balance, and the invoice. The ones that start with "invoice" mean something in the
+ * invoice's e-mail only, "balance" and "payment_details" in the thank-you only.
  */
 export const NOTICE_FIELDS = {
   first_name: 'The customer’s first name',
@@ -369,7 +370,9 @@ export const NOTICE_FIELDS = {
   install_date: 'The day of the installation (dates e-mail)',
   delivery: 'A sentence on how and when the equipment arrives (dates e-mail)',
   installer: 'The installer, or “one of our accredited installers” while none is named (dates e-mail)',
-  balance_days: 'The number of working days the customer has to pay the balance once it is asked for',
+  balance_days: 'The number of working days the customer has to pay the balance after the installation',
+  balance: 'A sentence that asks for the balance, with the amount and the day it is due by, or says that nothing is left to pay (thank-you e-mail only)',
+  payment_details: 'How to pay: the account from the company details, and the order number as the reference (thank-you e-mail only)',
   invoice_no: 'The number of the invoice (invoice e-mail only)',
   invoice_total: 'What the customer pays in all, including GST (invoice e-mail only)',
   invoice_balance: 'A sentence that says it is paid in full, or how much is still open (invoice e-mail only)',

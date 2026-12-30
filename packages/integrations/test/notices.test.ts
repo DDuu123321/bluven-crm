@@ -12,6 +12,7 @@ import {
   getOrderInvoices,
   listNotices,
   makeInvoice,
+  THANK_YOU_DELAY_MINUTES,
   markJobDone,
   parseDateOnly,
   retryNotice,
@@ -105,8 +106,14 @@ describe('sending the e-mails to customers', () => {
 
     await db.emailAccount.update({ where: { userId: shared.id }, data: { needsReconnect: true } });
     await markJobDone(as(w.ops, w.clock), { orderId: first.orderId });
+    // The thank-you waits a few minutes, so that a job marked done by mistake can be put right unseen.
+    expect(await send()).toEqual({ sent: 0, waiting: 0, stopped: 0 });
+    w.clock.advanceMinutes(THANK_YOU_DELAY_MINUTES);
     await send();
     expect(outbox.sent[1]).toMatchObject({ from: 'olly@bluven.example', subject: 'Your Bluven installation is complete' });
+    // It asks for the balance in the same letter: what is left of the price, by when, and how to pay.
+    expect(outbox.sent[1]!.html).toContain('The remaining balance of $8,100.00 is now due. Please pay it by 17 Nov 2026.');
+    expect(outbox.sent[1]!.html).toContain('give BLV-2026-00001 as the reference');
   });
 
   it('sets an e-mail aside, and says why, when there is no mailbox to send it from', async () => {

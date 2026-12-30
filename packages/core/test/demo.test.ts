@@ -42,7 +42,7 @@ describe('demo data', () => {
     expect((await db.customerNotice.groupBy({ by: ['kind'], _count: { _all: true }, orderBy: { kind: 'asc' } })).map((g) => [g.kind, g._count._all])).toEqual([['JOB_DONE', 2], ['WELCOME', 3]]);
     expect(await db.deposit.count({ where: { status: 'CONFIRMED' } })).toBe(3);
     expect(await db.deposit.count({ where: { status: 'PENDING' } })).toBe(3);
-    // The balance follows the rule: the certificate of compliance on file first, then sales asked to collect it.
+    // The balance follows the rule: asked for with the thank-you, and with the salesperson once its day has passed.
     const installed = await db.order.findFirstOrThrow({ where: { stage: 'INSTALLED' }, select: { opsJob: { select: { balanceChaseAskedAt: true } } } });
     expect(installed.opsJob?.balanceChaseAskedAt).not.toBeNull();
     expect(await db.document.count({ where: { type: { key: 'compliance_certificate' } } })).toBe(2);

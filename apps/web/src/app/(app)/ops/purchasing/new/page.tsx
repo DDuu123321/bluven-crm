@@ -82,6 +82,14 @@ export default async function NewPurchaseOrderPage({ searchParams }: { searchPar
                   <FieldError name="payBy" />
                 </div>
                 <div>
+                  <Label htmlFor="po-expected" optional>
+                    {t('Goods expected on')}
+                  </Label>
+                  <Input id="po-expected" name="expectedOn" type="date" />
+                  <p className="mt-1 text-xs text-slate-500">{t('The day the supplier gives. The jobs that wait for these goods show it, and so does the salesperson’s view of them.')}</p>
+                  <FieldError name="expectedOn" />
+                </div>
+                <div>
                   <Label htmlFor="po-note" optional>
                     {t('Note')}
                   </Label>

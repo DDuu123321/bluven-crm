@@ -144,7 +144,7 @@ describe('the retention period', () => {
     await markJobDone(as(w.ops, w.clock), { orderId: done.orderId });
     expect(await getOrderRetention(as(w.manager, w.clock), done.orderId)).toMatchObject({ status: 'OPEN', endedAt: null });
     w.clock.advanceDays(4);
-    await confirmFinalPayment(as(w.fin, w.clock), { orderId: done.orderId });
+    await confirmFinalPayment(as(w.fin, w.clock), { orderId: done.orderId, amountCents: 810_000 });
     const handedOverAt = w.clock.current;
 
     const cancelled = await orderAt(w, 'DEPOSIT_PAID', { phone: '0400 555 666', email: 'second@example.com', address: '2 Other Rd' });

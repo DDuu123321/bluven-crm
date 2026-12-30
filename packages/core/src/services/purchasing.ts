@@ -736,6 +736,8 @@ export interface PurchaseOrderInput {
   orderedOn: Date | null;
   /** The day by which the supplier is to be paid. Null: the supplier's days, counted from the day of the order. */
   payBy: Date | null;
+  /** The day the supplier says the goods come. Null: not known. Left out: as it was. */
+  expectedOn?: Date | null;
   note?: string;
 }
 
@@ -746,6 +748,7 @@ interface CleanPurchaseOrder {
   quoteNumber: string;
   orderedOn: Date;
   payBy: Date;
+  expectedOn: Date | null;
   note: string;
 }
 
@@ -754,7 +757,7 @@ interface CleanPurchaseOrder {
  * the number of the supplier's quote, and the day of the order, which with the supplier's days
  * gives the day the payment falls due.
  */
-async function cleanPurchaseOrder(tx: DbOrTx, ctx: Ctx, input: PurchaseOrderInput, current: { id: string; supplierId: string } | null): Promise<CleanPurchaseOrder> {
+async function cleanPurchaseOrder(tx: DbOrTx, ctx: Ctx, input: PurchaseOrderInput, current: { id: string; supplierId: string; expectedOn: Date | null } | null): Promise<CleanPurchaseOrder> {
   const errors = new FieldErrors();
   const poNumber = tidy(input.poNumber);
   const quoteNumber = tidy(input.quoteNumber);
@@ -768,6 +771,9 @@ async function cleanPurchaseOrder(tx: DbOrTx, ctx: Ctx, input: PurchaseOrderInpu
   if (!input.orderedOn) errors.add('orderedOn', 'Enter the day the order was placed.');
   else if (input.orderedOn.getTime() > today.getTime()) errors.add('orderedOn', 'An order is entered once it has been placed: this day is still to come.');
   if (input.orderedOn && input.payBy && input.payBy.getTime() < input.orderedOn.getTime()) errors.add('payBy', 'The payment cannot fall due before the order was placed.');
+  // The jobs that wait for these goods, and whoever sold them, read this day.
+  const expectedOn = input.expectedOn === undefined ? (current?.expectedOn ?? null) : input.expectedOn;
+  if (input.orderedOn && expectedOn && expectedOn.getTime() < input.orderedOn.getTime()) errors.add('expectedOn', 'The goods cannot be expected before they were ordered.');
   const supplier = input.supplierId ? await tx.supplier.findUnique({ where: { id: input.supplierId }, select: { id: true, name: true, termsDays: true, isActive: true } }) : null;
   // A supplier that was switched off stays on the orders that have it.
   if (!supplier || (!supplier.isActive && supplier.id !== current?.supplierId)) errors.add('supplierId', 'Choose the supplier from the list.');
@@ -777,7 +783,7 @@ async function cleanPurchaseOrder(tx: DbOrTx, ctx: Ctx, input: PurchaseOrderInpu
   }
   errors.throwIfAny();
   const orderedOn = input.orderedOn!;
-  return { supplierId: supplier!.id, supplierName: supplier!.name, poNumber, quoteNumber, orderedOn, payBy: input.payBy ?? payByFor(orderedOn, supplier!.termsDays), note };
+  return { supplierId: supplier!.id, supplierName: supplier!.name, poNumber, quoteNumber, orderedOn, payBy: input.payBy ?? payByFor(orderedOn, supplier!.termsDays), expectedOn, note };
 }
 
 const orderedBody = (po: { poNumber: string; supplierName: string }, items: string[]): string => `PO ${po.poNumber} from ${po.supplierName}: ${items.join(', ')}`;
@@ -831,7 +837,7 @@ export async function updatePurchaseOrder(ctx: Ctx, input: PurchaseOrderInput & 
     const current = await lockPurchaseOrder(tx, input.purchaseOrderId);
     const { supplierName, ...row } = await cleanPurchaseOrder(tx, ctx, input, current);
     const next = { ...row, freightCents: input.freightCents };
-    const before = { supplierId: current.supplierId, poNumber: current.poNumber, quoteNumber: current.quoteNumber, orderedOn: current.orderedOn, payBy: current.payBy, note: current.note, freightCents: current.freightCents };
+    const before = { supplierId: current.supplierId, poNumber: current.poNumber, quoteNumber: current.quoteNumber, orderedOn: current.orderedOn, payBy: current.payBy, expectedOn: current.expectedOn, note: current.note, freightCents: current.freightCents };
     if (JSON.stringify(before) === JSON.stringify(next)) return;
     const moved = current.payBy.getTime() !== next.payBy.getTime();
     await tx.purchaseOrder.update({ where: { id: current.id }, data: { ...next, ...(moved ? { payRemindedAt: null } : {}) } });
@@ -1120,6 +1126,8 @@ export interface PurchaseOrderRow {
   supplier: string;
   orderedOn: Date;
   payBy: Date;
+  /** The day the supplier says the goods come. Null: not known. */
+  expectedOn: Date | null;
   paidOn: Date | null;
   payment: PaymentState;
   /** How many units are on the order, and how many of them have arrived. */
@@ -1146,6 +1154,7 @@ export async function listPurchaseOrders(ctx: Ctx, which: 'OPEN' | 'DONE'): Prom
       quoteNumber: true,
       orderedOn: true,
       payBy: true,
+      expectedOn: true,
       paidOn: true,
       freightCents: true,
       supplier: { select: { name: true } },
@@ -1162,6 +1171,7 @@ export async function listPurchaseOrders(ctx: Ctx, which: 'OPEN' | 'DONE'): Prom
     supplier: po.supplier.name,
     orderedOn: po.orderedOn,
     payBy: po.payBy,
+    expectedOn: po.expectedOn,
     paidOn: po.paidOn,
     payment: paymentState(po, today),
     units: po.lines.reduce((sum, l) => sum + l.quantity, 0),
@@ -1180,6 +1190,8 @@ export interface PurchaseOrderView {
   supplier: string;
   orderedOn: Date;
   payBy: Date;
+  /** The day the supplier says the goods come. Null: not known. */
+  expectedOn: Date | null;
   paidOn: Date | null;
   payment: PaymentState;
   freightCents: number | null;
@@ -1233,6 +1245,7 @@ export async function getPurchaseOrder(ctx: Ctx, purchaseOrderId: string): Promi
     supplier: po.supplier.name,
     orderedOn: po.orderedOn,
     payBy: po.payBy,
+    expectedOn: po.expectedOn,
     paidOn: po.paidOn,
     payment: paymentState(po, todayDateOnly(nowOf(ctx), getConfig().timeZone)),
     freightCents: po.freightCents,

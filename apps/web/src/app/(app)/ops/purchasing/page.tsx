@@ -37,6 +37,7 @@ function Orders({ rows, empty }: { rows: PurchaseOrderRow[]; empty: string }) {
                 {t('{unitsArrived} of {units} here', { unitsArrived: po.unitsArrived, units: po.units })}
               </span>
             )}
+            {po.units > 0 && po.unitsArrived < po.units && po.expectedOn && <div className="text-xs text-slate-500">{t('Expected {date}', { date: formatDateOnly(po.expectedOn) })}</div>}
             {po.freightCents !== null && <div className="text-xs text-slate-500">{t('Freight {amount} ex GST', { amount: formatCents(po.freightCents) })}</div>}
           </Td>
           <Td>

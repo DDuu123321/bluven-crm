@@ -2,7 +2,7 @@
 
 // Interactive pieces: forms that call Server Actions or form endpoints, dialogs and one-click actions.
 import { useRouter } from 'next/navigation';
-import { createContext, useContext, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { t } from '#i18n';
 import type { ActionFn, ActionResult } from '@/lib/action-types';
 import { buttonClass, cx, type ButtonSize, type ButtonVariant } from './ui';
@@ -16,6 +16,46 @@ const FormContext = createContext<FormState>({ pending: false, result: null });
 const DialogContext = createContext<{ close: () => void } | null>(null);
 
 const NETWORK_ERROR: ActionResult = { ok: false, error: 'Could not reach the server. Check your connection and try again.' };
+
+const SAID = 'crm:said';
+
+/**
+ * Says on the page itself what a step did, for a few seconds. A step taken in a dialog closes the
+ * dialog, and its words with it: without this, a step that went through looks the same as a
+ * dialog that was closed without sending.
+ */
+export function sayOnPage(message: string): void {
+  window.dispatchEvent(new CustomEvent(SAID, { detail: message }));
+}
+
+/** Where those words appear. Once, in the frame of the app. */
+export function SaidOnPage() {
+  const [said, setSaid] = useState<{ at: number; text: string } | null>(null);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const on = (e: Event) => {
+      setSaid({ at: Date.now(), text: String((e as CustomEvent<string>).detail) });
+      clearTimeout(timer);
+      timer = setTimeout(() => setSaid(null), 7000);
+    };
+    window.addEventListener(SAID, on);
+    return () => {
+      window.removeEventListener(SAID, on);
+      clearTimeout(timer);
+    };
+  }, []);
+  if (!said) return null;
+  return (
+    <div className="pointer-events-none fixed inset-x-0 top-16 z-40 flex justify-center px-4">
+      <div key={said.at} role="status" className="pointer-events-auto flex max-w-xl items-start gap-3 rounded-lg bg-emerald-50 px-4 py-2.5 text-sm font-medium text-emerald-800 shadow-lg ring-1 ring-emerald-200 ring-inset">
+        <span>{said.text}</span>
+        <button type="button" aria-label={t('Dismiss')} className="-mr-1 rounded px-1 text-emerald-700/70 hover:text-emerald-900" onClick={() => setSaid(null)}>
+          ×
+        </button>
+      </div>
+    </div>
+  );
+}
 
 async function postForm(endpoint: string, body: FormData): Promise<ActionResult> {
   const res = await fetch(endpoint, { method: 'POST', body });
@@ -74,7 +114,10 @@ export function ActionForm({ action, endpoint, children, id, className, keepValu
         return;
       }
       if (!keepValues) form.reset();
-      if (!stayOpen) dialog?.close();
+      if (!stayOpen && dialog) {
+        dialog.close();
+        if (next.message) sayOnPage(next.message);
+      }
       // Somebody who has gone on to something else meanwhile is not taken away from it.
       if (next.redirectTo) {
         if (stillHere()) router.push(next.redirectTo);

@@ -2,9 +2,10 @@ import type { ReactNode } from 'react';
 import Form from 'next/form';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { ORDER_STAGES, ORDER_VIEWS, STAGE_LABEL, can, formatAddress, fullName, getSettings, idleTier, isManager, isWithOperations, listPipelineOrders, listSalespeople, orderNews, pipelineStageCounts, type OrderListView, type OrderStage } from '@bluven/core';
+import { ORDER_STAGES, ORDER_VIEWS, STAGE_LABEL, can, formatAddress, fullName, getSettings, idleTier, isManager, isWithOperations, listPipelineOrders, listSalespeople, orderNews, orderStatuses, pipelineStageCounts, type OrderListView, type OrderStage } from '@bluven/core';
 import { t } from '#i18n';
 import { NewsBadge } from '@/components/customer-news';
+import { StatusCell } from '@/components/status';
 import { Badge, Card, EmptyState, Input, LinkButton, PageHeader, Pagination, Select, StageBadge, Table, Td, buttonClass, cx } from '@/components/ui';
 import { fmtDate, fmtDateTime, relativeTime, taskWords } from '@/lib/fmt';
 import { one, withParams } from '@/lib/params';
@@ -47,8 +48,10 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
     ctx.db.leadOrigin.findMany({ orderBy: [{ sortOrder: 'asc' }, { label: 'asc' }], select: { id: true, label: true, isActive: true } }),
     getSettings(ctx.db),
   ]);
-  // Whose customer was heard from since this person last looked.
-  const news = await orderNews(ctx, result.rows.map((o) => o.id));
+  const now = new Date();
+  const ids = result.rows.map((o) => o.id);
+  // Whose customer was heard from since this person last looked, and where each order stands.
+  const [news, statuses] = await Promise.all([orderNews(ctx, ids), orderStatuses(ctx.db, ids, now)]);
   const base = {
     view: view === 'active' ? undefined : view,
     stage: stage ?? undefined,
@@ -58,7 +61,6 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
     q: q || undefined,
     idle: idle ? String(idle) : undefined,
   };
-  const now = new Date();
   const idleFrom = [settings.idle.remindOwnerDays, settings.idle.remindManagerDays, settings.idle.returnToPoolDays] as const;
 
   return (
@@ -155,6 +157,12 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
                 {t(STAGE_LABEL[s])}
               </Chip>
             ))}
+            {/* Installed jobs whose balance is the salesperson's to collect: theirs to work on although operations has the order. */}
+            {(counts.INSTALLED > 0 || stage === 'INSTALLED') && (
+              <Chip href={withParams('/orders', { ...base, stage: 'INSTALLED', idle: undefined, page: undefined })} active={stage === 'INSTALLED'} count={counts.INSTALLED} warn>
+                {t('Balance to collect')}
+              </Chip>
+            )}
             <Chip href={withParams('/orders', { ...base, stage: undefined, idle: '1', page: undefined })} active={idle === 1} warn>
               {t('Idle {label}+ days', { label: idleFrom[0] })}
             </Chip>
@@ -174,7 +182,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
           </EmptyState>
         ) : (
           <>
-            <Table head={[t('Order'), t('Contact'), t('Address'), t('Stage'), ...(manager ? [t('Salesperson')] : []), t('Lead source'), t('Last activity'), t('Next task')]}>
+            <Table head={[t('Order'), t('Contact'), t('Address'), t('Status'), ...(manager ? [t('Salesperson')] : []), t('Lead source'), t('Last activity'), t('Next task')]}>
               {result.rows.map((o) => (
                 <tr key={o.id} className="hover:bg-slate-50/60">
                   <Td>
@@ -190,9 +198,8 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
                   </Td>
                   <Td className="max-w-48 text-slate-600">{formatAddress(o.property) || <span className="text-slate-300">—</span>}</Td>
                   <Td>
-                    <StageBadge stage={o.stage} sideState={o.sideState} />
-                    {o.returnCount > 0 && !isWithOperations(o.stage) && <div className="mt-1 text-xs text-slate-500">{t('Returned {returnCount}×', { returnCount: o.returnCount })}</div>}
-                    {o.sideState === 'ON_HOLD' && o.onHoldUntil && <div className="mt-1 text-xs text-slate-500">{t('until {date}', { date: fmtDate(o.onHoldUntil) })}</div>}
+                    {statuses.get(o.id) ? <StatusCell status={statuses.get(o.id)!} /> : <StageBadge stage={o.stage} sideState={o.sideState} />}
+                    {o.returnCount > 0 && !isWithOperations(o.stage) && <div className="mt-0.5 text-xs text-slate-500">{t('Returned {returnCount}×', { returnCount: o.returnCount })}</div>}
                   </Td>
                   {manager && <Td className="text-slate-600">{o.owner?.name ?? <Badge tone="amber">{t('Unassigned')}</Badge>}</Td>}
                   <Td className="max-w-36 text-slate-600">

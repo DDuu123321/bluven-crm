@@ -18,6 +18,7 @@ import {
   changeJobLine,
   deletePurchaseOrder,
   getOperationsView,
+  getOrderProgress,
   getOrderTimeline,
   getPurchaseOrder,
   inTx,
@@ -36,6 +37,7 @@ import {
   markPurchasePaid,
   parseDateOnly,
   newId,
+  orderStatuses,
   purchasingCounts,
   pushOrder,
   quoteDifferences,
@@ -247,6 +249,43 @@ describe('a purchase order', () => {
     await updatePurchaseOrder(ops(), { ...po({ poNumber: 'PO-1A', orderedOn: day('2026-11-03'), note: 'Split delivery agreed.' }), purchaseOrderId: first.id, freightCents: 15_000 });
     expect(await getPurchaseOrder(ops(), first.id)).toMatchObject({ poNumber: 'PO-1A', orderedOn: day('2026-11-03'), payBy: day('2026-12-03'), freightCents: 15_000, note: 'Split delivery agreed.' });
     expect(await db.auditLog.count({ where: { entityType: 'PurchaseOrder', entityId: first.id } })).toBe(2);
+  });
+
+  it('says when its goods are expected, to the job that waits for them and to whoever sold it', async () => {
+    const { orderId } = await orderAt(w, 'ACCEPTED');
+    await need(orderId, panel, 12);
+    await markListChecked(ops(), { orderId });
+    // The supplier cannot bring them before they were ordered.
+    await expect(orderFor([orderId], { expectedOn: day('2026-11-09') })).rejects.toMatchObject({ fieldErrors: { expectedOn: 'The goods cannot be expected before they were ordered.' } });
+    const id = await orderFor([orderId]);
+    const status = async () => (await orderStatuses(db, [orderId], w.clock.now())).get(orderId)!;
+    expect(await status()).toMatchObject({ key: 'WAITING_FOR_GOODS', holder: 'SUPPLIER', detail: 'No day known yet', late: false });
+    expect((await getPurchaseOrder(ops(), id)).expectedOn).toBeNull();
+
+    // The day the supplier gives goes on the order afterwards, and is read on the job.
+    await updatePurchaseOrder(ops(), { ...po({ expectedOn: day('2026-11-24') }), purchaseOrderId: id, freightCents: null });
+    expect(await getPurchaseOrder(ops(), id)).toMatchObject({ expectedOn: day('2026-11-24') });
+    expect((await listPurchaseOrders(ops(), 'OPEN'))[0]).toMatchObject({ poNumber: 'PO-1', expectedOn: day('2026-11-24') });
+    expect((await getOperationsView(ops(), orderId))!.supply.purchaseOrders[0]).toMatchObject({ poNumber: 'PO-1', expectedOn: day('2026-11-24') });
+    expect(await status()).toMatchObject({ key: 'WAITING_FOR_GOODS', detail: 'Expected 24 Nov 2026', late: false });
+    // The salesperson reads the same, and nothing of who supplies it or what it costs.
+    const progress = await getOrderProgress(as(w.sam, w.clock), orderId);
+    expect(progress.status).toMatchObject({ key: 'WAITING_FOR_GOODS', detail: 'Expected 24 Nov 2026' });
+    expect(progress.job).toMatchObject({ goodsExpectedOn: day('2026-11-24'), goods: [{ name: 'Helio 440 W panel', quantity: 12, state: 'ON_ORDER' }] });
+    expect(JSON.stringify(progress)).not.toMatch(/Southern Supply|PO-1|SQ-1/);
+
+    // A correction that says nothing about the day leaves it; the day after it has passed, the job is late.
+    await updatePurchaseOrder(ops(), { supplierId, poNumber: 'PO-1', quoteNumber: 'SQ-1', orderedOn: day('2026-11-10'), payBy: null, note: 'Rang the supplier.', purchaseOrderId: id, freightCents: null });
+    expect((await getPurchaseOrder(ops(), id)).expectedOn).toEqual(day('2026-11-24'));
+    at('2026-11-25T01:00:00Z');
+    expect(await status()).toMatchObject({ key: 'WAITING_FOR_GOODS', late: true });
+    // Once they are here, nothing is expected any more.
+    await arrive(id, undefined, '2026-11-25');
+    expect((await getOrderProgress(as(w.sam, w.clock), orderId)).job).toMatchObject({ goodsExpectedOn: null, goods: [{ state: 'HERE' }] });
+    expect((await status()).key).toBe('TO_BOOK');
+    // Taken off again, the day is unknown again.
+    await updatePurchaseOrder(ops(), { ...po({ expectedOn: null }), purchaseOrderId: id, freightCents: null });
+    expect((await getPurchaseOrder(ops(), id)).expectedOn).toBeNull();
   });
 
   it('covers what the ticked jobs still need: one customer, or a batch of them', async () => {

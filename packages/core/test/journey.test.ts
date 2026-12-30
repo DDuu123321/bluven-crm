@@ -13,8 +13,8 @@ import {
   createPurchaseOrder,
   createQuote,
   createSupplier,
-  createWarehouse,
   createTask,
+  createWarehouse,
   getHandoffChecklist,
   getOperationsView,
   getOrderTimeline,
@@ -22,20 +22,23 @@ import {
   ingestLeads,
   listNotices,
   listOpenNeeds,
+  listPipelineOrders,
   logActivity,
   markJobDone,
   markPurchaseArrived,
   markQuoteSent,
   openJob,
   parseDateOnly,
+  pipelineStageCounts,
   pushOrder,
+  recordStockCount,
   requireOrderView,
   retryNotice,
   returnHandoff,
+  sayBalancePaid,
   sendScheduleNotice,
-  setIntent,
   setHasRebate,
-  recordStockCount,
+  setIntent,
   setJobEquipment,
   setRebateApplied,
   setRebateReceived,
@@ -367,18 +370,21 @@ describe('the journey from a lead to a closed job', () => {
     await expect(addOpsNote(as(sam, clock), { orderId, body: 'x' })).rejects.toMatchObject({ code: 'forbidden' });
 
     // ---- job done: the customer is thanked and asked for the balance
-    await expect(confirmFinalPayment(as(ops, clock), { orderId })).rejects.toMatchObject({ code: 'conflict' });
+    await expect(confirmFinalPayment(as(ops, clock), { orderId, amountCents: 1_665_000 })).rejects.toMatchObject({ code: 'conflict' });
     await expect(markJobDone(as(sam, clock), { orderId })).rejects.toMatchObject({ code: 'forbidden' });
     clock.advanceDays(30);
     await markJobDone(as(ops, clock), { orderId });
     expect(await stageOf()).toBe('INSTALLED');
     notices = await listNotices(db, orderId);
     expect(notices[0]).toMatchObject({ kind: 'JOB_DONE', status: 'PENDING', subject: 'Your Bluven installation is complete' });
-    // The customer is thanked, not asked for money: that waits for the certificate of compliance.
-    expect(notices[0]!.body).toContain('As soon as the certificate of compliance is ready, Sam Sales will send it to you');
-    // The managers are told. What operations does on the job is not the salesperson's to follow.
+    // One letter thanks the customer and asks for the balance: what the proposal says less the deposit, by a day.
+    expect(notices[0]!.body).toContain('Thank you for choosing Bluven');
+    expect(notices[0]!.body).toMatch(/The remaining balance of \$16,650\.00 is now due\. Please pay it by \d+ \w+ \d{4}\./);
+    // The invoice follows the payment, and the certificate of compliance follows when it is issued: it holds nothing up.
+    expect(notices[0]!.body).toContain('Your tax invoice follows as soon as the payment has arrived, and the certificate of compliance as soon as it is issued.');
+    // The managers are told, and so is the salesperson: the customer may ring them about it.
     expect(await db.notification.count({ where: { type: 'ops.job_done', userId: manager.id } })).toBe(1);
-    expect(await db.notification.count({ where: { type: 'ops.job_done', userId: sam.id } })).toBe(0);
+    expect(await db.notification.count({ where: { type: 'ops.job_done', userId: sam.id } })).toBe(1);
     await expect(markJobDone(as(ops, clock), { orderId })).rejects.toMatchObject({ code: 'conflict', message: 'The job is already marked as done.' });
     // An installed job does not go back to sales.
     await expect(returnHandoff(as(ops, clock), { orderId, reason: 'too late' })).rejects.toMatchObject({ code: 'conflict' });
@@ -398,29 +404,40 @@ describe('the journey from a lead to a closed job', () => {
     await setRebateReceived(as(ops, clock), { orderId, received: true });
     expect((await getOperationsView(as(manager, clock), orderId))!.rebate).toMatchObject({ amountCents: 228_000, method: 'NEXT_DAY' });
     expect((await getOperationsView(as(manager, clock), orderId))!.rebate.receivedAt).not.toBeNull();
-    // ---- the balance: asked for once the certificate of compliance is on file, and collected by the salesperson
+    // ---- the certificate and the balance run side by side: neither waits for the other
     await expect(askForBalance(as(sam, clock), { orderId })).rejects.toMatchObject({ code: 'forbidden' });
-    await expect(askForBalance(as(ops, clock), { orderId })).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('File the certificate of compliance first') });
-    await uploadDocument(as(ops, clock), { orderId, typeId: (await docType('compliance_certificate')).id, fileName: 'certificate-of-compliance.pdf', body: stream(pdf('certificate')) });
-    expect(await db.notification.count({ where: { userId: sam.id, type: 'ops.certificate' } })).toBe(1);
-    await askForBalance(as(ops, clock), { orderId, note: 'The balance is on the invoice of 10 December.' });
+    // The balance goes to the salesperson to collect without the certificate being there.
+    await askForBalance(as(ops, clock), { orderId, note: 'The customer asked to deal with Sam.' });
     const chase = await db.task.findFirstOrThrow({ where: { orderId, kind: 'BALANCE' } });
     expect(chase).toMatchObject({ assigneeId: sam.id, status: 'OPEN', title: 'Ask the customer for the balance' });
     expect(await db.notification.count({ where: { userId: sam.id, type: 'ops.balance_chase' } })).toBe(1);
-    await expect(askForBalance(as(ops, clock), { orderId })).rejects.toMatchObject({ code: 'conflict' });
+    // Asked again while the task is open, the salesperson is told again and keeps the one task.
+    await askForBalance(as(ops, clock), { orderId });
+    expect(await db.task.count({ where: { orderId, kind: 'BALANCE' } })).toBe(1);
+    expect(await db.notification.count({ where: { userId: sam.id, type: 'ops.balance_chase' } })).toBe(2);
+    // It is among the orders the salesperson works on, not only in their notifications.
+    expect((await listPipelineOrders(as(sam, clock), {})).rows.map((o) => o.id)).toContain(orderId);
+    expect((await pipelineStageCounts(as(sam, clock))).INSTALLED).toBe(1);
+    await uploadDocument(as(ops, clock), { orderId, typeId: (await docType('compliance_certificate')).id, fileName: 'certificate-of-compliance.pdf', body: stream(pdf('certificate')) });
+    expect(await db.notification.count({ where: { userId: sam.id, type: 'ops.certificate' } })).toBe(1);
+    // The customer tells the salesperson that they have paid: operations and finance are asked to look, and the order leaves the salesperson's list.
+    await sayBalancePaid(as(sam, clock), { orderId, note: 'Paid yesterday.' });
+    expect(await db.task.findUniqueOrThrow({ where: { id: chase.id } })).toMatchObject({ status: 'DONE' });
+    expect(await db.notification.count({ where: { type: 'ops.balance_said_paid', userId: { in: [fin.id, ops.id] } } })).toBe(2);
+    expect((await listPipelineOrders(as(sam, clock), {})).rows.map((o) => o.id)).not.toContain(orderId);
+    expect((await listPipelineOrders(as(sam, clock), { view: 'operations' })).rows.map((o) => o.id)).toContain(orderId);
 
     // ---- the final payment: operations or finance says that it is in, and the job is closed
-    await expect(confirmFinalPayment(as(sam, clock), { orderId })).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(confirmFinalPayment(as(sam, clock), { orderId, amountCents: 1_665_000 })).rejects.toMatchObject({ code: 'forbidden' });
     await expect(confirmFinalPayment(as(fin, clock), { orderId, amountCents: 1_665_000, receivedOn: parseDateOnly('2027-06-01') })).rejects.toMatchObject({ fieldErrors: { receivedOn: expect.any(String) } });
     await confirmFinalPayment(as(fin, clock), { orderId, amountCents: 1_665_000, note: 'NAB 998877' });
     expect(await stageOf()).toBe('COMPLETED');
     const closed = await db.order.findUniqueOrThrow({ where: { id: orderId }, include: { opsJob: true } });
     expect(closed).toMatchObject({ completedById: fin.id, opsJob: { finalAmountCents: 1_665_000, finalNote: 'NAB 998877' } });
-    expect(await db.task.findUniqueOrThrow({ where: { id: chase.id } })).toMatchObject({ status: 'DONE' });
     expect(await db.notification.count({ where: { type: 'payment.final', userId: { in: [sam.id, manager.id] } } })).toBe(2);
     // Finance did it, so finance is not told about it.
     expect(await db.notification.count({ where: { type: 'payment.final', userId: fin.id } })).toBe(0);
-    await expect(confirmFinalPayment(as(ops, clock), { orderId })).rejects.toMatchObject({ code: 'conflict', message: 'This job is closed.' });
+    await expect(confirmFinalPayment(as(ops, clock), { orderId, amountCents: 1_665_000 })).rejects.toMatchObject({ code: 'conflict', message: 'This job is closed.' });
     await expect(updateOpsJob(as(ops, clock), booked)).rejects.toMatchObject({ code: 'conflict' });
 
     // ---- the timeline tells the story in order

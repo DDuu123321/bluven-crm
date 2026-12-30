@@ -156,7 +156,7 @@ export function InvoiceHint({ outlook }: { outlook: InvoiceOutlook | null | unde
   if (outlook.missing === null) return <Alert>{t('The CRM makes the invoice and e-mails it to the customer.')}</Alert>;
   return (
     <Alert tone="amber" title={t('No invoice goes out by itself')}>
-      {retell(outlook.missing)}
+      {retell(outlook.missing)} {t('That does not hold this step up: confirm the payment, and make the invoice afterwards.')}
     </Alert>
   );
 }

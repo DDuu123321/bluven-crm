@@ -136,7 +136,7 @@ describe('the mark on an order whose customer was heard from', () => {
     const second = await orderAt(w, 'ACCEPTED', { externalId: 'second', firstName: 'Omar', lastName: 'Other', email: 'omar@example.com', phone: '0400 999 888', address: '1 Else St' });
     const installed = await orderAt(w, 'INSTALLED', { externalId: 'third', firstName: 'Ines', lastName: 'Installed', email: 'ines@example.com', phone: '0400 777 666', address: '2 Done St' });
     const closed = await orderAt(w, 'INSTALLED', { externalId: 'fourth', firstName: 'Carl', lastName: 'Closed', email: 'carl@example.com', phone: '0400 555 444', address: '3 Paid St' });
-    await confirmFinalPayment(as(w.ops, w.clock), { orderId: closed.orderId, receivedOn: parseDateOnly('2026-11-10')!, amountCents: null, note: '' });
+    await confirmFinalPayment(as(w.ops, w.clock), { orderId: closed.orderId, receivedOn: parseDateOnly('2026-11-10')!, amountCents: 810_000, note: '' });
     const notPushed = await orderAt(w, 'OPENED', { externalId: 'fifth', firstName: 'Nora', lastName: 'New', email: 'nora@example.com', phone: '0400 333 222', address: '4 Early St' });
     expect(await jobNewsCounts(as(w.ops))).toEqual({ inProgress: 0, installed: 0, closed: 0 });
 

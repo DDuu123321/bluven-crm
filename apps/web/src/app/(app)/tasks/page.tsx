@@ -6,6 +6,7 @@ import { ActionButton } from '@/components/client';
 import { Card, CardHeader, EmptyState, PageHeader, cx } from '@/components/ui';
 import { fmtDateTime, taskWords } from '@/lib/fmt';
 import { pageTitle, requireSession } from '@/lib/session';
+import { balancePaidTaskAction } from '../orders/[id]/actions';
 import { completeTaskAction } from './actions';
 
 export const generateMetadata = pageTitle('Tasks');
@@ -47,9 +48,16 @@ export default async function TasksPage() {
                         <span className={cx('ml-2', task.dueAt <= now && 'font-medium text-red-600')}>{t('Due {date}', { date: fmtDateTime(task.dueAt) })}</span>
                       </p>
                     </div>
-                    <ActionButton action={completeTaskAction.bind(null, task.id)} size="sm">
-                      {t('Mark done')}
-                    </ActionButton>
+                    {task.kind === 'BALANCE' ? (
+                      // Ticking it would tell nobody: the account has to be checked by those who see it.
+                      <ActionButton action={balancePaidTaskAction.bind(null, task.order.id)} size="sm" confirm={t('Has the customer told you that the balance is paid? Operations and finance are asked to check the account.')}>
+                        {t('The customer says it is paid')}
+                      </ActionButton>
+                    ) : (
+                      <ActionButton action={completeTaskAction.bind(null, task.id)} size="sm">
+                        {t('Mark done')}
+                      </ActionButton>
+                    )}
                   </li>
                 ))}
               </ul>

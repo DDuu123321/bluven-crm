@@ -22,10 +22,12 @@ import {
   restoreLost,
   resumeOrder,
   returnOrdersToPool,
+  sayBalancePaid,
   reuseDocuments,
   setIntent,
   setLeadOrigin,
   unlinkPylonProject,
+  unsayBalancePaid,
   updateCustomer,
   updateHandoffNotes,
   updateProperty,
@@ -213,6 +215,33 @@ export async function cancelOrderAction(orderId: string, formData: FormData): Pr
   if (!validArgs(orderId, formData)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
     await cancelOrder(ctx, { orderId, note: str(formData, 'note'), refundStatus: str(formData, 'refundStatus') });
+  });
+}
+
+/** The customer told the salesperson that the balance is paid: whoever sees the account is asked to check. */
+export async function sayBalancePaidAction(orderId: string, formData: FormData): Promise<ActionResult> {
+  if (!validArgs(orderId, formData)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await sayBalancePaid(ctx, { orderId, note: str(formData, 'note') });
+    return { message: 'Noted. Operations and finance have been asked to check the account.' };
+  });
+}
+
+/** The same from a task to ask for the balance: one click, without a note. */
+export async function balancePaidTaskAction(orderId: string): Promise<ActionResult> {
+  if (!validArgs(orderId)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await sayBalancePaid(ctx, { orderId });
+    return { message: 'Noted. Operations and finance have been asked to check the account.' };
+  });
+}
+
+/** Said by mistake: the balance is open again. */
+export async function unsayBalancePaidAction(orderId: string): Promise<ActionResult> {
+  if (!validArgs(orderId)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await unsayBalancePaid(ctx, { orderId });
+    return { message: 'Taken back.' };
   });
 }
 

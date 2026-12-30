@@ -30,6 +30,7 @@ export * from './services/deposits';
 export * from './services/handoff';
 export * from './services/notices';
 export * from './services/supply';
+export * from './services/status';
 export * from './services/operations';
 export * from './services/purchasing';
 export * from './services/stock';

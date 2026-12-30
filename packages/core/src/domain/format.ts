@@ -12,9 +12,11 @@ export function formatCents(cents: number | null | undefined, currency = 'AUD'):
  * Parses "12,345.50", "$12345.5" or "12345" into cents. Returns null when the text is not an amount.
  * A comma is only accepted as a thousands separator. "900,00" is how much of the world writes nine
  * hundred; read as ninety thousand it would be a hundred times off, so it is refused instead.
+ * What a keyboard set to Chinese types is read too: full-width digits and stops, and 元 after the
+ * figure. Every amount here is in Australian dollars, whatever it is called.
  */
 export function parseMoneyToCents(text: string): number | null {
-  const typed = text.replace(/[$\s]/g, '');
+  const typed = text.normalize('NFKC').replace(/AUD|A\$|[$元\s]/gi, '');
   if (!/^(\d+|\d{1,3}(,\d{3})+)(\.\d{1,2})?$/.test(typed)) return null;
   const s = typed.replace(/,/g, '');
   const [whole, frac = ''] = s.split('.');

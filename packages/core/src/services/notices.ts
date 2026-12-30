@@ -43,9 +43,9 @@ export interface OperationsSettings {
   /** Working days after the job is done before operations is reminded to apply for the rebate. */
   rebateReminderDays: number;
   /**
-   * Working days the customer is given to pay the balance, counted from the day it is asked for.
-   * After them operations is reminded that it is still open. The same number of days after the
-   * job is done, operations is reminded when the balance has not been asked for yet.
+   * Working days the customer is given to pay the balance, counted from the day the job is done:
+   * the thank-you e-mail asks for it then. On the day they end, a balance that has not come in
+   * goes to the salesperson to collect.
    */
   balanceDays: number;
   /** The user whose connected mailbox sends these e-mails. Null: the mailbox of whoever does the step. */
@@ -105,7 +105,11 @@ Bluven Operations`,
 
 Your installation at {{address}} is complete. Thank you for choosing Bluven. We hope you enjoy your new system.
 
-We are now completing the paperwork for your installation. As soon as the certificate of compliance is ready, {{salesperson}} will send it to you, together with the request for the remaining balance. If anything is not right in the meantime, reply to this e-mail and we will look into it straight away.
+{{balance}}
+
+{{payment_details}}
+
+Your tax invoice follows as soon as the payment has arrived, and the certificate of compliance as soon as it is issued. If anything about your installation is not right, or you have a question about the payment, reply to this e-mail and we will look into it straight away.
 
 Regards,
 Bluven Operations`,
@@ -126,8 +130,30 @@ Bluven Operations`,
   welcomeByState: {},
 };
 
-/** What only the invoice's e-mail can say. */
-const INVOICE_FIELDS = { invoice_no: '', invoice_total: '', invoice_balance: '' } satisfies Partial<Record<NoticeField, string>>;
+/**
+ * Texts that were the ready-made ones before and say what no longer holds. A stored text that is
+ * still one of them was never rewritten by the company, so the ready-made text of today takes its
+ * place. The thank-you used to announce that the salesperson would ask for the balance once the
+ * certificate of compliance was ready.
+ */
+const SUPERSEDED_BODIES: Partial<Record<NoticeKind, readonly string[]>> = {
+  JOB_DONE: [
+    `Hi {{first_name}},
+
+Your installation at {{address}} is complete. Thank you for choosing Bluven. We hope you enjoy your new system.
+
+We are now completing the paperwork for your installation. As soon as the certificate of compliance is ready, {{salesperson}} will send it to you, together with the request for the remaining balance. If anything is not right in the meantime, reply to this e-mail and we will look into it straight away.
+
+Regards,
+Bluven Operations`,
+  ],
+};
+
+/** What only one of the e-mails can say, and how the settings page calls that e-mail. */
+const OWN_FIELDS: { kind: NoticeKind; called: string; fields: Partial<Record<NoticeField, string>> }[] = [
+  { kind: 'INVOICE', called: 'the invoice e-mail', fields: { invoice_no: '', invoice_total: '', invoice_balance: '' } },
+  { kind: 'JOB_DONE', called: 'the thank-you e-mail', fields: { balance: '', payment_details: '' } },
+];
 
 const KEY = 'operations';
 
@@ -139,10 +165,11 @@ function sanitize(value: unknown): OperationsSettings {
   for (const kind of NOTICE_KINDS) {
     const d = DEFAULT_OPERATIONS_SETTINGS.notices[kind];
     const s = stored[kind] ?? {};
+    const outdated = typeof s.body === 'string' && (SUPERSEDED_BODIES[kind] ?? []).includes(s.body.replace(/\r\n?/g, '\n').trim());
     notices[kind] = {
       enabled: typeof s.enabled === 'boolean' ? s.enabled : d.enabled,
       subject: typeof s.subject === 'string' && s.subject.trim() ? s.subject : d.subject,
-      body: typeof s.body === 'string' && s.body.trim() ? s.body : d.body,
+      body: typeof s.body === 'string' && s.body.trim() && !outdated ? s.body : d.body,
     };
   }
   const storedByState = (typeof v.welcomeByState === 'object' && v.welcomeByState !== null ? v.welcomeByState : {}) as Partial<Record<string, Partial<StateText>>>;
@@ -191,11 +218,12 @@ export async function updateOperationsSettings(ctx: Ctx, next: OperationsSetting
     // A field nobody fills in would reach the customer in its braces.
     if (unknownInSubject.length > 0) errors.add(`${kind}.subject`, `“{{${unknownInSubject[0]}}}” is not one of the fields. See the list below the texts.`);
     if (unknownInBody.length > 0) errors.add(`${kind}.body`, `“{{${unknownInBody[0]}}}” is not one of the fields. See the list below the texts.`);
-    if (kind !== 'INVOICE') {
-      const [inSubject] = unfilledTemplateFields(subject, INVOICE_FIELDS);
-      const [inBody] = unfilledTemplateFields(body, INVOICE_FIELDS);
-      if (inSubject) errors.add(`${kind}.subject`, `“{{${inSubject}}}” can only be used in the invoice e-mail.`);
-      if (inBody) errors.add(`${kind}.body`, `“{{${inBody}}}” can only be used in the invoice e-mail.`);
+    for (const own of OWN_FIELDS) {
+      if (own.kind === kind) continue;
+      const [inSubject] = unfilledTemplateFields(subject, own.fields);
+      const [inBody] = unfilledTemplateFields(body, own.fields);
+      if (inSubject) errors.add(`${kind}.subject`, `“{{${inSubject}}}” can only be used in ${own.called}.`);
+      if (inBody) errors.add(`${kind}.body`, `“{{${inBody}}}” can only be used in ${own.called}.`);
     }
   }
   // A state's own welcome is left empty altogether, or has both a subject and a text.
@@ -213,10 +241,12 @@ export async function updateOperationsSettings(ctx: Ctx, next: OperationsSetting
     const unknownInBody = unknownTemplateFields(body, NOTICE_FIELDS);
     if (unknownInSubject.length > 0) errors.add(`WELCOME.${state}.subject`, `“{{${unknownInSubject[0]}}}” is not one of the fields. See the list below the texts.`);
     if (unknownInBody.length > 0) errors.add(`WELCOME.${state}.body`, `“{{${unknownInBody[0]}}}” is not one of the fields. See the list below the texts.`);
-    const [invoiceInSubject] = unfilledTemplateFields(subject, INVOICE_FIELDS);
-    const [invoiceInBody] = unfilledTemplateFields(body, INVOICE_FIELDS);
-    if (invoiceInSubject) errors.add(`WELCOME.${state}.subject`, `“{{${invoiceInSubject}}}” can only be used in the invoice e-mail.`);
-    if (invoiceInBody) errors.add(`WELCOME.${state}.body`, `“{{${invoiceInBody}}}” can only be used in the invoice e-mail.`);
+    for (const own of OWN_FIELDS) {
+      const [inSubject] = unfilledTemplateFields(subject, own.fields);
+      const [inBody] = unfilledTemplateFields(body, own.fields);
+      if (inSubject) errors.add(`WELCOME.${state}.subject`, `“{{${inSubject}}}” can only be used in ${own.called}.`);
+      if (inBody) errors.add(`WELCOME.${state}.body`, `“{{${inBody}}}” can only be used in ${own.called}.`);
+    }
     byState[state] = { subject, body };
   }
   if (next.mailboxUserId) {
@@ -251,6 +281,21 @@ async function recipientOf(tx: Tx, customerId: string): Promise<{ to: string | n
 
 export type QueueOutcome = 'queued' | 'off' | 'no_address' | 'incomplete';
 
+/** Whether a thank-you text asks for the balance. One of the company's own may thank the customer and leave it at that. */
+export const asksForBalance = (body: string): boolean => /\{\{\s*balance\s*\}\}/i.test(body);
+
+/**
+ * Whether the customer has been asked for the balance in writing since the job was done: the
+ * thank-you e-mail did, or will once it goes out. An e-mail that failed, was held back, or never
+ * mentioned the balance has asked nobody. Nor has one from before the balance was asked for this
+ * way, which only announced that the salesperson would be in touch.
+ */
+export async function customerAskedForBalance(db: DbOrTx, orderId: string, jobDoneAt: Date | null): Promise<boolean> {
+  if (!jobDoneAt) return false;
+  const notices = await db.customerNotice.findMany({ where: { orderId, kind: 'JOB_DONE', status: { in: ['SENT', 'PENDING'] }, createdAt: { gte: jobDoneAt } }, select: { payload: true } });
+  return notices.some((n) => (n.payload as { balance?: unknown } | null)?.balance === 'asked');
+}
+
 export interface QueueOptions {
   /** Somebody asked for this very e-mail: it goes out although its kind is switched off. */
   byHand?: boolean;
@@ -260,6 +305,8 @@ export interface QueueOptions {
   payload?: Record<string, string>;
   /** Fields only this e-mail has. */
   values?: Partial<Record<NoticeField, string>>;
+  /** It goes out at this moment and not before, so that the step it follows can still be taken back unseen. Left out: at once. */
+  sendAt?: Date;
 }
 
 /**
@@ -319,13 +366,23 @@ export async function queueNotice(tx: Tx, ctx: Ctx, orderId: string, kind: Notic
       subject,
       body,
       payload: (kind === 'SCHEDULE' ? { installDate: job?.installDate?.toISOString().slice(0, 10) ?? null, deliveryMode: job?.deliveryMode ?? null, deliveryEta: job?.deliveryEta?.toISOString().slice(0, 10) ?? null } : (options.payload ?? {})) as Prisma.InputJsonValue,
-      nextAttemptAt: note ? null : now,
+      nextAttemptAt: note ? null : (options.sendAt ?? now),
       note,
       createdById: options.senderId === undefined ? actorId(ctx) : options.senderId,
       createdAt: now,
     },
   });
   return !to ? 'no_address' : missing.length > 0 ? 'incomplete' : 'queued';
+}
+
+/**
+ * Holds back the e-mails of one kind that are still waiting to go out for an order, because the
+ * step they followed was taken back. Returns how many went out already: those cannot be recalled.
+ */
+export async function withdrawNotices(tx: Tx, orderId: string, kind: NoticeKind, why: string): Promise<{ withdrawn: number; sent: number }> {
+  const { count: withdrawn } = await tx.customerNotice.updateMany({ where: { orderId, kind, status: 'PENDING' }, data: { status: 'SKIPPED', nextAttemptAt: null, note: why } });
+  const sent = await tx.customerNotice.count({ where: { orderId, kind, status: 'SENT' } });
+  return { withdrawn, sent };
 }
 
 export interface NoticeView {

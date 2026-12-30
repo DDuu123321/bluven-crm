@@ -1064,9 +1064,9 @@ describe('the list of what every job costs', () => {
     const ids = async (list: JobCostList, from?: string, to?: string) => (await listJobCosts(ops(), { list, from, to })).rows.map((r) => r.orderId);
     // Half past eleven at night on 1 December in Sydney, and half an hour into the 3rd.
     w.clock.current = new Date('2026-12-01T12:30:00Z');
-    await confirmFinalPayment(ops(), { orderId: a.orderId });
+    await confirmFinalPayment(ops(), { orderId: a.orderId, amountCents: 810_000 });
     w.clock.current = new Date('2026-12-02T13:30:00Z');
-    await confirmFinalPayment(ops(), { orderId: b.orderId });
+    await confirmFinalPayment(ops(), { orderId: b.orderId, amountCents: 810_000 });
     expect(await ids('OPEN')).toEqual([]);
     expect(await ids('CLOSED')).toEqual([b.orderId, a.orderId]);
     expect(await ids('CLOSED', '2026-12-01', '2026-12-01')).toEqual([a.orderId]);
@@ -1079,7 +1079,7 @@ describe('the list of what every job costs', () => {
     const { orderId } = await orderAt(w, 'INSTALLED');
     const missing = async () => (await listJobCosts(fin(), { list: 'MISSING' })).rows.map((r) => r.orderId);
     expect(await missing()).toEqual([orderId]);
-    await confirmFinalPayment(ops(), { orderId });
+    await confirmFinalPayment(ops(), { orderId, amountCents: 810_000 });
     expect(await missing()).toEqual([orderId]);
     // Done by our own people: nothing to pay, and that is an answer too.
     await addJobCost(fin(), { orderId, kind: 'INSTALLATION', amountCents: 0 });

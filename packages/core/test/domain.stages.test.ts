@@ -280,7 +280,7 @@ describe('what operations has to do now', () => {
     datesEmail: 'TO_SEND',
     notSent: [],
     rebate: { applies: true, applied: false, received: false, dueOn: null },
-    balance: { certificateOnFile: false, asked: false, dueOn: null },
+    balance: { certificateOnFile: false, dueOn: null, withSales: false, paidSaid: false, nothingDue: false },
   };
   const says = (f: Partial<OpsTodoFacts>) => opsTodo({ ...facts, ...f }).map((i) => `${i.state} ${i.key}`);
 
@@ -331,16 +331,21 @@ describe('what operations has to do now', () => {
   it('asks for the rebate, the certificate and the balance after the installation', () => {
     const after = { stage: 'INSTALLED', job: settled, today: day('2027-01-13') } as const;
     const rebate = { ...facts.rebate, dueOn: day('2027-01-14') };
-    expect(says({ ...after, rebate })).toEqual(['NOW rebate', 'NOW certificate']);
+    // The certificate and the balance run side by side: the customer has been asked, whether or not the certificate is on file.
+    expect(says({ ...after, rebate })).toEqual(['NOW rebate', 'NOW certificate', 'WAITING balance']);
     expect(opsTodo({ ...facts, ...after, rebate, today: day('2027-01-14') })[0]).toMatchObject({ state: 'URGENT', key: 'rebate', detail: 'By 14 Jan 2027' });
-    expect(says({ ...after, rebate: { ...rebate, applies: false } })).toEqual(['NOW certificate']);
+    expect(says({ ...after, rebate: { ...rebate, applies: false } })).toEqual(['NOW certificate', 'WAITING balance']);
     // An approval nobody applied for is not forgotten because the job is done.
     expect(says({ ...after, job: { ...settled, caStatus: 'TODO' }, rebate })[0]).toBe('NOW ca');
     const applied = { ...rebate, applied: true };
-    expect(says({ ...after, rebate: applied, balance: { certificateOnFile: true, asked: false, dueOn: null } })).toEqual(['NOW balance', 'WAITING rebate']);
-    const asked = { certificateOnFile: true, asked: true, dueOn: day('2027-01-20') };
-    expect(says({ ...after, rebate: { ...applied, received: true }, balance: asked })).toEqual(['WAITING balance']);
-    expect(says({ ...after, rebate: { ...applied, received: true }, balance: asked, today: day('2027-01-20') })).toEqual(['URGENT balance']);
+    const asked = { ...facts.balance, certificateOnFile: true, dueOn: day('2027-01-20') };
+    expect(says({ ...after, rebate: applied, balance: asked })).toEqual(['WAITING rebate', 'WAITING balance']);
+    const done = { ...applied, received: true };
+    expect(opsTodo({ ...facts, ...after, rebate: done, balance: asked })).toEqual([{ key: 'balance', state: 'WAITING', title: 'The balance', detail: 'The customer was asked to pay by 20 Jan 2027' }]);
+    // Once it is with the salesperson, operations still only waits; they are to act when the salesperson says it is paid.
+    expect(opsTodo({ ...facts, ...after, rebate: done, balance: { ...asked, withSales: true } })).toEqual([{ key: 'balance', state: 'WAITING', title: 'The balance', detail: 'With the salesperson, to collect it from the customer' }]);
+    expect(opsTodo({ ...facts, ...after, rebate: done, balance: { ...asked, withSales: true, paidSaid: true } })).toEqual([{ key: 'balance', state: 'URGENT', title: 'Check whether the balance has arrived', detail: 'The salesperson says the customer has paid.' }]);
+    expect(opsTodo({ ...facts, ...after, rebate: done, balance: { ...asked, nothingDue: true } })).toEqual([{ key: 'balance', state: 'NOW', title: 'Close the job', detail: 'Nothing is left to pay.' }]);
     // The balance closes the job. A rebate that is still to be applied for stays on the list.
     expect(says({ ...after, stage: 'COMPLETED', rebate })).toEqual(['NOW rebate']);
     expect(says({ ...after, stage: 'COMPLETED', rebate: { ...applied, received: true } })).toEqual([]);

@@ -1213,7 +1213,7 @@ describe('operations and the customer', () => {
     await expect(sendOrderEmail(ops, { orderId: early.orderId, to: ['omar@example.com'], subject: 'Hello', body: 'Hi' }, deps)).rejects.toMatchObject({ code: 'not_found' });
     // Once the job is closed, writing to the customer is for sales again.
     await markJobDone(ops, { orderId });
-    await confirmFinalPayment(ops, { orderId, receivedOn: parseDateOnly('2026-11-10')!, amountCents: null, note: '' });
+    await confirmFinalPayment(ops, { orderId, receivedOn: parseDateOnly('2026-11-10')!, amountCents: 810_000, note: '' });
     await expect(sendOrderEmail(ops, { orderId, to: ['jane@example.com'], subject: 'One more thing', body: 'Hi' }, deps)).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('This job is closed.') });
     expect(opsMail.sent).toHaveLength(2);
     await connect();
@@ -1301,7 +1301,7 @@ describe('who hears that a customer wrote', () => {
   it('tells operations what a customer writes to them, at whatever stage the order is', async () => {
     const { orderId } = await orderAt(w, 'INSTALLED');
     const opsMail = await opsMailbox();
-    await confirmFinalPayment(as(w.ops, w.clock), { orderId, receivedOn: parseDateOnly('2026-11-10')!, amountCents: null, note: '' });
+    await confirmFinalPayment(as(w.ops, w.clock), { orderId, receivedOn: parseDateOnly('2026-11-10')!, amountCents: 810_000, note: '' });
     expect((await db.order.findUniqueOrThrow({ where: { id: orderId } })).stage).toBe('COMPLETED');
     opsMail.add({ from: JANE, to: [who(OPS_MAIL)], subject: 'The inverter shows an error' });
     w.clock.advanceMinutes(1);

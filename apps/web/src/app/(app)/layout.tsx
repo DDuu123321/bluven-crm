@@ -7,6 +7,7 @@ import type { ReactNode } from 'react';
 import { ROLE_LABEL, can, isManager } from '@bluven/core';
 import { pageLanguage, t } from '#i18n';
 import { AppNav, type NavSection } from '@/components/app-nav';
+import { SaidOnPage } from '@/components/client';
 import { LanguageCheck } from '@/components/language-switch';
 import { NewsBell } from '@/components/news';
 import { UserMenu } from '@/components/user-menu';
@@ -149,6 +150,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           <AppNav sections={[{ items: sections.flatMap((s) => s.items) }]} initialCounts={counts} />
         </div>
         <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-7 md:px-6 2xl:px-8">{children}</main>
+        <SaidOnPage />
       </div>
     </div>
   );

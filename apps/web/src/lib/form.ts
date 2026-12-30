@@ -59,6 +59,12 @@ export function dateOnly(fd: FormData, name: string): Date | null {
   return s ? parseDateOnly(s) : null;
 }
 
+/** A day that has to be there: an error on the field when it is empty or cannot be read, never silently another day. */
+export function requiredDate(fd: FormData, name: string): Date {
+  const s = str(fd, name);
+  return (s ? parseDateOnly(s) : null) ?? unreadable(name, 'Choose the day.');
+}
+
 /** <input type="datetime-local"> value, read as business-local time. */
 export function dateTime(fd: FormData, name: string): Date | null {
   const s = str(fd, name);

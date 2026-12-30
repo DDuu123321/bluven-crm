@@ -1,6 +1,7 @@
 // Pure domain logic. Nothing in here touches the database, the file system or Node-only APIs,
 // so it can be imported from browser code.
 export * from './stages';
+export * from './status';
 export * from './purchasing';
 export * from './stock';
 export * from './cost';

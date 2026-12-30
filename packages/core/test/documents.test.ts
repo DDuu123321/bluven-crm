@@ -287,7 +287,7 @@ describe('the folder while operations has the order', () => {
     await expect(add(w.manager, orderId, 'other', 'manager.pdf')).rejects.toMatchObject({ code: 'conflict' });
 
     // Closed: the folder is a record.
-    await confirmFinalPayment(as(w.fin, w.clock), { orderId });
+    await confirmFinalPayment(as(w.fin, w.clock), { orderId, amountCents: 810_000 });
     await expect(add(w.ops, orderId, 'approvals', 'after.pdf')).rejects.toMatchObject({ code: 'conflict', message: 'This job is closed.' });
     // Finance never adds files.
     await expect(add(w.fin, orderId, 'other', 'fin.pdf')).rejects.toMatchObject({ code: 'forbidden' });

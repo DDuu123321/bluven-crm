@@ -126,6 +126,33 @@ test('an order tells its story in Chinese, and leaves the customer’s words and
   await context.close();
 });
 
+test('the salesperson reads where an order stands and how its job is going in Chinese', async ({ browser }) => {
+  // The order operations is arranging went to Alex when Sam left.
+  const { context, page } = await signIn(browser, 'alex');
+  await useChinese(page);
+  await page.goto('/orders?view=operations');
+  const row = page.getByRole('row').filter({ hasText: 'Ava Assist' });
+  await expect(row.getByText('货待订', { exact: true })).toBeVisible();
+  await expect(row.getByText('下一步：运营')).toBeVisible();
+  await row.getByRole('link', { name: 'Ava Assist' }).click();
+  await expect(page.locator('h1').getByText('货待订', { exact: true })).toBeVisible();
+  // The seven milestones, with the day each was reached, and where the order stands now.
+  const line = page.getByRole('list', { name: '订单进度' });
+  for (const step of ['线索', '方案', '定金', '交接', '货', '安装', '尾款']) await expect(line.getByRole('listitem').filter({ hasText: step })).toHaveCount(1);
+  await expect(line.getByRole('listitem').filter({ hasText: '交接' })).toContainText(/\d{4}年\d{1,2}月\d{1,2}日/);
+  await expect(line.getByText(/[A-Za-z]{3,}/)).toHaveCount(0);
+  expect(await english(page)).toEqual([]);
+
+  // What operations has arranged so far, to read.
+  await page.getByRole('navigation', { name: '分栏' }).getByRole('link', { name: '进度', exact: true }).click();
+  await expect(page.getByText('这张工单要用的货，以及到没到。')).toBeVisible();
+  expect(await english(page)).toEqual([]);
+  await expect(page.getByRole('listitem').filter({ hasText: '15 × Mono 440W solar panels' }).getByText('待订', { exact: true })).toBeVisible();
+  await expect(page.getByText('还没申请')).toBeVisible();
+  await shot(page, '69-chinese-progress');
+  await context.close();
+});
+
 test('after-sales reads a request, the customer and the order in Chinese', async ({ browser }) => {
   const { context, page } = await signIn(browser, 'support');
   await useChinese(page);

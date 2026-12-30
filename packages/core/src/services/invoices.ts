@@ -417,11 +417,62 @@ export async function settleInvoice(tx: Tx, ctx: Ctx, order: OrderState, written
   }
   if (!automatic) return;
   if (!held) {
-    await queueInvoice(tx, ctx, invoice!, payments, await senderFor(tx, ctx, order.id), false);
+    // One that is still waiting says what was open before this payment: it would contradict the file it carries.
+    await tx.customerNotice.updateMany({ where: { orderId: order.id, kind: 'INVOICE', status: 'PENDING' }, data: { status: 'SKIPPED', nextAttemptAt: null, note: 'The final payment arrived before this went out. The invoice is sent anew with it.' } });
+    const outcome = await queueInvoice(tx, ctx, invoice!, payments, await senderFor(tx, ctx, order.id), false);
+    // The e-mail's own row says why it could not go out. Finance has to hear of it, or nobody sends the invoice.
+    if (outcome === 'no_address' || outcome === 'incomplete') {
+      await notifyFinance(tx, ctx, {
+        type: 'payment.invoice_held',
+        title: `${order.orderNo}: the invoice could not be sent to the customer`,
+        body: outcome === 'no_address' ? 'The customer has no confirmed e-mail address on record. Add one, then send the invoice from the order.' : 'The text of the invoice e-mail needs something that is not on record. See the e-mail on the order, then send the invoice from there.',
+        href: financeHref(order.id),
+        orderId: order.id,
+        includeActor: true,
+      });
+    }
     return;
   }
   await tx.opsJob.update({ where: { orderId: order.id }, data: { invoiceHeld: held } });
   await notifyFinance(tx, ctx, { type: 'payment.invoice_held', title: `${order.orderNo}: the invoice did not go out by itself`, body: held, href: financeHref(order.id), orderId: order.id, includeActor: true });
+}
+
+/**
+ * The invoice could not be dealt with when the final payment was confirmed, because something
+ * broke: the payment stands, and finance is told to see to the invoice by hand.
+ */
+export async function holdInvoiceAfterFailure(ctx: Ctx, order: Pick<OrderState, 'id' | 'orderNo'>): Promise<void> {
+  const held = 'The invoice could not be written when the final payment was confirmed. Make or send it from the order.';
+  await inTx(ctx.db, async (tx) => {
+    await tx.opsJob.updateMany({ where: { orderId: order.id }, data: { invoiceHeld: held } });
+    await notifyFinance(tx, ctx, { type: 'payment.invoice_held', title: `${order.orderNo}: the invoice did not go out by itself`, body: held, href: financeHref(order.id), orderId: order.id, includeActor: true });
+  });
+}
+
+/**
+ * The invoice's part of a final payment that is corrected or taken back, inside that transaction.
+ * The order's payments have changed by now. An invoice e-mail that has not gone out is held back
+ * in both cases, as it speaks of the payment as it was. Taken back: an invoice the CRM made for
+ * the payment is voided, as it would not exist without it, and one that was there before is
+ * written again without the payment. Corrected: the invoice is dealt with as it is when a payment
+ * is confirmed, with the payment as it now stands. `sent` says whether an invoice e-mail went out
+ * since `since`, which cannot be recalled; `resent` whether one is on its way again.
+ */
+export async function resettleInvoice(tx: Tx, ctx: Ctx, order: OrderState, since: Date, how: 'TAKEN_BACK' | 'CORRECTED', written: StagedFile[]): Promise<{ sent: boolean; resent: boolean; held: string }> {
+  const why = how === 'TAKEN_BACK' ? 'The final payment was taken back before this went out.' : 'The final payment was corrected before this went out.';
+  await tx.customerNotice.updateMany({ where: { orderId: order.id, kind: 'INVOICE', status: 'PENDING' }, data: { status: 'SKIPPED', nextAttemptAt: null, note: why } });
+  const sent = !!(await tx.customerNotice.findFirst({ where: { orderId: order.id, kind: 'INVOICE', status: 'SENT', sentAt: { gte: since } }, select: { id: true } }));
+  await tx.opsJob.updateMany({ where: { orderId: order.id }, data: { invoiceHeld: '' } });
+  if (how === 'CORRECTED') {
+    await settleInvoice(tx, ctx, order, written);
+    const { invoiceHeld } = await tx.opsJob.findUniqueOrThrow({ where: { orderId: order.id }, select: { invoiceHeld: true } });
+    const resent = !!(await tx.customerNotice.findFirst({ where: { orderId: order.id, kind: 'INVOICE', status: 'PENDING' }, select: { id: true } }));
+    return { sent, resent, held: invoiceHeld };
+  }
+  const facts = (await loadFacts(tx, [order.id])).get(order.id)!;
+  if (facts.live?.automatic) await voidLive(tx, ctx, order, facts.live, 'The final payment was taken back.');
+  else if (facts.live) await writeInvoiceFile(tx, ctx, order, facts.live, paymentsOf(facts.live, facts), written);
+  return { sent, resent: false, held: '' };
 }
 
 /** Finance's page of an order: its invoice and what it costs. */

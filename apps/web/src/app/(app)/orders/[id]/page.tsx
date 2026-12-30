@@ -11,8 +11,10 @@ import {
   canMarkLost,
   editBlockReason,
   formatAddress,
+  formatCents,
   fullName,
   getOrderHeader,
+  getOrderProgress,
   getSettings,
   idleDays,
   isIdleTrackedStage,
@@ -31,11 +33,12 @@ import { ClaimLead } from '@/components/claim-lead';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
 import { NewsAlert } from '@/components/customer-news';
 import { OrderPricing } from '@/components/order-pricing';
-import { Alert, Badge, Card, Input, Label, LinkButton, PageHeader, Select, StageBadge, StageTracker, Tabs, Textarea } from '@/components/ui';
-import { fmtDate, fmtDateTime, inputDate, sentenceGap } from '@/lib/fmt';
+import { MilestoneLine, ProgressSummary, StatusChip } from '@/components/status';
+import { Alert, Badge, Card, EmptyState, Input, Label, LinkButton, PageHeader, Select, Tabs, Textarea } from '@/components/ui';
+import { fmtDate, fmtDateTime, formatDateOnly, inputDate, sentenceGap } from '@/lib/fmt';
 import { one, withParams } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
-import { assignOneAction, cancelOrderAction, dismissDuplicateAction, holdAction, intentAction, leadOriginAction, markLostAction, openJobAction, restoreLostAction, resumeAction } from './actions';
+import { assignOneAction, cancelOrderAction, dismissDuplicateAction, holdAction, intentAction, leadOriginAction, markLostAction, openJobAction, restoreLostAction, resumeAction, sayBalancePaidAction, unsayBalancePaidAction } from './actions';
 import { DealTab } from './deal';
 import { DocumentsTab } from './documents';
 import { EmailTab } from './email';
@@ -46,7 +49,7 @@ import { OverviewTab } from './overview';
 
 export const generateMetadata = pageTitle('Order');
 
-const TABS = ['overview', 'email', 'documents', 'deal', 'pricing', 'handoff', 'operations', 'history'] as const;
+const TABS = ['overview', 'progress', 'email', 'documents', 'deal', 'pricing', 'handoff', 'operations', 'history'] as const;
 type Tab = (typeof TABS)[number];
 
 export default async function OrderPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }) {
@@ -75,22 +78,25 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
   const withOps = isWithOperations(order.stage);
   // A manager who sells as well can take a lead from its own page, not only from the list.
   const claimable = !order.ownerId && !withOps && order.sideState !== 'LOST' && order.sideState !== 'CANCELLED' && can(user, 'leads.claim');
-  // What operations has arranged is there to read from the first acceptance on, for the managers.
-  // The salesperson does not follow it: they hear what they have to act on.
+  // What operations has arranged is there to read from the first acceptance on. The managers read
+  // all of it, with the notes and what the job costs. Whoever sold the job reads how far it is,
+  // so that they can answer the customer: the goods, the date, the balance.
   const showOperations = !!order.handedOverAt && seesOperations(user);
+  const showProgress = !!order.handedOverAt && !showOperations;
   const manager = isManager(user);
   const showHistory = can(user, 'audit.view');
   // Whoever has only sold the job does not see what it costs, or what is left of it.
   const showPricing = seesPricing(user);
   const requested = one(sp.tab) as Tab | undefined;
-  const tab: Tab = requested && TABS.includes(requested) && (requested !== 'history' || showHistory) && (requested !== 'pricing' || showPricing) && (requested !== 'operations' || showOperations) ? requested : 'overview';
+  const tab: Tab = requested && TABS.includes(requested) && (requested !== 'history' || showHistory) && (requested !== 'pricing' || showPricing) && (requested !== 'operations' || showOperations) && (requested !== 'progress' || showProgress) ? requested : 'overview';
   const base = `/orders/${order.id}`;
   const stateInput = { stage: order.stage, sideState: order.sideState, deposit: header.deposit };
   const now = new Date();
   const idle = order.ownerId && order.sideState === 'NONE' && isIdleTrackedStage(order.stage) ? Math.floor(idleDays(order.lastStaffActivityAt, now)) : 0;
 
   const idleThreshold = (await getSettings(ctx.db)).idle.remindOwnerDays;
-  const [news, salespeople, lostReasons, origins, lastReturn] = await Promise.all([
+  const [progress, news, salespeople, lostReasons, origins, lastReturn] = await Promise.all([
+    getOrderProgress(ctx, order.id),
     // What the customer sent that this person was told about and has not looked at. Being here is looking at it.
     orderNews(ctx, [order.id]).then((found) => found.get(order.id)),
     manager ? listSalespeople(ctx.db) : Promise.resolve([]),
@@ -108,7 +114,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
           <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
             {fullName(order.customer)}
             <span className="text-sm font-normal text-slate-500">{order.orderNo}</span>
-            <StageBadge stage={order.stage} sideState={order.sideState} />
+            <StatusChip status={progress.status} />
           </span>
         }
         description={
@@ -276,7 +282,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
 
       <div className="mb-4 space-y-2">
         <Card className="px-4 py-3">
-          <StageTracker stage={order.stage} />
+          <MilestoneLine status={progress.status} milestones={progress.milestones} />
         </Card>
         <NewsAlert news={news} mailHref={tab === 'email' ? undefined : `${base}?tab=email`} />
         {one(sp.notice) === 'merged' && <Alert tone="blue">{t('This enquiry matched an order that is already in progress, so it was added to this order’s timeline instead of creating a second one.')}</Alert>}
@@ -385,18 +391,16 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
           </Alert>
         )}
         {order.stage === 'PUSHED' && order.sideState === 'NONE' && <Alert tone="amber">{t('Pushed to operations on {date}, who have not accepted it yet. It can be changed again if they refuse it.', { date: fmtDateTime(order.pushedAt) })}</Alert>}
-        {withOps && order.sideState === 'NONE' && (
-          <Alert tone={order.stage === 'INSTALLED' ? 'amber' : 'green'}>
+        {withOps && order.sideState === 'NONE' && order.stage !== 'INSTALLED' && (
+          <Alert tone="green">
             {order.stage === 'IN_PROGRESS' && t('Accepted by operations on {date}. They arrange the installation with the customer from here.', { date: fmtDate(order.handedOverAt) })}
-            {order.stage === 'INSTALLED' &&
-              (showOperations ? t('The installation was done on {date}. The balance is asked for once the certificate of compliance is on file.', { date: fmtDate(order.jobDoneAt) }) : t('The installation was done on {date}. The balance is asked for once the certificate of compliance is on file: you are told then, and find the certificate under Documents to pass on to the customer.', { date: fmtDate(order.jobDoneAt) }))}
             {order.stage === 'COMPLETED' && t('The final payment arrived and the job was closed on {date}.', { date: fmtDate(order.completedAt) })}
             {sentenceGap()}
-            {showOperations && (
+            {(showOperations || showProgress) && (
               <>
                 {rich(t('<a>See how it stands with operations</a>.'), {
                   a: (text) => (
-                    <Link href={`${base}?tab=operations`} className="font-medium underline">
+                    <Link href={`${base}?tab=${showOperations ? 'operations' : 'progress'}`} className="font-medium underline">
                       {text}
                     </Link>
                   ),
@@ -407,6 +411,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
             {t('You can still add notes and write to the customer.')}
           </Alert>
         )}
+        {order.stage === 'INSTALLED' && order.sideState === 'NONE' && progress.job && <BalanceCard orderId={order.id} base={base} job={progress.job} staff={staff} />}
         {order.sideState === 'ON_HOLD' && (
           <Alert tone="amber" title={t('On hold until {date}', { date: fmtDate(order.onHoldUntil) })}>
             {order.onHoldNote}
@@ -434,6 +439,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
         current={tab}
         tabs={[
           { key: 'overview', label: t('Overview'), href: base },
+          ...(showProgress ? [{ key: 'progress', label: t('Progress'), href: `${base}?tab=progress` }] : []),
           { key: 'email', label: t('Email|letters'), href: `${base}?tab=email`, fresh: news?.mail, freshTitle: t('Unread e-mail from the customer') },
           { key: 'documents', label: t('Documents'), href: `${base}?tab=documents` },
           { key: 'deal', label: t('Proposal & deposit'), href: `${base}?tab=deal` },
@@ -445,6 +451,15 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
       />
 
       {tab === 'overview' && <OverviewTab ctx={ctx} header={header} editable={editable} staff={staff} opened={opened} />}
+      {tab === 'progress' &&
+        showProgress &&
+        (progress.job ? (
+          <ProgressSummary job={progress.job} />
+        ) : (
+          <Card>
+            <EmptyState title={t('Nothing from operations yet')}>{t('What operations arranges for this job appears here once they have accepted the order.')}</EmptyState>
+          </Card>
+        ))}
       {tab === 'email' && <EmailTab ctx={ctx} header={header} staff={staff && opened} editable={workable} />}
       {tab === 'documents' && <DocumentsTab ctx={ctx} header={header} editable={workable} staff={staff} />}
       {tab === 'deal' && <DealTab ctx={ctx} header={header} editable={workable} staff={staff} manager={manager} />}
@@ -453,5 +468,84 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
       {tab === 'operations' && showOperations && <OperationsTab ctx={ctx} user={user} orderId={order.id} />}
       {tab === 'history' && showHistory && <HistoryTab ctx={ctx} orderId={order.id} />}
     </>
+  );
+}
+
+/**
+ * The balance of an installed job, for whoever sold it. The customer is asked by the thank-you
+ * e-mail; what is not paid by its day comes to the salesperson, who says here when the customer
+ * has paid. Only operations and finance see the account and close the job.
+ */
+function BalanceCard({ orderId, base, job, staff }: { orderId: string; base: string; job: NonNullable<Awaited<ReturnType<typeof getOrderProgress>>['job']>; staff: boolean }) {
+  const b = job.balance;
+  const amount = b.askedCents !== null ? formatCents(b.askedCents) : null;
+  const done = fmtDate(job.jobDoneAt);
+  if (b.askedCents === 0 && !b.paidSaidAt) return <Alert tone="green">{t('The installation was done on {date}. Nothing is left to pay: operations or finance close the job.', { date: done })}</Alert>;
+  if (b.paidSaidAt) {
+    return (
+      <Alert tone="blue" title={t('Said to be paid on {date}: being checked', { date: fmtDate(b.paidSaidAt) })}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span>{t('Operations or finance look for the payment in the account and close the job. If it is not there, the balance comes back to the salesperson.')}</span>
+          {staff && (
+            <ActionButton action={unsayBalancePaidAction.bind(null, orderId)} size="sm" confirm={t('Take back that the customer has paid? The balance is open again.')}>
+              {t('Not paid after all')}
+            </ActionButton>
+          )}
+        </div>
+      </Alert>
+    );
+  }
+  const saysPaid = staff && (
+    <Modal trigger={t('The customer says it is paid')} title={t('The customer says the balance is paid')} size="sm" variant={b.withSalesAt ? 'primary' : 'secondary'} description={t('Operations and finance are asked to look for the payment in the account. They close the job once it is there.')}>
+      <ActionForm action={sayBalancePaidAction.bind(null, orderId)} className="space-y-4">
+        <div>
+          <Label htmlFor="paid-note" optional>
+            {t('What the customer told you')}
+          </Label>
+          <Textarea id="paid-note" name="note" rows={2} placeholder={t('For example: paid by transfer on Monday')} />
+        </div>
+        <FormMessage />
+        <div className="flex justify-end gap-2">
+          <CancelButton />
+          <SubmitButton>{t('Ask for the account to be checked')}</SubmitButton>
+        </div>
+      </ActionForm>
+    </Modal>
+  );
+  if (b.withSalesAt) {
+    return (
+      <Card className="px-4 py-4 ring-2 ring-amber-300">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="max-w-3xl">
+            <h2 className="text-sm font-semibold text-slate-900">{t('The balance is with you to collect')}</h2>
+            <p className="mt-0.5 text-sm text-slate-600">
+              {!b.customerAsked
+                ? amount
+                  ? t('Nobody has asked the customer for it by e-mail. Ask them for {amount}, and say here once they tell you it is paid.', { amount })
+                  : t('Nobody has asked the customer for it by e-mail. Ask them for the balance, and say here once they tell you it is paid.')
+                : amount
+                  ? t('The customer was asked for {amount} by {date} and it has not been confirmed as paid. Ask them, and say here once they tell you it is paid.', { amount, date: formatDateOnly(b.dueOn) })
+                  : t('The customer was asked to pay the balance by {date} and it has not been confirmed as paid. Ask them, and say here once they tell you it is paid.', { date: formatDateOnly(b.dueOn) })}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <LinkButton href={`${base}?tab=email`} size="sm">
+              {t('Write to the customer')}
+            </LinkButton>
+            {saysPaid}
+          </div>
+        </div>
+      </Card>
+    );
+  }
+  return (
+    <Alert tone="amber">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span>
+          {amount ? t('The installation was done on {done}. The customer was asked by e-mail for the balance of {amount}, to be paid by {date}. What is not paid by then comes to you to collect.', { done, amount, date: formatDateOnly(b.dueOn) }) : t('The installation was done on {done}. The customer was asked by e-mail for the balance, to be paid by {date}. What is not paid by then comes to you to collect.', { done, date: formatDateOnly(b.dueOn) })}
+        </span>
+        {saysPaid}
+      </div>
+    </Alert>
   );
 }

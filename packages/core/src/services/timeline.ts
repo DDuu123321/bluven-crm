@@ -185,6 +185,8 @@ async function loadTaskForStaff(ctx: Ctx, taskId: string) {
 export async function setTaskStatus(ctx: Ctx, input: { taskId: string; status: 'DONE' | 'CANCELLED' | 'OPEN' }): Promise<void> {
   const task = await loadTaskForStaff(ctx, input.taskId);
   if (task.status === input.status) return;
+  // Ticking it would record nothing, and whoever sees the account would never hear that the customer has paid.
+  if (task.kind === 'BALANCE' && input.status === 'DONE') throw new ConflictError('This task is done once the balance is paid. Say on the order that the customer has paid: operations and finance then check the account.');
   await inTx(ctx.db, async (tx) => {
     const order = await lockOrderForStaff(tx, ctx, task.orderId);
     const now = nowOf(ctx);

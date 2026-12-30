@@ -104,6 +104,14 @@ export async function expectStage(page: Page, label: string): Promise<void> {
 }
 
 /**
+ * What the app says in its frame once a step taken in a dialog went through. The dialog closes and
+ * keeps its own copy of the words out of sight, so the words are looked for where they are shown.
+ */
+export async function expectSaid(page: Page, words: string | RegExp): Promise<void> {
+  await expect(page.getByRole('status').filter({ has: page.getByRole('button', { name: 'Dismiss' }) }).getByText(words)).toBeVisible();
+}
+
+/**
  * Writes into the message editor of a compose form as a person would: a blank line in `text`
  * starts a new paragraph (Enter), a single line break stays a line break (Shift+Enter).
  * Whatever was in the editor is replaced.

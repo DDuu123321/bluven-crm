@@ -1,11 +1,11 @@
 import type { ReactNode } from 'react';
-import { DEPOSIT_METHOD_LABEL, REFUND_LABEL, formatCents, type OperationsView } from '@bluven/core';
+import { DEPOSIT_METHOD_LABEL, REFUND_LABEL, THANK_YOU_DELAY_MINUTES, formatCents, type OperationsView } from '@bluven/core';
 import { t } from '#i18n';
-import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
-import { Alert, Checkbox, Dl, Label, Select, Textarea } from '@/components/ui';
+import { ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
+import { FinalPaymentModal } from '@/components/final-payment';
+import { Alert, Checkbox, Dl, Input, Label, Select, Textarea } from '@/components/ui';
 import { cancelOrderAction } from '../../../orders/[id]/actions';
 import { acceptHandoffAction, markJobDoneAction, returnHandoffAction } from '../../actions';
-import { FinalPaymentModal } from './after';
 import type { OpsOrder } from './order';
 
 /** The steps that move the order on, at the top of the page whatever section is open. */
@@ -16,8 +16,8 @@ export function Decisions({ o }: { o: OpsOrder }) {
       {(pending || arranging) && <ReturnModal o={o} />}
       {arranging && <CancelModal o={o} />}
       {pending && <AcceptModal o={o} />}
-      {arranging && view && <JobDoneButton o={o} view={view} />}
-      {installed && <FinalPaymentModal orderId={order.id} orderNo={order.orderNo} today={today} outlook={o.invoices?.outlook} />}
+      {arranging && view && <JobDoneModal o={o} view={view} />}
+      {installed && view && <FinalPaymentModal orderId={order.id} orderNo={order.orderNo} today={today} outlook={o.invoices?.outlook} expectedCents={view.balance.askedCents ?? view.balance.expected.balanceCents} size="md" />}
     </>
   );
 }
@@ -163,19 +163,54 @@ function AcceptModal({ o }: { o: OpsOrder }) {
   );
 }
 
-function JobDoneButton({ o, view }: { o: OpsOrder; view: OperationsView }) {
+/** The installation is done: what the customer is asked to pay is settled here, as the thank-you e-mail asks for it. */
+function JobDoneModal({ o, view }: { o: OpsOrder; view: OperationsView }) {
   const { order, settings } = o;
   const openItems = view.items.filter((i) => !i.done);
   // What is still on order for the job becomes stock when it is marked done. Said before, in case it went to the site unmarked.
   const stillOnOrder = stillOnOrderWords(view.supply.purchaseOrders);
+  const { totalCents, depositCents, balanceCents } = view.balance.expected;
   return (
-    <ActionButton
-      action={markJobDoneAction.bind(null, order.id)}
+    <Modal
+      trigger={t('Job done')}
+      title={t('The installation for {orderNo} is done', { orderNo: order.orderNo })}
       variant="primary"
-      confirm={settings.notices.JOB_DONE.enabled ? openItems.length > 0 ? stillOnOrder ? t('Mark the installation for {orderNo} as done? The customer is thanked. The balance is asked for later, once the certificate of compliance is on file. Still open on the job: {openItems}. Still on order for this job: {stillOnOrder}. Once it is done, they are for stock. If they went to the site, mark them as arrived there first.', { orderNo: order.orderNo, openItems: openItems.map((i) => i.label.toLowerCase()).join(', '), stillOnOrder }) : t('Mark the installation for {orderNo} as done? The customer is thanked. The balance is asked for later, once the certificate of compliance is on file. Still open on the job: {openItems}.', { orderNo: order.orderNo, openItems: openItems.map((i) => i.label.toLowerCase()).join(', ') }) : stillOnOrder ? t('Mark the installation for {orderNo} as done? The customer is thanked. The balance is asked for later, once the certificate of compliance is on file. Still on order for this job: {stillOnOrder}. Once it is done, they are for stock. If they went to the site, mark them as arrived there first.', { orderNo: order.orderNo, stillOnOrder }) : t('Mark the installation for {orderNo} as done? The customer is thanked. The balance is asked for later, once the certificate of compliance is on file.', { orderNo: order.orderNo }) : openItems.length > 0 ? stillOnOrder ? t('Mark the installation for {orderNo} as done? The balance is asked for later, once the certificate of compliance is on file. Still open on the job: {openItems}. Still on order for this job: {stillOnOrder}. Once it is done, they are for stock. If they went to the site, mark them as arrived there first.', { orderNo: order.orderNo, openItems: openItems.map((i) => i.label.toLowerCase()).join(', '), stillOnOrder }) : t('Mark the installation for {orderNo} as done? The balance is asked for later, once the certificate of compliance is on file. Still open on the job: {openItems}.', { orderNo: order.orderNo, openItems: openItems.map((i) => i.label.toLowerCase()).join(', ') }) : stillOnOrder ? t('Mark the installation for {orderNo} as done? The balance is asked for later, once the certificate of compliance is on file. Still on order for this job: {stillOnOrder}. Once it is done, they are for stock. If they went to the site, mark them as arrived there first.', { orderNo: order.orderNo, stillOnOrder }) : t('Mark the installation for {orderNo} as done? The balance is asked for later, once the certificate of compliance is on file.', { orderNo: order.orderNo })}
+      description={
+        settings.notices.JOB_DONE.enabled
+          ? t('The customer is thanked by e-mail and asked for the balance in the same letter, to be paid within {days} working days. It goes out in {minutes} minutes.', { days: settings.balanceDays, minutes: THANK_YOU_DELAY_MINUTES })
+          : t('The thank-you e-mail is switched off, so nobody asks the customer for the balance. It goes to the salesperson to collect.')
+      }
     >
-      {t('Job done')}
-    </ActionButton>
+      <ActionForm action={markJobDoneAction.bind(null, order.id)} className="space-y-4">
+        <div>
+          <Label htmlFor="done-balance" optional>
+            {t('Balance the customer is asked for ($)')}
+          </Label>
+          <Input id="done-balance" name="balance" inputMode="decimal" defaultValue={balanceCents !== null ? (balanceCents / 100).toFixed(2) : ''} />
+          <FieldError name="balance" />
+          <p className="mt-1 text-xs text-slate-500">
+            {totalCents !== null && depositCents !== null
+              ? t('The proposal’s total of {total} less the deposit of {deposit}. Change it if something was added or taken off. Enter 0 if nothing is left to pay.', { total: formatCents(totalCents), deposit: formatCents(depositCents) })
+              : t('The CRM does not know the total and the deposit of this order. Enter what is left to pay, or leave it empty to ask without an amount.')}
+          </p>
+        </div>
+        {openItems.length > 0 && (
+          <Alert tone="amber" title={t('Still open on the job')}>
+            {openItems.map((i) => t(i.label)).join(t(', '))}
+          </Alert>
+        )}
+        {stillOnOrder && (
+          <Alert tone="amber" title={t('Still on order for this job')}>
+            {t('{stillOnOrder}. Once the job is done, they are for stock. If they went to the site, mark them as arrived there first.', { stillOnOrder })}
+          </Alert>
+        )}
+        <FormMessage />
+        <div className="flex justify-end gap-2">
+          <CancelButton />
+          <SubmitButton>{t('Job done')}</SubmitButton>
+        </div>
+      </ActionForm>
+    </Modal>
   );
 }
 

@@ -13,7 +13,7 @@ certificate of compliance goes on file and sales is asked to collect the balance
 job closed, tax invoice sent. The customer is written to automatically at four points. From the push onwards the
 salesperson sees the order's stage and its turning points, not what operations arrange.
 
-**Status (25 December 2026):** the flow is built, and it was deployed on Railway on 20 December; the
+**Status (30 December 2026):** the flow is built, and it was deployed on Railway on 20 December; the
 system is not in use yet. Since 21 December it answers at `https://crm.bluven.com.au`. The
 deployment step still lacks the backups of the database and the disk, a restore drill and a
 spending alert.
@@ -31,6 +31,14 @@ spending alert.
   code, and what the guide says about Railway against Railway's own documentation. Nothing was
   found that would stop the deployment; what differed was corrected, and the small defects that
   turned up were fixed with tests.
+- **Reworked on 30 December, at the business's request:** the customer is asked for the balance in
+  the thank-you e-mail when the job is done, the certificate of compliance no longer holds the
+  balance up, a balance that is not paid by its day goes to the salesperson, and the salesperson
+  reads the progress of the job after the handover. Sales lists and order pages show one status
+  per order with whose move it is. A final payment can be corrected and taken back. A purchase
+  order can say when its goods are expected. The pricing page fills in sizes and purchase prices
+  from the equipment chosen. Still to come from the same request: stock reserved for jobs by
+  itself, a way back from every step, a workbench per role and the pages laid out anew.
 - **Deployed on Railway on 20 December:** in a project of its own, on the Hobby plan, in Southeast
   Asia, from the `main` branch. On the temporary address: the four start-up markers, the first
   admin, sign-in and password change, the audit log with the right visitor address, a lead, uploads

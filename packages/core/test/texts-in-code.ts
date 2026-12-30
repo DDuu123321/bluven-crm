@@ -186,3 +186,24 @@ export function serviceTexts(): TextInCode[] {
   }
   return found;
 }
+
+/**
+ * The words in the tables of labels (STAGE_LABEL and the like). A page looks one up by its key and
+ * hands it to t(), which takes a text as it stands: unlike retell(), it does not put one together
+ * from other entries.
+ */
+export function labelTexts(): TextInCode[] {
+  const found: TextInCode[] = [];
+  for (const directory of SERVICES) {
+    for (const [file, source] of sources(path.join(ROOT, directory), /\.tsx?$/)) {
+      const visit = (n: ts.Node): void => {
+        if (ts.isVariableDeclaration(n) && n.initializer && /_(LABEL|HINT|OUTCOME)$/.test(n.name.getText(source)) && ts.isObjectLiteralExpression(bare(n.initializer))) {
+          for (const p of (bare(n.initializer) as ts.ObjectLiteralExpression).properties) if (ts.isPropertyAssignment(p)) for (const text of literals(p.initializer)) found.push({ text, where: place(file, source, p) });
+        }
+        ts.forEachChild(n, visit);
+      };
+      visit(source);
+    }
+  }
+  return found;
+}

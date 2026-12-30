@@ -67,12 +67,13 @@ const jobs: Job[] = [
     run: async () => some([[(await runHoldExpiry(db)).resumed, 'orders taken off hold']]),
   },
   {
-    // After a job is done: operations is reminded to apply for the rebate, and that the balance is still open.
+    // After a job is done: operations is reminded to apply for the rebate, whoever sees the account is told the day
+    // before a balance falls due, and a balance that is not paid by its day goes to the salesperson to collect.
     name: 'operations-reminders',
     everyMs: 10 * MINUTE,
     run: async () => {
       const r = await runOperationsReminders(db);
-      return some([[r.rebateReminders, 'rebate reminders'], [r.balanceReminders, 'balance reminders']]);
+      return some([[r.rebateReminders, 'rebate reminders'], [r.balanceReminders, 'balance reminders'], [r.balancesToSales, 'balances handed to sales']]);
     },
   },
   {

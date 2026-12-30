@@ -26,7 +26,7 @@ import { Timeline } from '@/components/timeline';
 import { Card, CardBody, CardHeader, Dl, Input, Label, Select, StageBadge, Textarea, cx } from '@/components/ui';
 import { fmtDateTime, inputDateTime, taskWords } from '@/lib/fmt';
 import { completeTaskAction, createTaskAction } from '../../tasks/actions';
-import { confirmEmailAction, logActivityAction, movePropertyAction, readBillAction, summariseAction, summaryHintAction, updateCustomerAction, updatePropertyAction, billValueAction } from './actions';
+import { balancePaidTaskAction, confirmEmailAction, logActivityAction, movePropertyAction, readBillAction, summariseAction, summaryHintAction, updateCustomerAction, updatePropertyAction, billValueAction } from './actions';
 import { ActivityFields } from './activity-fields';
 
 /**
@@ -144,11 +144,16 @@ export async function OverviewTab({ ctx, header, editable, staff, opened }: { ct
                       {task.dueAt <= now ? t('Overdue since') : t('Due')} {fmtDateTime(task.dueAt)}
                     </p>
                   </div>
-                  {staff && (
-                    <ActionButton action={completeTaskAction.bind(null, task.id)} size="sm">
-                      {t('Done')}
-                    </ActionButton>
-                  )}
+                  {staff &&
+                    (task.kind === 'BALANCE' ? (
+                      <ActionButton action={balancePaidTaskAction.bind(null, order.id)} size="sm" confirm={t('Has the customer told you that the balance is paid? Operations and finance are asked to check the account.')}>
+                        {t('The customer says it is paid')}
+                      </ActionButton>
+                    ) : (
+                      <ActionButton action={completeTaskAction.bind(null, task.id)} size="sm">
+                        {t('Done')}
+                      </ActionButton>
+                    ))}
                 </li>
               ))}
               {doneTasks.map((task) => (

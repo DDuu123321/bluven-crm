@@ -127,6 +127,7 @@ export function JobPurchaseOrders({ purchaseOrders, linked, className }: { purch
             <span className="font-medium text-slate-900">{t('PO {poNumber}', { poNumber: po.poNumber })}</span>
           )}
           {t(', {supplier}, ordered {date}: {lines}', { supplier: po.supplier, date: formatDateOnly(po.orderedOn), lines: po.lines.map((l) => `${l.quantity} × ${l.equipment}${arrivedWords(l)}`).join(t(', ')) })}
+          {po.lines.some((l) => !l.arrivedOn) && <span className="ml-1.5 text-xs text-slate-500">{po.expectedOn ? t('Expected {date}', { date: formatDateOnly(po.expectedOn) }) : t('No day of arrival known yet')}</span>}
         </li>
       ))}
     </ul>
@@ -306,7 +307,19 @@ export function NoticeList({ notices, pausedUntil, retry }: { notices: NoticeVie
   );
 }
 
-/** What follows the installation: the balance, asked for once the certificate of compliance is on file, and the rebate where the job comes with one. */
+/** How an open balance stands: whose move it is, and since when or by when. */
+export function BalanceState({ b }: { b: { dueOn: Date | null; overdue: boolean; withSalesAt: Date | null; paidSaidAt: Date | null; nothingDue?: boolean } }) {
+  if (b.paidSaidAt) return <Badge tone="amber">{t('To check: sales says it is paid')}</Badge>;
+  if (b.nothingDue) return <Badge tone="amber">{t('Nothing left to pay')}</Badge>;
+  return (
+    <>
+      {b.withSalesAt ? <Badge tone={b.overdue ? 'red' : 'blue'}>{t('With the salesperson')}</Badge> : <Badge>{t('Customer asked')}</Badge>}
+      <div className="mt-0.5 text-xs text-slate-500">{b.withSalesAt ? t('Since {date}', { date: fmtDate(b.withSalesAt) }) : b.dueOn ? t('Due by {date}', { date: formatDateOnly(b.dueOn) }) : ''}</div>
+    </>
+  );
+}
+
+/** What follows the installation: the balance, which the customer is asked for when the job is done, the certificate of compliance, and the rebate where the job comes with one. */
 export function AfterInstallation({ view, extra }: { view: OperationsView; extra?: [label: ReactNode, value: ReactNode][] }) {
   const { balance, rebate } = view;
   return (
@@ -319,20 +332,24 @@ export function AfterInstallation({ view, extra }: { view: OperationsView; extra
             <span key="b">
               {balance.amountCents !== null ? balance.receivedOn ? t('Received: {amount} on {date}', { amount: formatCents(balance.amountCents), date: formatDateOnly(balance.receivedOn) }) : t('Received: {amount}', { amount: formatCents(balance.amountCents) }) : balance.receivedOn ? t('Received on {date}', { date: formatDateOnly(balance.receivedOn) }) : t('Received')}
             </span>
-          ) : balance.askedAt ? (
-            <span key="b" className="flex flex-wrap items-center gap-2">
-              {t('Asked for on {date}, due by {date2}', { date: fmtDate(balance.askedAt), date2: formatDateOnly(balance.dueOn) })}
-              {balance.overdue && <Badge tone="red">{t('Overdue')}</Badge>}
-            </span>
-          ) : balance.certificateOnFile ? (
-            <span key="b" className="flex flex-wrap items-center gap-2">
-              {t('Not asked for yet')}
-              <Badge tone="amber">{t('Ask now')}</Badge>
-            </span>
           ) : (
-            t('Not asked for yet: it waits for the certificate of compliance')
+            <span key="b" className="flex flex-wrap items-center gap-2">
+              {balance.askedCents === 0
+                ? t('Nothing is left to pay')
+                : balance.askedCents !== null
+                  ? t('{amount}, due by {date}', { amount: formatCents(balance.askedCents), date: formatDateOnly(balance.dueOn) })
+                  : t('Due by {date}', { date: formatDateOnly(balance.dueOn) })}
+              {balance.paidSaidAt ? (
+                <Badge tone="amber">{balance.paidSaidBy ? t('To check: {name} says it is paid', { name: balance.paidSaidBy }) : t('To check: sales says it is paid')}</Badge>
+              ) : balance.askedCents === 0 ? null : balance.withSalesAt ? (
+                <Badge tone={balance.overdue ? 'red' : 'blue'}>{t('With the salesperson since {date}', { date: fmtDate(balance.withSalesAt) })}</Badge>
+              ) : (
+                <Badge>{t('The customer has been asked')}</Badge>
+              )}
+            </span>
           ),
         ],
+        [t('Certificate of compliance'), balance.certificateOnFile ? t('On file') : t('Not filed yet')],
         ...(balance.note ? ([[t('Note on the payment'), <span key="n" className="whitespace-pre-wrap">{balance.note}</span>]] as [ReactNode, ReactNode][]) : []),
         [
           t('Rebate'),

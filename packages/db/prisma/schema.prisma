@@ -872,12 +872,20 @@ model OpsJob {
   rebateReceivedById    String?
   /// When operations was reminded to apply for the rebate.
   rebateRemindedAt      DateTime?
-  /// When operations was last reminded about the balance: that it has not been asked for, or that it was due.
+  /// When operations and the managers were told that the balance is still open after it went to the salesperson.
   balanceRemindedAt     DateTime?
-  /// When the balance was last asked for: operations ask, the salesperson collects it. Only possible once the
-  /// certificate of compliance is on file. The working days the customer has are counted from here.
+  /// When the balance went to the salesperson to collect: by itself on the day the customer was
+  /// given, or earlier by hand. Null: the customer has been asked and their days still run, or
+  /// the job is not done. The asker is null when it went by itself.
   balanceChaseAskedAt   DateTime?
   balanceChaseAskedById String?
+  /// What the customer was asked to pay after the installation, as operations confirmed it when they
+  /// marked the job done. Null: asked without an amount, or the job was done before this was kept.
+  balanceAskedCents     Int?
+  /// When the salesperson said that the customer has paid the balance, for whoever sees the account
+  /// to check. Cleared when the check finds nothing, and with the final payment's confirmation taken back.
+  balancePaidSaidAt     DateTime?
+  balancePaidSaidById   String?
   finalAmountCents      Int?
   finalReceivedOn       DateTime? @db.Date
   finalNote             String    @default("")
@@ -1097,6 +1105,8 @@ model PurchaseOrder {
   paidMarkedById String?
   /// When operations was reminded that the payment falls due. Cleared when the day moves.
   payRemindedAt  DateTime?
+  /// The day the supplier says the goods come in. Null: not known.
+  expectedOn     DateTime? @db.Date
   /// What it cost to bring the goods in, without GST, entered when they arrive. Shared out over the
   /// lines by weight.
   freightCents   Int?

@@ -130,10 +130,17 @@ export interface Paged<T> {
   pageCount: number;
 }
 
+/**
+ * An installed job whose balance the salesperson has to collect: the one thing that is theirs to
+ * do while operations has the order. It belongs among the orders they work on, not only among
+ * those they can look up.
+ */
+export const BALANCE_WITH_SALES = { stage: 'INSTALLED', opsJob: { is: { balanceChaseAskedAt: { not: null }, balancePaidSaidAt: null } } } satisfies Prisma.OrderWhereInput;
+
 function viewWhere(view: OrderListView): Prisma.OrderWhereInput {
   switch (view) {
     case 'active':
-      return { sideState: 'NONE', stage: { notIn: OPERATIONS_STAGES } };
+      return { sideState: 'NONE', OR: [{ stage: { notIn: OPERATIONS_STAGES } }, BALANCE_WITH_SALES] };
     case 'on_hold':
       return { sideState: 'ON_HOLD' };
     case 'operations':

@@ -322,6 +322,13 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
                         <FieldError name="payBy" />
                       </div>
                       <div>
+                        <Label htmlFor="edit-expected" optional>
+                          {t('Goods expected on')}
+                        </Label>
+                        <Input id="edit-expected" name="expectedOn" type="date" defaultValue={po.expectedOn ? dateOnlyString(po.expectedOn) : ''} />
+                        <FieldError name="expectedOn" />
+                      </div>
+                      <div>
                         <Label htmlFor="edit-freight" optional>
                           {t('Freight, without GST ($)')}
                         </Label>
@@ -353,6 +360,7 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
                   [t('Supplier’s quote number'), po.quoteNumber],
                   [t('Ordered on'), formatDateOnly(po.orderedOn)],
                   [t('Pay by'), formatDateOnly(po.payBy)],
+                  [t('Goods expected on'), po.expectedOn ? formatDateOnly(po.expectedOn) : <span className="text-slate-400">{t('Not known')}</span>],
                   [t('Freight, without GST'), po.freightCents === null ? <span className="text-slate-400">{t('Not noted')}</span> : formatCents(po.freightCents)],
                   ...(po.note ? ([[t('Note'), <span key="note" className="whitespace-pre-wrap">{po.note}</span>]] as [string, ReactNode][]) : []),
                 ]}

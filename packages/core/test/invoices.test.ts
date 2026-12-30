@@ -1,13 +1,15 @@
 // Invoices: the sums and what a tax invoice has to carry, the file, making, replacing and voiding
 // one, what happens to it when the final payment is confirmed, and who reads it.
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PDFDocument, PDFRawStream, decodePDFRawStream } from 'pdf-lib';
 import {
   DEFAULT_OPERATIONS_SETTINGS,
   NO_COMPANY_DETAILS,
+  askForBalance,
   cancelOrder,
   companyDetailsComplete,
   confirmFinalPayment,
+  correctFinalPayment,
   deleteDocument,
   formatAbn,
   formatBsb,
@@ -32,6 +34,7 @@ import {
   markJobDone,
   openDocument,
   parseDateOnly,
+  reopenFinalPayment,
   retryNotice,
   sendInvoice,
   setHasRebate,
@@ -350,8 +353,7 @@ describe('invoices of an order', () => {
     expect((await invoiceOutlooks(db, [orderId])).get(orderId)).toEqual({ automatic: true, number: null, missing: null });
     expect((await listInvoicesToMake(fin())).rows).toMatchObject([{ orderId, missing: null }]);
     expect(await invoicesToDoCount(db)).toBe(0);
-    // The amount was not noted: it closed the job, so it was the balance.
-    await confirmFinalPayment(ops(), { orderId });
+    await confirmFinalPayment(ops(), { orderId, amountCents: 810_000 });
     const { live } = (await getOrderInvoices(ops(), orderId))!;
     expect(live).toMatchObject({ number: 'INV-2026-00001', automatic: true, payableCents: 900_000, rebateCents: 0, gstCents: 81_818, balanceCents: 0, sending: true });
     expect(live!.payments).toMatchObject([{ kind: 'DEPOSIT', amountCents: 90_000 }, { kind: 'FINAL', amountCents: 810_000 }]);
@@ -395,7 +397,7 @@ describe('invoices of an order', () => {
     await company();
     const { orderId } = await orderAt(w, 'INSTALLED');
     await db.user.update({ where: { id: w.fin.id }, data: { isActive: false } });
-    await confirmFinalPayment(ops(), { orderId });
+    await confirmFinalPayment(ops(), { orderId, amountCents: 810_000 });
     expect((await db.notification.findMany({ where: { type: 'payment.invoice_held' } })).map((n) => n.userId)).toEqual([w.manager.id]);
   });
 
@@ -419,6 +421,128 @@ describe('invoices of an order', () => {
     expect(await db.invoice.count()).toBe(1);
   });
 
+  it('needs the amount that arrived and a day that can be, and nothing is recorded without them', async () => {
+    await company();
+    const orderId = await plainJob();
+    // Without the amount the invoice would have to guess: it would say "paid in full" whatever came in.
+    await expect(confirmFinalPayment(ops(), { orderId, amountCents: null })).rejects.toMatchObject({ fieldErrors: { amount: 'Enter the amount that arrived.' } });
+    await expect(confirmFinalPayment(ops(), { orderId, amountCents: 0 })).rejects.toMatchObject({ fieldErrors: { amount: expect.any(String) } });
+    await expect(confirmFinalPayment(ops(), { orderId, amountCents: 810_000, receivedOn: day('2025-11-10') })).rejects.toMatchObject({ fieldErrors: { receivedOn: expect.stringContaining('before the order came in') } });
+    expect(await db.order.findUniqueOrThrow({ where: { id: orderId }, include: { opsJob: true } })).toMatchObject({ stage: 'INSTALLED', completedAt: null, opsJob: { finalAmountCents: null, finalReceivedOn: null } });
+    expect(await db.invoice.count()).toBe(0);
+  });
+
+  it('never undoes a payment: when its file cannot be written, the payment stands and finance is told', async () => {
+    await company();
+    const orderId = await plainJob();
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const broken = vi.spyOn(getStorage(), 'writeTemp').mockRejectedValueOnce(new Error('disk full'));
+    await confirmFinalPayment(ops(), { orderId, amountCents: 810_000 });
+    expect(broken).toHaveBeenCalledTimes(1);
+    broken.mockRestore();
+    quiet.mockRestore();
+    expect(await db.order.findUniqueOrThrow({ where: { id: orderId }, include: { opsJob: true } })).toMatchObject({ stage: 'COMPLETED', opsJob: { finalAmountCents: 810_000 } });
+    expect(await held(orderId)).toBe('The invoice could not be written when the final payment was confirmed. Make or send it from the order.');
+    // No invoice was half made, and no number was used up on it.
+    expect(await db.invoice.count()).toBe(0);
+    expect(await invoiceNotices(orderId)).toEqual([]);
+    expect((await db.notification.findMany({ where: { type: 'payment.invoice_held' } })).map((n) => n.userId)).toEqual([w.fin.id]);
+    // Finance makes it by hand, with the payment on it.
+    await makeInvoice(fin(), input(orderId, { rebateCents: 0 }));
+    expect((await getOrderInvoices(fin(), orderId))!.live).toMatchObject({ number: 'INV-2026-00001', balanceCents: 0 });
+  });
+
+  it('can be taken back when the payment was confirmed by mistake: the job is open again as it stood', async () => {
+    await company();
+    const orderId = await plainJob();
+    // The balance was with the salesperson, and their task was open.
+    await askForBalance(ops(), { orderId });
+    await confirmFinalPayment(fin(), { orderId, amountCents: 810_000 });
+    expect((await getOrderInvoices(ops(), orderId))!.live).toMatchObject({ number: 'INV-2026-00001', automatic: true, balanceCents: 0 });
+    expect(await invoiceNotices(orderId)).toMatchObject([{ status: 'PENDING' }]);
+    expect(await db.task.count({ where: { orderId, kind: 'BALANCE', status: 'DONE' } })).toBe(1);
+
+    await expect(reopenFinalPayment(sam(), { orderId, reason: 'Wrong order.' })).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(reopenFinalPayment(fin(), { orderId, reason: ' ' })).rejects.toMatchObject({ fieldErrors: { reason: expect.any(String) } });
+    w.clock.advanceMinutes(5);
+    await reopenFinalPayment(ops(), { orderId, reason: 'Confirmed for the wrong order.' });
+    const order = await db.order.findUniqueOrThrow({ where: { id: orderId }, include: { opsJob: true } });
+    expect(order).toMatchObject({ stage: 'INSTALLED', completedAt: null, completedById: null, opsJob: { finalAmountCents: null, finalReceivedOn: null, finalNote: '', invoiceHeld: '' } });
+    // The salesperson has the balance as before, and their task is open again.
+    expect(order.opsJob!.balanceChaseAskedAt).not.toBeNull();
+    expect(await db.task.count({ where: { orderId, kind: 'BALANCE', status: 'OPEN' } })).toBe(1);
+    // The invoice the CRM made for this payment is void, and its e-mail does not go out.
+    expect((await getOrderInvoices(ops(), orderId))!.live).toBeNull();
+    expect((await listInvoices(ops())).rows).toMatchObject([{ number: 'INV-2026-00001', isVoid: true }]);
+    expect(await invoiceNotices(orderId)).toMatchObject([{ status: 'SKIPPED', note: 'The final payment was taken back before this went out.' }]);
+    expect(await db.activity.findFirstOrThrow({ where: { orderId, summary: 'Final payment taken back: the job is open again' } })).toMatchObject({ body: 'Confirmed for the wrong order.' });
+    // Finance, the salesperson and the managers hear of it. Nobody has to write to the customer: nothing had gone out.
+    const told = await db.notification.findMany({ where: { orderId, title: { contains: 'the final payment was taken back' } } });
+    expect(told.map((n) => n.userId).sort()).toEqual([w.fin.id, w.manager.id, w.sam.id].sort());
+    expect(told.find((n) => n.userId === w.fin.id)).toMatchObject({ body: 'Confirmed for the wrong order.', href: '/finance?tab=final' });
+    await expect(reopenFinalPayment(ops(), { orderId, reason: 'Again.' })).rejects.toMatchObject({ code: 'conflict' });
+
+    // Confirmed again when the money is there: a new invoice, with a number of its own.
+    await confirmFinalPayment(fin(), { orderId, amountCents: 810_000 });
+    expect((await getOrderInvoices(ops(), orderId))!.live).toMatchObject({ number: 'INV-2026-00002', balanceCents: 0 });
+    expect(await db.task.count({ where: { orderId, kind: 'BALANCE', status: 'OPEN' } })).toBe(0);
+  });
+
+  it('says so when an invoice with the payment on it had gone out before the payment was taken back, and keeps an invoice finance made', async () => {
+    await company();
+    const { orderId } = await orderAt(w, 'INSTALLED');
+    const { id } = await makeInvoice(fin(), input(orderId));
+    await confirmFinalPayment(fin(), { orderId, amountCents: 810_000 });
+    const [mail] = await invoiceNotices(orderId);
+    await db.customerNotice.update({ where: { id: mail!.id }, data: { status: 'SENT', sentAt: w.clock.current, nextAttemptAt: null } });
+    w.clock.advanceMinutes(30);
+    await reopenFinalPayment(ops(), { orderId, reason: 'The transfer was for another job.' });
+    // What has gone cannot be recalled: finance is told to write to the customer.
+    expect(await db.notification.findFirstOrThrow({ where: { userId: w.fin.id, title: 'BLV-2026-00001: the final payment was taken back' } })).toMatchObject({ body: expect.stringContaining('The customer has already been sent an invoice that counts this payment: write to them.') });
+    // The invoice was not made for the payment: it stays, and its file says again what is open.
+    const { live } = (await getOrderInvoices(ops(), orderId))!;
+    expect(live).toMatchObject({ id, balanceCents: 810_000, payments: [{ kind: 'DEPOSIT', amountCents: 90_000 }] });
+    expect(await fileOf(live!.documentId!)).toContain('Balance due');
+  });
+
+  it('can be corrected after the job is closed: the invoice follows the amount and the day', async () => {
+    await company();
+    const { orderId } = await orderAt(w, 'INSTALLED');
+    await makeInvoice(fin(), input(orderId));
+    w.clock.advanceDays(3); // Friday 13 November
+    // Typed a hundred dollars short: the invoice is held back, as it does not add up.
+    await confirmFinalPayment(ops(), { orderId, amountCents: 800_000 });
+    expect(await held(orderId)).toContain('$8,900.00');
+    expect(await invoiceNotices(orderId)).toEqual([]);
+
+    await expect(correctFinalPayment(sam(), { orderId, amountCents: 810_000 })).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(correctFinalPayment(fin(), { orderId, amountCents: null })).rejects.toMatchObject({ fieldErrors: { amount: expect.any(String) } });
+    await correctFinalPayment(fin(), { orderId, amountCents: 810_000, receivedOn: day('2026-11-12'), note: 'Typed wrongly the first time.' });
+    // The job stays closed. The invoice adds up now, so it goes to the customer as it would have.
+    expect(await db.order.findUniqueOrThrow({ where: { id: orderId }, include: { opsJob: true } })).toMatchObject({ stage: 'COMPLETED', opsJob: { finalAmountCents: 810_000, finalReceivedOn: day('2026-11-12'), finalNote: 'Typed wrongly the first time.', invoiceHeld: '' } });
+    const { live } = (await getOrderInvoices(ops(), orderId))!;
+    expect(live).toMatchObject({ balanceCents: 0, payments: [{ kind: 'DEPOSIT' }, { kind: 'FINAL', amountCents: 810_000, receivedOn: day('2026-11-12') }] });
+    expect(await fileOf(live!.documentId!)).toEqual(expect.arrayContaining(['Final payment received, 12 Nov 2026', 'Balance: paid in full']));
+    expect(await invoiceNotices(orderId)).toMatchObject([{ status: 'PENDING', body: expect.stringContaining('It is paid in full.') }]);
+    expect(await db.activity.count({ where: { orderId, summary: 'Final payment corrected: $8,100.00 received on 12 Nov 2026' } })).toBe(1);
+
+    // Only the note: nothing about the invoice changes, and no second e-mail is written.
+    await correctFinalPayment(fin(), { orderId, amountCents: 810_000, receivedOn: day('2026-11-12'), note: 'NAB 998877' });
+    expect(await invoiceNotices(orderId)).toHaveLength(1);
+    expect((await getOrderInvoices(ops(), orderId))!.live!.documentId).toBe(live!.documentId);
+    // The same again changes nothing and leaves no trace.
+    const lines = await db.activity.count({ where: { orderId } });
+    await correctFinalPayment(fin(), { orderId, amountCents: 810_000, receivedOn: day('2026-11-12'), note: 'NAB 998877' });
+    expect(await db.activity.count({ where: { orderId } })).toBe(lines);
+
+    // The invoice went out, and then the day turns out to be wrong: the corrected one goes out as well, and finance is told.
+    const [mail] = await invoiceNotices(orderId);
+    await db.customerNotice.update({ where: { id: mail!.id }, data: { status: 'SENT', sentAt: w.clock.current, nextAttemptAt: null } });
+    await correctFinalPayment(ops(), { orderId, amountCents: 810_000, receivedOn: day('2026-11-11'), note: 'NAB 998877' });
+    expect((await invoiceNotices(orderId)).map((n) => n.status)).toEqual(['PENDING', 'SENT']);
+    expect(await db.notification.findFirstOrThrow({ where: { userId: w.fin.id, type: 'payment.final', title: { contains: 'was corrected' } }, orderBy: { createdAt: 'desc' } })).toMatchObject({ body: 'The customer had been sent the invoice as it was. The corrected one goes to them as well.' });
+  });
+
   it('stays with finance when it is not to go out by itself, and can be sent by hand all the same', async () => {
     await company();
     await mailbox();
@@ -431,8 +555,8 @@ describe('invoices of an order', () => {
     // Without the CRM making any, each job without one is waiting for somebody.
     expect((await listInvoicesToMake(ops())).rows).toMatchObject([{ orderId: plain, missing: 'Not made yet.' }]);
     expect(await invoicesToDoCount(db)).toBe(1);
-    await confirmFinalPayment(ops(), { orderId: plain });
-    await confirmFinalPayment(ops(), { orderId });
+    await confirmFinalPayment(ops(), { orderId: plain, amountCents: 810_000 });
+    await confirmFinalPayment(ops(), { orderId, amountCents: 810_000 });
     expect([await held(plain), await held(orderId)]).toEqual(['', '']);
     expect((await getOrderInvoices(ops(), plain))!.live).toBeNull();
     expect((await getOrderInvoices(ops(), orderId))!.live).toMatchObject({ balanceCents: 0, sending: false });
