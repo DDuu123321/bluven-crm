@@ -1,11 +1,11 @@
 // The pricing of one order, for its managers and for finance: the calculator with what is known of
 // the order filled in, and what was saved for it.
 import Link from 'next/link';
-import { formatCents, getOrderPricing, parseDateOnly, standardGaps, type Ctx, type OrderPricingView } from '@bluven/core';
+import { PRICED_CATEGORIES, formatCents, getOrderPricing, parseDateOnly, standardGaps, type Ctx, type OrderPricingView } from '@bluven/core';
 import { rich, t } from '#i18n';
 import { saveOrderPricingAction } from '@/app/(app)/pricing/actions';
 import { fmtDateTime, formatDateOnly } from '@/lib/fmt';
-import { PricingCalculator, type PricingNotes } from './pricing';
+import { PricingCalculator, type PricedOrderProps, type PricingNotes } from './pricing';
 import { Alert } from './ui';
 
 export async function OrderPricing({ ctx, orderId }: { ctx: Ctx; orderId: string }) {
@@ -17,7 +17,16 @@ export async function OrderPricing({ ctx, orderId }: { ctx: Ctx; orderId: string
         key={orderId}
         start={view.inputs}
         standard={view.standard}
-        order={{ fresh: view.fresh, recorded: view.recorded, notes: notesOf(view), status: statusOf(view), save: saveOrderPricingAction.bind(null, orderId) }}
+        catalogue={view.catalogue}
+        order={{
+          fresh: view.fresh,
+          recorded: view.recorded,
+          notes: notesOf(view),
+          known: { pvWatts: view.facts.pvWatts, batteryKwh: view.facts.batteryKwh, totalPrice: view.facts.totalPrice },
+          equipment: jobEquipmentOf(view),
+          status: statusOf(view),
+          save: saveOrderPricingAction.bind(null, orderId),
+        }}
       />
     </div>
   );
@@ -54,4 +63,16 @@ function notesOf({ quote, facts, installedOn, notedRebateCents }: OrderPricingVi
     period: installedOn ? t('Installation: {date}', { date: formatDateOnly(parseDateOnly(installedOn)) }) : t('No installation date yet, so it begins with today.'),
     rebate: !facts.rebate ? t('This job comes without a rebate.') : notedRebateCents !== null ? t('Operations noted a rebate of {amount}.', { amount: formatCents(notedRebateCents) }) : undefined,
   };
+}
+
+/** The equipment the job is known to have, and what the page says about where that is from. */
+function jobEquipmentOf({ equipment }: OrderPricingView): PricedOrderProps['equipment'] {
+  const from =
+    equipment.from === 'LIST'
+      ? t('As on the job’s list. Choose another model or number, and the figures follow.')
+      : equipment.from === 'QUOTE'
+        ? t('As the quote the customer accepted was read. Choose another model or number, and the figures follow.')
+        : undefined;
+  const several = t('The job has several models of this kind. This is the one it has the most of: the others are not in the size and the purchase price here.');
+  return { choice: equipment.choice, from, several: Object.fromEntries(PRICED_CATEGORIES.filter((category) => equipment.several.includes(category)).map((category) => [category, several])) };
 }

@@ -947,6 +947,11 @@ model Equipment {
   priceCents  Int?
   /// What one weighs, in grams. The freight of a purchase order is shared out by weight. Null: not entered yet.
   weightGrams Int?
+  /// A panel's rated power, in watts DC. The pricing calculator takes sizes and prices per watt from it. Null: not entered, or not a panel.
+  watts       Int?
+  /// What a battery can give, and what stands on its label, in watt-hours. Null: not entered, or not a battery.
+  usableWh    Int?
+  nominalWh   Int?
   isActive    Boolean  @default(true)
   createdAt   DateTime @default(now())
   createdById String?

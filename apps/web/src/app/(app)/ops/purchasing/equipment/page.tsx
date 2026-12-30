@@ -1,11 +1,12 @@
 import { notFound } from 'next/navigation';
-import { EQUIPMENT_CATEGORIES, EQUIPMENT_CATEGORY_LABEL, can, formatCents, listEquipment, unitsToKiloInput } from '@bluven/core';
+import { EQUIPMENT_CATEGORIES, EQUIPMENT_CATEGORY_LABEL, can, formatCents, formatKwh, listEquipment, unitsToKiloInput, type EquipmentRow } from '@bluven/core';
 import { t } from '#i18n';
 import { ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
 import { Badge, Card, Checkbox, EmptyState, Input, Label, PageHeader, Select, Table, Td } from '@/components/ui';
 import { pageTitle, requireSession } from '@/lib/session';
 import { createEquipmentAction, updateEquipmentAction } from '../../actions';
 import { NewEntryFields, PriceAndWeight } from '../../catalogue';
+import { EntrySizes } from '../../entry-sizes';
 
 export const generateMetadata = pageTitle('Equipment');
 
@@ -36,11 +37,14 @@ export default async function EquipmentPage() {
         {equipment.length === 0 ? (
           <EmptyState title={t('The catalogue is empty')}>{t('Add the panels, inverters, batteries and other goods you order. They can then be listed on a job and put on a purchase order.')}</EmptyState>
         ) : (
-          <Table head={[t('Make and model'), t('Kind'), t('Price, without GST'), t('Weight'), t('Jobs'), t('Status'), '']}>
+          <Table head={[t('Make and model'), t('Kind'), t('Size|equipment'), t('Price, without GST'), t('Weight'), t('Jobs'), t('Status'), '']}>
             {equipment.map((e) => (
               <tr key={e.id} className={e.isActive ? '' : 'opacity-60'}>
                 <Td className="font-medium text-slate-900">{e.name}</Td>
                 <Td className="text-slate-600">{t(EQUIPMENT_CATEGORY_LABEL[e.category])}</Td>
+                <Td className="tabular-nums text-slate-700">
+                  <Size entry={e} />
+                </Td>
                 <Td className="tabular-nums text-slate-700">{e.priceCents === null ? <span className="text-amber-700">{t('Not entered')}</span> : formatCents(e.priceCents)}</Td>
                 <Td className="tabular-nums text-slate-700">{e.weightGrams === null ? <span className="text-amber-700">{t('Not entered')}</span> : `${unitsToKiloInput(e.weightGrams)} kg`}</Td>
                 <Td className="tabular-nums text-slate-600">{e.jobs}</Td>
@@ -64,6 +68,7 @@ export default async function EquipmentPage() {
                         <Input id={`equipment-name-${e.id}`} name="name" defaultValue={e.name} required maxLength={120} />
                         <FieldError name="name" />
                       </div>
+                      <EntrySizes id={`equipment-${e.id}`} category={e.category} name={e.name} watts={e.watts} usableWh={e.usableWh} nominalWh={e.nominalWh} />
                       <PriceAndWeight id={`equipment-${e.id}`} priceCents={e.priceCents} weightGrams={e.weightGrams} />
                       <Checkbox name="isActive" defaultChecked={e.isActive} label={t('Can be chosen for a job or a purchase order. Untick to take it out of the choices; jobs and orders that have it keep it.')} />
                       <FormMessage />
@@ -81,4 +86,12 @@ export default async function EquipmentPage() {
       </Card>
     </>
   );
+}
+
+/** A panel's rated power or a battery's usable size. Other equipment has none. */
+function Size({ entry }: { entry: EquipmentRow }) {
+  if (entry.category !== 'PANEL' && entry.category !== 'BATTERY') return <span className="text-slate-300">—</span>;
+  const size = entry.category === 'PANEL' ? entry.watts : entry.usableWh;
+  if (size === null) return <span className="text-amber-700">{t('Not entered')}</span>;
+  return entry.category === 'PANEL' ? `${size} W` : formatKwh(size);
 }

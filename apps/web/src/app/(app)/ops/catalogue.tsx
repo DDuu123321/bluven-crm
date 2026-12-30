@@ -4,6 +4,7 @@ import { t } from '#i18n';
 import { ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
 import { Input, Label, Select, type ButtonVariant } from '@/components/ui';
 import { linkJobLineAction, linkJobLineToNewAction } from './actions';
+import { EntrySizes } from './entry-sizes';
 
 /** What one costs us and what one weighs. Either may be left empty until it is known. */
 export function PriceAndWeight({ id, priceCents, weightGrams }: { id: string; priceCents: number | null; weightGrams: number | null }) {
@@ -50,6 +51,7 @@ export function NewEntryFields({ id, category = 'PANEL', name = '' }: { id: stri
         <p className="mt-1 text-xs text-slate-500">{t('One entry for each model: two sizes of the same battery are two entries.')}</p>
         <FieldError name="name" />
       </div>
+      <EntrySizes id={id} category={category} name={name} watts={null} usableWh={null} nominalWh={null} />
       <PriceAndWeight id={id} priceCents={null} weightGrams={null} />
     </>
   );

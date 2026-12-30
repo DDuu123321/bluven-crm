@@ -4,6 +4,8 @@ import {
   differenceWords,
   jobCost,
   likelyCategory,
+  likelyWattHours,
+  likelyWatts,
   lineKey,
   matchQuoteItems,
   partsWords,
@@ -1349,5 +1351,18 @@ describe('likelyCategory', () => {
     expect(likelyCategory('Mono 440W solar panels')).toBe('PANEL');
     expect(likelyCategory('6 kW hybrid inverter, battery ready')).toBe('INVERTER');
     expect(likelyCategory('Mounting rails')).toBe('OTHER');
+  });
+});
+
+describe('the size a name states', () => {
+  it('is a panel’s rated power in watts', () => {
+    expect(['Mono 440W solar panels', 'Helio 440 W panel', 'Aurora 415Wp', 'Vega 430 watt module', 'HELIO 440w'].map(likelyWatts)).toEqual([440, 440, 415, 430, 440]);
+    // A system's size, a battery's, a model number and what no panel is rated at are not it.
+    expect(['6.6 kW of panels', 'Stratus 13.5 kWh battery', 'Helio HX-440 panel', 'Rail 2400 W', 'Panel 5 W', 'Panel 1.440 W', ''].map(likelyWatts)).toEqual([null, null, null, null, null, null, null]);
+  });
+
+  it('is a battery’s size in watt-hours', () => {
+    expect(['Stratus 13.5 kWh battery', 'Battery Storage Alpha ESS SMILE-BAT-13.3P (13.34kWh / 13.34kWh usable)', 'Nimbus 5kWh', 'Cumulus 10.24 KWH'].map(likelyWattHours)).toEqual([13_500, 13_340, 5_000, 10_240]);
+    expect(['Corona 10 kW hybrid inverter', 'Stratus battery', 'Tank 5000 kWh', 'Cell 0.05 kWh', 'Helio 440 W panel'].map(likelyWattHours)).toEqual([null, null, null, null, null]);
   });
 });

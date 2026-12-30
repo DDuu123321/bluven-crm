@@ -10,6 +10,9 @@ import {
   EQUIPMENT_CATEGORIES,
   LINE_KINDS,
   LINE_KIND_LABEL,
+  MAX_BATTERY_WH,
+  MAX_PANEL_WATTS,
+  MIN_BATTERY_WH,
   can,
   formatDateOnly,
   fullName,
@@ -130,6 +133,11 @@ export interface EquipmentRow {
   priceCents: number | null;
   /** What one weighs, in grams. Null: not entered yet. */
   weightGrams: number | null;
+  /** A panel's rated power, in W DC. Null: not entered yet, or not a panel. */
+  watts: number | null;
+  /** What a battery can give, and what stands on its label, in Wh. Null: not entered yet, or not a battery. */
+  usableWh: number | null;
+  nominalWh: number | null;
   /** How many jobs have it on their list. */
   jobs: number;
 }
@@ -141,7 +149,7 @@ export async function listEquipment(db: DbOrTx, opts: { all?: boolean } = {}): P
   const rows = await db.equipment.findMany({
     where: opts.all ? {} : { isActive: true },
     orderBy: [{ name: 'asc' }, { id: 'asc' }],
-    select: { id: true, category: true, name: true, isActive: true, priceCents: true, weightGrams: true, _count: { select: { needs: true } } },
+    select: { id: true, category: true, name: true, isActive: true, priceCents: true, weightGrams: true, watts: true, usableWh: true, nominalWh: true, _count: { select: { needs: true } } },
   });
   const place = (c: EquipmentCategory) => EQUIPMENT_CATEGORIES.indexOf(c);
   return rows.map(({ _count, category, ...r }) => ({ ...r, category: categoryOf(category), jobs: _count.needs })).sort((a, b) => place(a.category) - place(b.category));
@@ -154,9 +162,16 @@ export interface EquipmentInput {
   priceCents?: number | null;
   /** What one weighs, in grams. Left out: as it is. Null: not known. */
   weightGrams?: number | null;
+  /** A panel's rated power, in W DC. Left out: as it is. Null: not known. Kept for panels only. */
+  watts?: number | null;
+  /** What a battery can give, and what stands on its label, in Wh. Left out: as it is. Null: not known. Kept for batteries only. */
+  usableWh?: number | null;
+  nominalWh?: number | null;
 }
 
-async function cleanEquipment(db: DbOrTx, input: EquipmentInput, current: { id: string; priceCents: number | null; weightGrams: number | null } | null) {
+type EquipmentFigures = { priceCents: number | null; weightGrams: number | null; watts: number | null; usableWh: number | null; nominalWh: number | null };
+
+async function cleanEquipment(db: DbOrTx, input: EquipmentInput, current: ({ id: string } & EquipmentFigures) | null) {
   const errors = new FieldErrors();
   const name = tidy(input.name);
   if (!(EQUIPMENT_CATEGORIES as readonly string[]).includes(input.category)) errors.add('category', 'Choose what kind of equipment this is.');
@@ -164,14 +179,23 @@ async function cleanEquipment(db: DbOrTx, input: EquipmentInput, current: { id: 
   else if (name.length > 120) errors.add('name', 'Use at most 120 characters.');
   const priceCents = input.priceCents === undefined ? (current?.priceCents ?? null) : input.priceCents;
   const weightGrams = input.weightGrams === undefined ? (current?.weightGrams ?? null) : input.weightGrams;
+  // A size belongs to its kind: an entry that becomes something else does not keep it.
+  const watts = input.category !== 'PANEL' ? null : input.watts === undefined ? (current?.watts ?? null) : input.watts;
+  const usableWh = input.category !== 'BATTERY' ? null : input.usableWh === undefined ? (current?.usableWh ?? null) : input.usableWh;
+  const nominalWh = input.category !== 'BATTERY' ? null : input.nominalWh === undefined ? (current?.nominalWh ?? null) : input.nominalWh;
+  const stored = (wattHours: number): boolean => Number.isInteger(wattHours) && wattHours >= MIN_BATTERY_WH && wattHours <= MAX_BATTERY_WH;
   if (priceCents !== null && (!Number.isInteger(priceCents) || priceCents < 0 || priceCents > 100_000_000)) errors.add('price', 'Enter the price as an amount, or leave it empty.');
   if (weightGrams !== null && (!Number.isInteger(weightGrams) || weightGrams <= 0 || weightGrams > 10_000_000)) errors.add('weight', 'Enter the weight in kilograms, above 0, or leave it empty.');
+  if (watts !== null && (!Number.isInteger(watts) || watts < 1 || watts > MAX_PANEL_WATTS)) errors.add('watts', 'Enter the rated power as a whole number of watts from 1 to 2,000, or leave it empty.');
+  if (usableWh !== null && !stored(usableWh)) errors.add('usable', 'Enter the usable size in kWh, from 0.1 to 1,000, or leave it empty.');
+  if (nominalWh !== null && !stored(nominalWh)) errors.add('nominal', 'Enter the size on the label in kWh, from 0.1 to 1,000, or leave it empty.');
+  else if (nominalWh !== null && usableWh !== null && nominalWh < usableWh) errors.add('nominal', 'The size on the label cannot be smaller than the usable size.');
   if (name && name.length <= 120) {
     const same = await db.equipment.findFirst({ where: { name: { equals: name, mode: 'insensitive' }, ...(current ? { id: { not: current.id } } : {}) }, select: { isActive: true } });
     if (same) errors.add('name', same.isActive ? 'Already in the catalogue.' : 'Already in the catalogue, switched off. Switch that entry on again instead.');
   }
   errors.throwIfAny();
-  return { category: input.category as EquipmentCategory, name, priceCents, weightGrams };
+  return { category: input.category as EquipmentCategory, name, priceCents, weightGrams, watts, usableWh, nominalWh };
 }
 
 async function addEquipment(db: DbOrTx, ctx: Ctx, input: EquipmentInput): Promise<{ id: string; name: string }> {
@@ -193,7 +217,7 @@ export async function updateEquipment(ctx: Ctx, input: EquipmentInput & { equipm
   const current = await ctx.db.equipment.findUnique({ where: { id: input.equipmentId } });
   if (!current) throw new NotFoundError('Equipment not found.');
   const data = { ...(await cleanEquipment(ctx.db, input, current)), isActive: input.isActive };
-  const before = { category: current.category, name: current.name, priceCents: current.priceCents, weightGrams: current.weightGrams, isActive: current.isActive };
+  const before = { category: current.category, name: current.name, priceCents: current.priceCents, weightGrams: current.weightGrams, watts: current.watts, usableWh: current.usableWh, nominalWh: current.nominalWh, isActive: current.isActive };
   if (JSON.stringify(before) === JSON.stringify(data)) return;
   await ctx.db.equipment.update({ where: { id: current.id }, data });
   await audit(ctx.db, ctx, { action: 'equipment.update', entityType: 'Equipment', entityId: current.id, summary: `Updated ${data.name} in the catalogue${data.isActive === current.isActive ? '' : data.isActive ? ': switched on again' : ': switched off'}`, before, after: data });

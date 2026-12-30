@@ -4,7 +4,7 @@
 // public: purchase prices, commissions, targets and the like are kept in the settings, see
 // services/pricing.ts. Amounts are in dollars, as they are typed.
 import type { JobCostBreakdown, JobCostKind } from './cost';
-import type { EquipmentCategory } from './purchasing';
+import { likelyWattHours, likelyWatts, type EquipmentCategory } from './purchasing';
 
 /** A new installation, or a battery added to a system that is there already. Sales earn a commission of its own on each. */
 export const JOB_KINDS = ['NEW', 'BATTERY_ADDED'] as const;
@@ -87,10 +87,29 @@ export function stcZoneOf(postcode: string): StcZone | null {
   return ZONES.find(([last]) => number <= last)![1];
 }
 
+/** The kinds of equipment a calculation takes sizes and purchase prices from, in the order of the page. */
+export const PRICED_CATEGORIES = ['PANEL', 'BATTERY', 'INVERTER'] as const satisfies readonly EquipmentCategory[];
+export type PricedCategory = (typeof PRICED_CATEGORIES)[number];
+
+/** A model of the catalogue, and how many of it the job has. A count of null: not said yet. */
+export interface ChosenModel {
+  id: string;
+  count: number | null;
+}
+
+/** The equipment chosen for a calculation: one model of each kind at most. */
+export type EquipmentChoice = Record<PricedCategory, ChosenModel | null>;
+export const NO_EQUIPMENT: EquipmentChoice = { PANEL: null, BATTERY: null, INVERTER: null };
+
 /** Everything a calculation is made from. A number that has not been typed in is null. */
 export interface PricingInputs {
   kind: JobKind;
   priceMode: PriceMode;
+  /**
+   * The models that sizes and purchase prices were taken from. They say where figures came from
+   * and can be chosen again; the sums go by the figures alone.
+   */
+  equipment: EquipmentChoice;
   /** The panels together, in watts. */
   pvWatts: number | null;
   /** What the battery can give, in kWh. */
@@ -420,6 +439,20 @@ export function pricingStandardFrom(value: unknown): PricingStandard {
   };
 }
 
+/** The most units of one model a calculation counts. */
+export const MAX_MODEL_COUNT = 9999;
+
+/** The chosen equipment out of what was stored or sent. A calculation from before there was any has none. */
+function equipmentChoiceFrom(value: unknown): EquipmentChoice {
+  const v = fieldsOf(value);
+  const model = (m: unknown): ChosenModel | null => {
+    const { id, count } = fieldsOf(m);
+    if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(id)) return null;
+    return { id, count: typeof count === 'number' && Number.isInteger(count) && count >= 1 && count <= MAX_MODEL_COUNT ? count : null };
+  };
+  return { PANEL: model(v.PANEL), BATTERY: model(v.BATTERY), INVERTER: model(v.INVERTER) };
+}
+
 /** A calculation out of what was stored or sent. What is not a number is left empty, and an unknown choice falls back on the usual one. */
 export function pricingInputsFrom(value: unknown): PricingInputs {
   const v = fieldsOf(value);
@@ -427,6 +460,7 @@ export function pricingInputsFrom(value: unknown): PricingInputs {
     ...numbersOf(PRICING_NUMBERS, v),
     kind: oneOf(v.kind, JOB_KINDS, 'NEW'),
     priceMode: oneOf(v.priceMode, PRICE_MODES, 'AUTO'),
+    equipment: equipmentChoiceFrom(v.equipment),
     retailBasis: oneOf(v.retailBasis, RETAIL_BASES, 'NET'),
     period: oneOf(v.period, STC_PERIODS.map((p) => p.key), STC_PERIODS[0].key),
     policy: oneOf(v.policy, STC_POLICIES, 'PROPOSED'),
@@ -524,6 +558,128 @@ export function withRecordedCosts(i: PricingInputs, on: RecordedCosts): { inputs
   take('logisticsCost', on.logistics);
   take('otherCost', on.other === null && homeless === 0 ? null : (on.other ?? 0) + homeless);
   return { inputs, missing };
+}
+
+// ---- the equipment of a job
+
+/** A model of the catalogue, as far as a calculation goes by it. */
+export interface PricedEquipment {
+  id: string;
+  category: EquipmentCategory;
+  name: string;
+  /** What one costs us, in cents and without GST. Null: not entered. */
+  priceCents: number | null;
+  /** A panel's rated power, in W DC. Null: not entered. */
+  watts: number | null;
+  /** What a battery can give, and what stands on its label, in Wh. Null: not entered. */
+  usableWh: number | null;
+  nominalWh: number | null;
+}
+
+/**
+ * What the catalogue gives for so many units of a model: the figures, those it has nothing for, and
+ * those that go by a size read from the model's name because none is entered.
+ */
+function modelFigures(category: PricedCategory, e: PricedEquipment, count: number | null): { set: [PricingNumber, number | null][]; missing: PricingNumber[]; fromName: PricingNumber[] } {
+  const set: [PricingNumber, number | null][] = [];
+  const missing: PricingNumber[] = [];
+  const entered = category === 'PANEL' ? e.watts : category === 'BATTERY' ? e.usableWh : null;
+  const size = entered ?? (category === 'PANEL' ? likelyWatts(e.name) : category === 'BATTERY' ? likelyWattHours(e.name) : null);
+  if (category === 'PANEL') {
+    // Panels are bought by the piece and costed by the watt, so a watt costs the same however many there are.
+    if (size === null) missing.push('pvWatts', 'pvCost');
+    else {
+      if (count !== null) set.push(['pvWatts', count * size]);
+      if (e.priceCents === null) missing.push('pvCost');
+      else set.push(['pvCost', Math.round((e.priceCents / 100 / size) * 1e6) / 1e6]);
+    }
+  } else if (category === 'BATTERY') {
+    if (size === null) missing.push('batteryKwh');
+    else if (count !== null) set.push(['batteryKwh', (count * size) / 1000], ['batteryNominalKwh', e.nominalWh === null ? null : (count * e.nominalWh) / 1000]);
+  }
+  if (category !== 'PANEL') {
+    const key = category === 'BATTERY' ? 'batteryCost' : 'inverterCost';
+    if (e.priceCents === null) missing.push(key);
+    else if (count !== null) set.push([key, (count * e.priceCents) / 100]);
+  }
+  const sized: readonly PricingNumber[] = ['pvWatts', 'pvCost', 'batteryKwh'];
+  return { set, missing, fromName: entered === null ? set.map(([key]) => key).filter((key) => sized.includes(key)) : [] };
+}
+
+/**
+ * Puts equipment chosen from the catalogue into a calculation: the size of the panels and what a
+ * watt of them costs, the size of the battery and what it costs, what the inverters cost. Only the
+ * kinds named in `chosen` are touched. A kind named as null is no longer chosen, and so is a model
+ * the catalogue does not have; their figures stay. A model without a count gives only what does
+ * not go by it. `missing`: the figures the catalogue has no size or no price for, which stay as
+ * they were.
+ */
+export function withEquipment(i: PricingInputs, chosen: Partial<EquipmentChoice>, catalogue: readonly PricedEquipment[]): { inputs: PricingInputs; missing: PricingNumber[] } {
+  const inputs = { ...i, equipment: { ...i.equipment } };
+  const missing: PricingNumber[] = [];
+  for (const category of PRICED_CATEGORIES) {
+    const model = chosen[category];
+    if (model === undefined) continue;
+    const entry = model && catalogue.find((e) => e.id === model.id && e.category === category);
+    inputs.equipment[category] = entry ? model : null;
+    if (!model || !entry) continue;
+    const given = modelFigures(category, entry, model.count);
+    for (const [key, value] of given.set) inputs[key] = value;
+    missing.push(...given.missing);
+  }
+  return { inputs, missing };
+}
+
+const sameModel = (a: ChosenModel | null, b: ChosenModel | null): boolean => (a === null || b === null ? a === b : a.id === b.id && a.count === b.count);
+
+/** Whether two choices are the same models in the same numbers. */
+export const sameEquipment = (a: EquipmentChoice, b: EquipmentChoice): boolean => PRICED_CATEGORIES.every((category) => sameModel(a[category], b[category]));
+
+/**
+ * The equipment of a job out of the models it lists, in the order it lists them: one of each kind.
+ * Where it lists several models of a kind, the one it has the most of is taken, the first of them
+ * where two are as many, and `several` names the kind: the others are not in the choice.
+ */
+export function equipmentOf(listed: readonly { id: string; count: number }[], catalogue: readonly PricedEquipment[]): { choice: EquipmentChoice; several: PricedCategory[] } {
+  const choice = { ...NO_EQUIPMENT };
+  const several: PricedCategory[] = [];
+  for (const category of PRICED_CATEGORIES) {
+    const models = listed.filter((l) => catalogue.some((e) => e.id === l.id && e.category === category));
+    const most = models.reduce<{ id: string; count: number } | null>((best, l) => (best && best.count >= l.count ? best : l), null);
+    choice[category] = most && { id: most.id, count: Math.min(Math.max(1, Math.round(most.count)), MAX_MODEL_COUNT) };
+    if (new Set(models.map((l) => l.id)).size > 1) several.push(category);
+  }
+  return { choice, several };
+}
+
+/** Where a figure of a calculation is from: the costs on record, the catalogue through the chosen equipment, or the standard figures. */
+export type FigureSource = { from: 'RECORD' } | { from: 'CATALOGUE'; name: string; sizeFromName: boolean } | { from: 'STANDARD' };
+
+const DIRECT_COSTS = ['pvCost', 'batteryCost', 'inverterCost', 'installationCost', 'logisticsCost', 'otherCost'] as const satisfies readonly PricingNumber[];
+
+/**
+ * Says of the sizes and the direct costs of a calculation where each is from, as far as that can
+ * be told: a figure counts as from a source for as long as it is what that source gives. Where two
+ * give the same, the one that is put in later counts: the costs on record before the catalogue,
+ * the catalogue before the standard figures. A figure that was typed over is from none of them.
+ */
+export function figureSources(i: PricingInputs, known: { standard: PricingStandard; catalogue: readonly PricedEquipment[]; recorded: RecordedCosts | null }): Partial<Record<PricingNumber, FigureSource>> {
+  const sources: Partial<Record<PricingNumber, FigureSource>> = {};
+  for (const key of DIRECT_COSTS) if (i[key] !== null && i[key] === known.standard[key]) sources[key] = { from: 'STANDARD' };
+  for (const category of PRICED_CATEGORIES) {
+    const model = i.equipment[category];
+    const entry = model && known.catalogue.find((e) => e.id === model.id && e.category === category);
+    if (!model || !entry) continue;
+    const given = modelFigures(category, entry, model.count);
+    for (const [key, value] of given.set) if (value !== null && i[key] === value) sources[key] = { from: 'CATALOGUE', name: entry.name, sizeFromName: given.fromName.includes(key) };
+  }
+  if (known.recorded) {
+    const { inputs: on, missing } = withRecordedCosts(i, known.recorded);
+    // A cost of panels or of a battery is only put in for a job that has them.
+    const counted = (key: PricingNumber): boolean => (key === 'pvCost' ? (i.pvWatts ?? 0) > 0 : key === 'batteryCost' ? (i.batteryKwh ?? 0) > 0 : true);
+    for (const key of DIRECT_COSTS) if (!missing.includes(key) && counted(key) && i[key] === on[key]) sources[key] = { from: 'RECORD' };
+  }
+  return sources;
 }
 
 // ---- how the figures are read and written

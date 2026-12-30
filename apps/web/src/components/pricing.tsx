@@ -5,22 +5,32 @@ import { useState, type ReactNode } from 'react';
 import {
   JOB_KINDS,
   JOB_KIND_LABEL,
+  MAX_MODEL_COUNT,
+  PRICED_CATEGORIES,
   PRICE_MODES,
   PRICING_NUMBERS,
   PRICING_PROBLEM_LABEL,
   REBATE_MODES,
   batteryPriceInDoubt,
+  figureSources,
   formatDollars,
   formatPercent,
   priceJob,
   pricingLimit,
   readFigure,
+  sameEquipment,
   standardCommission,
+  stcZoneOf,
   unusedNumbers,
+  withEquipment,
   withRecordedCosts,
   writeFigure,
+  type ChosenModel,
+  type EquipmentChoice,
   type JobKind,
   type PriceMode,
+  type PricedCategory,
+  type PricedEquipment,
   type PricingInputs,
   type PricingNumber,
   type PricingResult,
@@ -33,7 +43,7 @@ import { t } from '#i18n';
 import type { ActionFn } from '@/lib/action-types';
 import { ActionForm, FormMessage, SubmitButton } from './client';
 import { ChoiceField, FIGURE_LABEL, Fields, FigureField, Under, basisOptions, commissionGstOptions, gstModeOptions, periodOptions, policyOptions, zoneOptions } from './pricing-fields';
-import { Alert, Button, Card, CardBody, CardHeader, Checkbox, Stat, cx } from './ui';
+import { Alert, Button, Card, CardBody, CardHeader, Checkbox, Input, Label, Select, Stat, cx } from './ui';
 
 const MODE_LABEL: Record<PriceMode, string> = {
   AUTO: 'From the costs (reaches the contribution and the margin)',
@@ -53,6 +63,16 @@ const WARNING: Record<PricingWarning, string> = {
   BELOW_FLOOR: 'The price is below the lowest advised one.',
 };
 
+const MODEL_LABEL: Record<PricedCategory, string> = { PANEL: 'Panels', BATTERY: 'Battery', INVERTER: 'Inverter' };
+/** What a model cannot fill in, by the first figure that goes without. */
+const LACKING: Partial<Record<PricingNumber, string>> = {
+  pvWatts: 'The catalogue has no rated power for this model, so the size and the price per watt stay as they are.',
+  pvCost: 'The catalogue has no purchase price for this model, so the price per watt stays as it is.',
+  batteryKwh: 'The catalogue has no usable size for this model, so the size stays as it is.',
+  batteryCost: 'The catalogue has no purchase price for this model, so its price stays as it is.',
+  inverterCost: 'The catalogue has no purchase price for this model, so its price stays as it is.',
+};
+
 type Figures = Record<PricingNumber, string>;
 type Choices = Omit<PricingInputs, PricingNumber>;
 
@@ -69,16 +89,24 @@ export interface PricedOrderProps {
   /** Null: nothing can be on record yet. */
   recorded: RecordedCosts | null;
   notes: PricingNotes;
+  /** The size and the price as the order has them. The notes on these three hold for as long as the figure is that. */
+  known: Pick<PricingInputs, 'pvWatts' | 'batteryKwh' | 'totalPrice'>;
+  /** The equipment the job is known to have: where that is from, and what to say of a kind it has several models of. */
+  equipment: { choice: EquipmentChoice; from?: string; several: Partial<Record<PricedCategory, string>> };
   /** Who saved it and when, or that nobody has. */
   status: string;
   save: ActionFn;
 }
 
-/** `start`: the figures it opens with. With `order` it can be saved for that order, and begun anew for it. */
-export function PricingCalculator({ start, standard, order }: { start: PricingInputs; standard: PricingStandard; order?: PricedOrderProps }) {
+/**
+ * `start`: the figures it opens with. `catalogue`: the panels, batteries and inverters to choose
+ * from. With `order` it can be saved for that order, and begun anew for it.
+ */
+export function PricingCalculator({ start, standard, catalogue, order }: { start: PricingInputs; standard: PricingStandard; catalogue: PricedEquipment[]; order?: PricedOrderProps }) {
   const [figures, setFigures] = useState(() => written(start));
   const [choices, setChoices] = useState(() => choicesOf(start));
   const [said, setSaid] = useState<string | null>(null);
+  const [postcode, setPostcode] = useState('');
 
   const inputs = read(figures, choices);
   const outcome = priceJob(inputs);
@@ -104,6 +132,24 @@ export function PricingCalculator({ start, standard, order }: { start: PricingIn
     setFigures(written(next));
     setChoices(choicesOf(next));
   };
+  /** A model chosen, or how many of it: what the catalogue says of it goes into the figures at once. */
+  const pick = (category: PricedCategory, model: ChosenModel | null) => {
+    setSaid(null);
+    const next = withEquipment(inputs, { [category]: model }, catalogue).inputs;
+    // Only the figures the choice changes are written again: one that somebody is still typing stays as it stands.
+    setFigures((f) => ({ ...f, ...Object.fromEntries(PRICING_NUMBERS.filter((key) => !Object.is(next[key], inputs[key])).map((key) => [key, writeFigure(next[key])])) }));
+    setChoices((c) => ({ ...c, equipment: next.equipment }));
+  };
+  const typePostcode = (text: string) => {
+    setPostcode(text);
+    const zone = stcZoneOf(text);
+    if (zone) choose({ zone });
+  };
+  // Under the postcode: that the zone is from it, or that it is none. Nothing while it is being typed, or once another zone is chosen.
+  const postcodeZone = stcZoneOf(postcode);
+  const postcodeNote = postcodeZone
+    ? postcodeZone === choices.zone && t('From postcode {postcode}', { postcode: postcode.trim() })
+    : !/^\d{0,3}$/.test(postcode.trim()) && t('No zone is known for this postcode, so the zone stays as it is.');
   const chooseKind = (kind: JobKind) => {
     choose({ kind });
     // Each kind has its own commission. Without an order, a battery that is added comes without panels.
@@ -112,12 +158,36 @@ export function PricingCalculator({ start, standard, order }: { start: PricingIn
   /** A price for something the job does not have changes nothing. */
   const idle = (key: PricingNumber): string | undefined =>
     (key === 'pvCost' || key === 'pvStcPrice') && inputs.pvWatts === 0 ? t('Not counted: this job has no panels.') : (key === 'batteryCost' || key === 'batteryStcPrice') && inputs.batteryKwh === 0 ? t('Not counted: this job has no battery.') : undefined;
-  const field = (key: PricingNumber, more: { note?: ReactNode; optional?: boolean; placeholder?: string } = {}) => <FigureField key={key} name={key} value={figures[key]} onType={type(key)} wrong={wrong(key)} note={idle(key)} {...more} />;
+  const sources = figureSources(inputs, { standard, catalogue, recorded: order?.recorded ?? null });
+  /** Where a figure is from. It says so for as long as it is what that source gives: one that is typed over says nothing. */
+  const origin = (key: PricingNumber): string | undefined => {
+    const source = sources[key];
+    if (source?.from === 'RECORD') return t('From the costs on record');
+    if (source?.from === 'CATALOGUE') return source.sizeFromName ? t('From the catalogue: {name}. Its size is read from the name.', { name: source.name }) : t('From the catalogue: {name}', { name: source.name });
+    // Without an order, whatever nobody chose or typed is a standard figure, and need not say so.
+    if (source?.from === 'STANDARD') return order ? t('Standard figure') : undefined;
+    return order && (key === 'pvWatts' || key === 'batteryKwh' || key === 'totalPrice') && inputs[key] === order.known[key] ? order.notes[key] : undefined;
+  };
+  const field = (key: PricingNumber, { note, ...more }: { note?: ReactNode; optional?: boolean; placeholder?: string } = {}) => (
+    <FigureField key={key} name={key} value={figures[key]} onType={type(key)} wrong={wrong(key)} note={idle(key) ?? note ?? origin(key)} {...more} />
+  );
   const named = (keys: PricingNumber[]): string => keys.map((key) => t(FIGURE_LABEL[key])).join(' · ');
 
   const dollars = (amount: number | undefined): string => (amount === undefined ? '–' : formatDollars(amount));
   const percent = (part: number | null | undefined): string => formatPercent(part ?? null);
-  const changed = (Object.keys(start) as (keyof PricingInputs)[]).some((key) => inputs[key] !== start[key]);
+  const changed = (Object.keys(start) as (keyof PricingInputs)[]).some((key) => (key === 'equipment' ? !sameEquipment(inputs.equipment, start.equipment) : inputs[key] !== start[key]));
+  // The job's own equipment says where it is from until somebody chooses otherwise.
+  const asKnown = !!order && sameEquipment(choices.equipment, order.equipment.choice);
+  /** What stands under a kind of equipment: that the job has more models of it, and what the catalogue lacks for the one chosen. */
+  const modelNotes = (category: PricedCategory): string[] => {
+    const model = choices.equipment[category];
+    if (!model) return [];
+    const { missing } = withEquipment(inputs, { [category]: model }, catalogue);
+    // Without a rated power there is no price per watt either, which the one sentence says.
+    const lacking = missing.filter((key) => key !== 'pvCost' || !missing.includes('pvWatts')).flatMap((key) => (LACKING[key] ? [t(LACKING[key])] : []));
+    const several = asKnown ? order.equipment.several[category] : undefined;
+    return [...(several ? [several] : []), ...lacking];
+  };
 
   return (
     <div className="space-y-4">
@@ -191,7 +261,7 @@ export function PricingCalculator({ start, standard, order }: { start: PricingIn
               <Button
                 onClick={() => {
                   fill(order.fresh);
-                  setSaid(t('Back to the standard figures.'));
+                  setSaid(t('Begun again with the standard figures and what is known of the order.'));
                 }}
               >
                 {t('Start again from the standard figures')}
@@ -209,11 +279,39 @@ export function PricingCalculator({ start, standard, order }: { start: PricingIn
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <div className="space-y-4">
           <Card>
-            <CardHeader title={t('System and price')} actions={!order && <Button size="sm" onClick={() => fill(start)}>{t('Back to the standard figures')}</Button>} />
+            <CardHeader title={t('Equipment')} description={(asKnown && order.equipment.from) || t('Choose the models and how many: their sizes and purchase prices are filled in from the catalogue.')} />
+            <CardBody className="space-y-2.5">
+              {catalogue.length === 0 ? (
+                <p className="text-sm text-slate-500">{t('The catalogue has no panels, batteries or inverters to choose from yet. Operations keep it under Equipment.')}</p>
+              ) : (
+                PRICED_CATEGORIES.map((category) => (
+                  <ModelRow key={category} category={category} entries={catalogue.filter((e) => e.category === category)} model={choices.equipment[category]} onChoose={(model) => pick(category, model)} notes={modelNotes(category)} />
+                ))
+              )}
+            </CardBody>
+          </Card>
+
+          <Card>
+            <CardHeader
+              title={t('System and price')}
+              actions={
+                !order && (
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      fill(start);
+                      setPostcode('');
+                    }}
+                  >
+                    {t('Back to the standard figures')}
+                  </Button>
+                )
+              }
+            />
             <CardBody className="space-y-3.5">
               <ChoiceField name="priceMode" label={t('How the price comes about')} value={choices.priceMode} options={PRICE_MODES.map((mode) => [mode, t(MODE_LABEL[mode])] as const)} onChoose={(priceMode) => choose({ priceMode })} note={t(MODE_HINT[choices.priceMode])} />
               <Fields>
-                {choices.priceMode === 'TOTAL' && field('totalPrice', { note: order?.notes.totalPrice ?? t('Incl. GST, after the rebate') })}
+                {choices.priceMode === 'TOTAL' && field('totalPrice', { note: origin('totalPrice') ?? t('Incl. GST, after the rebate') })}
                 {choices.priceMode === 'RETAIL' && (
                   <>
                     <ChoiceField name="retailBasis" label={t('The retail prices are')} value={choices.retailBasis} options={basisOptions()} onChoose={(retailBasis) => choose({ retailBasis })} />
@@ -224,8 +322,8 @@ export function PricingCalculator({ start, standard, order }: { start: PricingIn
                 )}
               </Fields>
               <Fields>
-                {field('pvWatts', { note: order?.notes.pvWatts })}
-                {field('batteryKwh', { note: order?.notes.batteryKwh })}
+                {field('pvWatts')}
+                {field('batteryKwh')}
                 {field('batteryNominalKwh', { optional: true, placeholder: t('Empty: the usable size') })}
               </Fields>
             </CardBody>
@@ -237,7 +335,22 @@ export function PricingCalculator({ start, standard, order }: { start: PricingIn
               <Fields>
                 <ChoiceField name="period" label={t('When it is installed')} value={choices.period} options={periodOptions()} onChoose={(period) => choose({ period })} note={order?.notes.period} />
                 <ChoiceField name="policy" label={t('Which rules')} value={choices.policy} options={policyOptions()} onChoose={(policy) => choose({ policy })} />
-                <ChoiceField name="zone" label={t('STC zone of the panels')} value={choices.zone} options={zoneOptions()} onChoose={(zone) => choose({ zone })} note={order?.notes.zone} />
+                {order ? (
+                  <ChoiceField name="zone" label={t('STC zone of the panels')} value={choices.zone} options={zoneOptions()} onChoose={(zone) => choose({ zone })} note={order.notes.zone} />
+                ) : (
+                  <div>
+                    <div className="flex items-start gap-2">
+                      <div className="min-w-0 flex-1">
+                        <ChoiceField name="zone" label={t('STC zone of the panels')} value={choices.zone} options={zoneOptions()} onChoose={(zone) => choose({ zone })} />
+                      </div>
+                      <div className="w-24 shrink-0">
+                        <Label htmlFor="postcode">{t('Postcode')}</Label>
+                        <Input id="postcode" value={postcode} onChange={(e) => typePostcode(e.target.value)} inputMode="numeric" autoComplete="off" maxLength={10} className="tabular-nums" />
+                      </div>
+                    </div>
+                    {postcodeNote && <Under>{postcodeNote}</Under>}
+                  </div>
+                )}
                 <ChoiceField name="rebateMode" label={t('How the rebate is found')} value={choices.rebateMode} options={REBATE_MODES.map((mode) => [mode, t(REBATE_LABEL[mode])] as const)} onChoose={(rebateMode) => choose({ rebateMode })} note={order?.notes.rebate} />
                 {choices.rebateMode === 'AUTO' ? [field('pvStcPrice'), field('batteryStcPrice')] : [field('pvRebate'), field('batteryRebate')]}
                 <Checkbox label={t('The panels qualify for the rebate')} checked={choices.pvEligible} onChange={(e) => choose({ pvEligible: e.target.checked })} />
@@ -302,6 +415,45 @@ export function PricingCalculator({ start, standard, order }: { start: PricingIn
       </div>
 
       <Notes />
+    </div>
+  );
+}
+
+/** One kind of equipment: the model, and how many of it. */
+function ModelRow({ category, entries, model, onChoose, notes }: { category: PricedCategory; entries: PricedEquipment[]; model: ChosenModel | null; onChoose: (model: ChosenModel | null) => void; notes: string[] }) {
+  const id = `model-${category}`;
+  // A model that is no longer in the catalogue counts as none.
+  const chosen = model && entries.some((e) => e.id === model.id) ? model : null;
+  const count = (text: string): number | null => Math.min(Number(text.replace(/\D/g, '')), MAX_MODEL_COUNT) || null;
+  return (
+    <div>
+      <div className="grid grid-cols-[minmax(0,1fr)_5.5rem] items-center gap-x-2 sm:grid-cols-[5.5rem_minmax(0,1fr)_5.5rem]">
+        <label htmlFor={id} className="col-span-2 mb-1.5 text-xs font-medium text-slate-600 sm:col-span-1 sm:mb-0">
+          {t(MODEL_LABEL[category])}
+        </label>
+        {/* A battery or an inverter is usually one; how many panels there are has to be said. */}
+        <Select id={id} value={chosen?.id ?? ''} disabled={entries.length === 0} onChange={(e) => onChoose(e.target.value ? { id: e.target.value, count: chosen?.count ?? (category === 'PANEL' ? null : 1) } : null)}>
+          <option value="">{entries.length === 0 ? t('None in the catalogue') : t('Not chosen')}</option>
+          {entries.map((e) => (
+            <option key={e.id} value={e.id}>
+              {e.name}
+            </option>
+          ))}
+        </Select>
+        <Input
+          aria-label={t('{kind}: how many', { kind: t(MODEL_LABEL[category]) })}
+          value={chosen?.count ?? ''}
+          onChange={(e) => chosen && onChoose({ id: chosen.id, count: count(e.target.value) })}
+          disabled={!chosen}
+          inputMode="numeric"
+          autoComplete="off"
+          placeholder={t('How many')}
+          className="tabular-nums"
+        />
+      </div>
+      {notes.map((note) => (
+        <Under key={note}>{note}</Under>
+      ))}
     </div>
   );
 }

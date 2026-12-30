@@ -152,6 +152,46 @@ describe('the lists operations keeps for ordering', () => {
     const other = await orderAt(w, 'ACCEPTED', second);
     await expect(need(other.orderId, another.id, 15)).rejects.toMatchObject({ fieldErrors: { equipmentId: expect.any(String) } });
   });
+
+  it('has how large a panel and a battery are, which nobody has to enter', async () => {
+    const sizes = async (id: string) => {
+      const { watts, usableWh, nominalWh } = (await listEquipment(db, { all: true })).find((e) => e.id === id)!;
+      return { watts, usableWh, nominalWh };
+    };
+    const none = { watts: null, usableWh: null, nominalWh: null };
+    expect(await sizes(panel)).toEqual(none);
+    const helio = { equipmentId: panel, category: 'PANEL', name: 'Helio 440 W panel', isActive: true };
+    const stratus = { equipmentId: battery, category: 'BATTERY', name: 'Stratus 13.5 kWh battery', isActive: true };
+
+    // A panel is rated in whole watts; a battery has what it can give and what its label says, which is never less.
+    for (const watts of [0, 440.5, 2001]) await expect(updateEquipment(ops(), { ...helio, watts })).rejects.toMatchObject({ fieldErrors: { watts: expect.stringContaining('from 1 to 2,000') } });
+    for (const usableWh of [99, 12_800.5, 1_000_001]) await expect(updateEquipment(ops(), { ...stratus, usableWh })).rejects.toMatchObject({ fieldErrors: { usable: expect.stringContaining('from 0.1 to 1,000') } });
+    await expect(updateEquipment(ops(), { ...stratus, usableWh: 12_800, nominalWh: 50 })).rejects.toMatchObject({ fieldErrors: { nominal: expect.stringContaining('from 0.1 to 1,000') } });
+    await expect(updateEquipment(ops(), { ...stratus, usableWh: 12_800, nominalWh: 12_000 })).rejects.toMatchObject({ fieldErrors: { nominal: 'The size on the label cannot be smaller than the usable size.' } });
+    await updateEquipment(ops(), { ...helio, watts: 440 });
+    await updateEquipment(ops(), { ...stratus, usableWh: 12_800, nominalWh: 13_500 });
+    expect(await sizes(panel)).toEqual({ ...none, watts: 440 });
+    expect(await sizes(battery)).toEqual({ watts: null, usableWh: 12_800, nominalWh: 13_500 });
+    expect(await db.auditLog.findFirstOrThrow({ where: { action: 'equipment.update', entityId: battery } })).toMatchObject({ before: { usableWh: null, nominalWh: null }, after: { usableWh: 12_800, nominalWh: 13_500 } });
+
+    // A size that is not said stays, one that is said to be unknown goes, and what is saved as it was is no change.
+    await updateEquipment(ops(), { ...helio, priceCents: 14_500 });
+    await updateEquipment(ops(), { ...stratus, nominalWh: null });
+    expect(await sizes(panel)).toEqual({ ...none, watts: 440 });
+    expect(await sizes(battery)).toEqual({ ...none, usableWh: 12_800 });
+    const changes = await db.auditLog.count({ where: { action: 'equipment.update' } });
+    await updateEquipment(ops(), { ...helio, watts: 440, priceCents: 14_500 });
+    expect(await db.auditLog.count({ where: { action: 'equipment.update' } })).toBe(changes);
+
+    // A size belongs to its kind: what turns out to be something else loses it, and a new entry has only its own.
+    await updateEquipment(ops(), { ...helio, category: 'OTHER', usableWh: 5000 });
+    expect(await sizes(panel)).toEqual(none);
+    const added = await createEquipment(ops(), { category: 'BATTERY', name: 'Nimbus battery', watts: 440, usableWh: 9_500 });
+    expect(await sizes(added.id)).toEqual({ ...none, usableWh: 9_500 });
+    await expect(createEquipment(ops(), { category: 'PANEL', name: 'Vega panel', watts: 3000 })).rejects.toMatchObject({ fieldErrors: { watts: expect.any(String) } });
+    // A label without a usable size is kept: the usable size may follow.
+    expect(await sizes((await createEquipment(ops(), { category: 'BATTERY', name: 'Cumulus battery', nominalWh: 10_000 })).id)).toEqual({ ...none, nominalWh: 10_000 });
+  });
 });
 
 describe('what a job needs', () => {

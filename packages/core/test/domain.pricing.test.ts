@@ -1,12 +1,15 @@
 // The pricing calculator's sums and rules: the answers of the calculator it was copied from, one
-// price for a whole job, the solar zone of a postcode, what a calculation begins with, and the
-// costs on record. Every figure in here is made up.
+// price for a whole job, the solar zone of a postcode, what a calculation begins with, the costs
+// on record, and the equipment chosen from the catalogue. Every figure in here is made up.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
+  NO_EQUIPMENT,
   STC_ZONES,
   batteryPriceInDoubt,
   certificatesFor,
+  equipmentOf,
+  figureSources,
   formatDollars,
   formatPercent,
   jobKindOf,
@@ -15,13 +18,16 @@ import {
   pricingStandardFrom,
   readFigure,
   recordedCosts,
+  sameEquipment,
   standardGaps,
   startPricing,
   stcPeriodOf,
   stcZoneOf,
+  withEquipment,
   withRecordedCosts,
   writeFigure,
   type JobCostBreakdown,
+  type PricedEquipment,
   type PricedOrder,
   type PricingInputs,
   type PricingResult,
@@ -245,5 +251,125 @@ describe('the costs on record', () => {
     const { inputs, missing } = withRecordedCosts(usual({ kind: 'BATTERY_ADDED', pvWatts: 0 }), on);
     expect(inputs).toMatchObject({ pvCost: 0.3, batteryCost: 5000, otherCost: 400 });
     expect(missing).toEqual(['inverterCost', 'installationCost', 'logisticsCost']);
+  });
+});
+
+describe('the equipment chosen from the catalogue', () => {
+  const entry = (category: PricedEquipment['category'], name: string, over: Partial<PricedEquipment> = {}): PricedEquipment => ({ id: name, category, name, priceCents: null, watts: null, usableWh: null, nominalWh: null, ...over });
+  const panel = entry('PANEL', 'Helio panel', { priceCents: 11_000, watts: 440 });
+  const battery = entry('BATTERY', 'Stratus battery', { priceCents: 520_000, usableWh: 12_800, nominalWh: 13_500 });
+  const inverter = entry('INVERTER', 'Corona inverter', { priceCents: 95_000 });
+  const catalogue = [panel, battery, inverter, entry('OTHER', 'Battery bollard', { priceCents: 9_000 })];
+  const chosen = { PANEL: { id: panel.id, count: 15 }, BATTERY: { id: battery.id, count: 2 }, INVERTER: { id: inverter.id, count: 1 } };
+
+  it('gives the sizes and the purchase prices: panels by the watt, a battery and an inverter by the piece', () => {
+    // 15 panels of 440 W at $110 each, two batteries of 12.8 kWh (13.5 on the label) at $5,200, an inverter at $950.
+    expect(withEquipment(usual(), chosen, catalogue)).toEqual({
+      inputs: usual({ equipment: chosen, pvWatts: 6600, pvCost: 0.25, batteryKwh: 25.6, batteryNominalKwh: 27, batteryCost: 10_400, inverterCost: 950 }),
+      missing: [],
+    });
+    // A watt is rounded the way a cost on record is: $145 over 440 W.
+    const dearer = [entry('PANEL', 'Aurora panel', { priceCents: 14_500, watts: 440 })];
+    expect(withEquipment(usual(), { PANEL: { id: 'Aurora panel', count: 10 } }, dearer).inputs).toMatchObject({ pvWatts: 4400, pvCost: 0.329545 });
+  });
+
+  it('changes nothing while nothing is chosen, and only the kinds that are named', () => {
+    expect(withEquipment(usual(), NO_EQUIPMENT, catalogue)).toEqual({ inputs: usual(), missing: [] });
+    expect(withEquipment(usual(), {}, catalogue)).toEqual({ inputs: usual(), missing: [] });
+    // Somebody typed another size for the panels and then chose the battery: the panels stay as typed.
+    const typed = { ...withEquipment(usual(), chosen, catalogue).inputs, pvWatts: 7000 };
+    expect(withEquipment(typed, { BATTERY: { id: battery.id, count: 1 } }, catalogue).inputs).toEqual({ ...typed, equipment: { ...chosen, BATTERY: { id: battery.id, count: 1 } }, batteryKwh: 12.8, batteryNominalKwh: 13.5, batteryCost: 5200 });
+    // A kind that is no longer chosen keeps its figures.
+    expect(withEquipment(typed, { INVERTER: null }, catalogue).inputs).toEqual({ ...typed, equipment: { ...chosen, INVERTER: null } });
+  });
+
+  it('waits for the number where a figure goes by it', () => {
+    // What a watt costs does not depend on how many panels there are; everything else does.
+    const { inputs, missing } = withEquipment(usual(), { PANEL: { id: panel.id, count: null }, BATTERY: { id: battery.id, count: null }, INVERTER: { id: inverter.id, count: null } }, catalogue);
+    expect(inputs).toEqual(usual({ equipment: { PANEL: { id: panel.id, count: null }, BATTERY: { id: battery.id, count: null }, INVERTER: { id: inverter.id, count: null } }, pvCost: 0.25 }));
+    expect(missing).toEqual([]);
+  });
+
+  it('leaves a figure as it was where the catalogue has no size or no price, and names it', () => {
+    const bare = [entry('PANEL', 'Bare panel'), entry('BATTERY', 'Bare battery', { nominalWh: 10_000 }), entry('INVERTER', 'Bare inverter')];
+    const all = { PANEL: { id: 'Bare panel', count: 15 }, BATTERY: { id: 'Bare battery', count: 1 }, INVERTER: { id: 'Bare inverter', count: 1 } };
+    expect(withEquipment(usual(), all, bare)).toEqual({ inputs: usual({ equipment: all }), missing: ['pvWatts', 'pvCost', 'batteryKwh', 'batteryCost', 'inverterCost'] });
+    // A size without a price, and a price without a size.
+    expect(withEquipment(usual(), { PANEL: { id: 'Sized', count: 15 } }, [entry('PANEL', 'Sized', { watts: 400 })])).toMatchObject({ inputs: { pvWatts: 6000, pvCost: 0.3 }, missing: ['pvCost'] });
+    expect(withEquipment(usual(), { PANEL: { id: 'Priced', count: 15 } }, [entry('PANEL', 'Priced', { priceCents: 12_000 })])).toMatchObject({ inputs: { pvWatts: 6000, pvCost: 0.3 }, missing: ['pvWatts', 'pvCost'] });
+    expect(withEquipment(usual(), { BATTERY: { id: 'Sized', count: 1 } }, [entry('BATTERY', 'Sized', { usableWh: 9_500 })])).toMatchObject({ inputs: { batteryKwh: 9.5, batteryCost: 6000 }, missing: ['batteryCost'] });
+    // The size on the label is not known: it is left empty, which counts as the usable size.
+    expect(withEquipment(usual({ batteryNominalKwh: 22 }), { BATTERY: { id: 'Sized', count: 2 } }, [entry('BATTERY', 'Sized', { usableWh: 9_500 })]).inputs).toMatchObject({ batteryKwh: 19, batteryNominalKwh: null });
+  });
+
+  it('reads a size from the name while none is entered', () => {
+    const named = [entry('PANEL', 'Helio 440 W panel', { priceCents: 11_000 }), entry('BATTERY', 'Stratus 13.5kWh battery', { priceCents: 520_000 })];
+    const both = { PANEL: { id: 'Helio 440 W panel', count: 15 }, BATTERY: { id: 'Stratus 13.5kWh battery', count: 1 }, INVERTER: null };
+    const { inputs, missing } = withEquipment(usual(), both, named);
+    expect(inputs).toEqual(usual({ equipment: both, pvWatts: 6600, pvCost: 0.25, batteryKwh: 13.5, batteryNominalKwh: null, batteryCost: 5200 }));
+    expect(missing).toEqual([]);
+    expect(figureSources(inputs, { standard: STANDARD, catalogue: named, recorded: null })).toMatchObject({
+      pvWatts: { from: 'CATALOGUE', name: 'Helio 440 W panel', sizeFromName: true },
+      pvCost: { from: 'CATALOGUE', sizeFromName: true },
+      batteryKwh: { from: 'CATALOGUE', name: 'Stratus 13.5kWh battery', sizeFromName: true },
+      batteryCost: { from: 'CATALOGUE', sizeFromName: false },
+    });
+    // What is entered counts, whatever the name says.
+    expect(withEquipment(usual(), { PANEL: { id: 'Helio 440 W panel', count: 10 } }, [entry('PANEL', 'Helio 440 W panel', { watts: 445 })]).inputs.pvWatts).toBe(4450);
+  });
+
+  it('takes a model the catalogue does not have, or has as something else, for none', () => {
+    const odd = { PANEL: { id: 'gone', count: 15 }, BATTERY: { id: panel.id, count: 1 }, INVERTER: { id: inverter.id, count: 2 } };
+    expect(withEquipment(usual(), odd, catalogue)).toEqual({ inputs: usual({ equipment: { PANEL: null, BATTERY: null, INVERTER: { id: inverter.id, count: 2 } }, inverterCost: 1900 }), missing: [] });
+  });
+
+  it('is kept with the calculation, and a calculation from before has none', () => {
+    const kept = usual({ equipment: { PANEL: { id: 'eqp_panel-1', count: 15 }, BATTERY: { id: 'eqp_battery', count: null }, INVERTER: null } });
+    expect(pricingInputsFrom(JSON.parse(JSON.stringify(kept)))).toEqual(kept);
+    const before = JSON.parse(JSON.stringify(usual()));
+    delete before.equipment;
+    expect(pricingInputsFrom(before)).toEqual(usual());
+    // What is no choice of a model is none, and what is no number of them is no number.
+    expect(pricingInputsFrom({ equipment: { PANEL: { id: 'p', count: 15.5 }, BATTERY: { id: 7, count: 1 }, INVERTER: 'i', OTHER: { id: 'o', count: 1 } } }).equipment).toEqual({ PANEL: { id: 'p', count: null }, BATTERY: null, INVERTER: null });
+    expect(pricingInputsFrom({ equipment: { PANEL: { id: 'not an id', count: 15 }, BATTERY: { id: 'b', count: 0 }, INVERTER: { id: 'i', count: 10_000 } } }).equipment).toEqual({ PANEL: null, BATTERY: { id: 'b', count: null }, INVERTER: { id: 'i', count: null } });
+    const taken = withEquipment(usual(), chosen, catalogue).inputs.equipment;
+    expect(sameEquipment(taken, { ...chosen })).toBe(true);
+    expect(sameEquipment(taken, { ...chosen, PANEL: { id: panel.id, count: 16 } })).toBe(false);
+    expect(sameEquipment(taken, { ...chosen, INVERTER: null })).toBe(false);
+    expect(sameEquipment(NO_EQUIPMENT, usual().equipment)).toBe(true);
+  });
+
+  it('is one model of each kind for a job: where it lists several, the one it has the most of', () => {
+    const more = [...catalogue, entry('PANEL', 'Aurora panel', { watts: 415 }), entry('INVERTER', 'Corona hybrid inverter')];
+    const listed = [{ id: panel.id, count: 6 }, { id: 'Aurora panel', count: 10 }, { id: 'Battery bollard', count: 1 }, { id: battery.id, count: 1 }, { id: inverter.id, count: 1 }, { id: 'Corona hybrid inverter', count: 1 }, { id: 'not in the catalogue', count: 3 }];
+    expect(equipmentOf(listed, more)).toEqual({ choice: { PANEL: { id: 'Aurora panel', count: 10 }, BATTERY: { id: battery.id, count: 1 }, INVERTER: { id: inverter.id, count: 1 } }, several: ['PANEL', 'INVERTER'] });
+    expect(equipmentOf([], more)).toEqual({ choice: NO_EQUIPMENT, several: [] });
+  });
+
+  it('says where a figure is from for as long as it is what that source gives', () => {
+    const on = { panels: 1320, battery: null, inverter: 950, installation: 1550, logistics: null, other: null };
+    const known = { standard: STANDARD, catalogue, recorded: on };
+    // A calculation begun for an order: the standard figures, then the catalogue, then the costs on record.
+    const listed = withEquipment(usual(), { ...chosen, BATTERY: { id: battery.id, count: 1 } }, catalogue).inputs;
+    const fresh = withRecordedCosts(listed, on).inputs;
+    expect(fresh).toMatchObject({ pvWatts: 6600, pvCost: 0.2, batteryCost: 5200, inverterCost: 950, installationCost: 1550, logisticsCost: 200, otherCost: 400 });
+    expect(figureSources(fresh, known)).toEqual({
+      pvWatts: { from: 'CATALOGUE', name: 'Helio panel', sizeFromName: false },
+      batteryKwh: { from: 'CATALOGUE', name: 'Stratus battery', sizeFromName: false },
+      batteryNominalKwh: { from: 'CATALOGUE', name: 'Stratus battery', sizeFromName: false },
+      pvCost: { from: 'RECORD' },
+      batteryCost: { from: 'CATALOGUE', name: 'Stratus battery', sizeFromName: false },
+      // The catalogue and the record say the same of the inverter: the one that is put in later counts.
+      inverterCost: { from: 'RECORD' },
+      installationCost: { from: 'RECORD' },
+      logisticsCost: { from: 'STANDARD' },
+      otherCost: { from: 'STANDARD' },
+    });
+    // Typed over, a figure is from nowhere; and a cost per watt is no longer the one on record once the size is another.
+    const typed = figureSources({ ...fresh, pvWatts: 7000, inverterCost: 1100, installationCost: 1800 }, known);
+    expect(typed).toMatchObject({ installationCost: { from: 'STANDARD' }, batteryCost: { from: 'CATALOGUE' } });
+    expect([typed.pvWatts, typed.pvCost, typed.inverterCost]).toEqual([undefined, undefined, undefined]);
+    // Without an order there is no record, and without a choice no catalogue.
+    expect(figureSources(usual(), { standard: STANDARD, catalogue, recorded: null })).toEqual(Object.fromEntries(['pvCost', 'batteryCost', 'inverterCost', 'installationCost', 'logisticsCost', 'otherCost'].map((key) => [key, { from: 'STANDARD' }])));
   });
 });

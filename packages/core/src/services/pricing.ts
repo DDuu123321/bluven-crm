@@ -6,10 +6,12 @@ import type { DbOrTx, Prisma } from '@bluven/db';
 import { actorId, inTx, nowOf, type Ctx, type UserActor } from '../context';
 import { getConfig } from '../config';
 import {
+  PRICED_CATEGORIES,
   PRICING_PROBLEM_LABEL,
   STANDARD_NUMBERS,
   batteryPriceInDoubt,
   dateOnlyString,
+  equipmentOf,
   formatDollars,
   fullName,
   localDateString,
@@ -21,8 +23,13 @@ import {
   recordedCosts,
   seesPricing,
   startPricing,
+  withEquipment,
+  withRecordedCosts,
+  type EquipmentChoice,
   type LeadDetails,
   type OrderStage,
+  type PricedCategory,
+  type PricedEquipment,
   type PricedOrder,
   type PricingInputs,
   type PricingOutcome,
@@ -33,7 +40,9 @@ import {
 import { FieldErrors, ForbiddenError, NotFoundError, ValidationError } from '../errors';
 import { audit } from './audit';
 import { loadJobCost } from './costs';
+import { listEquipment, type EquipmentRow } from './purchasing';
 import { searchWhere, visibleOrdersWhere, type Paged } from './queries';
+import { latestQuoteReading } from './quotelist';
 
 function requirePricing(ctx: Ctx): UserActor {
   if (ctx.actor.kind !== 'user' || !seesPricing(ctx.actor)) throw new ForbiddenError();
@@ -72,6 +81,50 @@ export async function updatePricingStandard(ctx: Ctx, next: PricingStandard): Pr
     await audit(tx, ctx, { action: 'pricing.standard', entityType: 'Setting', entityId: KEY, summary: 'Updated the standard figures for pricing', before, after: saved });
     return saved;
   });
+}
+
+// ---------------------------------------------------------------------------
+// The equipment a calculation is filled in from
+// ---------------------------------------------------------------------------
+
+/** The panels, batteries and inverters of the catalogue, those that are switched off too. */
+async function loadCatalogue(db: DbOrTx): Promise<EquipmentRow[]> {
+  const wanted: readonly string[] = PRICED_CATEGORIES;
+  return (await listEquipment(db, { all: true })).filter((e) => wanted.includes(e.category));
+}
+
+/** As much of an entry as a calculation goes by, which is what the page is given. */
+const pricedOf = ({ id, category, name, priceCents, watts, usableWh, nominalWh }: EquipmentRow): PricedEquipment => ({ id, category, name, priceCents, watts, usableWh, nominalWh });
+
+/** The models a calculation can choose from: the panels, batteries and inverters that can be chosen today. */
+export async function listPricedEquipment(ctx: Ctx): Promise<PricedEquipment[]> {
+  requirePricing(ctx);
+  return (await loadCatalogue(ctx.db)).filter((e) => e.isActive).map(pricedOf);
+}
+
+export interface KnownEquipment {
+  /** One model of each kind, with how many the job has. */
+  choice: EquipmentChoice;
+  /** Where it is from: the job's list, or while there is none, the quote the customer accepted as it was read. Null: nothing is known. */
+  from: 'LIST' | 'QUOTE' | null;
+  /** The kinds of which the job has several models. The choice has the one there is the most of, and none of the others. */
+  several: PricedCategory[];
+}
+
+/**
+ * What an order is known to have: the goods on its list that are in the catalogue. Before operations
+ * have accepted it there is no list; then it is what the reading of its latest submission's quote
+ * matched to the catalogue.
+ */
+async function knownEquipment(db: DbOrTx, orderId: string, catalogue: readonly PricedEquipment[]): Promise<KnownEquipment> {
+  const lines = await db.jobEquipment.findMany({ where: { orderId }, select: { kind: true, equipmentId: true, quantity: true }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
+  const things: { kind: string; equipmentId: string | null; quantity: number }[] = lines.length > 0 ? lines : ((await latestQuoteReading(db, orderId))?.items ?? []);
+  const { choice, several } = equipmentOf(
+    things.flatMap((thing) => (thing.kind === 'GOODS' && thing.equipmentId ? [{ id: thing.equipmentId, count: thing.quantity }] : [])),
+    catalogue,
+  );
+  const found = PRICED_CATEGORIES.some((category) => choice[category]);
+  return { choice, from: !found ? null : lines.length > 0 ? 'LIST' : 'QUOTE', several };
 }
 
 // ---------------------------------------------------------------------------
@@ -119,7 +172,10 @@ const begin = (o: Priced, standard: PricingStandard, now: Date): PricingInputs =
 export interface OrderPricingView {
   /** The figures that were saved for the order, otherwise the same as `fresh`. */
   inputs: PricingInputs;
-  /** Begun anew: the standard figures, with the size, the price, the zone and the day of the order. */
+  /**
+   * Begun anew: the standard figures, with the size, the price, the zone and the day of the order;
+   * then what the catalogue says of the equipment the job is known to have; then the costs on record.
+   */
   fresh: PricingInputs;
   /** `by` is empty when the CRM does not know who it was. */
   saved: { at: Date; by: string } | null;
@@ -133,17 +189,27 @@ export interface OrderPricingView {
   notedRebateCents: number | null;
   /** What the job costs as far as that is on record. Null before operations has accepted it. */
   recorded: RecordedCosts | null;
+  /** The equipment the job is known to have, which a calculation begun anew is filled in from. */
+  equipment: KnownEquipment;
+  /** The models to choose from, and those the calculation has although they are switched off. */
+  catalogue: PricedEquipment[];
 }
 
 export async function getOrderPricing(ctx: Ctx, orderId: string): Promise<OrderPricingView> {
   const actor = requirePricing(ctx);
   const order = await ctx.db.order.findFirst({ where: { AND: [{ id: orderId }, visibleOrdersWhere(actor)] }, select: PRICED });
   if (!order) throw new NotFoundError('Order not found.');
-  const [standard, cost] = await Promise.all([loadStandard(ctx.db), loadJobCost(ctx.db, orderId)]);
-  const fresh = begin(order, standard, nowOf(ctx));
+  const [standard, cost, catalogue] = await Promise.all([loadStandard(ctx.db), loadJobCost(ctx.db, orderId), loadCatalogue(ctx.db)]);
+  const equipment = await knownEquipment(ctx.db, orderId, catalogue);
+  const recorded = cost && recordedCosts(cost);
+  // Each of the three overrules the one before it: the standard figures, the catalogue, the costs on record.
+  const listed = withEquipment(begin(order, standard, nowOf(ctx)), equipment.choice, catalogue).inputs;
+  const fresh = recorded ? withRecordedCosts(listed, recorded).inputs : listed;
+  const inputs = order.pricing ? pricingInputsFrom(order.pricing.inputs) : fresh;
+  const chosen = new Set(PRICED_CATEGORIES.flatMap((category) => [inputs.equipment[category]?.id, fresh.equipment[category]?.id]));
   const quote = order.quotes[0];
   return {
-    inputs: order.pricing ? pricingInputsFrom(order.pricing.inputs) : fresh,
+    inputs,
     fresh,
     saved: order.pricing && { at: order.pricing.savedAt, by: order.pricing.savedBy?.name ?? '' },
     standard,
@@ -151,7 +217,9 @@ export async function getOrderPricing(ctx: Ctx, orderId: string): Promise<OrderP
     facts: factsOf(order),
     installedOn: installedOn(order),
     notedRebateCents: order.opsJob?.rebateAmountCents ?? null,
-    recorded: cost && recordedCosts(cost),
+    recorded,
+    equipment,
+    catalogue: catalogue.filter((e) => e.isActive || chosen.has(e.id)).map(pricedOf),
   };
 }
 

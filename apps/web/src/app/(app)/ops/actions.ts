@@ -334,11 +334,22 @@ export async function linkJobLineAction(orderId: string, lineId: string, formDat
   });
 }
 
+/** An entry of the catalogue as its form gives it. A size is typed in W or kWh; one whose field the form does not show is empty. */
+const entryFields = (formData: FormData) => ({
+  category: str(formData, 'category'),
+  name: str(formData, 'name'),
+  priceCents: money(formData, 'price'),
+  weightGrams: kilo(formData, 'weight'),
+  watts: int(formData, 'watts'),
+  usableWh: kilo(formData, 'usable'),
+  nominalWh: kilo(formData, 'nominal'),
+});
+
 /** Adds what the line is to the catalogue and matches the line to it. */
 export async function linkJobLineToNewAction(orderId: string, lineId: string, formData: FormData): Promise<ActionResult> {
   if (!validArgs(orderId, lineId, formData)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
-    await linkJobLineToNew(ctx, { orderId, lineId, category: str(formData, 'category'), name: str(formData, 'name'), priceCents: money(formData, 'price'), weightGrams: kilo(formData, 'weight') });
+    await linkJobLineToNew(ctx, { orderId, lineId, ...entryFields(formData) });
   });
 }
 
@@ -460,7 +471,7 @@ export async function updateSupplierAction(supplierId: string, formData: FormDat
 export async function createEquipmentAction(formData: FormData): Promise<ActionResult> {
   if (!validArgs(formData)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
-    const equipment = await createEquipment(ctx, { category: str(formData, 'category'), name: str(formData, 'name'), priceCents: money(formData, 'price'), weightGrams: kilo(formData, 'weight') });
+    const equipment = await createEquipment(ctx, entryFields(formData));
     return { message: `${equipment.name} is in the catalogue.` };
   });
 }
@@ -468,7 +479,7 @@ export async function createEquipmentAction(formData: FormData): Promise<ActionR
 export async function updateEquipmentAction(equipmentId: string, formData: FormData): Promise<ActionResult> {
   if (!validArgs(equipmentId, formData)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
-    await updateEquipment(ctx, { equipmentId, category: str(formData, 'category'), name: str(formData, 'name'), priceCents: money(formData, 'price'), weightGrams: kilo(formData, 'weight'), isActive: bool(formData, 'isActive') });
+    await updateEquipment(ctx, { equipmentId, ...entryFields(formData), isActive: bool(formData, 'isActive') });
   });
 }
 

@@ -1,21 +1,27 @@
 // The pricing calculator on the orders: who works with it, the standard figures, what the
-// calculation of an order begins with, saving one, the costs on record and the list of orders.
-// Every figure in here is made up.
+// calculation of an order begins with, saving one, the costs on record, the equipment of the job
+// and the list of orders. Every figure in here is made up.
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  NO_EQUIPMENT,
   addJobCost,
   createEquipment,
+  figureSources,
   getOrderPricing,
   getOrderTimeline,
   getPricingStandard,
   listOrderPricing,
+  listPricedEquipment,
   markLost,
+  newId,
   pricingStandardFrom,
   saveOrderPricing,
   setHasRebate,
   setJobEquipment,
+  updateEquipment,
   updatePricingStandard,
   parseDateOnly,
+  type EquipmentInput,
   type PricingStandard,
 } from '../src';
 import { as, resetDb, testDb, type TestUser } from './helpers';
@@ -143,6 +149,147 @@ describe('the calculation of an order', () => {
     await setJobEquipment(on(w.ops), { orderId, equipmentId: panel.id, quantity: 15, fromStock: 0, stockWarehouseId: null });
     await addJobCost(on(w.fin), { orderId, kind: 'INSTALLATION', amountCents: 155_000, note: '' });
     expect((await getOrderPricing(on(w.fin), orderId)).recorded).toEqual({ panels: 1500, battery: null, inverter: null, installation: 1550, logistics: null, other: null });
+  });
+});
+
+describe('the equipment of the job', () => {
+  beforeEach(async () => {
+    await updatePricingStandard(on(w.fin), STANDARD);
+  });
+  const entry = async (category: string, name: string, more: Partial<EquipmentInput> = {}) => (await createEquipment(on(w.ops), { category, name, ...more })).id;
+  const need = (orderId: string, equipmentId: string, quantity: number, otherSupply = 0) => setJobEquipment(on(w.ops), { orderId, equipmentId, quantity, fromStock: 0, stockWarehouseId: null, otherSupply });
+  /** What the assistant read from the quote of the order's latest submission. */
+  const read = async (orderId: string, items: { text: string; quantity: number; kind: string; catalogueId: string | null }[]) => {
+    const submission = await db.handoffPackage.findFirstOrThrow({ where: { orderId }, orderBy: { version: 'desc' } });
+    await db.quoteReading.create({ data: { id: newId('qrd'), orderId, packageId: submission.id, status: 'READ', documentIds: [], items, notes: '', model: 'test' } });
+  };
+
+  it('comes from the job’s list, with its sizes and purchase prices from the catalogue, and the costs on record on top', async () => {
+    const { orderId } = await orderAt(w, 'ACCEPTED');
+    const panel = await entry('PANEL', 'Helio panel', { priceCents: 11_000, watts: 440 });
+    const battery = await entry('BATTERY', 'Stratus battery', { usableWh: 12_800, nominalWh: 13_500 });
+    const inverter = await entry('INVERTER', 'Corona inverter', { priceCents: 95_000 });
+    // Sixteen panels, of which the customer has four already; a battery nobody has a price for yet; an inverter.
+    await need(orderId, panel, 16, 4);
+    await need(orderId, battery, 1);
+    await need(orderId, inverter, 1);
+    await addJobCost(on(w.fin), { orderId, kind: 'INSTALLATION', amountCents: 155_000, note: '' });
+
+    const view = await getOrderPricing(on(w.manager), orderId);
+    const choice = { PANEL: { id: panel, count: 16 }, BATTERY: { id: battery, count: 1 }, INVERTER: { id: inverter, count: 1 } };
+    expect(view.equipment).toEqual({ choice, from: 'LIST', several: [] });
+    expect(view.recorded).toEqual({ panels: 1320, battery: null, inverter: 950, installation: 1550, logistics: null, other: null });
+    // The proposal says 6.6 kW and no battery: the list knows better. Twelve panels were paid for, over 7,040 W.
+    expect(view.fresh).toMatchObject({ kind: 'NEW', priceMode: 'TOTAL', totalPrice: 9000, equipment: choice, pvWatts: 7040, batteryKwh: 12.8, batteryNominalKwh: 13.5, pvCost: 0.1875, batteryCost: 6000, inverterCost: 950, installationCost: 1550, logisticsCost: 200, otherCost: 400 });
+    // Nobody has saved a calculation, so it opens with all of that.
+    expect(view.saved).toBeNull();
+    expect(view.inputs).toEqual(view.fresh);
+    expect(figureSources(view.inputs, view)).toEqual({
+      pvWatts: { from: 'CATALOGUE', name: 'Helio panel', sizeFromName: false },
+      batteryKwh: { from: 'CATALOGUE', name: 'Stratus battery', sizeFromName: false },
+      batteryNominalKwh: { from: 'CATALOGUE', name: 'Stratus battery', sizeFromName: false },
+      pvCost: { from: 'RECORD' },
+      batteryCost: { from: 'STANDARD' },
+      inverterCost: { from: 'RECORD' },
+      installationCost: { from: 'RECORD' },
+      logisticsCost: { from: 'STANDARD' },
+      otherCost: { from: 'STANDARD' },
+    });
+  });
+
+  it('is kept with a saved calculation, which later costs and another list do not change', async () => {
+    const { orderId } = await orderAt(w, 'ACCEPTED');
+    const panel = await entry('PANEL', 'Helio panel', { priceCents: 11_000, watts: 440 });
+    const inverter = await entry('INVERTER', 'Corona inverter', { priceCents: 95_000 });
+    await need(orderId, panel, 15);
+    const { inputs } = await getOrderPricing(on(w.manager), orderId);
+    expect(inputs).toMatchObject({ pvWatts: 6600, pvCost: 0.25, inverterCost: 1000, installationCost: 1800 });
+    await saveOrderPricing(on(w.manager), orderId, inputs);
+
+    await need(orderId, inverter, 1);
+    await need(orderId, panel, 16);
+    await addJobCost(on(w.fin), { orderId, kind: 'INSTALLATION', amountCents: 155_000, note: '' });
+    const later = await getOrderPricing(on(w.fin), orderId);
+    expect(later.inputs).toEqual(inputs);
+    expect(later.inputs.equipment).toEqual({ PANEL: { id: panel, count: 15 }, BATTERY: null, INVERTER: null });
+    // Begun anew it has all of it, and the costs are there to be used.
+    expect(later.fresh).toMatchObject({ equipment: { PANEL: { id: panel, count: 16 }, BATTERY: null, INVERTER: { id: inverter, count: 1 } }, pvWatts: 7040, inverterCost: 950, installationCost: 1550 });
+    expect(later.recorded).toMatchObject({ panels: 1760, inverter: 950, installation: 1550 });
+
+    // A calculation that was saved before equipment could be chosen still opens, with none chosen.
+    const before = JSON.parse(JSON.stringify(inputs));
+    delete before.equipment;
+    await db.orderPricing.update({ where: { orderId }, data: { inputs: before } });
+    expect((await getOrderPricing(on(w.fin), orderId)).inputs).toEqual({ ...inputs, equipment: NO_EQUIPMENT });
+  });
+
+  it('is the model there is the most of where the list has several of a kind', async () => {
+    const { orderId } = await orderAt(w, 'ACCEPTED');
+    const few = await entry('PANEL', 'Aurora panel', { watts: 415 });
+    const many = await entry('PANEL', 'Helio panel', { priceCents: 11_000, watts: 440 });
+    const bollard = await entry('OTHER', 'Battery bollard', { priceCents: 9_000 });
+    await need(orderId, few, 6);
+    await need(orderId, many, 10);
+    await need(orderId, bollard, 1);
+    const view = await getOrderPricing(on(w.manager), orderId);
+    expect(view.equipment).toEqual({ choice: { PANEL: { id: many, count: 10 }, BATTERY: null, INVERTER: null }, from: 'LIST', several: ['PANEL'] });
+    // One of the two has no price, so no cost of the panels is on record, and the catalogue's price of the other stays.
+    expect(view.recorded).toMatchObject({ panels: null, other: 90 });
+    expect(view.fresh).toMatchObject({ pvWatts: 4400, pvCost: 0.25, batteryKwh: 0, otherCost: 90 });
+  });
+
+  it('is read from the name where the catalogue has no size, and left alone where it has nothing', async () => {
+    const { orderId } = await orderAt(w, 'ACCEPTED');
+    const named = await entry('PANEL', 'Helio 440 W panel', { priceCents: 11_000 });
+    await need(orderId, named, 16);
+    const view = await getOrderPricing(on(w.manager), orderId);
+    expect(view.fresh).toMatchObject({ pvWatts: 7040, pvCost: 0.25 });
+    expect(figureSources(view.fresh, view).pvWatts).toEqual({ from: 'CATALOGUE', name: 'Helio 440 W panel', sizeFromName: true });
+
+    // No size in the catalogue or in the name, and no price: the size of the proposal and the standard price stay.
+    await updateEquipment(on(w.ops), { equipmentId: named, category: 'PANEL', name: 'Helio panel', priceCents: null, isActive: true });
+    const bare = await getOrderPricing(on(w.manager), orderId);
+    expect(bare.fresh).toMatchObject({ equipment: { PANEL: { id: named, count: 16 } }, pvWatts: 6600, pvCost: 0.3 });
+    expect(bare.recorded).toMatchObject({ panels: null });
+  });
+
+  it('comes from the reading of the accepted quote before operations have a list, and from nowhere before that', async () => {
+    const panel = await entry('PANEL', 'Helio panel', { priceCents: 11_000, watts: 440 });
+    const inverter = await entry('INVERTER', 'Corona inverter', { priceCents: 95_000 });
+    const early = await orderAt(w, 'READY');
+    expect(await getOrderPricing(on(w.manager), early.orderId)).toMatchObject({ equipment: { choice: NO_EQUIPMENT, from: null, several: [] }, recorded: null, fresh: { pvWatts: 6600, pvCost: 0.3 } });
+
+    const { orderId } = await orderAt(w, 'PUSHED', second);
+    expect((await getOrderPricing(on(w.manager), orderId)).equipment).toEqual({ choice: NO_EQUIPMENT, from: null, several: [] });
+    await read(orderId, [
+      { text: 'Helio panel', quantity: 14, kind: 'GOODS', catalogueId: panel },
+      { text: 'Corona inverter', quantity: 1, kind: 'GOODS', catalogueId: inverter },
+      { text: 'Smart meter', quantity: 1, kind: 'GOODS', catalogueId: null },
+      { text: 'Backup circuit', quantity: 1, kind: 'WORK', catalogueId: null },
+    ]);
+    const view = await getOrderPricing(on(w.manager), orderId);
+    expect(view.equipment).toEqual({ choice: { PANEL: { id: panel, count: 14 }, BATTERY: null, INVERTER: { id: inverter, count: 1 } }, from: 'QUOTE', several: [] });
+    expect(view).toMatchObject({ recorded: null, saved: null, fresh: { pvWatts: 6160, pvCost: 0.25, inverterCost: 950, installationCost: 1800 } });
+    expect(view.inputs).toEqual(view.fresh);
+  });
+
+  it('is chosen from the panels, batteries and inverters that can be chosen today, by the managers and finance', async () => {
+    const panel = await entry('PANEL', 'Helio panel', { priceCents: 11_000, watts: 440 });
+    const old = await entry('PANEL', 'Aurora panel', { watts: 415 });
+    const battery = await entry('BATTERY', 'Stratus battery', { priceCents: 520_000, usableWh: 12_800 });
+    await entry('OTHER', 'Battery bollard');
+    const { orderId } = await orderAt(w, 'ACCEPTED');
+    await need(orderId, old, 15);
+    await updateEquipment(on(w.ops), { equipmentId: old, category: 'PANEL', name: 'Aurora panel', isActive: false });
+    for (const u of [w.sam, w.ops]) await expect(listPricedEquipment(on(u))).rejects.toThrow('not allowed');
+    expect(await listPricedEquipment(on(w.fin))).toEqual([
+      { id: panel, category: 'PANEL', name: 'Helio panel', priceCents: 11_000, watts: 440, usableWh: null, nominalWh: null },
+      { id: battery, category: 'BATTERY', name: 'Stratus battery', priceCents: 520_000, watts: null, usableWh: 12_800, nominalWh: null },
+    ]);
+    // The job has a model that is switched off: its calculation still has it to show.
+    const view = await getOrderPricing(on(w.manager), orderId);
+    expect(view.catalogue.map((e) => e.name)).toEqual(['Aurora panel', 'Helio panel', 'Stratus battery']);
+    expect(view.fresh).toMatchObject({ equipment: { PANEL: { id: old, count: 15 } }, pvWatts: 6225 });
   });
 });
 

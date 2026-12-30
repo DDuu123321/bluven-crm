@@ -2,9 +2,10 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { shot, signIn } from './helpers';
 
 // The pricing calculator, for the managers and finance: the standard figures come from a file, a
-// calculation answers as it is typed, a job that adds a battery has a commission of its own, and
-// every order can be looked at like this and keeps the figures it was saved with. Runs after the
-// other files and uses the orders they left behind. Every figure in here is made up.
+// calculation answers as it is typed, a job that adds a battery has a commission of its own, a
+// model chosen from the catalogue fills in its figures, and every order can be looked at like this
+// and keeps the figures it was saved with. Runs after the other files and uses the orders and the
+// catalogue they left behind. Every figure in here is made up.
 test.describe.configure({ mode: 'serial' });
 
 const FIGURES = {
@@ -76,7 +77,21 @@ test('the calculator answers as the figures are typed, with a commission for eac
   await page.getByRole('button', { name: 'Back to the standard figures' }).click();
   await expect(page.getByLabel('New installation')).toBeChecked();
   await expect(page.getByLabel('Installation, contracted out ($)')).toHaveValue('1800');
+
+  // A model of the catalogue brings its figures with it: what a watt costs at once, $145 over 440 W, and the size with the number of panels.
+  await page.getByLabel('Panels', { exact: true }).selectOption({ label: 'Helio 440 W panel' });
+  await expect(page.getByLabel('Panels, purchase price ($/W)')).toHaveValue('0.329545');
+  await page.getByLabel('Panels: how many').fill('15');
+  await expect(page.getByLabel('Panels (W DC)')).toHaveValue('6600');
+  await expect(page.getByText('From the catalogue: Helio 440 W panel')).toHaveCount(2);
+  // A postcode chooses the zone.
+  await page.getByLabel('Postcode').fill('2000');
+  await expect(page.getByLabel('STC zone of the panels')).toHaveValue('3');
+  await expect(page.getByText('From postcode 2000')).toBeVisible();
   await shot(page, '30-pricing-calculator');
+  // Typed over, a figure stays as typed and no longer says where it is from.
+  await page.getByLabel('Panels (W DC)').fill('7000');
+  await expect(page.getByText('From the catalogue: Helio 440 W panel')).toHaveCount(1);
   await context.close();
 });
 

@@ -1,7 +1,7 @@
 import Form from 'next/form';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { JOB_KIND_LABEL, formatDollars, formatPercent, getConfig, getPricingStandard, isManager, listOrderPricing, localDateString, seesPricing, standardGaps, startPricing, type OrderPricingRow } from '@bluven/core';
+import { JOB_KIND_LABEL, formatDollars, formatPercent, getConfig, getPricingStandard, isManager, listOrderPricing, listPricedEquipment, localDateString, seesPricing, standardGaps, startPricing, type OrderPricingRow } from '@bluven/core';
 import { t } from '#i18n';
 import { StandardGaps } from '@/components/order-pricing';
 import { PricingCalculator } from '@/components/pricing';
@@ -40,7 +40,7 @@ export default async function PricingPage({ searchParams }: { searchParams: Prom
           {tab === 'orders' ? (
             <EveryOrder result={await listOrderPricing(ctx, { q: one(sp.q), page: Number(one(sp.page) ?? '1') || 1 })} q={one(sp.q) ?? ''} orderHref={(id) => `${isManager(user) ? '/orders' : '/finance/orders'}/${id}?tab=pricing`} />
           ) : (
-            <PricingCalculator start={startPricing(standard, localDateString(new Date(), getConfig().timeZone), null)} standard={standard} />
+            <PricingCalculator start={startPricing(standard, localDateString(new Date(), getConfig().timeZone), null)} standard={standard} catalogue={await listPricedEquipment(ctx)} />
           )}
         </div>
       )}

@@ -19,6 +19,26 @@ export function likelyCategory(words: string): EquipmentCategory {
   return 'OTHER';
 }
 
+/** A panel is rated at up to 2,000 W, and a battery holds 0.1 to 1,000 kWh. Anything else is a slip of the keyboard. */
+export const MAX_PANEL_WATTS = 2000;
+export const MIN_BATTERY_WH = 100;
+export const MAX_BATTERY_WH = 1_000_000;
+
+/**
+ * The rated power a panel's name seems to state, in W: "440W", "440 W", "440Wp". A suggestion for
+ * as long as nobody has entered it. Null: the name states none.
+ */
+export function likelyWatts(name: string): number | null {
+  const watts = Number(/(?<![\d.,])(\d{2,4}) ?(?:w|wp|watts?)\b/i.exec(name)?.[1] ?? Number.NaN);
+  return watts >= 1 && watts <= MAX_PANEL_WATTS ? watts : null;
+}
+
+/** The size a battery's name seems to state, in Wh: "13.5kWh", "13.5 kWh". Null: the name states none. */
+export function likelyWattHours(name: string): number | null {
+  const wattHours = Math.round(Number(/(?<![\d.,])(\d{1,4}(?:\.\d{1,3})?) ?kwh\b/i.exec(name)?.[1] ?? Number.NaN) * 1000);
+  return wattHours >= MIN_BATTERY_WH && wattHours <= MAX_BATTERY_WH ? wattHours : null;
+}
+
 /**
  * What a line of a job's list is:
  * - GOODS: something that is delivered: ordered, taken from stock or supplied another way. The job waits for it.
