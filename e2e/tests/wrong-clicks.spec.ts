@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { E2E } from '../env';
-import { expectSaid, expectStage, openTab, runScript, shot, signIn, state } from './helpers';
+import { expectNothingCutOff, expectSaid, expectStage, openTab, runScript, shot, signIn, state } from './helpers';
 
 // A click on the wrong order, or on the wrong button: every step that moves an order on is taken
 // back where it was taken, by whoever took it. The salesperson withdraws a push and restores an
@@ -363,6 +363,7 @@ test('a job that is done no longer says what is to order', async ({ browser }) =
   // The job needs five after all, and takes two from stock: three are to order.
   await list.getByRole('listitem').filter({ has: page.getByText(`2 × ${ITEM}`, { exact: true }) }).getByRole('button', { name: 'Change' }).click();
   const change = page.getByRole('dialog');
+  await expectNothingCutOff(change);
   await change.getByLabel('How many').fill('5');
   await change.getByRole('button', { name: 'Save' }).click();
   await expect(change).toBeHidden();
@@ -500,6 +501,9 @@ test('a delivery is marked line by line with nothing ticked beforehand, and a wr
   await row.getByRole('button', { name: 'Change' }).click();
   const change = page.getByRole('dialog');
   await expect(change.getByRole('heading', { name: `Change 4 × ${ITEM}` })).toBeVisible();
+  // The window opens from a table cell whose text does not wrap. Its own text does: nothing of it is cut off.
+  await expectNothingCutOff(change);
+  await shot(page, '95-purchase-line-number');
   await change.getByLabel('How many').fill('0');
   await change.getByRole('button', { name: 'Save' }).click();
   await expect(change.getByText('Enter how many, as a whole number from 1.')).toBeVisible();

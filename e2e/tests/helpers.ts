@@ -116,6 +116,14 @@ export async function expectStage(page: Page, label: string): Promise<void> {
  * What the app says in its frame once a step taken in a dialog went through. The dialog closes and
  * keeps its own copy of the words out of sight, so the words are looked for where they are shown.
  */
+/**
+ * A window shows all of what is in it: none of its text runs past its edge. One that opens from a
+ * table row could inherit the row's "do not wrap".
+ */
+export async function expectNothingCutOff(dialog: Locator): Promise<void> {
+  expect(await dialog.evaluate((el) => [el, ...el.children].every((part) => part.scrollWidth <= part.clientWidth + 1))).toBe(true);
+}
+
 export async function expectSaid(page: Page, words: string | RegExp): Promise<void> {
   await expect(page.getByRole('status').filter({ has: page.getByRole('button', { name: 'Dismiss' }) }).getByText(words)).toBeVisible();
 }

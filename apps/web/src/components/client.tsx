@@ -255,7 +255,7 @@ export function Modal({
       <dialog
         ref={ref}
         aria-labelledby={titleId}
-        className="text-left" // whatever the alignment of the table cell it is opened from
+        className="text-left whitespace-normal" // whatever the table cell it is opened from says of its own text
         onPointerDown={(e) => {
           pressedBeside.current = e.target === ref.current;
         }}

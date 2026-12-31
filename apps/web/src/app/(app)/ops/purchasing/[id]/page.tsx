@@ -204,7 +204,7 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
                             <ActionForm key={l.quantity} action={updatePurchaseLineAction.bind(null, l.id)} className="space-y-4">
                               <div>
                                 <Label htmlFor={`quantity-${l.id}`}>{t('How many')}</Label>
-                                <Input id={`quantity-${l.id}`} name="quantity" required inputMode="numeric" defaultValue={l.quantity} className="w-32" />
+                                <Input id={`quantity-${l.id}`} name="quantity" required inputMode="numeric" defaultValue={l.quantity} className="max-w-32" />
                                 <FieldError name="quantity" />
                               </div>
                               <FormMessage />
