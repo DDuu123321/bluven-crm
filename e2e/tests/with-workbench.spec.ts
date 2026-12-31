@@ -19,6 +19,11 @@ const todo = (page: Page) => page.locator('#todo');
 const waiting = (page: Page) => page.locator('#waiting');
 const row = (list: Locator, name: string) => list.getByRole('listitem').filter({ hasText: name });
 const useChinese = (page: Page) => page.context().addCookies([{ name: 'language', value: 'zh', url: E2E.baseURL }]);
+// The board: a column for each milestone, and in it a card for each order.
+const board = (page: Page, name = 'Orders by milestone') => page.getByRole('list', { name });
+const column = (on: Locator, name: string) => on.getByRole('listitem', { name, exact: true });
+const card = (in_: Locator, name: string) => in_.getByRole('listitem').filter({ hasText: name });
+const columnNames = (on: Locator) => on.locator('> section h2').allInnerTexts();
 
 /** A new enquiry arrives from the website and a manager gives it to Alex. */
 async function leadForAlex(browser: Parameters<typeof signIn>[0], l: typeof wanda): Promise<void> {
@@ -191,6 +196,92 @@ test('somebody with several kinds of work changes between them at the top', asyn
   await context.close();
 });
 
+test('the workbench is a board too: a column for each milestone, the orders in it by status, and the choice is kept', async ({ browser }) => {
+  // The lists come first, as they always did. The switch at the top right changes to the board.
+  const alex = await signIn(browser, 'alex');
+  await alex.page.goto('/work');
+  const views = alex.page.getByRole('group', { name: 'View' });
+  await expect(views.getByRole('link', { name: 'List' })).toHaveAttribute('aria-current', 'true');
+  await expect(board(alex.page)).toHaveCount(0);
+  await views.getByRole('link', { name: 'Board' }).click();
+  await expect(alex.page).toHaveURL(/\/work\?view=board$/);
+  await expect(views.getByRole('link', { name: 'Board' })).toHaveAttribute('aria-current', 'true');
+  await expect(todo(alex.page)).toHaveCount(0);
+
+  // The columns are the milestones of the line on every order, from the proposal to the balance,
+  // whether an order stands in them or not.
+  expect((await columnNames(board(alex.page))).slice(0, 6)).toEqual(['Proposal', 'Deposit', 'Handover', 'Goods', 'Installation', 'Balance']);
+  // An order stands in the column of the milestone it works towards, under its status. This one
+  // waits for the day that was planned for it: no dot, and the plan in words.
+  const proposal = column(board(alex.page), 'Proposal');
+  const wandas = card(proposal, 'Wanda Waiting');
+  await expect(proposal.getByRole('link', { name: /^Following up/ })).toBeVisible();
+  await expect(wandas.getByText(/Planned: Call back about the roof, /)).toBeVisible();
+  await expect(wandas.getByRole('link')).toHaveAttribute('href', /^\/orders\/ord_\w+$/);
+  // An order that is with operations stays on the salesperson's board, further along the line.
+  const goods = column(board(alex.page), 'Goods');
+  await expect(goods.getByRole('link', { name: /^List to check/ })).toBeVisible();
+  await expect(card(goods, 'Olga Opsdesk').getByRole('link')).toHaveAttribute('href', new RegExp(`^/orders/${olgaId}`));
+  await shot(alex.page, '90-workbench-board');
+
+  // A status on the board leads to the list of the orders at that status.
+  await proposal.getByRole('link', { name: /^Following up/ }).click();
+  await expect(alex.page).toHaveURL(/\/work\?status=FOLLOW_UP&view=list$/);
+  await expect(row(waiting(alex.page), 'Wanda Waiting')).toBeVisible();
+  await expect(alex.page.getByRole('navigation', { name: 'Orders by status' }).getByRole('link', { name: /^Following up/ })).toHaveAttribute('aria-current', 'true');
+
+  // The choice is kept: the workbench comes up as a board again, until the lists are chosen.
+  await alex.page.goto('/work');
+  await expect(board(alex.page)).toBeVisible();
+  await expect(views.getByRole('link', { name: 'Board' })).toHaveAttribute('aria-current', 'true');
+  await views.getByRole('link', { name: 'List' }).click();
+  await expect(alex.page).toHaveURL(/\/work\?view=list$/);
+  await alex.page.goto('/work');
+  await expect(todo(alex.page)).toBeVisible();
+  await expect(board(alex.page)).toHaveCount(0);
+  await alex.context.close();
+
+  // Operations' board starts at the handover. A job with something to do has a dot and says the
+  // first thing, as its row in the list does, and leads to the same place on the job.
+  const { context, page } = await signIn(browser, 'owner');
+  await page.goto('/work?side=ops');
+  const inList = row(todo(page), 'Olga Opsdesk');
+  const firstThing = (await inList.locator('a span.font-medium').first().innerText()).split('\n')[0]!.trim();
+  const place = (await inList.getByRole('link').getAttribute('href'))!;
+  await page.getByRole('group', { name: 'View' }).getByRole('link', { name: 'Board' }).click();
+  await expect(page).toHaveURL(/\/work\?side=ops&view=board$/);
+  expect((await columnNames(board(page))).slice(0, 4)).toEqual(['Handover', 'Goods', 'Installation', 'Balance']);
+  const job = card(column(board(page), 'Goods'), 'Olga Opsdesk');
+  await expect(job.getByText(firstThing, { exact: true })).toBeVisible();
+  await expect(job.getByText(/ · Alex Sales$/)).toBeVisible();
+  await expect(job.getByRole('link')).toHaveAttribute('href', place);
+  await expect(column(board(page), 'Goods').getByText(/^\d+ to do now$/)).toBeVisible();
+
+  // The view goes along from one side to the next. The managers' board is every order, with
+  // whose it is first; a card leads to the order. Finance's side has lists only.
+  const sides = page.getByRole('navigation', { name: 'Sections' });
+  await sides.getByRole('link', { name: /^Overview/ }).click();
+  await expect(page).toHaveURL(/\/work\?view=board$/);
+  const every = card(column(board(page), 'Proposal'), 'Wanda Waiting');
+  await expect(every.getByText(/^Alex Sales · /)).toBeVisible();
+  await expect(every.getByRole('link')).toHaveAttribute('href', /^\/orders\/ord_\w+$/);
+  await sides.getByRole('link', { name: /^Finance/ }).click();
+  await expect(page.getByRole('group', { name: 'View' })).toHaveCount(0);
+  await expect(board(page)).toHaveCount(0);
+  await expect(todo(page).getByRole('heading', { name: /^To do now/ })).toBeVisible();
+
+  // In Chinese the board is in Chinese; what a person wrote stays as written.
+  await useChinese(page);
+  await page.goto('/work?view=board');
+  await expect(page.getByRole('group', { name: '视图' }).getByRole('link', { name: '看板' })).toHaveAttribute('aria-current', 'true');
+  const zh = board(page, '按节点排列的订单');
+  expect((await columnNames(zh)).slice(0, 6)).toEqual(['方案', '定金', '交接', '货', '安装', '尾款']);
+  await expect(column(zh, '方案').getByRole('link', { name: /^跟进中/ })).toBeVisible();
+  await expect(card(column(zh, '方案'), 'Wanda Waiting').getByText(/已安排：Call back about the roof，/)).toBeVisible();
+  await expect(column(zh, '货').getByRole('link', { name: /^清单待核对/ })).toBeVisible();
+  await context.close();
+});
+
 test('after-sales starts on the workbench: a request to answer, and whom it is with once it is passed on', async ({ browser }) => {
   const SUBJECT = 'When does the installer come?';
   const sue = await signIn(browser, 'support');
@@ -246,6 +337,12 @@ test('after-sales starts on the workbench: a request to answer, and whom it is w
   const places = await todo(ops.page).getByRole('listitem').getByRole('link').evaluateAll((links) => links.map((a) => a.getAttribute('href') ?? ''));
   expect(places.indexOf(request)).toBeGreaterThanOrEqual(0);
   expect(places.indexOf(request)).toBeLessThan(places.findIndex((href) => href.startsWith('/ops/orders/')));
+  // A request is not an order: on the board it stands above the columns, and leads to the same place.
+  await ops.page.goto('/work?view=board');
+  const above = ops.page.locator('#requests').getByRole('listitem').filter({ hasText: SUBJECT });
+  await expect(above.getByText('Answer what the customer asked')).toBeVisible();
+  await expect(above.getByRole('link')).toHaveAttribute('href', request);
+  await expect(board(ops.page).getByText(SUBJECT)).toHaveCount(0);
   await ops.context.close();
 });
 

@@ -61,8 +61,10 @@ spending alert.
   orders to look at: past their day, sent back, or left alone for long. The former Dashboard is
   now called Reports. The status is the same one on every role's pages: the job page of
   operations, the order pages of finance and after-sales and their lists show what the
-  salesperson reads, with the same line of milestones. Still to come from the same request: the
-  pages laid out anew.
+  salesperson reads, with the same line of milestones. The workbench can be read as a board as
+  well: a column for each milestone of that line, the orders in it by status, and on each card
+  the first thing to do or what the order waits for. Still to come from the same request: the
+  order page and the lists of orders laid out anew.
 - **Deployed on Railway on 20 December:** in a project of its own, on the Hobby plan, in Southeast
   Asia, from the `main` branch. On the temporary address: the four start-up markers, the first
   admin, sign-in and password change, the audit log with the right visitor address, a lead, uploads

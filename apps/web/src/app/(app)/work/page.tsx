@@ -1,17 +1,31 @@
+import { cookies } from 'next/headers';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { ORDER_STATUSES, businessOverview, can, financeWorkbench, hasRole, isManager, opsWorkbench, salesWorkbench, supportWorkbench, type OrderStatusKey, type WorkAction, type WorkRow, type Workbench } from '@bluven/core';
+import { ORDER_STATUSES, boardOf, businessOverview, can, financeWorkbench, hasRole, isManager, opsWorkbench, salesWorkbench, supportWorkbench, type Milestone, type OrderStatusKey, type WorkAction, type WorkRow, type Workbench } from '@bluven/core';
 import { t } from '#i18n';
 import { PageHeader, Tabs, cx } from '@/components/ui';
-import { StatusStrip, WorkLists } from '@/components/workbench';
+import { WorkViewSwitch } from '@/components/work-view-switch';
+import { StatusStrip, WorkBoard, WorkLists } from '@/components/workbench';
 import { one, withParams } from '@/lib/params';
 import { financePlace, opsPlace, salesPlace } from '@/lib/places';
 import { pageTitle, requireSession } from '@/lib/session';
+import { WORK_VIEW_COOKIE, workViewOf, type WorkView } from '@/lib/work-view';
 
 export const generateMetadata = pageTitle('Workbench');
 
 const SIDES = ['overview', 'sales', 'ops', 'finance', 'support'] as const;
 type Side = (typeof SIDES)[number];
+
+/**
+ * The sides whose orders move along the line, and the milestones each of them always shows as a
+ * column of its board. Operations get an order at the handover. Finance and after-sales have
+ * lists only: what they work on is not at a point of the line.
+ */
+const BOARD_COLUMNS: Partial<Record<Side, readonly Milestone[]>> = {
+  overview: ['PROPOSAL', 'DEPOSIT', 'HANDOVER', 'GOODS', 'INSTALLATION', 'BALANCE'],
+  sales: ['PROPOSAL', 'DEPOSIT', 'HANDOVER', 'GOODS', 'INSTALLATION', 'BALANCE'],
+  ops: ['HANDOVER', 'GOODS', 'INSTALLATION', 'BALANCE'],
+};
 
 /**
  * The page everybody starts from: what is theirs to do now, what they wait for, and how many
@@ -38,10 +52,17 @@ export default async function WorkPage({ searchParams }: { searchParams: Promise
   const requested = one(sp.side) as Side | undefined;
   const side: Side = requested && sides.includes(requested) ? requested : first;
   const bench = benches[side]!;
+  // Lists, or a board where the side has one. What the address asks for wins; without it, what was chosen last.
+  const asked = one(sp.view);
+  const columns = BOARD_COLUMNS[side];
+  const view: WorkView = columns ? workViewOf(asked, (await cookies()).get(WORK_VIEW_COOKIE)?.value) : 'list';
+  // A view that was asked for in the address stays in it, from one side to the next.
+  const kept = asked === 'list' || asked === 'board' ? asked : undefined;
   const wanted = one(sp.status) as OrderStatusKey | undefined;
-  const status = wanted && ORDER_STATUSES.includes(wanted) && bench.counts.some((c) => c.key === wanted) ? wanted : null;
+  // A status narrows the lists. The board shows every status at once.
+  const status = view === 'list' && wanted && ORDER_STATUSES.includes(wanted) && bench.counts.some((c) => c.key === wanted) ? wanted : null;
   const at = (rows: WorkRow[]) => (status ? rows.filter((r) => r.status.key === status) : rows);
-  const href = (to: Side, key: OrderStatusKey | null = null) => withParams('/work', { side: to === first ? undefined : to, status: key });
+  const href = (to: Side, key: OrderStatusKey | null = null, show: WorkView | undefined = kept) => withParams('/work', { side: to === first ? undefined : to, status: key, view: show });
 
   const label: Record<Side, string> = { overview: t('Overview'), sales: t('Sales'), ops: t('Operations'), finance: t('Finance'), support: t('After-sales') };
   // Where a row leads: a manager reads the order, the others go to the place where the thing is done.
@@ -108,6 +129,7 @@ export default async function WorkPage({ searchParams }: { searchParams: Promise
               ? t('What customers asked after the sale: what waits for you, and what is with colleagues.')
               : t('What is yours to do now, what you are waiting for, and where every order stands.')
         }
+        actions={columns ? <WorkViewSwitch current={view} hrefs={{ list: href(side, null, 'list'), board: href(side, null, 'board') }} /> : undefined}
       />
       {sides.length > 1 && <Tabs current={side} tabs={sides.map((s) => ({ key: s, label: label[s], href: href(s), count: toDo(benches[s]!) }))} />}
 
@@ -129,10 +151,23 @@ export default async function WorkPage({ searchParams }: { searchParams: Promise
         </section>
       )}
 
-      {/* After-sales has requests, not orders: there is no status to count them by. */}
-      {side !== 'support' && <StatusStrip counts={bench.counts} total={bench.todo.length + bench.waiting.length} current={status} hrefFor={(key) => href(side, key)} />}
-      {/* A status narrows the orders. What customers asked has no status of an order, and stays out of a narrowed list. */}
-      <WorkLists todo={at(bench.todo)} waiting={at(bench.waiting)} requests={status ? { todo: [], waiting: [] } : bench.requests} hrefFor={place} showSalesperson={side !== 'sales'} words={words} />
+      {view === 'board' && columns ? (
+        <WorkBoard
+          columns={boardOf(bench, columns)}
+          requests={bench.requests}
+          hrefFor={place}
+          statusHref={(key) => href(side, key, 'list')}
+          whose={side === 'sales' ? 'place' : side === 'overview' ? 'salesperson-first' : 'place-first'}
+          words={{ todo: words.todo, waiting: words.waiting, todoCount: (n) => (side === 'overview' ? t('{n} to look at', { n }) : t('{n} to do now', { n })) }}
+        />
+      ) : (
+        <>
+          {/* After-sales has requests, not orders: there is no status to count them by. */}
+          {side !== 'support' && <StatusStrip counts={bench.counts} total={bench.todo.length + bench.waiting.length} current={status} hrefFor={(key) => href(side, key)} />}
+          {/* A status narrows the orders. What customers asked has no status of an order, and stays out of a narrowed list. */}
+          <WorkLists todo={at(bench.todo)} waiting={at(bench.waiting)} requests={status ? { todo: [], waiting: [] } : bench.requests} hrefFor={place} showSalesperson={side !== 'sales'} words={words} />
+        </>
+      )}
     </>
   );
 }

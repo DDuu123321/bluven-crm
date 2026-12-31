@@ -5,10 +5,11 @@
 // never say different things. Finance's side is worked out here as well, from the money of an
 // order: its balance, its refund, its invoice and what its installation cost. What customers
 // ask after the sale is not an order: those requests are rows of their own.
+// The same rows can be laid out as a board, one column for each milestone of the line.
 // Pure functions, safe for browser code.
 
 import type { OpsTodo } from './operations';
-import { ORDER_STATUSES, type OrderStatus, type OrderStatusKey } from './status';
+import { MILESTONES, MILESTONE_LABEL, ORDER_STATUSES, type Milestone, type OrderStatus, type OrderStatusKey } from './status';
 import type { RequestLine, RequestState } from './support';
 
 /** One thing to do on an order. */
@@ -238,3 +239,37 @@ export function workbenchOf(rows: readonly WorkRow[], requests: RequestLists = {
   }).filter((c) => c.count > 0);
   return { todo, waiting, counts, requests };
 }
+
+/** One column of a board: the orders that work towards one milestone. */
+export interface BoardColumn {
+  /** Null: the orders that are off the line, such as the ones put on hold. */
+  milestone: Milestone | null;
+  label: string;
+  /** How many orders stand in the column, and how many of them have something for this side to do. */
+  count: number;
+  todo: number;
+  /** The orders by status, in the order of the line. What is to do comes before what waits. */
+  groups: { key: OrderStatusKey; label: string; rows: WorkRow[] }[];
+}
+
+/**
+ * The orders of a workbench laid out as a board. A column is a milestone of the line, and holds
+ * the orders that work towards it: the same point that is lit on the line at the top of an order.
+ * Within a column the orders stand by status. The columns named in `always` are there also when
+ * they are empty, so that the board keeps its shape from day to day; any other milestone gets a
+ * column once an order works towards it. Orders off the line come last, in a column of their own.
+ */
+export function boardOf(bench: Pick<Workbench, 'todo' | 'waiting'>, always: readonly Milestone[]): BoardColumn[] {
+  const rows = [...bench.todo, ...bench.waiting];
+  const column = (milestone: Milestone | null, label: string): BoardColumn => {
+    const here = rows.filter((r) => r.status.leadsTo === milestone);
+    const groups = ORDER_STATUSES.map((key) => ({ key, rows: here.filter((r) => r.status.key === key) }))
+      .filter((g) => g.rows.length > 0)
+      .map((g) => ({ key: g.key, label: g.rows[0]!.status.label, rows: g.rows }));
+    return { milestone, label, count: here.length, todo: here.filter((r) => r.actions.length > 0).length, groups };
+  };
+  const onLine = MILESTONES.map((m) => column(m, MILESTONE_LABEL[m])).filter((c) => c.count > 0 || always.includes(c.milestone!));
+  const off = column(null, 'Other');
+  return off.count > 0 ? [...onLine, off] : onLine;
+}
+

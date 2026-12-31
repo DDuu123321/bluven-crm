@@ -2,7 +2,7 @@
 // job's own list is told there, what finance has to do about the money of an order, and how the
 // rows are put in order and counted.
 import { describe, expect, it } from 'vitest';
-import { financeWork, opsWork, orderStatus, plannedTask, salesWork, workbenchOf, type FinanceWorkFacts, type Idle, type JobStatusFacts, type OpsTodo, type OrderStage, type PlannedTask, type SalesWorkFacts, type StatusFacts, type WorkAction, type WorkRow } from '../src/domain';
+import { boardOf, financeWork, opsWork, orderStatus, plannedTask, salesWork, workbenchOf, type FinanceWorkFacts, type Idle, type JobStatusFacts, type OpsTodo, type OrderStage, type PlannedTask, type SalesWorkFacts, type StatusFacts, type WorkAction, type WorkRow } from '../src/domain';
 import { recordsTranslator } from '../src/i18n/records';
 
 const day = (s: string) => new Date(`${s}T00:00:00Z`);
@@ -220,6 +220,42 @@ describe('a workbench', () => {
 
   it('is empty without orders', () => {
     expect(workbenchOf([])).toEqual({ todo: [], waiting: [], counts: [], requests: { todo: [], waiting: [] } });
+  });
+
+  it('is laid out as a board with a column for each milestone the orders work towards, and in it the orders by status', () => {
+    n = 0;
+    const rows = [
+      row('PROPOSAL_SENT'),
+      row('FOLLOW_UP', { actions: [act()] }),
+      row('NEW', { actions: [act()] }),
+      row('FOLLOW_UP'),
+      row('FOLLOW_UP', { actions: [act(true)] }),
+      row('IN_PROGRESS', { facts: { job: job({ supply: 'ORDERED', goodsExpectedOn: day('2026-11-25') }) } }),
+      row('FOLLOW_UP', { facts: { sideState: 'ON_HOLD', onHoldUntil: day('2026-12-01') } }),
+    ];
+    const board = boardOf(workbenchOf(rows), ['PROPOSAL', 'DEPOSIT', 'HANDOVER']);
+    // The three columns asked for are there, the empty one too. Goods has an order, so it has a column. What is on hold comes last.
+    expect(board.map((c) => [c.milestone, c.label, c.count, c.todo])).toEqual([
+      ['PROPOSAL', 'Proposal', 4, 3],
+      ['DEPOSIT', 'Deposit', 1, 0],
+      ['HANDOVER', 'Handover', 0, 0],
+      ['GOODS', 'Goods', 1, 0],
+      [null, 'Other', 1, 0],
+    ]);
+    // In a column the statuses follow the line. In a status what is pressing comes first, then what is to do, then what waits.
+    expect(board[0]!.groups.map((g) => [g.key, g.label, g.rows.map((r) => r.orderId)])).toEqual([
+      ['NEW_LEAD', 'New', ['o3']],
+      ['FOLLOW_UP', 'Following up', ['o5', 'o2', 'o4']],
+    ]);
+    expect(board[2]!.groups).toEqual([]);
+    expect(board[4]!.groups.map((g) => [g.key, g.rows.map((r) => r.orderId)])).toEqual([['ON_HOLD', ['o7']]]);
+    // Every order is on the board once.
+    expect(board.flatMap((c) => c.groups.flatMap((g) => g.rows.map((r) => r.orderId))).sort()).toEqual(['o1', 'o2', 'o3', 'o4', 'o5', 'o6', 'o7']);
+  });
+
+  it('keeps the columns asked for on an empty board, and adds none', () => {
+    expect(boardOf(workbenchOf([]), ['HANDOVER', 'GOODS']).map((c) => [c.milestone, c.count])).toEqual([['HANDOVER', 0], ['GOODS', 0]]);
+    expect(boardOf(workbenchOf([]), [])).toEqual([]);
   });
 });
 

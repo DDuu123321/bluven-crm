@@ -2230,4 +2230,9 @@ export const pages: Catalogue = {
   'And {n} more requests.': '还有 {n} 张售后单。',
   'See all of them': '查看全部',
   'Order status': '订单状态',
+  '{n} to look at': '{n} 张要过问',
+  '{n} to do now': '{n} 张要办',
+  'Orders by milestone': '按节点排列的订单',
+  'No order here': '没有订单',
+  'And {n} more': '还有 {n} 张',
 };

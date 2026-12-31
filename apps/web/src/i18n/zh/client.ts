@@ -371,4 +371,7 @@ export const client: Catalogue = {
   'and {n} more': '还有 {n} 条',
   'Close them all': '全部关闭',
   Dismiss: '知道了',
+  'List|view': '清单',
+  Board: '看板',
+  View: '视图',
 };
