@@ -14,7 +14,7 @@ import { nowOf, type Ctx } from '../context';
 import { stockKey } from '../domain';
 import { lockItems, lockJobs, movePurchaseLinesToStock, times, type StepRecord } from './joblist';
 import { giveBackKeptStock, jobsKeptFor } from './stockkeep';
-import { loadStockBalances } from './supply';
+import { countedSince, loadStockBalances } from './supply';
 
 /** The catalogue entries the goods of a job are of, with those of the lines a step sent to stock. */
 export async function itemsToReclaim(db: DbOrTx, orderId: string, record: StepRecord | null): Promise<string[]> {
@@ -35,15 +35,23 @@ export async function lockForReopening(tx: Tx, orderId: string, items: readonly 
   return locked;
 }
 
+export interface GoodsReclaimed {
+  /** What to say on the job's timeline. */
+  said: string[];
+  /** A shelf was counted while the job's goods were booked as used: it is to be counted again. */
+  countAgain: boolean;
+}
+
 /**
  * Gives a job that is open again its goods back. Run after the job is written as open (not done,
  * not cancelled), with the jobs and the items locked by lockForReopening. `why` is what the other
- * jobs are told when units kept for them go back to it. Returns what to say on its timeline.
+ * jobs are told when units kept for them go back to it.
  */
-export async function reclaimGoods(tx: Tx, ctx: Ctx, orderId: string, record: StepRecord | null, locked: ReadonlySet<string>, why: string): Promise<string[]> {
+export async function reclaimGoods(tx: Tx, ctx: Ctx, orderId: string, record: StepRecord | null, locked: ReadonlySet<string>, why: string): Promise<GoodsReclaimed> {
   const said: string[] = [];
+  let countAgain = false;
   const items = await itemsToReclaim(tx, orderId, record);
-  if (items.length === 0) return said;
+  if (items.length === 0) return { said, countAgain };
   const itemName = new Map((await tx.equipment.findMany({ where: { id: { in: items } }, select: { id: true, name: true } })).map((e) => [e.id, e.name]));
   const warehouseName = new Map((await tx.warehouse.findMany({ select: { id: true, name: true, isActive: true } })).map((w) => [w.id, w]));
   const what = (quantity: number, equipmentId: string) => times(quantity, itemName.get(equipmentId) ?? '');
@@ -51,10 +59,15 @@ export async function reclaimGoods(tx: Tx, ctx: Ctx, orderId: string, record: St
   const balanceAt = async (equipmentId: string, warehouseId: string) => (await loadStockBalances(tx, { equipmentIds: [equipmentId], warehouseId })).get(stockKey(equipmentId, warehouseId));
 
   // What it used when it was marked done is on the shelf again, and held for it as before.
-  const used = await tx.stockMovement.findMany({ where: { orderId, reason: 'USED' }, select: { id: true, equipmentId: true, warehouseId: true, quantity: true }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
+  const used = await tx.stockMovement.findMany({ where: { orderId, reason: 'USED' }, select: { id: true, equipmentId: true, warehouseId: true, quantity: true, createdAt: true }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
   if (used.length > 0) {
     await tx.stockMovement.deleteMany({ where: { id: { in: used.map((u) => u.id) } } });
     for (const u of used) said.push(`Held for the job again at ${where(u.warehouseId)}: ${what(-u.quantity, u.equipmentId)}`);
+    // A shelf counted in between was counted with them on it and taken as gone: its figure no longer says what is there.
+    const recount: string[] = [];
+    for (const u of used) if (await countedSince(tx, u, u.createdAt)) recount.push(`${what(-u.quantity, u.equipmentId)} at ${where(u.warehouseId)}`);
+    if (recount.length > 0) said.push(`Counted since the job was marked done, to be counted again: ${recount.join(', ')}`);
+    countAgain = recount.length > 0;
   }
 
   // What its lines took from stock, where the step put that back.
@@ -117,5 +130,5 @@ export async function reclaimGoods(tx: Tx, ctx: Ctx, orderId: string, record: St
   }
   if (again.length > 0) said.push(`Held for the job again: ${again.join(', ')}`);
   if (stays.length > 0) said.push(`Taken for other jobs since, and still stock: ${stays.join(', ')}`);
-  return said;
+  return { said, countAgain };
 }

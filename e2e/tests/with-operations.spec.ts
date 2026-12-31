@@ -174,6 +174,19 @@ test('accepting the order wrote the job’s list from the quote, and operations 
   await expect(list.getByText('List to check', { exact: true })).toHaveCount(0);
   await expect(list.getByText('To order', { exact: true })).toBeVisible();
 
+  // One click too many: the check is taken back, and the list waits to be checked as it did.
+  await expect(list.getByText(/^List checked against the quote on .+ by Olly Ops\.$/)).toBeVisible();
+  await shot(page, '80-list-check-can-be-taken-back');
+  page.once('dialog', (dialog) => void dialog.accept());
+  await list.getByRole('button', { name: 'Not checked after all' }).click();
+  await expectSaid(page, 'The list is to be checked again.');
+  await expect(list.getByText('List to check', { exact: true })).toBeVisible();
+  await expect(list.getByText('Check this list against the quote')).toBeVisible();
+  await expect(list.getByRole('button', { name: 'Not checked after all' })).toHaveCount(0);
+  await list.getByRole('button', { name: 'Mark the list as checked' }).click();
+  await expect(list.getByText('List to check', { exact: true })).toHaveCount(0);
+  await expect(list.getByText('To order', { exact: true })).toBeVisible();
+
   // Read again, the quote says the same: the list stays checked.
   await list.getByRole('button', { name: 'Read it again' }).click();
   await expect(list.getByText('Read: 3 items.')).toBeVisible();

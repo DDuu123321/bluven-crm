@@ -333,7 +333,7 @@ export function ActionButton({
             } catch {
               result = NETWORK_ERROR;
             }
-            if (!result.ok) setError(result.error);
+            if (!result.ok) setError(refusalWords(result));
             else if (result.redirectTo) {
               if (stillHere()) router.push(result.redirectTo);
             } else if (result.message) {
@@ -357,4 +357,14 @@ export function ActionButton({
       )}
     </span>
   );
+}
+
+/**
+ * What a one-click button says when it is refused. It has no fields to point at, so where the
+ * refusal is about fields, their messages are what is said: "correct the highlighted fields"
+ * would leave the person with nothing to correct.
+ */
+function refusalWords(result: Extract<ActionResult, { ok: false }>): string {
+  const fields = [...new Set(Object.values(result.fieldErrors ?? {}).filter(Boolean))];
+  return fields.length > 0 ? fields.join(' ') : result.error;
 }

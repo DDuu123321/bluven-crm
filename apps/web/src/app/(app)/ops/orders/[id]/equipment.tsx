@@ -27,8 +27,10 @@ import {
   changeJobLineAction,
   heldGoodsOutAction,
   markListCheckedAction,
+  markListNotCheckedAction,
   removeJobLineAction,
   setJobEquipmentAction,
+  takeBackGoodsOutAction,
   takeFromStockAction,
   unlinkJobLineAction,
 } from '../../actions';
@@ -426,7 +428,7 @@ export function JobListCard({
             ? t('Everything on the quote the customer accepted: goods, work on site and fees. What is free in stock is kept for the job by itself; the rest is ordered, or comes another way. The electrician and the installation date are booked once all the goods are here.')
             : t('Everything on the quote the customer accepted, and how the goods came.')
         }
-        actions={supply.tracked ? <SupplyBadge state={supply.state} label={supplyLabel(supply.supply)} /> : undefined}
+        actions={supply.tracked && !supply.closed ? <SupplyBadge state={supply.state} label={supplyLabel(supply.supply)} /> : undefined}
       />
       {!supply.tracked && (
         <CardBody className="text-sm text-slate-600">
@@ -641,17 +643,57 @@ export function JobListCard({
         <CardBody className="space-y-1 border-t border-slate-100 text-sm text-slate-600">
           <p className="font-medium text-slate-900">{t('Gone out of the warehouses')}</p>
           <ul className="space-y-1">
-            {supply.goneOut.map((g, i) => (
-              <li key={i}>
-                {g.note ? t('{date}: {quantity} × {equipment} from {warehouse}, {label}. {note}', { date: fmtDate(g.at), quantity: g.quantity, equipment: g.equipment, warehouse: g.warehouse, label: retell(STOCK_REASON_LABEL[g.reason].toLowerCase()), note: retell(g.note) }) : t('{date}: {quantity} × {equipment} from {warehouse}, {label}', { date: fmtDate(g.at), quantity: g.quantity, equipment: g.equipment, warehouse: g.warehouse, label: retell(STOCK_REASON_LABEL[g.reason].toLowerCase()) })}
-              </li>
-            ))}
+            {supply.goneOut.map((g) => {
+              const lost = g.reason === 'LOST';
+              const words = { quantity: g.quantity, equipment: g.equipment, warehouse: g.warehouse };
+              return (
+                <li key={g.id} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                  <span className="min-w-0">
+                    {g.note
+                      ? t('{date}: {quantity} × {equipment} from {warehouse}, {label}. {note}', { date: fmtDate(g.at), ...words, label: retell(STOCK_REASON_LABEL[g.reason].toLowerCase()), note: retell(g.note) })
+                      : t('{date}: {quantity} × {equipment} from {warehouse}, {label}', { date: fmtDate(g.at), ...words, label: retell(STOCK_REASON_LABEL[g.reason].toLowerCase()) })}
+                  </span>
+                  {/* What a job used when it was marked done goes back with "done", not entry by entry. */}
+                  {canChange && (lost || g.reason === 'SENT') && (
+                    <ActionButton
+                      action={takeBackGoodsOutAction.bind(null, orderId, g.id)}
+                      variant="link"
+                      size="sm"
+                      saysOnPage
+                      confirm={
+                        lost
+                          ? t('Take this back? The {quantity} × {equipment} are on the shelf at {warehouse} again, held for this job, and the job no longer needs that many again.', words)
+                          : t('Take this back? The {quantity} × {equipment} are on the shelf at {warehouse} again, held for this job.', words)
+                      }
+                    >
+                      {lost ? t('Not lost after all') : t('Not sent to the site after all')}
+                    </ActionButton>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         </CardBody>
       )}
 
       {supply.tracked && (canChange || quote.reading) && (
         <CardBody className="space-y-2 border-t border-slate-100">
+          {!supply.checkDue && supply.checked && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
+              <span>{supply.checked.by ? t('List checked against the quote on {date} by {name}.', { date: fmtDate(supply.checked.at), name: supply.checked.by }) : t('List checked against the quote on {date}.', { date: fmtDate(supply.checked.at) })}</span>
+              {canChange && (
+                <ActionButton
+                  action={markListNotCheckedAction.bind(null, orderId)}
+                  variant="link"
+                  size="sm"
+                  saysOnPage
+                  confirm={t('Mark the list as not checked after all? Nothing more is ordered or kept from stock for this job, and nobody is booked, until it is checked. What was ordered, kept or booked since stays.')}
+                >
+                  {t('Not checked after all')}
+                </ActionButton>
+              )}
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-slate-500">
             <span>{readingWords(quote.reading)}</span>
             {canChange && reader}

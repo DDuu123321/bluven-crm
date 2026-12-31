@@ -24,6 +24,7 @@ import {
   markJobDone,
   markJobNotDone,
   markListChecked,
+  markListNotChecked,
   markPurchaseArrived,
   markPurchasePaid,
   recordHeldGoodsOut,
@@ -41,6 +42,7 @@ import {
   setRebateReceived,
   undoAcceptance,
   undoReturn,
+  takeBackGoodsOut,
   takeBalanceBack,
   takeJobLineFromStock,
   undoPurchaseArrival,
@@ -214,15 +216,14 @@ export async function markJobDoneAction(orderId: string, formData: FormData): Pr
 export async function markJobNotDoneAction(orderId: string): Promise<ActionResult> {
   if (!validArgs(orderId)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
-    const { thankYou } = await markJobNotDone(ctx, { orderId });
-    return {
-      message:
-        thankYou === 'SENT'
-          ? 'The job is open again. The customer has already received the thank-you e-mail that asks for the balance: let them know.'
-          : thankYou === 'HELD_BACK'
-            ? 'The job is open again. The thank-you e-mail had not gone out, and does not go.'
-            : 'The job is open again.',
-    };
+    const { thankYou, countAgain } = await markJobNotDone(ctx, { orderId });
+    const said =
+      thankYou === 'SENT'
+        ? 'The job is open again. The customer has already received the thank-you e-mail that asks for the balance: let them know.'
+        : thankYou === 'HELD_BACK'
+          ? 'The job is open again. The thank-you e-mail had not gone out, and does not go.'
+          : 'The job is open again.';
+    return { message: countAgain ? [said, 'A warehouse was counted while its goods were booked as used: the timeline says what to count again.'].join(' ') : said };
   });
 }
 
@@ -427,6 +428,15 @@ export async function markListCheckedAction(orderId: string): Promise<ActionResu
   });
 }
 
+/** The list was marked as checked by mistake. */
+export async function markListNotCheckedAction(orderId: string): Promise<ActionResult> {
+  if (!validArgs(orderId)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await markListNotChecked(ctx, { orderId });
+    return { message: 'The list is to be checked again.' };
+  });
+}
+
 /**
  * Has the assistant read the accepted quote again, in place of what it read before. On a job being
  * arranged, the reading is set against the list straight away.
@@ -467,6 +477,16 @@ export async function heldGoodsOutAction(orderId: string, formData: FormData): P
       reason: str(formData, 'reason'),
       note: str(formData, 'note'),
     });
+  });
+}
+
+/** Goods said to have left a warehouse for the job, to the site or as a loss, are on the shelf after all. */
+export async function takeBackGoodsOutAction(orderId: string, movementId: string): Promise<ActionResult> {
+  if (!validArgs(orderId, movementId)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    const { warehouse, countAgain } = await takeBackGoodsOut(ctx, { orderId, movementId });
+    const held = `They are held for the job at ${warehouse} again.`;
+    return { message: countAgain ? [held, 'Count them there again: the warehouse was counted since they were said to have left.'].join(' ') : held };
   });
 }
 

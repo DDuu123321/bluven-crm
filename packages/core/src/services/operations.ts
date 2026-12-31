@@ -28,6 +28,7 @@ import {
   todayDateOnly,
   workingDaysBetween,
   type OpsItem,
+  type JobOver,
   type OpsJobFacts,
   type DatesEmail,
   type OpsTodo,
@@ -114,8 +115,10 @@ const factsOf = (job: JobFields, installerName: string, installDateConfirmed: bo
  * What the list of items is worked out from, for a stored record. `supply` is what the job needs
  * with what is ordered and arrived; null for a job that does not follow its list of equipment.
  */
-export const opsJobFacts = (job: JobRow, supply: JobSupply | null): OpsJobFacts =>
-  factsOf(job, job.installer?.name ?? '', !!job.installDateConfirmedAt, { supply: job.supplyTracked ? (supply ?? { lines: 0, checkDue: job.listCheckDue, needs: [] }) : null, purchaseStatus: job.purchaseStatus });
+export const opsJobFacts = (job: JobRow, supply: JobSupply | null, closed: JobOver | null = null): OpsJobFacts => ({
+  ...factsOf(job, job.installer?.name ?? '', !!job.installDateConfirmedAt, { supply: job.supplyTracked ? (supply ?? { lines: 0, checkDue: job.listCheckDue, needs: [] }) : null, purchaseStatus: job.purchaseStatus }),
+  closed,
+});
 
 /** The goods come first: until everything a job needs is here, no electrician is booked and no date is set. */
 const waitsForGoods = (supply: JobSupply | null): boolean => supply !== null && supplyState(supply) !== 'ARRIVED';
@@ -457,6 +460,8 @@ export async function markJobDone(ctx: Ctx, input: JobDoneInput): Promise<void> 
 export interface JobNotDone {
   /** What became of the thank-you e-mail: held back before it went out, already with the customer, or there was none waiting. */
   thankYou: 'HELD_BACK' | 'SENT' | 'NONE';
+  /** A warehouse was counted while the job's goods were booked as used: the timeline says what to count again. */
+  countAgain: boolean;
 }
 
 /**
@@ -490,7 +495,7 @@ export async function markJobNotDone(ctx: Ctx, input: { orderId: string }): Prom
     await tx.task.updateMany({ where: { orderId: order.id, kind: 'BALANCE', status: 'OPEN' }, data: { status: 'CANCELLED' } });
     const { withdrawn, sent } = await withdrawNotices(tx, order.id, 'JOB_DONE', THANK_YOU_TAKEN_BACK, was.jobDoneAt);
     const thankYou: JobNotDone['thankYou'] = withdrawn > 0 ? 'HELD_BACK' : sent > 0 ? 'SENT' : 'NONE';
-    const stock = await reclaimGoods(tx, ctx, order.id, record, locked, 'A job that held these goods was marked as done by mistake, and is being arranged again.');
+    const { said: stock, countAgain } = await reclaimGoods(tx, ctx, order.id, record, locked, 'A job that held these goods was marked as done by mistake, and is being arranged again.');
     const told = thankYou === 'HELD_BACK' ? 'The thank-you e-mail had not gone out, and does not go.' : thankYou === 'SENT' ? 'The customer has already received the thank-you e-mail that asks for the balance.' : '';
     await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'HANDOFF', summary: 'Job marked as not done after all', body: told });
     if (stock.length > 0) await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'HANDOFF', summary: 'Stock after the job was opened again', body: stock.join('\n'), payload: { items: ['purchase'] }, opsSide: true });
@@ -512,7 +517,7 @@ export async function markJobNotDone(ctx: Ctx, input: { orderId: string }): Prom
       href: orderHref(order.id),
       orderId: order.id,
     });
-    return { thankYou };
+    return { thankYou, countAgain };
   });
   // The job is served again like any job being arranged, and what it no longer claims goes to the others.
   await keepStockForJobs(ctx, items);
@@ -978,8 +983,9 @@ export async function getOperationsView(ctx: Ctx, orderId: string): Promise<Oper
   const row = await ctx.db.order.findUniqueOrThrow({ where: { id: order.id }, select: { handedOverAt: true, jobDoneAt: true, completedAt: true, hasRebate: true, opsJob: { include: OPS_JOB_WITH_INSTALLER } } });
   const job = row.opsJob;
   if (!job) return null;
-  const supply = await loadJobSupply(ctx.db, job);
-  const items = opsItems(opsJobFacts(job, supply.supply));
+  const closed: JobOver | null = order.sideState === 'CANCELLED' ? 'CANCELLED' : row.jobDoneAt ? 'DONE' : null;
+  const supply = await loadJobSupply(ctx.db, job, closed);
+  const items = opsItems(opsJobFacts(job, supply.supply, closed));
   const applies = rebateApplies(row.hasRebate);
   const settings = await getOperationsSettings(ctx.db);
   const timeZone = getConfig().timeZone;
@@ -1130,7 +1136,7 @@ export async function listOpsJobs(ctx: Ctx, stage: 'IN_PROGRESS' | 'INSTALLED' |
   return rows.map((o) => {
     const job = o.opsJob!;
     const supply = supplies.get(o.id)?.supply ?? { lines: 0, checkDue: job.listCheckDue, needs: [] };
-    const items = opsItems(opsJobFacts(job, supply));
+    const items = opsItems(opsJobFacts(job, supply, o.jobDoneAt ? 'DONE' : null));
     const applies = rebateApplies(o.hasRebate);
     const doneOn = o.jobDoneAt ? todayDateOnly(o.jobDoneAt, timeZone) : null;
     const rebateDue = doneOn ? addWorkingDays(doneOn, settings.rebateReminderDays) : null;

@@ -5,7 +5,7 @@ import { Alert, Badge, Card, CardBody, CardHeader, Dl, EmptyState, Input, Label,
 import { fmtDate, fmtDateTime, formatDateOnly, inputDate, inputDateTime } from '@/lib/fmt';
 import { pylonDesignLink } from '@/lib/pylon-link';
 import { FileInput } from '@/components/file-input';
-import { acceptQuoteAction, deleteQuoteAction, linkPylonAction, refreshPylonAction, unlinkPylonAction, updateQuoteAction, voidContractAction, withdrawDepositAction } from './actions';
+import { acceptQuoteAction, deleteQuoteAction, linkPylonAction, refreshPylonAction, unacceptQuoteAction, unlinkPylonAction, unsendQuoteAction, updateQuoteAction, voidContractAction, withdrawDepositAction } from './actions';
 
 type Deal = Awaited<ReturnType<typeof getOrderDeal>>;
 type Quote = Deal['quotes'][number];
@@ -207,6 +207,18 @@ export async function DealTab({ ctx, header, editable, staff, manager }: { ctx: 
                           variant={accepted ? 'ghost' : 'secondary'}
                         >
                           {t('Customer accepted')}
+                        </ActionButton>
+                      )}
+                      {/* A wrong click is taken back here, until a signed copy or a deposit says which version it was. */}
+                      {q.isAccepted && !openDeposit && contract?.quoteId !== q.id && (
+                        <ActionButton action={unacceptQuoteAction.bind(null, q.id)} confirm={t('The customer has not accepted v{version} after all? No version is marked as accepted then.', { version: q.version })} size="sm" variant="ghost" saysOnPage>
+                          {t('Customer has not accepted')}
+                        </ActionButton>
+                      )}
+                      {/* Only a mark made by hand: what went out by e-mail or through Pylon did go. */}
+                      {q.sentAt && q.sentVia === 'MANUAL' && !q.isAccepted && contract?.quoteId !== q.id && (
+                        <ActionButton action={unsendQuoteAction.bind(null, q.id)} confirm={t('v{version} has not gone to the customer after all? It can be changed again then.', { version: q.version })} size="sm" variant="ghost" saysOnPage>
+                          {t('Not sent after all')}
                         </ActionButton>
                       )}
                       {!q.sentAt && !q.isAccepted && (

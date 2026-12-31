@@ -58,7 +58,15 @@ export interface OpsJobFacts {
    */
   supply: JobSupply | null;
   purchaseStatus: string;
+  /**
+   * The job is done, or its order was cancelled: what it still needed then is not needed any
+   * more, so its goods are not open. Left out or null for a job that is being arranged.
+   */
+  closed?: JobOver | null;
 }
+
+/** Why a job no longer needs goods. */
+export type JobOver = 'DONE' | 'CANCELLED';
 
 export const OPS_ITEM_KEYS = ['ca', 'stc', 'installer', 'installDate', 'delivery', 'purchase'] as const;
 export type OpsItemKey = (typeof OPS_ITEM_KEYS)[number];
@@ -126,13 +134,16 @@ export function opsItems(job: OpsJobFacts): OpsItem[] {
             : 'Not arranged yet',
     },
     job.supply
-      ? {
-          // Settled once everything the job needs is here: that is what the electrician and the customer wait for.
-          key: 'purchase',
-          label: 'Goods',
-          done: supplyState(job.supply) === 'ARRIVED',
-          detail: supplyDetail(job.supply),
-        }
+      ? job.closed
+        ? // What a closed job would still have to order is nothing anybody orders.
+          { key: 'purchase', label: 'Goods', done: true, detail: job.closed === 'DONE' ? 'Settled when the job was marked done' : 'Released when the order was cancelled' }
+        : {
+            // Settled once everything the job needs is here: that is what the electrician and the customer wait for.
+            key: 'purchase',
+            label: 'Goods',
+            done: supplyState(job.supply) === 'ARRIVED',
+            detail: supplyDetail(job.supply),
+          }
       : {
           key: 'purchase',
           label: 'Stock',

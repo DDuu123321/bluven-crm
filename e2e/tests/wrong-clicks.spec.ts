@@ -6,13 +6,19 @@ import { expectSaid, expectStage, openTab, runScript, shot, signIn, state } from
 // back where it was taken, by whoever took it. The salesperson withdraws a push and restores an
 // order marked as lost; operations take back a refusal, an acceptance, "job done" and a
 // cancellation; finance sets a refund back. What a step did by itself goes with it: the e-mail
-// that follows it waits ten minutes, and does not go once the step is taken back.
+// that follows it waits ten minutes, and does not go once the step is taken back. The same for
+// the smaller steps: goods said to have left a warehouse, and a proposal marked as sent or as
+// accepted. (The check of a job's list is taken back in with-operations.spec.ts, where it is made.)
 test.describe.configure({ mode: 'serial' });
 
 const lead = { externalId: 'undo-1', firstName: 'Uma', lastName: 'Undo', phone: '0415 222 333', email: 'uma.undo@example.com', address: '5 Mistake Ln', suburb: 'Ryde', state: 'NSW', postcode: '2112', components: ['Solar'], notes: '' };
 const other = { ...lead, externalId: 'undo-2', firstName: 'Lena', lastName: 'Lost', phone: '0415 444 555', email: 'lena.lost@example.com', address: '7 Second Thought St' };
 let orderId = '';
 let orderNo = '';
+/** Goods of this file's own, on a shelf of its own: what other files left in stock does not matter here. */
+const ITEM = 'Undo 5 kW inverter';
+const STORE = 'Undo store';
+const goodsCard = (page: Page) => page.locator('section').filter({ has: page.getByRole('heading', { name: 'What the customer bought', exact: true }) });
 
 /** The next question the browser asks ("Take … back?") is answered with yes. */
 const yes = (page: Page) => page.once('dialog', (dialog) => void dialog.accept());
@@ -214,5 +220,153 @@ test('the salesperson restores an order they marked as lost', async ({ browser }
   await expectSaid(page, 'The order is open again.');
   await expect(page.getByText(/^Lost: /)).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Mark as lost' })).toBeVisible();
+  await context.close();
+});
+
+test('a one-click step says why it is refused, and goods that had not left the warehouse are taken back', async ({ browser }) => {
+  runScript('count-shelf.ts', [ITEM, STORE, '3']);
+  const { context, page } = await signIn(browser, 'ops');
+  await page.goto(`/ops/orders/${orderId}?tab=goods`);
+  const list = goodsCard(page);
+
+  // ---- a line the person decides themselves: what is free is offered with one click
+  await list.getByRole('button', { name: 'Add goods' }).click();
+  const add = page.getByRole('dialog');
+  await add.getByLabel('Goods', { exact: true }).selectOption({ label: `${ITEM} (free: 3 at ${STORE})` });
+  await add.getByLabel('How many').fill('2');
+  await add.getByLabel('I decide what comes from stock').check();
+  await add.getByRole('button', { name: 'Add to this job' }).click();
+  await expect(list.getByText(`2 × ${ITEM}`, { exact: true })).toBeVisible();
+  const take = list.getByRole('button', { name: `Take 2 from ${STORE}` });
+  await expect(take).toBeVisible();
+  // The shelf is counted in the meantime and holds nothing: this page is out of date.
+  runScript('count-shelf.ts', [ITEM, STORE, '0']);
+  await take.click();
+  // A button has no fields to correct: it says what is wrong.
+  await expect(list.getByText(`None are free at ${STORE}.`)).toBeVisible();
+  await expect(list.getByText('Please correct the highlighted fields.')).toHaveCount(0);
+  runScript('count-shelf.ts', [ITEM, STORE, '3']);
+  await page.reload();
+  await list.getByRole('button', { name: `Take 2 from ${STORE}` }).click();
+  await expect(list.getByText(`2 from stock at ${STORE}`)).toBeVisible();
+
+  // ---- sent to the site, on the wrong job
+  const held = list.getByRole('listitem').filter({ hasText: `2 × ${ITEM} at ${STORE}` });
+  await held.getByRole('button', { name: 'Sent to the site' }).click();
+  const sent = page.getByRole('dialog');
+  await sent.getByRole('button', { name: 'Sent to the site' }).click();
+  await expect(sent).toBeHidden();
+  const gone = list.getByText('Gone out of the warehouses', { exact: true }).locator('..');
+  await expect(gone.getByText(`2 × ${ITEM} from ${STORE}, sent to the site`, { exact: false })).toBeVisible();
+  await expect(held).toHaveCount(0);
+  await shot(page, '81-goods-not-sent-after-all');
+  yes(page);
+  await gone.getByRole('button', { name: 'Not sent to the site after all' }).click();
+  await expectSaid(page, `They are held for the job at ${STORE} again.`);
+  await expect(list.getByText('Gone out of the warehouses', { exact: true })).toHaveCount(0);
+  await expect(held).toBeVisible();
+
+  // ---- written off, on the wrong job: it needs one more, until that is taken back
+  await held.getByRole('button', { name: 'Damaged or lost' }).click();
+  const lost = page.getByRole('dialog');
+  await lost.getByLabel('What happened?').fill('Dropped in the yard.');
+  await lost.getByRole('button', { name: 'Write them off' }).click();
+  await expect(lost).toBeHidden();
+  await expect(gone.getByText(`1 × ${ITEM} from ${STORE}, damaged or lost. Dropped in the yard.`, { exact: false })).toBeVisible();
+  await expect(list.getByText('1 to order', { exact: true })).toBeVisible();
+  yes(page);
+  await gone.getByRole('button', { name: 'Not lost after all' }).click();
+  await expectSaid(page, `They are held for the job at ${STORE} again.`);
+  await expect(list.getByText('1 to order', { exact: true })).toHaveCount(0);
+  await expect(list.getByText('Gone out of the warehouses', { exact: true })).toHaveCount(0);
+
+  // Both are on the job's timeline, on operations' side.
+  await openTab(page, 'Timeline');
+  for (const entry of ['Goods not sent to the site after all', 'Goods not damaged or lost after all']) await expect(page.getByText(entry, { exact: true }).first()).toBeVisible();
+  await context.close();
+});
+
+test('a job that is done no longer says what is to order', async ({ browser }) => {
+  const { context, page } = await signIn(browser, 'ops');
+  await page.goto(`/ops/orders/${orderId}?tab=goods`);
+  const list = goodsCard(page);
+  // The job needs five after all, and takes two from stock: three are to order.
+  await list.getByRole('listitem').filter({ has: page.getByText(`2 × ${ITEM}`, { exact: true }) }).getByRole('button', { name: 'Change' }).click();
+  const change = page.getByRole('dialog');
+  await change.getByLabel('How many').fill('5');
+  await change.getByRole('button', { name: 'Save' }).click();
+  await expect(change).toBeHidden();
+  await expect(list.getByText('To order', { exact: true })).toBeVisible();
+  await expect(list.getByText('3 to order', { exact: true })).toBeVisible();
+
+  // Installed all the same, with goods that never went through the CRM.
+  await page.goto(`/ops/orders/${orderId}`);
+  await page.getByRole('button', { name: 'Job done' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Job done' }).click();
+  await expectSaid(page, 'The job is marked as done.');
+  await expectStage(page, 'Installed, balance due');
+  // Nobody orders for a job that is done: its goods are settled, and the list says how they came.
+  await page.goto(`/ops/orders/${orderId}?tab=goods`);
+  await expect(list.getByText(`5 × ${ITEM}`, { exact: true })).toBeVisible();
+  await expect(list.getByText(`2 from stock at ${STORE}`)).toBeVisible();
+  await expect(list.getByText('To order', { exact: true })).toHaveCount(0);
+  await expect(list.getByText('3 to order', { exact: true })).toHaveCount(0);
+  await shot(page, '82-done-job-goods-settled');
+  // Nor is ordering among what is left to do.
+  await page.goto(`/ops/orders/${orderId}`);
+  await expect(page.locator('#todo')).toContainText('File the certificate of compliance');
+  await expect(page.locator('#todo')).not.toContainText('Order the goods');
+  await context.close();
+
+  // A manager reads the same on the order: the goods are settled, not open.
+  const manager = await signIn(browser, 'manager');
+  await manager.page.goto(`/orders/${orderId}?tab=operations`);
+  await expect(manager.page.getByText('Settled when the job was marked done', { exact: true })).toBeVisible();
+  await expect(manager.page.getByText(`5 × ${ITEM}`, { exact: true })).toBeVisible();
+  await expect(manager.page.getByText('To order', { exact: true })).toHaveCount(0);
+  await expect(manager.page.getByText('3 to order', { exact: true })).toHaveCount(0);
+  await manager.context.close();
+});
+
+test('the salesperson takes back "sent" and "accepted" on a proposal', async ({ browser }) => {
+  const { context, page } = await signIn(browser, 'alex');
+  await page.getByRole('link', { name: 'Lena Lost' }).click();
+  await page.waitForURL(/\/orders\/ord_/);
+  const lenaId = page.url().split('?')[0]!.split('/').pop()!;
+  runScript('draft-quote.ts', [lenaId, 'alex']);
+  await page.goto(`/orders/${lenaId}?tab=deal`);
+  const row = page.getByRole('row').filter({ hasText: 'v1' }).first();
+
+  // ---- marked as sent, but it had not gone out
+  await row.getByRole('button', { name: 'Mark as sent' }).click();
+  const sent = page.getByRole('dialog');
+  await sent.getByRole('button', { name: 'Mark as sent' }).click();
+  await expect(sent).toBeHidden();
+  await expectStage(page, 'Proposal sent');
+  await expect(row.getByText(/^Sent /)).toBeVisible();
+  await expect(row.getByRole('button', { name: 'Edit' })).toHaveCount(0);
+  await shot(page, '83-proposal-not-sent-after-all');
+  yes(page);
+  await row.getByRole('button', { name: 'Not sent after all' }).click();
+  await expectSaid(page, 'The version is not sent after all, and can be changed again.');
+  await expect(row.getByText('Not sent', { exact: true })).toBeVisible();
+  await expect(page.locator('h1')).not.toContainText('Proposal sent');
+  // It is a draft again.
+  await expect(row.getByRole('button', { name: 'Edit' })).toBeVisible();
+  await expect(row.getByRole('button', { name: 'Mark as sent' })).toBeVisible();
+
+  // ---- marked as accepted, on the wrong version
+  yes(page);
+  await row.getByRole('button', { name: 'Customer accepted' }).click();
+  await expect(row.getByText('Accepted by customer', { exact: true })).toBeVisible();
+  yes(page);
+  await row.getByRole('button', { name: 'Customer has not accepted' }).click();
+  await expectSaid(page, 'No version is marked as accepted now.');
+  await expect(row.getByText('Accepted by customer', { exact: true })).toHaveCount(0);
+  await expect(row.getByRole('button', { name: 'Customer accepted' })).toBeVisible();
+
+  // Both are on the order's timeline.
+  await page.goto(`/orders/${lenaId}`);
+  for (const entry of [/marked as not sent after all$/, /marked as not accepted after all$/]) await expect(page.getByText(entry).first()).toBeVisible();
   await context.close();
 });

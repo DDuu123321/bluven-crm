@@ -10,6 +10,7 @@ import {
   stockBalances,
   supplyState,
   type EquipmentCategory,
+  type JobOver,
   type JobSupply,
   type LineKind,
   type LineSource,
@@ -200,6 +201,11 @@ export async function loadStockBalances(db: DbOrTx, filter: StockFilter = {}): P
 export interface JobSupplyView {
   /** False for a job from before the list was kept here. It follows its list once something is listed. */
   tracked: boolean;
+  /**
+   * The job is done, or its order was cancelled: the page says how its goods came, not what it
+   * would still need. What it had on order went to stock, and what it held and did not use is free.
+   */
+  closed: JobOver | null;
   /** Null for a job that does not follow its list. */
   state: SupplyState | null;
   supply: JobSupply;
@@ -223,11 +229,24 @@ export interface JobSupplyView {
   /** What is held for the job at warehouses, by item and warehouse: what can be sent to the site, or written off. */
   held: { equipmentId: string; equipment: string; warehouseId: string; warehouse: string; quantity: number }[];
   /** Goods that left a warehouse for the job, latest first: every stock movement of the job. */
-  goneOut: { reason: StockReason; equipmentId: string; equipment: string; warehouse: string; quantity: number; note: string; at: Date }[];
+  goneOut: { id: string; reason: StockReason; equipmentId: string; equipment: string; warehouse: string; quantity: number; note: string; at: Date }[];
+}
+
+/**
+ * Whether a shelf was counted after a moment. A count sets the record to what is on the shelf, so
+ * a step from before it that is taken back afterwards leaves a figure the count did not find:
+ * the shelf is to be counted again. Counts themselves are never rewritten.
+ */
+export async function countedSince(db: DbOrTx, spot: { equipmentId: string; warehouseId: string }, since: Date): Promise<boolean> {
+  return (await db.stockMovement.count({ where: { equipmentId: spot.equipmentId, warehouseId: spot.warehouseId, reason: 'COUNT', createdAt: { gt: since } } })) > 0;
 }
 
 /** Everything the page shows about what a job needs. */
-export async function loadJobSupply(db: DbOrTx, job: { orderId: string; supplyTracked: boolean; listCheckDue: boolean; listCheckReason: string | null; listCheckedAt: Date | null; listCheckedById: string | null }): Promise<JobSupplyView> {
+export async function loadJobSupply(
+  db: DbOrTx,
+  job: { orderId: string; supplyTracked: boolean; listCheckDue: boolean; listCheckReason: string | null; listCheckedAt: Date | null; listCheckedById: string | null },
+  closed: JobOver | null = null,
+): Promise<JobSupplyView> {
   const lines = (await jobLines(db, [job.orderId])).get(job.orderId) ?? [];
   const supply = jobSupplyOf(lines, job.listCheckDue);
   const poLines = await db.purchaseOrderLine.findMany({
@@ -259,7 +278,7 @@ export async function loadJobSupply(db: DbOrTx, job: { orderId: string; supplyTr
   const warehouseIds = [...new Set([...balances.values()].filter((b) => (b.heldBy.get(job.orderId) ?? 0) !== 0).map((b) => b.warehouseId))];
   const movements = await db.stockMovement.findMany({
     where: { orderId: job.orderId },
-    select: { reason: true, equipmentId: true, quantity: true, note: true, createdAt: true, equipment: { select: { name: true } }, warehouse: { select: { name: true } } },
+    select: { id: true, reason: true, equipmentId: true, quantity: true, note: true, createdAt: true, equipment: { select: { name: true } }, warehouse: { select: { name: true } } },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
   });
   const warehouses = warehouseIds.length === 0 ? [] : await db.warehouse.findMany({ where: { id: { in: warehouseIds } }, select: { id: true, name: true } });
@@ -271,6 +290,7 @@ export async function loadJobSupply(db: DbOrTx, job: { orderId: string; supplyTr
   const checkedBy = job.listCheckedById ? await db.user.findUnique({ where: { id: job.listCheckedById }, select: { name: true } }) : null;
   return {
     tracked: job.supplyTracked,
+    closed,
     state: job.supplyTracked ? supplyState(supply) : null,
     supply,
     lines,
@@ -279,6 +299,6 @@ export async function loadJobSupply(db: DbOrTx, job: { orderId: string; supplyTr
     checked: job.listCheckedAt ? { at: job.listCheckedAt, by: checkedBy?.name ?? null } : null,
     purchaseOrders,
     held,
-    goneOut: movements.map((m) => ({ reason: m.reason as StockReason, equipmentId: m.equipmentId, equipment: m.equipment.name, warehouse: m.warehouse.name, quantity: -m.quantity, note: m.note, at: m.createdAt })),
+    goneOut: movements.map((m) => ({ id: m.id, reason: m.reason as StockReason, equipmentId: m.equipmentId, equipment: m.equipment.name, warehouse: m.warehouse.name, quantity: -m.quantity, note: m.note, at: m.createdAt })),
   };
 }

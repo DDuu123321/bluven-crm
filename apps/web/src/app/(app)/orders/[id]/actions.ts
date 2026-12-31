@@ -16,6 +16,8 @@ import {
   keepDocumentsAnotherYear,
   logActivity,
   markLost,
+  markQuoteNotAccepted,
+  markQuoteNotSent,
   moveOrderToNewProperty,
   openJob,
   pushOrder,
@@ -326,6 +328,24 @@ export async function acceptQuoteAction(quoteId: string): Promise<ActionResult> 
   if (!validArgs(quoteId)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
     await acceptQuote(ctx, { quoteId });
+  });
+}
+
+/** The customer has not accepted this version after all. */
+export async function unacceptQuoteAction(quoteId: string): Promise<ActionResult> {
+  if (!validArgs(quoteId)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await markQuoteNotAccepted(ctx, { quoteId });
+    return { message: 'No version is marked as accepted now.' };
+  });
+}
+
+/** A version marked as sent by mistake has not gone to the customer. */
+export async function unsendQuoteAction(quoteId: string): Promise<ActionResult> {
+  if (!validArgs(quoteId)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await markQuoteNotSent(ctx, { quoteId });
+    return { message: 'The version is not sent after all, and can be changed again.' };
   });
 }
 

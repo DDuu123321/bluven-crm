@@ -345,7 +345,7 @@ describe('job done', () => {
     await expect(markJobNotDone(sam(), { orderId })).rejects.toMatchObject({ code: 'forbidden' });
 
     w.clock.advanceMinutes(4);
-    expect(await markJobNotDone(ops(), { orderId })).toEqual({ thankYou: 'HELD_BACK' });
+    expect(await markJobNotDone(ops(), { orderId })).toEqual({ thankYou: 'HELD_BACK', countAgain: false });
     expect(await order(orderId)).toMatchObject({ stage: 'IN_PROGRESS', jobDoneAt: null, jobDoneById: null, undo: null });
     expect(await db.opsJob.findUniqueOrThrow({ where: { orderId } })).toMatchObject({ balanceAskedCents: null, balanceChaseAskedAt: null, balanceChaseAskedById: null, balanceRemindedAt: null });
     // Nobody is to collect a balance that is not due.
@@ -375,7 +375,7 @@ describe('job done', () => {
     await expect(markJobNotDone(ops(), { orderId })).rejects.toMatchObject({ code: 'conflict', message: 'The final payment is recorded and the job is closed. Take the payment back first.' });
     await reopenFinalPayment(as(w.fin, w.clock), { orderId, reason: 'Entered on the wrong order.' });
 
-    expect(await markJobNotDone(ops(), { orderId })).toEqual({ thankYou: 'SENT' });
+    expect(await markJobNotDone(ops(), { orderId })).toEqual({ thankYou: 'SENT', countAgain: false });
     expect(await said(orderId, 'Job marked as not done after all')).toEqual(['The customer has already received the thank-you e-mail that asks for the balance.']);
     expect((await db.notification.findFirstOrThrow({ where: { userId: w.sam.id, type: 'ops.job_done_undone' } })).body).toBe(
       'Operations took it back. The customer has already received the thank-you e-mail that asks for the balance: there is nothing to collect yet.',
@@ -386,13 +386,13 @@ describe('job done', () => {
   it('looks at the thank-you of the step that is taken back, not at one from before', async () => {
     const { orderId } = await orderAt(w, 'ACCEPTED');
     await markJobDone(ops(), { orderId });
-    expect(await markJobNotDone(ops(), { orderId })).toEqual({ thankYou: 'HELD_BACK' });
+    expect(await markJobNotDone(ops(), { orderId })).toEqual({ thankYou: 'HELD_BACK', countAgain: false });
     // Done again the next day, and this time the letter goes out before anybody notices.
     w.clock.advanceDays(1);
     await markJobDone(ops(), { orderId });
     await db.customerNotice.updateMany({ where: { orderId, kind: 'JOB_DONE', status: 'PENDING' }, data: { status: 'SENT', sentAt: w.clock.now(), nextAttemptAt: null } });
     w.clock.advanceMinutes(30);
-    expect(await markJobNotDone(ops(), { orderId })).toEqual({ thankYou: 'SENT' });
+    expect(await markJobNotDone(ops(), { orderId })).toEqual({ thankYou: 'SENT', countAgain: false });
     // The one that was held back the first time stays as it is.
     expect((await listNotices(db, orderId)).filter((n) => n.kind === 'JOB_DONE').map((n) => n.status).sort()).toEqual(['SENT', 'SKIPPED']);
   });

@@ -731,13 +731,61 @@ export async function markListChecked(ctx: Ctx, input: { orderId: string }): Pro
     const before = await supplyStates(tx, [order.id]);
     const reading = await acceptedQuoteReading(tx, order.id);
     const listCheckedItems = reading?.status === 'READ' && reading.items.length > 0 ? (reading.stored as Prisma.InputJsonValue) : Prisma.DbNull;
-    await tx.opsJob.update({ where: { orderId: order.id }, data: { listCheckDue: false, listCheckReason: null, listCheckedAt: nowOf(ctx), listCheckedById: actor.id, listCheckedItems, updatedById: actor.id } });
+    // What this overwrites is kept, for the step that takes the check back.
+    const was = await tx.opsJob.findUniqueOrThrow({ where: { orderId: order.id }, select: { listCheckReason: true, listCheckedAt: true, listCheckedById: true, listCheckedItems: true } });
+    const listCheckBefore = { reason: was.listCheckReason, checkedAt: was.listCheckedAt?.toISOString() ?? null, checkedById: was.listCheckedById, items: was.listCheckedItems ?? null } as Prisma.InputJsonValue;
+    await tx.opsJob.update({ where: { orderId: order.id }, data: { listCheckDue: false, listCheckReason: null, listCheckedAt: nowOf(ctx), listCheckedById: actor.id, listCheckedItems, listCheckBefore, updatedById: actor.id } });
     const supply = (await jobSupplies(tx, [order.id])).get(order.id)!.supply;
     await noteOnJobs(tx, ctx, [{ orderId: order.id, summary: 'Operations checked the list', body: `The list was checked against the quote.\nGoods: ${supplyDetail(supply)}` }], before);
     await audit(tx, ctx, { action: 'ops.list_checked', entityType: 'OpsJob', entityId: order.id, orderId: order.id, customerId: order.customerId, summary: `${order.orderNo}: the list was checked against the quote` });
     return (await tx.jobEquipment.findMany({ where: { orderId: order.id, kind: 'GOODS' }, select: { equipmentId: true } })).map((l) => l.equipmentId);
   });
   await keepStockForJobs(ctx, items);
+}
+
+/** How a list stood before it was marked as checked, as markListChecked kept it. Nothing kept: it was to be checked, no reason given. */
+function listCheckBefore(value: unknown): { reason: string | null; checkedAt: Date | null; checkedById: string | null; items: Prisma.InputJsonValue | null } {
+  const v = value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  const at = typeof v.checkedAt === 'string' ? new Date(v.checkedAt) : null;
+  return {
+    reason: typeof v.reason === 'string' ? v.reason : null,
+    checkedAt: at && !Number.isNaN(at.getTime()) ? at : null,
+    checkedById: typeof v.checkedById === 'string' ? v.checkedById : null,
+    items: v.items === null || v.items === undefined ? null : (v.items as Prisma.InputJsonValue),
+  };
+}
+
+/**
+ * The list was marked as checked by mistake: it is to be checked again, for the reason it was to
+ * be checked before, and it says again when and against which reading it was checked before
+ * that. What was kept from stock, ordered or booked for the job since stays, as it does whenever
+ * a list is to be checked again: nothing more is kept or ordered until it is checked.
+ */
+export async function markListNotChecked(ctx: Ctx, input: { orderId: string }): Promise<void> {
+  const actor = requireOps(ctx);
+  await inTx(ctx.db, async (tx) => {
+    const { order } = await lockListOf(tx, input.orderId);
+    const job = await tx.opsJob.findUniqueOrThrow({ where: { orderId: order.id }, select: { supplyTracked: true, listCheckDue: true, listCheckedAt: true, listCheckBefore: true } });
+    if (!job.supplyTracked || job.listCheckDue || !job.listCheckedAt) throw new ConflictError('This list is not marked as checked.');
+    const before = await supplyStates(tx, [order.id]);
+    const was = listCheckBefore(job.listCheckBefore);
+    await tx.opsJob.update({
+      where: { orderId: order.id },
+      data: { listCheckDue: true, listCheckReason: was.reason, listCheckedAt: was.checkedAt, listCheckedById: was.checkedById, listCheckedItems: was.items ?? Prisma.DbNull, listCheckBefore: Prisma.DbNull, updatedById: actor.id },
+    });
+    const supply = (await jobSupplies(tx, [order.id])).get(order.id)!.supply;
+    await noteOnJobs(tx, ctx, [{ orderId: order.id, summary: 'List not checked after all', body: `The list is to be checked against the quote again.\nGoods: ${supplyDetail(supply)}` }], before);
+    await audit(tx, ctx, {
+      action: 'ops.list_unchecked',
+      entityType: 'OpsJob',
+      entityId: order.id,
+      orderId: order.id,
+      customerId: order.customerId,
+      summary: `${order.orderNo}: the list is to be checked against the quote after all`,
+      before: { checkedAt: job.listCheckedAt },
+      after: { reason: was.reason },
+    });
+  });
 }
 
 // ---------------------------------------------------------------------------

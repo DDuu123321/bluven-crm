@@ -1,6 +1,6 @@
 # Bluven CRM 设计文档（销售与运营）
 
-版本：v0.9.40
+版本：v0.9.41
 日期：2026-12-31
 范围：从线索进入到尾款到账、工单关闭的全流程，以及之后的售后。销售侧到推送运营为止，运营侧从接收订单到关闭工单，售后侧从客户来信来电到问题解决。
 
@@ -77,7 +77,7 @@ Customer（客户，人）
 | LostReason（可配置） | key, label, isActive | 丢单原因列表 |
 | LeadSource（接入渠道，可配置） | key, name, kind, intakeToken | 线索从哪条路进到系统：Bluven 网站、外部系统、CSV、手动。每个自动渠道一把接入密钥。界面上叫 Intake channel |
 | LeadOrigin（线索来源，可配置） | key, label, isActive, sortOrder | 客户是从哪里来的：Bluven 网站、合作方、购买的线索、客户转介绍、广告、来电上门、其他。销售开工时必选，合作方按它结算。界面上叫 Lead source |
-| OpsJob | orderId, caStatus, caReference, stcPlatform, stcReference, installerId, installDate, installDateConfirmedAt, deliveryMode, deliveryEta, supplyTracked, listCheckDue, listCheckReason(WRITTEN/DIFFERS/ACCEPTED_AGAIN), listCheckedAt, listCheckedById, listCheckedItems(json), purchaseStatus, rebateAppliedAt, rebateAmountCents, rebateMethod, rebateReceivedAt, balanceAskedCents, balanceChaseAskedAt, balancePaidSaidAt, balancePaidSaidById, finalAmountCents, finalReceivedOn, finalNote | 运营接收订单时建立，一张订单一条。记录运营安排的各项和完工后的尾款、补贴。balanceAskedCents 是完工时向客户要的尾款（空表示没写金额，0 表示没有待付的），balanceChaseAskedAt 是尾款转到销售手上的时间，balancePaidSaidAt 是销售说客户已付款的时间（见第 10 节）。supplyTracked 为否的是改版前的工单，仍按手选的 purchaseStatus 显示备货；listCheckDue 表示清单要对照报价单核对，listCheckReason 是为什么：接收时从报价单写的、报价单读出来和清单不一样或者有拿不准的数、用后一次提交再次接收，核对后清空，页面的核对提示按它说要看什么；listCheckedItems 记核对清单那一刻客户接受的报价单读出来的各项，照助手存下的原样（QuoteReading 的 items，不对目录），那时还没读、读不出来或一项都没列出来的为空，订单再次接收时清空；之后读出来的和它一样的（对型号之前，助手没给型号的项借用两边合起来给同一种类、同样原话的项的那一个型号，给了不止一个的不借；两边都按当时的目录对型号再比），不再因为和清单不一样要求核对（见 11.8） |
+| OpsJob | orderId, caStatus, caReference, stcPlatform, stcReference, installerId, installDate, installDateConfirmedAt, deliveryMode, deliveryEta, supplyTracked, listCheckDue, listCheckReason(WRITTEN/DIFFERS/ACCEPTED_AGAIN), listCheckedAt, listCheckedById, listCheckedItems(json), listCheckBefore(json), purchaseStatus, rebateAppliedAt, rebateAmountCents, rebateMethod, rebateReceivedAt, balanceAskedCents, balanceChaseAskedAt, balancePaidSaidAt, balancePaidSaidById, finalAmountCents, finalReceivedOn, finalNote | 运营接收订单时建立，一张订单一条。记录运营安排的各项和完工后的尾款、补贴。balanceAskedCents 是完工时向客户要的尾款（空表示没写金额，0 表示没有待付的），balanceChaseAskedAt 是尾款转到销售手上的时间，balancePaidSaidAt 是销售说客户已付款的时间（见第 10 节）。supplyTracked 为否的是改版前的工单，仍按手选的 purchaseStatus 显示备货；listCheckDue 表示清单要对照报价单核对，listCheckReason 是为什么：接收时从报价单写的、报价单读出来和清单不一样或者有拿不准的数、用后一次提交再次接收，核对后清空，页面的核对提示按它说要看什么；listCheckedItems 记核对清单那一刻客户接受的报价单读出来的各项，照助手存下的原样（QuoteReading 的 items，不对目录），那时还没读、读不出来或一项都没列出来的为空，订单再次接收时清空；之后读出来的和它一样的（对型号之前，助手没给型号的项借用两边合起来给同一种类、同样原话的项的那一个型号，给了不止一个的不借；两边都按当时的目录对型号再比），不再因为和清单不一样要求核对（见 11.8） |
 | Installer（电工名单） | name, contact, licence, isActive | 运营维护。工单上的安装工从这里选，执照号选填。停用后不再出现在下拉里，已经选了它的工单不变 |
 | Supplier（供应商名单） | name, termsDays, contact, isActive | 运营维护。termsDays 是账期天数，从下单日算。停用后新订货单不能再选 |
 | Equipment（目录） | category(PANEL/INVERTER/BATTERY/OTHER), name, priceCents, weightGrams, watts, usableWh, nominalWh, isActive | 运营维护。一个型号一条。priceCents 是单价，不含 GST；weightGrams 是单件重量，用来分摊运费。watts 是光伏板的额定功率，usableWh 和 nominalWh 是电池的可用容量和标称容量，定价页用它们算系统容量和每瓦成本。都可以空着 |
@@ -190,6 +190,11 @@ Customer（客户，人）
 | 取消订单 | Take the cancellation back | 能取消它的人：运营接受之前是负责销售或主管，之后是运营或主管。销售的订单页和运营的工单页都有 | 订单回到取消前的阶段；取消时关掉的待办重新打开；从运营收件箱撤出的提交放回去；货回到工单名下；取消时正要发给客户、被拦下的邮件重新排上，10 分钟后发出；标为待退的定金不用退了，财务收到通知 | 定金已经标为已退：财务先改回待退 |
 | 财务标记定金已退 | Not refunded after all | 财务，Payments → Refunds to pay 下面的 Refunded 一栏，列最近标为已退的 10 笔 | 回到待退，重新出现在 Refunds to pay | 无 |
 | 标记丢单 | Restore | 负责销售或主管，订单页 | 订单重新打开，闲置计时重新开始 | 无 |
+| 运营把清单标为已核对（Mark the list as checked） | Not checked after all | 运营，工单的货这一栏底下，写着哪天谁核对的那一行旁边 | 清单回到待核对，原因和点之前一样（照报价单新列的、和报价单不一样、再次接受），上一次核对的时间和人也恢复。这期间已经留的库存、已经订的货、已经约的电工和日期都保留；核对之前不再给这张工单留货、订货或约人 | 工单已经完工：先退完工 |
+| 运营记货已送去现场（Sent to the site） | Not sent to the site after all | 运营，货这一栏的 Gone out of the warehouses 里，每条记录旁边 | 这条记录删掉，货回到那个仓库的账上，仍然留给这张工单 | 工单已经完工：先退完工。仓库已停用：先重新启用 |
+| 运营记货损坏或丢失（Damaged or lost） | Not lost after all | 同上 | 这条记录删掉，货回到账上并留给工单，工单不用再补这几件。为补它们从库存多留的，还在架上的放回可用库存，马上分给等货的工单；为补它们订的货不动 | 同上 |
+| 销售把报价标为已发（Mark as sent） | Not sent after all | 负责销售或主管，Proposal & deposit 页报价那一行 | 这一版回到未发，可以再改、再删、再标；订单上没有别的已发版本时，离开方案已发阶段。标的时候附上的文件留着，可以再换 | 这一版是从 CRM 用邮件发出去的，或者 Pylon 报告已发、已签：发出去的不能退，按钮也不出现。这一版已标为客户接受，或有这一版的签字件：先退那一步 |
+| 销售标客户接受了某一版（Customer accepted） | Customer has not accepted | 同上 | 没有哪一版算作已接受。客户接受的其实是另一版时，直接在那一版上点 Customer accepted | 已有定金记录，或有这一版的签字件：先撤回定金、删除签字件 |
 
 - 这张表之外原来就能退的：定金记录的撤回、尾款到账的更正和撤回（第 10 节）、到货标错的撤回（11.8）、补贴已申请和已到账的撤回、暂缓的解除。
 - **被一步退回带走的邮件不能再点 Send again。** 这一步重新走的时候系统另写一封，按当时的资料和模板。订单的 Email 页上，这封邮件显示 Not sent 和原因。
@@ -197,7 +202,9 @@ Customer（客户，人）
 - 退回推送、拒绝、接受，都按最后一次没有被撤回的提交来算订单现在的阶段。撤回的提交留在 Handoff 页的记录里，写着谁在什么时候撤回的。
 - 接受被撤回之后再接受同一次提交：工单清单保持原样，不用重新核对，因为它就是照这次提交的报价单列的；接受之前的页面上也这样写。中间销售撤回过推送又推了一次的，是新的一次提交，清单照旧标为要重新核对（见 11.3）。是不是同一次提交，看操作日志里这次提交有没有被接受过。
 - 取消时订单上还有一次没决定的提交、而更早的一次是被运营拒绝的：取消之后订单显示运营退回（原先显示已付定金）。
-- 还没做的（下一批）：清单核对之后改回未核对；Sent to the site 和 Damaged or lost 的撤回；报价标为已发的撤回。
+- **盘点不改写。** 一步和它的退回之间盘点过那个货架的，盘点是按那一步之后的账点的，退回之后账上的数就和架上的对不上。系统不去改盘点记录，而是在结果和时间线上写明哪个仓库的什么货要重新盘点：完工点错之后退回（Counted since the job was marked done, to be counted again: …）、Sent to the site 和 Damaged or lost 的撤回（… was counted since they were said to have left: count them there again.）都这样。取消的撤回不涉及：取消不从架上销货。
+- **一键按钮被拒绝时说出是哪一条。** 以前有些按钮被拒绝时只显示“请更正标出的栏目”，而按钮没有栏目可改。现在直接显示那一条的原因，例如页面过期时点 Take 2 from Main warehouse，显示 None are free at Main warehouse.
+- 没有反向一步、也不打算做的：Remove this purchase order（没付款、没到货的订货单，确认后删除，错了重新录）；完工时记的 Used 出库记录（跟着完工一起退，不单条退）。
 
 ---
 
@@ -756,6 +763,7 @@ Pylon 未提供 e-sign 单独事件或"报价被拒"事件，报价版本以设�
 - 要核对时，清单上方 Check this list against the quote 的提示先说为什么要核对：从报价单写的（It was taken from the quote the customer accepted. …）、报价单读出来和清单不一样（The quote reads differently from this list. …）、用后一次提交再次接收（The order was accepted again with a later submission, and this list was made for an earlier one. …）。工单记着是哪一种：先标的不变，从报价单写的清单没核对又读出不一样，仍说是从报价单写的；再次接收的一律说再次接收；核对后清掉。页面上在 Where the quote and the list differ 下面列出差异，每条一个按钮：Add to the list（报价单有、清单没有）、Set to N（数量不同）、Take off（清单有、报价单没有）；拿不准的数另列（见上一条）。提示再按下面两栏列着什么指过去。读出来不一样的：有差异就说 Go through the differences below.，只有拿不准的数说 Go through the points below.，两样都没有说 Make sure it says what the quote says.。再次接收的：有差异就接着说 The differences are below.，只有拿不准的数接着说 Go through the points below.，两样都没有就不加。从报价单写的：两栏有一栏有内容就接着说 Go through the points below.。不用每条都照改，比如电工自带的货清单上可以留着。核对完点 Mark the list as checked。
 - 助手的话（notes）：要运营知道、清单上又看不出来的，比如哪一项的数量读不清、成交附带的条件；还有没读的文件，各写明原因（一份报价最多读 8 个文件，太大的、不是 PDF 或图片的也不读）。显示在 From the assistant 下面：接收前在 What the quote lists 里，核对时在 Check this list against the quote 的提示里，平时在清单最下面 The assistant read the quote … 那一行下面；上面几条时间线记录的末尾也带上。点 Read it again 之后的提示会说有几个文件没读。
 - 核对之前，这张工单不能下订货单（To order 栏里那几行是灰的），也不能约电工和定日期。
+- 核对点错了可以改回：核对之后，货这一栏底下写着哪天谁核对的（List checked against the quote on … by …），旁边是 Not checked after all。清单回到点之前的样子（见 4.5）；点的时候系统把原先的原因、上一次核对的时间和人记在 `listCheckBefore` 里，改回时照它恢复。
 - 助手没开时，清单由运营照着报价单手工列。
 
 **货源状态。** 不单独存，由工单清单、订货单行和库存记录推出来，一张工单一个：
@@ -769,6 +777,8 @@ Pylon 未提供 e-sign 单独事件或"报价被拒"事件，报价版本以设�
 | Goods arrived | 全部到齐。全部从库存出的显示 In stock，没有要到的货的显示 Nothing to order |
 
 它是运营一侧的状态，不是订单主线上的阶段。Being arranged 列表每行显示这个状态；工单六项里的 Goods 一项也按它算，到齐才算办妥。
+
+**已完工或已取消的工单不再有货源状态**（2026-12-31）。完工时没到的订货改记为给库存，留着没用的货回到可用；取消时全部放回。之后这张工单不再缺货，所以页面上不再显示 To order 之类的标签，清单每一行也不再显示还要订几件，只写货当时是怎么来的（从哪个仓库出了几件、订了几件、到了几件）。工单六项里的 Goods 算已办妥，写 Settled when the job was marked done 或 Released when the order was cancelled。原来这类工单会一直显示 To order，像是还有货要订。完工或取消被退回之后，状态照常算。
 
 **货到了才排期。** 工单处于"运营处理中"而货没到齐时，不能选安装工，不能填安装日期，也不能换成别的人或别的日期。页面上这两个框是灰的，服务端同样拦住；清单还要核对时，页面的提示和服务端的拒绝说的都是先核对清单（Once the list is checked against the quote and everything has arrived.；Check this job’s list against the quote first.），不是货没到。已经填了的可以清空。并网、STC 派单、到货方式不受影响。货到齐的那一刻，运营全体收到一条站内提醒：这张工单可以约电工和客户了。
 
@@ -807,7 +817,7 @@ Pylon 未提供 e-sign 单独事件或"报价被拒"事件，报价版本以设�
   - 数出来比留给工单的还少时不收。多半是货已经跟电工去了现场而没有登记，那要先在工单上记 Sent to the site，或者 Damaged or lost。
   - 系统分不清货是去了现场，还是确实不在了，所以由盘点的人说。留着的货里有系统自己留的，不收的同时表单里出现一个勾选项（None of them went to a site: they are not there…）；勾上再保存，差的件数从系统留的货里收回：最后接收的工单先收回，已经离开架子的不收。这些工单的时间线记一条 Stock no longer kept for the job，写明原因和件数，运营收到通知（…: stock kept for it is not there after all），它们缺的部分回到待订货。保存后的提示里也写着收回了几件。
   - 人手动留给工单的货，和为工单到了仓库的货，是那张工单的，不收回：数出来比这部分还少的，勾不勾都不收。
-- 为工单留的货离开仓库，在工单页上记：Sent to the site（送到现场或电工自取），或 Damaged or lost（损坏或丢失，必须写原因）。损坏丢失的件数工单要重新补：回到 To order，可以再订或再从库存出。从库存补时，这一行从库存出的和另有来源的加起来，可以比要的件数多出写掉的件数，Of them from stock 下面写着可以多出几件。写掉的件数算进这一单的成本（见下面）。
+- 为工单留的货离开仓库，在工单页上记：Sent to the site（送到现场或电工自取），或 Damaged or lost（损坏或丢失，必须写原因）。记错了，在 Gone out of the warehouses 里那条记录旁边点 Not sent to the site after all 或 Not lost after all 撤回（见 4.5）。损坏丢失的件数工单要重新补：回到 To order，可以再订或再从库存出。从库存补时，这一行从库存出的和另有来源的加起来，可以比要的件数多出写掉的件数，Of them from stock 下面写着可以多出几件。写掉的件数算进这一单的成本（见下面）。
 - 完工时，还留在仓库里的按工单需要的件数算用掉，多出来的回到可用。工单要的件数里，先算已经到现场的、另有来源的和已经发去现场的，不够的由留着的货补：先用这一行从库存出的那个仓库的，再按名称用别的仓库的。还没到的订货单行改记为给库存。时间线上写明用了哪个仓库的什么（Used from …）、哪些回到可用（Back in free stock at …）、哪些还在订货单上、改记为给库存（Still on order, now for stock: …）。成本仍按工单需要的件数算：这些货以后到了，从库存拿它们的工单还要再算一次货价（见下面成本里"和实际付的对不上的地方"）。点 Job done 时，确认的提示里列出为这张工单订、还没到的货（Still on order for this job: 6 × … on PO …）：同一型号的几行合成一条，件数相加，后面是它在的几张订货单，按下单先后，用逗号和 and 连起来（on PO …, PO … and PO …）；不同型号之间用分号隔开。接着说明完工之后它们改记为给库存，送到了现场的要先标到货（Once it is done, they are for stock. If they went to the site, mark them as arrived there first.）：其实已经送到现场却没标的，不先标，库存就多出了这些货。
 - 取消订单时，留给它的货回到可用：这一单从库存出的件数清零，为它订的货凡是没到现场的（没到的和到了仓库的）都改记为给库存，以后按给库存的规则走。到了现场的、发去现场的和写掉的，还记在这张订单上。时间线写一条 Stock after the cancellation，运营收到的取消通知里也有同样几行：回到可用的（Back in free stock，以这一单从那个仓库出的件数为限）、改成库存的（Now free stock，为它到了仓库的货）、还在订货单上改记为给库存的、已经在现场的、已经写掉的。
 - **完工或取消被退回时，货回到工单名下**（2026-12-31 起，见 4.5）。完工和取消这两步各在订单上留一份记录，退回时照它办，时间线上记一条 Stock after the job was opened again 或 Stock after the order was opened again：
@@ -817,7 +827,7 @@ Pylon 未提供 e-sign 单独事件或"报价被拒"事件，报价版本以设�
   - 这段时间里别的工单可能已经拿到了这些货。架子上的数盖不住各张工单留的总数时，先让系统自己留给别的工单的让出来，后接收的工单先让，那张工单的时间线上记一条，运营收到通知。人手动留给别的工单的不动；这时重新打开的工单自己让：先减它从库存出的件数，再把为它到了仓库的订货单行改回库存（Taken for other jobs since, and no longer held for this one: …），清单上这些件数回到待订货。
   - 那一步改记为库存、已经到了仓库的订货单行：架子上还有这么多可用的（不够时同样让系统留给别的工单的让出来），重新记给这张工单（Held for the job again: …）；还是不够的留作库存（Taken for other jobs since, and still stock: …）。
   - 退回不会因为货而被拒绝，对不上的部分都写在时间线上。退回之后这张工单和别的正在安排的工单一样，由系统接着留货。
-  - 局限：那一步和退回之间做过盘点的，盘点记下的调整不跟着改。例如完工点错了，货其实还在架子上，中间盘点时多出来的已经记成可用，退回之后记录上就多了这几件，再盘一次就对上了。
+  - 那一步和退回之间做过盘点的，盘点记下的调整不跟着改。例如完工点错了，货其实还在架子上，中间盘点时多出来的已经记成可用，退回之后记录上就多了这几件。这时退回的结果里提示有仓库要重新盘点，时间线上写明是哪个仓库的什么（Counted since the job was marked done, to be counted again: …），再盘一次就对上了。
 - Stock 页列每个仓库每个型号的架子上、留给工单、可用三个数；进到某个仓库可以盘点、改名、设它供哪个州的工单、停用，看留给了哪些工单、到过哪些货、盘点和出库的记录。
 
 **成本。** 运营订单页、主管的 Operations 页和财务这一单的页面上各有一栏 What this job costs us，销售看不到。金额都不含 GST，只算成本，不算毛利。
@@ -1157,6 +1167,7 @@ Pylon 未提供 e-sign 单独事件或"报价被拒"事件，报价版本以设�
 
 ## 变更记录
 
+- v0.9.41（2026-12-31）：退回的第二批，和已关闭工单的货。4.5 的表加五行：清单核对（Not checked after all）、货已送去现场和损坏丢失（Not sent to the site after all、Not lost after all）、报价标为已发（Not sent after all）、客户接受某一版（Customer has not accepted）；加三条：盘点不改写而是提示重新盘点，一键按钮被拒绝时说出是哪一条，哪些没有反向一步。3.2 的 OpsJob 加 listCheckBefore。11.8：核对可以改回；已完工或已取消的工单不再显示货源状态和待订件数，Goods 一项算已办妥；出库记录可以撤回；完工退回的那条局限改成提示重新盘点。
 - v0.9.40（2026-12-31）：每一步都能退回。业务方指出很多按钮一点就改不回来，而有时只是点错了。新增 4.5：推送可以由销售撤回，拒绝、退回、接受、完工可以由运营撤回，取消可以由能取消它的人撤回，定金已退可以由财务改回，丢单由负责销售自己恢复（原来只有主管）。跟着接受和完工自动发的邮件都等 10 分钟再发，这期间退回就不发（欢迎信原来是马上发）；被退回带走的邮件不能再手动发。3.2 的 Order 加 undo；4.2、第 10 节的 Refunds to pay、11.2 的按钮、11.3、11.4 跟着改；11.8 加一条：完工或取消被退回时货怎样回到工单名下。数据库只加一栏（Order.undo）。
 - v0.9.33（2026-12-26）：客户来消息时让人看得见。新的 13.1：页头的铃铛、右下角的弹出、浏览器标签上的未读数、列表和订单上的标记、打开就算看过、桌面提醒。7.1 补三条给谁的规则：订单没有销售时通知主管，写给运营的信在任何阶段都通知运营，写给运营而要认领的信通知主管。没有改数据库。
 - v0.9.39（2026-12-30）：尾款和状态。第 1 节流程第 6 步、第 2 节销售的范围；3.2 OpsJob 加 balanceAskedCents、balancePaidSaidAt；新增 4.4“状态与节点”；第 9 节：连上 Pylon 后不再手工添加报价版本；第 10 节“尾款”重写：完工时在感谢信里向客户要尾款，合规证书不再卡尾款，到期没付自动转给销售，销售说客户已付由运营或财务核对，实收金额必填，到账可以更正和撤销，发票出错不连累到账；11.2 的列表、待办和按钮跟着改；11.4 感谢信改为 Thank you and balance；11.5、11.6 的提醒和通知；11.7 改为“推送之后销售看得到什么”：销售只读地看工单进度。订货单加预计到货日（expectedOn）。设备目录加额定功率和电池容量（watts、usableWh、nominalWh），定价页选了设备自动带出容量和进价，见 `docs/pricing-rules.md`。

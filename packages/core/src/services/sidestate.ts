@@ -325,7 +325,8 @@ export async function restoreCancelled(ctx: Ctx, input: { orderId: string }): Pr
     const backInInbox = !!withdrawn && (await tx.handoffPackage.count({ where: { orderId: order.id, version: { gt: withdrawn.version } } })) === 0;
     if (withdrawn && backInInbox) await tx.handoffPackage.update({ where: { id: withdrawn.id }, data: { decision: 'PENDING', decidedById: null, decidedAt: null, returnReason: '' } });
     if (record && record.tasks.length > 0) await tx.task.updateMany({ where: { id: { in: record.tasks }, orderId: order.id, status: 'CANCELLED' }, data: { status: 'OPEN' } });
-    const stock = was.opsJob ? await reclaimGoods(tx, ctx, order.id, record, locked, 'An order that held these goods was cancelled by mistake, and is open again.') : [];
+    // A cancellation books nothing off the shelves, so no count made in between is put wrong by taking it back.
+    const stock = was.opsJob ? (await reclaimGoods(tx, ctx, order.id, record, locked, 'An order that held these goods was cancelled by mistake, and is open again.')).said : [];
     // What was on its way to the customer when the order was cancelled goes after all.
     const notices = await requeueNotices(tx, order.id, record?.notices ?? [], afterNoticeDelay(now));
     const told = [was.cancelNote ? `It had said: ${was.cancelNote}` : '', notices > 0 ? 'What was on its way to the customer when the order was cancelled goes out in a few minutes.' : ''];

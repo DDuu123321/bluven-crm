@@ -5,14 +5,14 @@
 // of it (supply.ts). Operations' side only.
 import type { DbOrTx } from '@bluven/db';
 import { actorId, inTx, nowOf, type Ctx, type UserActor } from '../context';
-import { AU_STATES, STOCK_REASON_LABEL, can, fullName, stockKey, supplyDetail, type EquipmentCategory, type StockReason } from '../domain';
+import { AU_STATES, STOCK_REASON_LABEL, can, fullName, keptWithin, stockKey, supplyDetail, type EquipmentCategory, type StockReason } from '../domain';
 import { ConflictError, FieldErrors, ForbiddenError, NotFoundError, ValidationError } from '../errors';
 import { newId } from '../ids';
 import { audit } from './audit';
 import { lockItems, lockJobs, noteOnJobs, times } from './joblist';
 import { lockForOperations } from './operations';
 import { giveBackKeptStock, itemsWaitedFor, jobsKeptFor, keepStockForJobs, type KeptForJobs } from './stockkeep';
-import { jobSupplies, loadStockBalances, supplyStates } from './supply';
+import { countedSince, jobSupplies, loadStockBalances, supplyStates } from './supply';
 
 function requireOps(ctx: Ctx): UserActor {
   if (ctx.actor.kind !== 'user' || !can(ctx.actor, 'ops.handoffs')) throw new ForbiddenError('Only operations keeps the stock.');
@@ -385,4 +385,76 @@ export async function recordHeldGoodsOut(ctx: Ctx, input: HeldGoodsOutInput): Pr
     });
   });
   if (reason === 'LOST') await keepStockForJobs(ctx, [input.equipmentId]);
+}
+
+export interface GoodsOutTakenBack {
+  warehouse: string;
+  /** The shelf was counted after the goods were said to have left it: it is to be counted again. */
+  countAgain: boolean;
+}
+
+/**
+ * Goods were said to have left a warehouse for a job by mistake: sent to the site, or damaged or
+ * lost. The entry is taken out, so they are on the shelf again and held for the job. A write-off
+ * taken back: the job no longer needs that many again, so what its line took from stock to
+ * replace them is free again, as far as it has not left the shelf, and goes to the jobs that wait
+ * for it. While the job is being arranged: a job that is done has used its goods, and "done" is
+ * taken back first. A count is not rewritten: where the shelf was counted since, the result says
+ * to count it again.
+ */
+export async function takeBackGoodsOut(ctx: Ctx, input: { orderId: string; movementId: string }): Promise<GoodsOutTakenBack> {
+  const actor = requireOps(ctx);
+  const where = { id: input.movementId, orderId: input.orderId, reason: { in: ['SENT', 'LOST'] } };
+  let replaced: string | null = null;
+  const result = await inTx(ctx.db, async (tx) => {
+    const order = await lockForOperations(tx, input.orderId, ['IN_PROGRESS']);
+    const found = await tx.stockMovement.findFirst({ where, select: { equipmentId: true } });
+    if (!found) throw new NotFoundError('This entry is no longer there.');
+    await lockItems(tx, [found.equipmentId]);
+    // Read again now that the item is locked.
+    const movement = await tx.stockMovement.findFirst({ where, include: { equipment: { select: { name: true } }, warehouse: { select: { name: true, isActive: true } } } });
+    if (!movement) throw new NotFoundError('This entry is no longer there.');
+    if (!movement.warehouse.isActive) throw new ConflictError(`${movement.warehouse.name} is no longer in use. Switch it on again first.`);
+    const lost = movement.reason === 'LOST';
+    const quantity = 0 - movement.quantity;
+    const before = await supplyStates(tx, [order.id]);
+    await tx.stockMovement.delete({ where: { id: movement.id } });
+
+    // A write-off taken back: the line takes no more from stock than the job needs now. Never units that have left the shelf.
+    let freed = 0;
+    const line = lost ? await tx.jobEquipment.findUnique({ where: { orderId_equipmentId: { orderId: order.id, equipmentId: movement.equipmentId } } }) : null;
+    if (line && line.fromStock > 0 && line.stockWarehouseId) {
+      const stillLost = await tx.stockMovement.aggregate({ where: { orderId: order.id, equipmentId: movement.equipmentId, reason: 'LOST' }, _sum: { quantity: true } });
+      const wanted = keptWithin({ quantity: line.quantity, fromStock: line.fromStock, otherSupply: line.otherSupply }, 0 - (stillLost._sum.quantity ?? 0));
+      const held = (await loadStockBalances(tx, { equipmentIds: [movement.equipmentId], warehouseId: line.stockWarehouseId })).get(stockKey(movement.equipmentId, line.stockWarehouseId))?.heldBy.get(order.id) ?? 0;
+      freed = Math.max(0, Math.min(line.fromStock - wanted, held));
+      if (freed > 0) await tx.jobEquipment.update({ where: { id: line.id }, data: { fromStock: line.fromStock - freed, ...(line.fromStock - freed === 0 ? { stockWarehouseId: null } : {}), updatedById: actor.id } });
+    }
+
+    const countAgain = await countedSince(tx, movement, movement.createdAt);
+    const goods = times(quantity, movement.equipment.name);
+    const supply = (await jobSupplies(tx, [order.id])).get(order.id)!.supply;
+    const body = [
+      `Back on the shelf at ${movement.warehouse.name}, held for the job: ${goods}`,
+      ...(freed > 0 ? [`No longer taken from stock to replace them: ${times(freed, movement.equipment.name)}`] : []),
+      ...(lost ? [`Goods: ${supplyDetail(supply)}`] : []),
+      ...(countAgain ? [`${movement.warehouse.name} was counted since they were said to have left: count them there again.`] : []),
+    ];
+    await noteOnJobs(tx, ctx, [{ orderId: order.id, summary: lost ? 'Goods not damaged or lost after all' : 'Goods not sent to the site after all', body: body.join('\n') }], before);
+    await audit(tx, ctx, {
+      action: lost ? 'stock.lost_undone' : 'stock.sent_undone',
+      entityType: 'OpsJob',
+      entityId: order.id,
+      orderId: order.id,
+      customerId: order.customerId,
+      summary: `${order.orderNo}: ${lost ? 'not damaged or lost after all' : 'not sent to the site after all'}, back at ${movement.warehouse.name}: ${goods}`,
+      before: { equipment: movement.equipment.name, warehouse: movement.warehouse.name, quantity, note: movement.note, at: movement.createdAt },
+      after: { freed, countAgain },
+    });
+    if (freed > 0) replaced = movement.equipmentId;
+    return { warehouse: movement.warehouse.name, countAgain };
+  });
+  // What the line no longer takes is free: for the jobs that wait for it.
+  if (replaced) await keepStockForJobs(ctx, [replaced]);
+  return result;
 }

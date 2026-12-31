@@ -50,7 +50,7 @@ export async function OperationsTab({ ctx, user, orderId }: { ctx: Ctx; user: Se
               <CardHeader
                 title={t('What the customer bought')}
                 description={t('Everything on the quote, and how the goods come: ordered, from stock or another way. The electrician and the date are booked once all of them are here.')}
-                actions={<SupplyBadge state={view.supply.state} label={supplyLabel(view.supply.supply)} />}
+                actions={view.supply.closed ? undefined : <SupplyBadge state={view.supply.state} label={supplyLabel(view.supply.supply)} />}
               />
               <SupplyLines supply={view.supply} />
             </Card>

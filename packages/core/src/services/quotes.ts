@@ -252,6 +252,43 @@ export async function markQuoteSent(ctx: Ctx, input: { quoteId: string; sentAt?:
 }
 
 /**
+ * A version was marked as sent by mistake: it has not gone to the customer. Only where a person
+ * marked it: one that went out in an e-mail from the CRM, or that Pylon reports as sent or
+ * signed, did go, and that cannot be taken back. Not while the customer's acceptance or a signed
+ * copy stands on it. The order is "Proposal sent" only while another version is out; the file
+ * that was attached with the mark stays the version's file, and can be replaced again.
+ */
+export async function markQuoteNotSent(ctx: Ctx, input: { quoteId: string }): Promise<void> {
+  const found = await loadQuote(ctx, input.quoteId);
+  await inTx(ctx.db, async (tx) => {
+    const order = await lockOrderForWork(tx, ctx, found.orderId, 'Quote');
+    const quote = await tx.quote.findUniqueOrThrow({ where: { id: found.id }, include: { contracts: { where: { voidedAt: null }, select: { id: true } } } });
+    if (!quote.sentAt) throw new ConflictError('This version is not marked as sent.');
+    if (quote.sentVia === 'EMAIL') throw new ConflictError('This version went to the customer in an e-mail from the CRM. That cannot be taken back.');
+    if (quote.sentVia === 'PYLON') throw new ConflictError('Pylon reports this proposal as sent to the customer. That is not taken back here.');
+    if (quote.contracts.length > 0) throw new ConflictError('The signed copy on record is of this version. Remove the signed copy first.');
+    if (quote.isAccepted) throw new ConflictError('This version is marked as the one the customer accepted. Take that back first.');
+    await tx.quote.update({ where: { id: quote.id }, data: { sentAt: null, sentVia: null } });
+    // The order was quoted when its first version went out: now that is the first of the others, or never.
+    const first = await tx.quote.findFirst({ where: { orderId: order.id, sentAt: { not: null } }, orderBy: { sentAt: 'asc' }, select: { sentAt: true } });
+    await tx.order.update({ where: { id: order.id }, data: { quotedAt: first?.sentAt ?? null } });
+    await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'QUOTE', summary: `${describe(quote)} marked as not sent after all`, payload: { quoteId: quote.id } });
+    await touchStaffActivity(tx, ctx, order);
+    await syncOrderStage(tx, ctx, order.id);
+    await audit(tx, ctx, {
+      action: 'quote.unsent',
+      entityType: 'Quote',
+      entityId: quote.id,
+      orderId: order.id,
+      customerId: order.customerId,
+      summary: `${order.orderNo}: quote v${quote.version} marked as not sent after all`,
+      before: { sentAt: quote.sentAt, sentVia: quote.sentVia },
+      after: { sentAt: null, quotedAt: first?.sentAt ?? null },
+    });
+  });
+}
+
+/**
  * Says which version the customer went ahead with. It is the one operations works from. The
  * deposit form asks for it; this is for correcting the choice afterwards.
  */
@@ -281,6 +318,35 @@ export async function acceptQuoteInTx(tx: Tx, ctx: Ctx, order: OrderState, quote
     summary: `${order.orderNo}: quote v${quote.version} marked as accepted`,
     before: { acceptedVersion: previous?.version ?? null },
     after: { acceptedVersion: quote.version },
+  });
+}
+
+/**
+ * The customer has not accepted this version after all, and none is the accepted one. Where they
+ * accepted another, that one is marked instead. Not while a signed copy or a deposit on record
+ * says which version they went ahead with.
+ */
+export async function markQuoteNotAccepted(ctx: Ctx, input: { quoteId: string }): Promise<void> {
+  const found = await loadQuote(ctx, input.quoteId);
+  await inTx(ctx.db, async (tx) => {
+    const order = await lockOrderForWork(tx, ctx, found.orderId, 'Quote');
+    const quote = await tx.quote.findUniqueOrThrow({ where: { id: found.id }, include: { contracts: { where: { voidedAt: null }, select: { id: true } } } });
+    if (!quote.isAccepted) throw new ConflictError('This version is not marked as the one the customer accepted.');
+    if (quote.contracts.length > 0) throw new ConflictError('The signed copy on record is of this version. Remove the signed copy first.');
+    if (order.deposit !== 'NONE') throw new ConflictError('A deposit is on record for the version the customer accepted. Withdraw the deposit first, or mark the version they did accept.');
+    await tx.quote.update({ where: { id: quote.id }, data: { isAccepted: false } });
+    await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'QUOTE', summary: `${describe(quote)} marked as not accepted after all`, payload: { quoteId: quote.id } });
+    await touchStaffActivity(tx, ctx, order);
+    await audit(tx, ctx, {
+      action: 'quote.unaccept',
+      entityType: 'Quote',
+      entityId: quote.id,
+      orderId: order.id,
+      customerId: order.customerId,
+      summary: `${order.orderNo}: quote v${quote.version} marked as not accepted after all`,
+      before: { acceptedVersion: quote.version },
+      after: { acceptedVersion: null },
+    });
   });
 }
 

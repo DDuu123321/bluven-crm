@@ -46,9 +46,13 @@ spending alert.
   done" are taken back by operations; a cancellation by whoever could cancel; a refund marked as
   paid is set back by finance; a lost order is restored by its salesperson. The goods of a job
   that is open again come back to it, and the e-mails that follow an acceptance and a job done
-  wait ten minutes, so that a step taken back in that time is never seen by the customer. Still
-  to come from the same request: the way back for the steps on goods (a list marked as checked,
-  goods sent to the site or written off), a workbench per role and the pages laid out anew.
+  wait ten minutes, so that a step taken back in that time is never seen by the customer. The
+  steps on goods followed the same day: a list marked as checked, goods sent to the site or
+  written off, a proposal marked as sent and a version marked as accepted are each taken back
+  where they were made. A count is never rewritten: where a shelf was counted in between, the
+  result says what to count again. A job that is done or cancelled no longer says that goods are
+  to order. Still to come from the same request: a workbench per role and the pages laid out
+  anew.
 - **Deployed on Railway on 20 December:** in a project of its own, on the Hobby plan, in Southeast
   Asia, from the `main` branch. On the temporary address: the four start-up markers, the first
   admin, sign-in and password change, the audit log with the right visitor address, a lead, uploads
