@@ -59,7 +59,10 @@ spending alert.
   or an installation cost. After-sales read what customers asked, and a request passed on to
   operations or to a salesperson is on their workbench as well. The managers' side lists the
   orders to look at: past their day, sent back, or left alone for long. The former Dashboard is
-  now called Reports. Still to come from the same request: the pages laid out anew.
+  now called Reports. The status is the same one on every role's pages: the job page of
+  operations, the order pages of finance and after-sales and their lists show what the
+  salesperson reads, with the same line of milestones. Still to come from the same request: the
+  pages laid out anew.
 - **Deployed on Railway on 20 December:** in a project of its own, on the Hobby plan, in Southeast
   Asia, from the `main` branch. On the temporary address: the four start-up markers, the first
   admin, sign-in and password change, the audit log with the right visitor address, a lead, uploads

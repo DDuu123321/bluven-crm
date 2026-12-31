@@ -15,6 +15,7 @@ import {
   dismissSender,
   getCustomerCard,
   getCustomerTimeline,
+  getOrderStanding,
   getOrderTimeline,
   getRequest,
   getOrderInvoices,
@@ -225,6 +226,35 @@ describe('the list of customers', () => {
     expect(await getCustomerTimeline(as(sue), c.miaId)).toEqual([]);
     expect((await getCustomerTimeline(as(w.sam), c.miaId)).length).toBeGreaterThan(0);
     expect((await getCustomerTimeline(as(sue), c.janeId)).some((a) => a.orderId === c.jane)).toBe(true);
+  });
+
+  it('says how far an order is to whoever may open it, and only its stage to anybody else', async () => {
+    const c = await customers();
+    const first = async (who: TestUser, customerId: string) => (await getCustomerCard(as(who, w.clock), customerId)).orders[0]!;
+    // After-sales knows that Mia is being sold to, and no more. Her salesperson and a manager read how far the sale is.
+    expect(await first(sue, c.miaId)).toMatchObject({ stage: 'PROPOSAL_SENT', opens: false, status: null });
+    for (const who of [w.sam, w.manager]) expect((await first(who, c.miaId)).status).toMatchObject({ key: 'PROPOSAL_SENT', label: 'Proposal sent', holder: 'CUSTOMER' });
+    // A job everybody may open reads the same for all of them, on the customer's page and in the list.
+    const said = await Promise.all([sue, w.ops, w.sam, w.manager].map(async (who) => (await first(who, c.janeId)).status));
+    expect(said[0]).toMatchObject({ key: 'LIST_TO_CHECK', label: 'List to check', holder: 'OPERATIONS' });
+    for (const status of said) expect(status).toEqual(said[0]);
+    const [row] = (await listCustomers(as(sue, w.clock), { view: 'all', q: 'jane' })).rows;
+    expect(row!.orders[0]!.status).toEqual(said[0]);
+    const [mia] = (await listCustomers(as(sue, w.clock), { view: 'sales', q: '0498 765 432' })).rows;
+    expect(mia!.orders[0]).toMatchObject({ id: c.mia, status: null });
+  });
+
+  it('gives every role that may open an order the same status and milestones', async () => {
+    const c = await customers();
+    // Tom's job is done and the balance is open: after-sales, operations, finance, the salesperson and a manager read one thing.
+    const standings = await Promise.all([sue, w.ops, w.fin, w.sam, w.manager].map((who) => getOrderStanding(as(who, w.clock), c.tom)));
+    expect(standings[0]!.status).toMatchObject({ key: 'BALANCE_DUE', label: 'Installed, balance due', holder: 'CUSTOMER' });
+    expect(standings[0]!.milestones.map((m) => `${m.key} ${m.state}`)).toEqual(['LEAD DONE', 'PROPOSAL DONE', 'DEPOSIT DONE', 'HANDOVER DONE', 'GOODS DONE', 'INSTALLATION DONE', 'BALANCE NEXT']);
+    for (const standing of standings) expect(standing).toEqual(standings[0]);
+    // Nobody reads it of an order that is not theirs to open: another salesperson, and after-sales while it is being sold.
+    await expect(getOrderStanding(as(w.alex, w.clock), c.tom)).rejects.toMatchObject({ code: 'not_found' });
+    await expect(getOrderStanding(as(sue, w.clock), c.mia)).rejects.toMatchObject({ code: 'not_found' });
+    await expect(getOrderStanding(as(w.ops, w.clock), c.mia)).rejects.toMatchObject({ code: 'not_found' });
   });
 
   it('takes a new telephone number or address from after-sales, under the rules sales has', async () => {

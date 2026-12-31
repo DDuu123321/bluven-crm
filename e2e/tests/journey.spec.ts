@@ -329,7 +329,11 @@ test('operations accepts the order, arranges the job and marks it as done', asyn
   await accept.getByLabel('The deposit of $1,850.00 has arrived in the account').check();
   await accept.getByRole('button', { name: 'Accept order' }).click();
   await expect(page.getByText(/^Accepted /).first()).toBeVisible();
-  await expectStage(page, 'With operations');
+  // The job reads what everybody reads for it from here on: the status, and the milestones it has passed.
+  await expectStage(page, 'List to check');
+  const line = page.getByRole('list', { name: 'Order progress' });
+  await expect(line.getByRole('listitem')).toHaveText([/^Lead/, /^Proposal/, /^Deposit/, /^Handover/, /Goods$/, /Installation$/, /Balance$/]);
+  await expect(line.locator('[aria-current=step]')).toHaveText(/Goods$/);
   // The first thing on the page is what there is to do now. What has to wait is said apart from it.
   const todo = page.locator('#todo');
   await expect(todo.getByRole('link', { name: 'Apply for the connection approval' })).toBeVisible();
@@ -449,7 +453,10 @@ test('operations accepts the order, arranges the job and marks it as done', asyn
   await expect(page.getByText('4 Mar 2030', { exact: true })).toBeVisible();
   // Ordered is not here: the job still waits.
   await page.goto('/ops?tab=jobs');
-  await expect(page.getByRole('row').filter({ hasText: orderNo }).getByText('Ordered', { exact: true })).toBeVisible();
+  const waitingRow = page.getByRole('row').filter({ hasText: orderNo });
+  await expect(waitingRow.getByText('Waiting for goods', { exact: true })).toBeVisible();
+  await expect(waitingRow.getByText('Expected 4 Mar 2030')).toBeVisible();
+  await expect(waitingRow.getByText('Next move: The supplier')).toBeVisible();
   // The salesperson reads that the goods are on order, and when they are expected: nothing more.
   const waiting = await signIn(browser, 'sam');
   await waiting.page.goto(orderUrl);
@@ -604,7 +611,9 @@ test('operations accepts the order, arranges the job and marks it as done', asyn
   await page.goto('/ops?tab=installed');
   await expect(page.getByRole('cell', { name: orderNo })).toBeVisible();
   await expect(page.getByText('Received', { exact: true })).toBeVisible();
-  await expect(page.getByText('With the salesperson', { exact: true })).toBeVisible();
+  // The balance reads as it does for the salesperson and for finance.
+  await expect(page.getByRole('row').filter({ hasText: orderNo }).getByText('Balance with sales', { exact: true })).toBeVisible();
+  await expect(page.getByRole('row').filter({ hasText: orderNo }).getByText('Next move: Sales')).toBeVisible();
   // The list of electricians has the one who was added from the job.
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Electricians' }).click();
   await expect(page.getByRole('row').filter({ hasText: 'Joe Volt' }).getByText('0400 111 222')).toBeVisible();
@@ -796,8 +805,16 @@ test('finance confirms the final payment and the job is closed', async ({ browse
   const finSections = fin.page.getByRole('navigation', { name: 'Sections' });
   await finSections.getByRole('link', { name: /Balances due\s*1/ }).click();
   const due = fin.page.getByRole('row').filter({ hasText: orderNo });
-  await expect(due.getByText('With the salesperson', { exact: true })).toBeVisible();
+  await expect(due.getByText('Balance with sales', { exact: true })).toBeVisible();
   await expect(fin.page.getByText('$16,650.00').first()).toBeVisible();
+  // The order's own page says the same, with the milestones that are behind it.
+  await fin.page.goto(orderUrl.replace('/orders/', '/finance/orders/'));
+  await expectStage(fin.page, 'Balance with sales');
+  const finLine = fin.page.getByRole('list', { name: 'Order progress' });
+  await expect(finLine.locator('[aria-current=step]')).toHaveText(/Balance$/);
+  await expect(finLine.getByRole('listitem').filter({ hasText: 'Installation' })).toContainText(/\d{4}/);
+  await shot(fin.page, '89-finance-reads-the-status');
+  await fin.page.goto('/finance?tab=final');
 
   // ---- the customer tells the salesperson that the money is on its way: accounts are asked to look
   const teller = await signIn(browser, 'sam');
@@ -814,7 +831,8 @@ test('finance confirms the final payment and the job is closed', async ({ browse
   await teller.context.close();
 
   await fin.page.reload();
-  await expect(due.getByText('To check: sales says it is paid')).toBeVisible();
+  await expect(due.getByText('Balance to check', { exact: true })).toBeVisible();
+  await expect(due.getByText('The salesperson says it is paid')).toBeVisible();
   await shot(fin.page, '68-finance-balance-to-check');
   await due.getByRole('button', { name: 'Final payment received' }).click();
   const dialog = fin.page.getByRole('dialog');

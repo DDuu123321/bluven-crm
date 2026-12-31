@@ -1,12 +1,13 @@
 import Form from 'next/form';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { JOB_KIND_LABEL, formatDollars, formatPercent, getConfig, getPricingStandard, isManager, listOrderPricing, listPricedEquipment, localDateString, seesPricing, standardGaps, startPricing, type OrderPricingRow } from '@bluven/core';
+import { JOB_KIND_LABEL, formatDollars, formatPercent, getConfig, getPricingStandard, isManager, listOrderPricing, listPricedEquipment, localDateString, orderStatuses, seesPricing, standardGaps, startPricing, type Ctx, type OrderPricingRow, type OrderStatus } from '@bluven/core';
 import { t } from '#i18n';
 import { StandardGaps } from '@/components/order-pricing';
 import { PricingCalculator } from '@/components/pricing';
 import { StandardFigures } from '@/components/pricing-standard';
-import { Badge, Card, EmptyState, Input, PageHeader, Pagination, StageBadge, Table, Tabs, Td, buttonClass } from '@/components/ui';
+import { StandingBadge } from '@/components/status';
+import { Badge, Card, EmptyState, Input, PageHeader, Pagination, Table, Tabs, Td, buttonClass } from '@/components/ui';
 import { fmtDate } from '@/lib/fmt';
 import { one, withParams } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
@@ -38,7 +39,7 @@ export default async function PricingPage({ searchParams }: { searchParams: Prom
         <div className="space-y-4">
           <StandardGaps missing={standardGaps(standard).length > 0} />
           {tab === 'orders' ? (
-            <EveryOrder result={await listOrderPricing(ctx, { q: one(sp.q), page: Number(one(sp.page) ?? '1') || 1 })} q={one(sp.q) ?? ''} orderHref={(id) => `${isManager(user) ? '/orders' : '/finance/orders'}/${id}?tab=pricing`} />
+            <EveryOrder ctx={ctx} result={await listOrderPricing(ctx, { q: one(sp.q), page: Number(one(sp.page) ?? '1') || 1 })} q={one(sp.q) ?? ''} orderHref={(id) => `${isManager(user) ? '/orders' : '/finance/orders'}/${id}?tab=pricing`} />
           ) : (
             <PricingCalculator start={startPricing(standard, localDateString(new Date(), getConfig().timeZone), null)} standard={standard} catalogue={await listPricedEquipment(ctx)} />
           )}
@@ -48,7 +49,9 @@ export default async function PricingPage({ searchParams }: { searchParams: Prom
   );
 }
 
-function EveryOrder({ result, q, orderHref }: { result: Awaited<ReturnType<typeof listOrderPricing>>; q: string; orderHref: (id: string) => string }) {
+async function EveryOrder({ ctx, result, q, orderHref }: { ctx: Ctx; result: Awaited<ReturnType<typeof listOrderPricing>>; q: string; orderHref: (id: string) => string }) {
+  // How far each order is, in the words everybody reads for it.
+  const statuses = await orderStatuses(ctx.db, result.rows.map((row) => row.orderId), new Date());
   return (
     <>
       <Form action="/pricing" className="flex flex-wrap items-end gap-2">
@@ -74,7 +77,7 @@ function EveryOrder({ result, q, orderHref }: { result: Awaited<ReturnType<typeo
         ) : (
           <Table head={[t('Order'), t('Customer'), t('Job|pricing'), t('Price for the customer'), t('Gross profit, ex GST'), t('Contribution'), t('Lowest advised price'), t('Worked out from')]}>
             {result.rows.map((row) => (
-              <OrderRow key={row.orderId} row={row} href={orderHref(row.orderId)} />
+              <OrderRow key={row.orderId} row={row} status={statuses.get(row.orderId)} href={orderHref(row.orderId)} />
             ))}
           </Table>
         )}
@@ -84,7 +87,7 @@ function EveryOrder({ result, q, orderHref }: { result: Awaited<ReturnType<typeo
   );
 }
 
-function OrderRow({ row, href }: { row: OrderPricingRow; href: string }) {
+function OrderRow({ row, status, href }: { row: OrderPricingRow; status: OrderStatus | undefined; href: string }) {
   const r = row.outcome.ok ? row.outcome.result : null;
   const size = [row.inputs.pvWatts ? `${row.inputs.pvWatts / 1000} kW` : '', row.inputs.batteryKwh ? `${row.inputs.batteryKwh} kWh` : ''].filter(Boolean).join(' + ');
   const below = !!r?.warnings.includes('BELOW_FLOOR');
@@ -96,7 +99,7 @@ function OrderRow({ row, href }: { row: OrderPricingRow; href: string }) {
           {row.orderNo}
         </Link>
         <div className="mt-1">
-          <StageBadge stage={row.stage} sideState={row.sideState} />
+          <StandingBadge status={status} stage={row.stage} sideState={row.sideState} />
         </div>
       </Td>
       <Td className="max-w-52 whitespace-normal text-slate-900">{row.customerName}</Td>

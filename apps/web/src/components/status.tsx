@@ -1,10 +1,10 @@
 // Where an order stands, shown the same way everywhere: the status as a chip, the milestones as a
 // line, and what operations has arranged as a read-only summary for whoever sold the job.
-import { CA_STATUS_LABEL, HOLDER_LABEL, formatCents, isOurMove, type MilestoneStep, type OrderProgress, type OrderStatus } from '@bluven/core';
+import { CA_STATUS_LABEL, HOLDER_LABEL, formatCents, isOurMove, type MilestoneStep, type OrderProgress, type OrderStage, type OrderStatus, type SideState } from '@bluven/core';
 import { Check } from 'lucide-react';
 import { retell, t } from '#i18n';
 import { fmtDate, formatDateOnly } from '@/lib/fmt';
-import { Badge, Card, CardBody, CardHeader, Dl, cx } from './ui';
+import { Badge, Card, CardBody, CardHeader, Dl, StageBadge, cx } from './ui';
 
 type Tone = 'slate' | 'blue' | 'green' | 'amber' | 'red' | 'violet';
 
@@ -23,6 +23,14 @@ export function StatusChip({ status }: { status: OrderStatus }) {
       {t(status.label)}
     </Badge>
   );
+}
+
+/**
+ * How far an order is, on a line that names it. The status, for whoever may open the order;
+ * somebody who only knows that the order exists reads its stage and no more.
+ */
+export function StandingBadge({ status, stage, sideState }: { status: OrderStatus | null | undefined; stage: OrderStage; sideState?: SideState }) {
+  return status ? <StatusChip status={status} /> : <StageBadge stage={stage} sideState={sideState} />;
 }
 
 /** The status with what is known beyond it, and whose move it is: for a row of a list. */

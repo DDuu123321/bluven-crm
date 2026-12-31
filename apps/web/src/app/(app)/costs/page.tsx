@@ -1,9 +1,10 @@
 import Form from 'next/form';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { JOB_COST_KINDS, JOB_COST_KIND_SHORT, JOB_COST_LISTS, JOB_COST_PAGE, can, financeHref, formatCents, getConfig, installationCostMissingCount, listJobCosts, localDateString, parseDateOnly, seesCosts, type JobCostList, type JobCostRow } from '@bluven/core';
+import { JOB_COST_KINDS, JOB_COST_KIND_SHORT, JOB_COST_LISTS, JOB_COST_PAGE, can, financeHref, formatCents, getConfig, installationCostMissingCount, listJobCosts, localDateString, orderStatuses, parseDateOnly, seesCosts, type JobCostList, type JobCostRow } from '@bluven/core';
 import { retell, t } from '#i18n';
-import { Badge, Card, CardHeader, EmptyState, Input, PageHeader, StageBadge, Stat, Table, Tabs, Td, buttonClass } from '@/components/ui';
+import { StandingBadge } from '@/components/status';
+import { Badge, Card, CardHeader, EmptyState, Input, PageHeader, Stat, Table, Tabs, Td, buttonClass } from '@/components/ui';
 import { fmtDate, formatDateOnly } from '@/lib/fmt';
 import { one, withParams } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
@@ -35,6 +36,8 @@ export default async function CostsPage({ searchParams }: { searchParams: Promis
   const asked = { from: parseDateOnly(one(sp.from) ?? '') ? one(sp.from)! : daysAgo(89), to: parseDateOnly(one(sp.to) ?? '') ? one(sp.to)! : today };
   const period = asked.from <= asked.to ? asked : { from: asked.to, to: asked.from };
   const [{ rows, more }, missing] = await Promise.all([listJobCosts(ctx, { list, ...(list === 'CLOSED' ? period : {}) }), installationCostMissingCount(ctx.db)]);
+  // How far each job is, in the words everybody reads for it.
+  const statuses = await orderStatuses(ctx.db, rows.map((r) => r.orderId), now);
   const enters = can(user, 'finance.costs');
   const orderLink = (id: string) => (enters ? `${financeHref(id)}?tab=cost` : can(user, 'ops.handoffs') ? `/ops/orders/${id}?tab=goods#cost` : `/orders/${id}?tab=operations#cost`);
   const incomplete = rows.filter((r) => r.warnings.length > 0).length;
@@ -104,7 +107,7 @@ export default async function CostsPage({ searchParams }: { searchParams: Promis
                     {r.orderNo}
                   </Link>
                   <div className="mt-1">
-                    <StageBadge stage={r.stage} sideState={r.sideState} />
+                    <StandingBadge status={statuses.get(r.orderId)} stage={r.stage} sideState={r.sideState} />
                   </div>
                 </Td>
                 <Td className="max-w-60">

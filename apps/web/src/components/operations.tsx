@@ -313,18 +313,6 @@ export function NoticeList({ notices, pausedUntil, retry }: { notices: NoticeVie
   );
 }
 
-/** How an open balance stands: whose move it is, and since when or by when. */
-export function BalanceState({ b }: { b: { dueOn: Date | null; overdue: boolean; withSalesAt: Date | null; paidSaidAt: Date | null; nothingDue?: boolean } }) {
-  if (b.paidSaidAt) return <Badge tone="amber">{t('To check: sales says it is paid')}</Badge>;
-  if (b.nothingDue) return <Badge tone="amber">{t('Nothing left to pay')}</Badge>;
-  return (
-    <>
-      {b.withSalesAt ? <Badge tone={b.overdue ? 'red' : 'blue'}>{t('With the salesperson')}</Badge> : <Badge>{t('Customer asked')}</Badge>}
-      <div className="mt-0.5 text-xs text-slate-500">{b.withSalesAt ? t('Since {date}', { date: fmtDate(b.withSalesAt) }) : b.dueOn ? t('Due by {date}', { date: formatDateOnly(b.dueOn) }) : ''}</div>
-    </>
-  );
-}
-
 /** What follows the installation: the balance, which the customer is asked for when the job is done, the certificate of compliance, and the rebate where the job comes with one. */
 export function AfterInstallation({ view, extra }: { view: OperationsView; extra?: [label: ReactNode, value: ReactNode][] }) {
   const { balance, rebate } = view;

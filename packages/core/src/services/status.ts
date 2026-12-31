@@ -132,12 +132,34 @@ export async function orderStatuses(db: DbOrTx, orderIds: readonly string[], now
   return statusesOf(db, await db.order.findMany({ where: { id: { in: ids } }, select: STATUS_SELECT }), now);
 }
 
+/** Where an order stands: its status, and the milestones it has passed and works towards. */
+export interface OrderStanding {
+  status: OrderStatus;
+  milestones: MilestoneStep[];
+}
+
+/** What the milestones of an order are read from, besides its status. */
+const MILESTONE_SELECT = { leadCreatedAt: true, quotedAt: true, depositAt: true, handedOverAt: true, completedAt: true } satisfies Prisma.OrderSelect;
+
+function standingOf(row: Prisma.OrderGetPayload<{ select: typeof MILESTONE_SELECT }> & { jobDoneAt: Date | null }, status: OrderStatus): OrderStanding {
+  return { status, milestones: milestoneSteps(status, { leadAt: row.leadCreatedAt, proposalAt: row.quotedAt, depositAt: row.depositAt, handoverAt: row.handedOverAt, installedAt: row.jobDoneAt, balanceAt: row.completedAt }) };
+}
+
+/**
+ * Where an order stands, for the top of its page, whoever reads it: the salesperson, operations,
+ * finance and after-sales each have a page of their own for an order, and all of them say the
+ * same about how far it is. For everybody who may see the order at all.
+ */
+export async function getOrderStanding(ctx: Ctx, orderId: string): Promise<OrderStanding> {
+  const { order } = await requireOrderView(ctx.db, ctx, orderId);
+  const row = await ctx.db.order.findUniqueOrThrow({ where: { id: order.id }, select: { ...STATUS_SELECT, ...MILESTONE_SELECT } });
+  return standingOf(row, (await statusesOf(ctx.db, [row], nowOf(ctx))).get(row.id)!);
+}
+
 /** How one line of goods stands, for somebody who only wants to know whether it is here. */
 export type GoodsLineState = 'TO_ORDER' | 'ON_ORDER' | 'HERE';
 
-export interface OrderProgress {
-  status: OrderStatus;
-  milestones: MilestoneStep[];
+export interface OrderProgress extends OrderStanding {
   /** What operations has arranged, without what it costs and without their notes. Null before they have accepted the order. */
   job: {
     acceptedAt: Date | null;
@@ -183,18 +205,13 @@ export async function getOrderProgress(ctx: Ctx, orderId: string): Promise<Order
     where: { id: order.id },
     select: {
       ...STATUS_SELECT,
-      leadCreatedAt: true,
-      quotedAt: true,
-      depositAt: true,
-      handedOverAt: true,
-      completedAt: true,
+      ...MILESTONE_SELECT,
       hasRebate: true,
       opsJob: { include: { installer: { select: { name: true } } } },
     },
   });
   const now = nowOf(ctx);
-  const status = (await statusesOf(ctx.db, [row], now)).get(row.id)!;
-  const milestones = milestoneSteps(status, { leadAt: row.leadCreatedAt, proposalAt: row.quotedAt, depositAt: row.depositAt, handoverAt: row.handedOverAt, installedAt: row.jobDoneAt, balanceAt: row.completedAt });
+  const { status, milestones } = standingOf(row, (await statusesOf(ctx.db, [row], now)).get(row.id)!);
   const job = row.opsJob;
   if (!job) return { status, milestones, job: null };
   const settings = await getOperationsSettings(ctx.db);

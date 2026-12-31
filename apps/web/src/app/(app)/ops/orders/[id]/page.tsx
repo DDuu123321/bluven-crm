@@ -1,10 +1,11 @@
 import { notFound } from 'next/navigation';
-import { can, getOrderTimeline, isManager, isWithOperations, orderNews, type Ctx } from '@bluven/core';
+import { can, getOrderStanding, getOrderTimeline, isManager, isWithOperations, orderNews, type Ctx } from '@bluven/core';
 import { t } from '#i18n';
 import { ActionButton } from '@/components/client';
 import { NewsAlert } from '@/components/customer-news';
+import { MilestoneLine, StatusChip } from '@/components/status';
 import { Timeline } from '@/components/timeline';
-import { Alert, Card, CardHeader, PageHeader, StageBadge, Tabs } from '@/components/ui';
+import { Alert, Card, CardHeader, PageHeader, Tabs } from '@/components/ui';
 import { fmtDateTime } from '@/lib/fmt';
 import { one } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
@@ -38,7 +39,8 @@ export default async function OpsOrderPage({ params, searchParams }: { params: P
   const earlierReturns = packages.filter((p) => p.decision === 'RETURNED' && p.id !== latest.id);
   const labelFor = new Map(snap.checklist.map((i) => [i.key, i.label]));
   // What the customer sent that this person was told about and has not looked at. Being here is looking at it.
-  const news = (await orderNews(ctx, [order.id])).get(order.id);
+  const [newsOf, standing] = await Promise.all([orderNews(ctx, [order.id]), getOrderStanding(ctx, order.id)]);
+  const news = newsOf.get(order.id);
 
   return (
     <>
@@ -48,7 +50,7 @@ export default async function OpsOrderPage({ params, searchParams }: { params: P
           <span className="flex flex-wrap items-center gap-3">
             {snap.customer.name}
             <span className="text-sm font-normal text-slate-500">{order.orderNo}</span>
-            <StageBadge stage={order.stage} sideState={order.sideState} />
+            <StatusChip status={standing.status} />
           </span>
         }
         description={[snap.property.address, ...snap.customer.phones, t('Salesperson: {name}', { name: snap.owner?.name ?? t('unassigned') }), ...(pending ? [t('Submission {version}, pushed {date}', { version: latest.version, date: fmtDateTime(latest.pushedAt) })] : [])].join(' · ')}
@@ -56,6 +58,10 @@ export default async function OpsOrderPage({ params, searchParams }: { params: P
       />
 
       <div className="mb-4 space-y-2">
+        {/* The same line the salesperson reads on their page of the order: how far it is, and whose move it is. */}
+        <Card className="px-4 py-3">
+          <MilestoneLine status={standing.status} milestones={standing.milestones} />
+        </Card>
         <NewsAlert news={news} mailHref={tab === 'email' ? undefined : `${base}?tab=email#mail`} />
         {order.sideState === 'CANCELLED' && (
           <Alert tone="red" title={t('This order was cancelled')}>

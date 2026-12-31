@@ -1,10 +1,10 @@
 import { notFound } from 'next/navigation';
-import { can, formatAddress, fullName, jobNewsCounts, listHandoffs, listOpsJobs, opsJobCounts, orderNews, type OpsJobRow } from '@bluven/core';
+import { can, formatAddress, fullName, jobNewsCounts, listHandoffs, listOpsJobs, opsJobCounts, orderNews, orderStatuses, type OpsJobRow } from '@bluven/core';
 import { t } from '#i18n';
 import { NewsBadge } from '@/components/customer-news';
-import { BalanceState, SupplyBadge } from '@/components/operations';
+import { StatusCell } from '@/components/status';
 import { Badge, Card, EmptyState, LinkButton, PageHeader, Table, Tabs, Td } from '@/components/ui';
-import { fmtDate, fmtDateTime, formatDateOnly, relativeTime } from '@/lib/fmt';
+import { fmtDate, fmtDateTime, relativeTime } from '@/lib/fmt';
 import { one } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
 
@@ -35,6 +35,8 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
   // Whose customer was heard from since this person last looked: marked on the row, and counted on the tab of each list.
   const news = await orderNews(ctx, [...incoming.map((p) => p.order.id), ...returned.map((p) => p.order.id), ...jobs.map((j) => j.orderId)]);
   const heardFromIn = (pushes: { order: { id: string } }[]) => pushes.filter((p) => news.has(p.order.id)).length;
+  // Where each open job stands, in the words the salesperson and the workbench use for it.
+  const statuses = await orderStatuses(ctx.db, tab === 'jobs' || tab === 'installed' ? jobs.map((j) => j.orderId) : [], now);
   const freshTitle = t('Orders with news from the customer');
 
   return (
@@ -97,7 +99,7 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
           {jobs.length === 0 ? (
             <EmptyState title={t('No jobs are being arranged')}>{t('Accepted orders stay here until the installation is done.')}</EmptyState>
           ) : (
-            <Table head={[t('Order'), t('Customer'), t('Salesperson'), t('Goods'), t('Installation'), t('Still open'), '']}>
+            <Table head={[t('Order'), t('Customer'), t('Salesperson'), t('Status'), t('Still open'), '']}>
               {jobs.map((j) => (
                 <tr key={j.orderId} className="hover:bg-slate-50/60">
                   <Td className="font-medium text-slate-900">{j.orderNo}</Td>
@@ -107,10 +109,7 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
                     <NewsBadge news={news.get(j.orderId)} />
                   </Td>
                   <Td className="text-slate-600">{j.salesperson}</Td>
-                  <Td>
-                    <SupplyBadge state={j.supply} label={j.supplyLabel ?? undefined} />
-                  </Td>
-                  <Td className="text-slate-700">{j.installDate ? formatDateOnly(j.installDate) : <span className="text-slate-400">{t('Not booked')}</span>}</Td>
+                  <Td>{statuses.get(j.orderId) && <StatusCell status={statuses.get(j.orderId)!} />}</Td>
                   <Td className="max-w-72 text-slate-600">
                     {j.openItems.length === 0 ? (
                       <Badge tone="green">{t('All settled')}</Badge>
@@ -140,7 +139,7 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
           {jobs.length === 0 ? (
             <EmptyState title={t('No job is waiting for its balance')}>{t('A job comes here when you mark it as done, and leaves when the final payment has arrived. The customer is asked for the balance by the thank-you e-mail; one that is not paid by its day goes to the salesperson.')}</EmptyState>
           ) : (
-            <Table head={[t('Order'), t('Customer'), t('Salesperson'), t('Job done'), t('Balance'), t('Rebate'), '']}>
+            <Table head={[t('Order'), t('Customer'), t('Salesperson'), t('Job done'), t('Status'), t('Rebate'), '']}>
               {jobs.map((j) => (
                 <tr key={j.orderId} className="hover:bg-slate-50/60">
                   <Td className="font-medium text-slate-900">{j.orderNo}</Td>
@@ -152,7 +151,7 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
                   <Td className="text-slate-600">{j.salesperson}</Td>
                   <Td className="text-slate-700">{fmtDate(j.jobDoneAt)}</Td>
                   <Td className="text-slate-700">
-                    <BalanceState b={{ dueOn: j.balanceDueOn, overdue: j.balanceOverdue, withSalesAt: j.balanceWithSalesAt, paidSaidAt: j.balancePaidSaidAt, nothingDue: j.balanceNothingDue }} />
+                    {statuses.get(j.orderId) && <StatusCell status={statuses.get(j.orderId)!} />}
                     {!j.certificateOnFile && <div className="mt-0.5 text-xs text-slate-500">{t('Certificate not on file')}</div>}
                   </Td>
                   <Td>{rebateBadge(j)}</Td>

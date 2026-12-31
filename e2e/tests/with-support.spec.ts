@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { E2E } from '../env';
-import { openTab, readMailboxes, sentByCrm, shot, signIn, state, writeMessage } from './helpers';
+import { expectStage, openTab, readMailboxes, sentByCrm, shot, signIn, state, writeMessage } from './helpers';
 
 // After the sale: the mailbox customers write to opens requests, after-sales finds the customer
 // and their orders, answers from there, passes on what others have to do, and everybody else sees
@@ -113,6 +113,10 @@ test('after-sales reads the whole order, without what it cost and earned', async
   await page.locator('#orders').getByRole('link', { name: orderNo }).click();
   await page.waitForURL(/\/support\/orders\/ord_/);
   await expect(page.getByRole('heading', { name: 'What the customer bought' })).toBeVisible();
+  // How far the order is stands first, in the words everybody reads for it: this one is finished.
+  await expectStage(page, 'Completed');
+  await expect(page.getByRole('list', { name: 'Order progress' }).getByRole('listitem')).toHaveCount(7);
+  await expect(page.getByRole('list', { name: 'Order progress' }).locator('[aria-current=step]')).toHaveCount(0);
   await expect(page.locator('#requests').getByRole('link', { name: SUBJECT })).toBeVisible();
   await shot(page, '43-order-for-after-sales');
   const money = /Cost of the job|Gross profit|margin|Commission/i;

@@ -6,8 +6,9 @@ import { pageLanguage, t } from '#i18n';
 import { ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
 import { EmailList, requestLink } from '@/components/email-list';
 import { NewRequest, RequestsCard } from '@/components/requests';
+import { StandingBadge } from '@/components/status';
 import { Timeline } from '@/components/timeline';
-import { Badge, Card, CardBody, CardHeader, Dl, EmptyState, Input, Label, PageHeader, StageBadge, Tabs } from '@/components/ui';
+import { Badge, Card, CardBody, CardHeader, Dl, EmptyState, Input, Label, PageHeader, Tabs } from '@/components/ui';
 import { fmtDate } from '@/lib/fmt';
 import { one } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
@@ -155,7 +156,7 @@ function OrderLine({ o }: { o: CustomerOrder }) {
         ) : (
           <span className="font-medium text-slate-900">{o.orderNo}</span>
         )}
-        <StageBadge stage={o.stage} sideState={o.sideState} />
+        <StandingBadge status={o.status} stage={o.stage} sideState={o.sideState} />
         {system && <span className="text-slate-700">{system}</span>}
       </div>
       <p className="mt-1 text-slate-600">{o.address}</p>

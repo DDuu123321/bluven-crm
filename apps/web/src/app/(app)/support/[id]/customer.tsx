@@ -3,7 +3,8 @@ import Link from 'next/link';
 import { SUGGESTION_REASON_LABEL, cameByMail, listCustomers, listsBuyersOnly, suggestCustomers, type Ctx, type CustomerCard, type RequestDetail } from '@bluven/core';
 import { t } from '#i18n';
 import { ActionButton, ActionForm, FieldError, FormMessage, SubmitButton } from '@/components/client';
-import { Badge, Card, CardBody, CardHeader, Checkbox, Dl, Input, LinkButton, StageBadge, buttonClass } from '@/components/ui';
+import { StandingBadge } from '@/components/status';
+import { Badge, Card, CardBody, CardHeader, Checkbox, Dl, Input, LinkButton, buttonClass } from '@/components/ui';
 import { addCustomerContactAction, dismissSenderAction, matchRequestAction, setRequestOrderAction } from '../actions';
 
 /** A telephone number that calls when it is pressed. */
@@ -75,7 +76,7 @@ export function CustomerSide({ r, card, works, choosing }: { r: RequestDetail; c
                   ) : (
                     <span className="font-medium text-slate-900">{o.orderNo}</span>
                   )}
-                  <StageBadge stage={o.stage} sideState={o.sideState} />
+                  <StandingBadge status={o.status} stage={o.stage} sideState={o.sideState} />
                 </div>
                 <p className="text-slate-600">{o.address}</p>
                 {!o.opens && <p className="text-xs text-slate-500">{o.salesperson ? t('Still with sales: {name}', { name: o.salesperson }) : t('Still with sales')}</p>}

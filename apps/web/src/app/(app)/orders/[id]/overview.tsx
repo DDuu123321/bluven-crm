@@ -11,6 +11,7 @@ import {
   formatAddress,
   getOrderTasks,
   getOrderTimeline,
+  orderStatuses,
   readFieldSources,
   requestsOf,
   type Ctx,
@@ -22,8 +23,9 @@ import { pageLanguage, t } from '#i18n';
 import { BillsCard, SummaryCard } from '@/components/assistant';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
 import { RequestsCard } from '@/components/requests';
+import { StandingBadge } from '@/components/status';
 import { Timeline } from '@/components/timeline';
-import { Card, CardBody, CardHeader, Dl, Input, Label, Select, StageBadge, Textarea, cx } from '@/components/ui';
+import { Card, CardBody, CardHeader, Dl, Input, Label, Select, Textarea, cx } from '@/components/ui';
 import { fmtDateTime, inputDateTime, taskWords } from '@/lib/fmt';
 import { completeTaskAction, createTaskAction } from '../../tasks/actions';
 import { balancePaidTaskAction, confirmEmailAction, logActivityAction, movePropertyAction, readBillAction, summariseAction, summaryHintAction, updateCustomerAction, updatePropertyAction, billValueAction } from './actions';
@@ -42,12 +44,14 @@ function contactFields(values: string[]): string[] {
 
 export async function OverviewTab({ ctx, header, editable, staff, opened }: { ctx: Ctx; header: OrderHeader; editable: boolean; staff: boolean; opened: boolean }) {
   const { order } = header;
-  const [timeline, tasks, summary, bills, requests] = await Promise.all([
+  const [timeline, tasks, summary, bills, requests, siblingStatuses] = await Promise.all([
     getOrderTimeline(ctx, order.id),
     getOrderTasks(ctx, order.id),
     getOrderSummary(ctx, order.id, pageLanguage()),
     getOrderBills(ctx, order.id, pageLanguage()),
     requestsOf(ctx, { orderId: order.id }),
+    // The customer's other orders are ones this person may open: how far each is.
+    orderStatuses(ctx.db, header.siblings.map((s) => s.id), new Date()),
   ]);
   const assistant = assistantConfigured();
   const sources = readFieldSources(order.property.fieldSources);
@@ -355,7 +359,7 @@ export async function OverviewTab({ ctx, header, editable, staff, opened }: { ct
                     {s.orderNo}
                   </Link>
                   <span className="text-slate-500">{s.address}</span>
-                  <StageBadge stage={s.stage} sideState={s.sideState} />
+                  <StandingBadge status={siblingStatuses.get(s.id)} stage={s.stage} sideState={s.sideState} />
                 </li>
               ))}
             </ul>

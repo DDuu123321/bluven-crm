@@ -114,7 +114,7 @@ test('operations start on the workbench: an order to accept, then what its job a
   const accept = page.getByRole('dialog');
   await accept.getByLabel(/The deposit of .+ has arrived in the account/).check();
   await accept.getByRole('button', { name: 'Accept order' }).click();
-  await expectStage(page, 'With operations');
+  await expectStage(page, 'List to check');
 
   // The job's own page says what there is to do. The workbench says the same, the first thing first.
   const asked = (await page.locator('#todo ul > li span.font-medium').allInnerTexts()).map((text) => text.split('\n')[0]!.trim());

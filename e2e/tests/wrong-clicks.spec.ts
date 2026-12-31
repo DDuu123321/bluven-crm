@@ -97,7 +97,7 @@ test('operations take a refusal back, and an acceptance with the welcome that ha
   await expect(accept.getByText('the customer gets the welcome e-mail, which goes out in 10 minutes', { exact: false })).toBeVisible();
   await accept.getByLabel(/^The deposit of .* has arrived in the account$/).check();
   await accept.getByRole('button', { name: 'Accept order' }).click();
-  await expectStage(page, 'With operations');
+  await expectStage(page, 'List to check');
   await page.goto(`/ops/orders/${orderId}?tab=email`);
   await expect(notices(page).getByText('On its way')).toBeVisible();
   await expect(notices(page).getByText(/^Goes out .+\. Until then the step it follows can be taken back, and it does not go\./)).toBeVisible();
@@ -123,7 +123,7 @@ test('operations take a refusal back, and an acceptance with the welcome that ha
   await page.getByRole('button', { name: 'Accept order' }).click();
   await accept.getByLabel(/^The deposit of .* has arrived in the account$/).check();
   await accept.getByRole('button', { name: 'Accept order' }).click();
-  await expectStage(page, 'With operations');
+  await expectStage(page, 'List to check');
   await page.goto(`/ops/orders/${orderId}?tab=email`);
   await expect(notices(page).getByText('On its way')).toHaveCount(1);
   await expect(notices(page).getByText('Not sent', { exact: true })).toHaveCount(1);
@@ -145,7 +145,7 @@ test('operations take "job done" back, and a cancellation, and finance a refund 
   yes(page);
   await page.getByRole('button', { name: 'Not done after all' }).click();
   await expectSaid(page, 'The job is open again. The thank-you e-mail had not gone out, and does not go.');
-  await expectStage(page, 'With operations');
+  await expectStage(page, 'List to check');
   await expect(page.getByRole('button', { name: 'Job done' })).toBeVisible();
   await page.goto(`/ops/orders/${orderId}?tab=email`);
   await expect(notices(page).getByText('The job was marked as not done after all before this went out.')).toBeVisible();
@@ -187,7 +187,7 @@ test('operations take "job done" back, and a cancellation, and finance a refund 
   await page.getByRole('button', { name: 'Take the cancellation back' }).click();
   // The welcome was still waiting its ten minutes when the order was cancelled. It goes after all.
   await expectSaid(page, 'The order is open again. What was on its way to the customer when it was cancelled goes out in a few minutes.');
-  await expectStage(page, 'With operations');
+  await expectStage(page, 'List to check');
   await expect(page.getByText('This order was cancelled')).toHaveCount(0);
   await page.goto(`/ops/orders/${orderId}?tab=email`);
   await expect(notices(page).getByText('On its way')).toHaveCount(1);

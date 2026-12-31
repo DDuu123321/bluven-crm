@@ -1,7 +1,7 @@
 // Customers as such, whichever orders they have: the list of everybody we have worked for or are
 // working for, and the page of one of them.
 import { Prisma, type OrderStage, type SideState } from '@bluven/db';
-import { requireUser, type Ctx, type UserActor } from '../context';
+import { nowOf, requireUser, type Ctx, type UserActor } from '../context';
 import {
   CUSTOMER_VIEWS,
   OPERATIONS_STAGES,
@@ -16,11 +16,13 @@ import {
   listsBuyersOnly,
   orderViewFor,
   type CustomerView,
+  type OrderStatus,
 } from '../domain';
 import { ForbiddenError, NotFoundError } from '../errors';
 import { timelineVisibleTo } from './orders';
 import { customerOrdersWhere, searchWhere, type Paged, type TimelineEntry } from './queries';
 import { requestsVisibleWhere } from './requests';
+import { STATUS_SELECT, statusesOf } from './status';
 
 function viewer(ctx: Ctx): UserActor {
   const actor = requireUser(ctx);
@@ -61,15 +63,12 @@ function listedWhere(actor: UserActor, q?: string | null): Prisma.CustomerWhereI
 }
 
 const orderSelect = {
-  id: true,
+  // What the status of an order is worked out from, for the orders somebody may open.
+  ...STATUS_SELECT,
   orderNo: true,
   customerId: true,
-  stage: true,
-  sideState: true,
-  ownerId: true,
   firstPushedAt: true,
   leadCreatedAt: true,
-  jobDoneAt: true,
   completedAt: true,
   owner: { select: { name: true } },
   property: { select: { addressLine1: true, addressLine2: true, suburb: true, state: true, postcode: true } },
@@ -94,10 +93,20 @@ export interface CustomerOrder {
   completedAt: Date | null;
   /** Whether the order has a page for them. After-sales opens an order from the day it is pushed to operations. */
   opens: boolean;
+  /** How far the order is, for somebody who may open it. Null: they know its stage and no more. */
+  status: OrderStatus | null;
 }
 
-function toCustomerOrder(actor: UserActor, o: OrderRow): CustomerOrder {
-  const opens = !!orderViewFor(actor, { ownerId: o.ownerId, stage: o.stage, sideState: o.sideState, firstPushedAt: o.firstPushedAt, hasDepositRecord: false });
+const opensFor = (actor: UserActor, o: OrderRow): boolean => !!orderViewFor(actor, { ownerId: o.ownerId, stage: o.stage, sideState: o.sideState, firstPushedAt: o.firstPushedAt, hasDepositRecord: false });
+
+/** The orders as whoever is asking may know them: the ones they may open with their status. */
+async function toCustomerOrders(ctx: Ctx, actor: UserActor, rows: OrderRow[]): Promise<Map<string, CustomerOrder>> {
+  const statuses = await statusesOf(ctx.db, rows.filter((o) => opensFor(actor, o)), nowOf(ctx));
+  return new Map(rows.map((o) => [o.id, toCustomerOrder(actor, o, statuses.get(o.id) ?? null)]));
+}
+
+function toCustomerOrder(actor: UserActor, o: OrderRow, status: OrderStatus | null): CustomerOrder {
+  const opens = opensFor(actor, o);
   return {
     id: o.id,
     orderNo: o.orderNo,
@@ -111,6 +120,7 @@ function toCustomerOrder(actor: UserActor, o: OrderRow): CustomerOrder {
     jobDoneAt: o.jobDoneAt,
     completedAt: o.completedAt,
     opens,
+    status,
   };
 }
 
@@ -167,10 +177,11 @@ export async function listCustomers(ctx: Ctx, filters: CustomerFilters): Promise
   ]);
   const byId = new Map(customers.map((c) => [c.id, c]));
   const open = new Map(requests.map((r) => [r.customerId, r._count._all]));
+  const listed = await toCustomerOrders(ctx, actor, orders);
   return {
     rows: ids.map((id) => {
       const c = byId.get(id)!;
-      return { id, name: fullName(c), phone: c.phones[0]?.raw ?? null, email: c.emails[0]?.email ?? null, orders: orders.filter((o) => o.customerId === id).map((o) => toCustomerOrder(actor, o)), openRequests: open.get(id) ?? 0 };
+      return { id, name: fullName(c), phone: c.phones[0]?.raw ?? null, email: c.emails[0]?.email ?? null, orders: orders.filter((o) => o.customerId === id).map((o) => listed.get(o.id)!), openRequests: open.get(id) ?? 0 };
     }),
     total,
     page,
@@ -209,7 +220,7 @@ export async function getCustomerCard(ctx: Ctx, customerId: string): Promise<Cus
     ctx.db.order.findMany({ where: { AND: [{ customerId }, customerOrdersWhere(actor)] }, select: orderSelect, orderBy: [{ leadCreatedAt: 'desc' }, { id: 'desc' }] }),
   ]);
   if (!customer || (orders.length === 0 && !can(actor, 'support.work'))) throw new NotFoundError('Customer not found.');
-  return { id: customer.id, name: fullName(customer), notes: customer.notes, phones: customer.phones, emails: customer.emails, orders: orders.map((o) => toCustomerOrder(actor, o)) };
+  return { id: customer.id, name: fullName(customer), notes: customer.notes, phones: customer.phones, emails: customer.emails, orders: [...(await toCustomerOrders(ctx, actor, orders)).values()] };
 }
 
 /** Whether whoever is asking knows this customer: the check without the data. */

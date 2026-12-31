@@ -1,9 +1,10 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { INVOICE_PAGE, can, companyDetailsComplete, financeHref, formatCents, getCompanyDetails, listInvoices, listInvoicesToMake, listUndeliveredInvoices, seesInvoiceLists } from '@bluven/core';
+import { INVOICE_PAGE, can, companyDetailsComplete, financeHref, formatCents, getCompanyDetails, listInvoices, listInvoicesToMake, listUndeliveredInvoices, orderStatuses, seesInvoiceLists } from '@bluven/core';
 import { retell, t } from '#i18n';
 import { CompanyDetailsMissing, InvoiceBadge, InvoiceBalance, InvoiceFile } from '@/components/invoices';
-import { Alert, Card, CardHeader, EmptyState, LinkButton, PageHeader, StageBadge, Table, Tabs, Td } from '@/components/ui';
+import { StandingBadge } from '@/components/status';
+import { Alert, Card, CardHeader, EmptyState, LinkButton, PageHeader, Table, Tabs, Td } from '@/components/ui';
 import { fmtDate, formatDateOnly } from '@/lib/fmt';
 import { one } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
@@ -19,6 +20,8 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
   const requested = one((await searchParams).tab);
   const tab = requested === 'without' || requested === 'made' ? requested : makes && missing.rows.some((r) => r.missing) ? 'without' : 'made';
   const [made, company] = await Promise.all([tab === 'made' ? listInvoices(ctx) : { rows: [], more: false }, getCompanyDetails(ctx.db)]);
+  // How far each job without an invoice is, and which of the invoiced orders have left the line since.
+  const statuses = await orderStatuses(ctx.db, tab === 'without' ? missing.rows.map((r) => r.orderId) : made.rows.filter((i) => !i.isVoid && i.sideState !== 'NONE').map((i) => i.orderId), new Date());
   /** Where this person reads the order. */
   const orderLink = (id: string, no: string) => (
     <Link href={makes ? financeHref(id) : can(user, 'ops.handoffs') ? `/ops/orders/${id}?tab=invoice` : `/orders/${id}?tab=operations#invoice`} className="font-medium text-brand-700 hover:underline">
@@ -66,7 +69,7 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
                   <Td>
                     {orderLink(r.orderId, r.orderNo)}
                     <div className="mt-1">
-                      <StageBadge stage={r.stage} />
+                      <StandingBadge status={statuses.get(r.orderId)} stage={r.stage} />
                     </div>
                   </Td>
                   <Td className="text-slate-900">{r.customerName}</Td>
@@ -100,7 +103,7 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
                     {orderLink(i.orderId, i.orderNo)}
                     {!i.isVoid && i.sideState !== 'NONE' && (
                       <div className="mt-1">
-                        <StageBadge stage={i.stage} sideState={i.sideState} />
+                        <StandingBadge status={statuses.get(i.orderId)} stage={i.stage} sideState={i.sideState} />
                       </div>
                     )}
                   </Td>

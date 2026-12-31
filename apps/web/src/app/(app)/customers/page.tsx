@@ -3,7 +3,8 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { CUSTOMER_VIEWS, CUSTOMER_VIEW_LABEL, can, customerViewCounts, formatKw, formatKwh, listCustomers, listsBuyersOnly, type CustomerOrder, type CustomerView } from '@bluven/core';
 import { t } from '#i18n';
-import { Badge, Card, EmptyState, Input, PageHeader, Pagination, StageBadge, Table, Tabs, Td, buttonClass } from '@/components/ui';
+import { StandingBadge } from '@/components/status';
+import { Badge, Card, EmptyState, Input, PageHeader, Pagination, Table, Tabs, Td, buttonClass } from '@/components/ui';
 import { fmtDate } from '@/lib/fmt';
 import { one, withParams } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
@@ -90,7 +91,7 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
                             ) : (
                               <span className="text-slate-700">{o.orderNo}</span>
                             )}
-                            <StageBadge stage={o.stage} sideState={o.sideState} />
+                            <StandingBadge status={o.status} stage={o.stage} sideState={o.sideState} />
                           </div>
                           <div className="text-xs whitespace-normal text-slate-500">{o.address}</div>
                         </li>

@@ -1,11 +1,12 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { NotFoundError, can, formatAddress, formatCents, fullName, getJobCost, getOrderDeal, getOrderHeader, getOrderInvoices, isManager, seesPricing, type OrderHeader, type OrderInvoices } from '@bluven/core';
+import { NotFoundError, can, formatAddress, formatCents, fullName, getJobCost, getOrderDeal, getOrderHeader, getOrderInvoices, getOrderStanding, isManager, seesPricing, type OrderHeader, type OrderInvoices } from '@bluven/core';
 import { t } from '#i18n';
 import { InvoiceReading } from '@/components/invoices';
 import { JobCostCard } from '@/components/operations';
 import { OrderPricing } from '@/components/order-pricing';
-import { Card, CardBody, CardHeader, Dl, EmptyState, PageHeader, StageBadge, Tabs } from '@/components/ui';
+import { MilestoneLine, StatusChip } from '@/components/status';
+import { Card, CardBody, CardHeader, Dl, EmptyState, PageHeader, Tabs } from '@/components/ui';
 import { formatDateOnly, inputDate } from '@/lib/fmt';
 import { one } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
@@ -29,7 +30,7 @@ export default async function FinanceOrderPage({ params, searchParams }: { param
     throw e;
   }
   const { order } = header;
-  const [invoices, cost, { deposits, quotes }] = await Promise.all([getOrderInvoices(ctx, id), getJobCost(ctx, id), getOrderDeal(ctx, id)]);
+  const [invoices, cost, { deposits, quotes }, standing] = await Promise.all([getOrderInvoices(ctx, id), getJobCost(ctx, id), getOrderDeal(ctx, id), getOrderStanding(ctx, id)]);
   const asked = one((await searchParams).tab);
   const tab = asked === 'cost' || (asked === 'pricing' && seesPricing(user)) ? asked : 'invoice';
   const base = `/finance/orders/${order.id}`;
@@ -45,11 +46,14 @@ export default async function FinanceOrderPage({ params, searchParams }: { param
           <span className="flex flex-wrap items-center gap-3">
             {fullName(order.customer)}
             <span className="text-sm font-normal text-slate-500">{order.orderNo}</span>
-            <StageBadge stage={order.stage} sideState={order.sideState} />
+            <StatusChip status={standing.status} />
           </span>
         }
         description={[formatAddress(order.property), t('Salesperson: {name}', { name: order.owner?.name ?? t('unassigned') })].filter(Boolean).join(' · ')}
       />
+      <Card className="mb-4 px-4 py-3">
+        <MilestoneLine status={standing.status} milestones={standing.milestones} />
+      </Card>
       <Tabs
         current={tab}
         tabs={[

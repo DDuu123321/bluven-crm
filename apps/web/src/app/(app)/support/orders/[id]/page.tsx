@@ -1,5 +1,5 @@
 import { notFound, redirect } from 'next/navigation';
-import { can, getOrderTimeline, orderNews, requestsOf } from '@bluven/core';
+import { can, getOrderStanding, getOrderTimeline, orderNews, requestsOf } from '@bluven/core';
 import { getOrderMail, type EmailView } from '@bluven/integrations';
 import { pageLanguage, t } from '#i18n';
 import { NewsAlert } from '@/components/customer-news';
@@ -7,8 +7,9 @@ import { EmailList } from '@/components/email-list';
 import { InvoiceReading } from '@/components/invoices';
 import { AfterInstallation, OpsItemList, OpsNotes, SupplyLines } from '@/components/operations';
 import { NewRequest, RequestsCard } from '@/components/requests';
+import { MilestoneLine, StatusChip } from '@/components/status';
 import { Timeline } from '@/components/timeline';
-import { Alert, Card, CardBody, CardHeader, Dl, EmptyState, LinkButton, PageHeader, StageBadge, Tabs } from '@/components/ui';
+import { Alert, Card, CardBody, CardHeader, Dl, EmptyState, LinkButton, PageHeader, Tabs } from '@/components/ui';
 import { fmtDate } from '@/lib/fmt';
 import { one } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
@@ -41,7 +42,8 @@ export default async function SupportOrderPage({ params, searchParams }: { param
   const base = `/support/orders/${order.id}`;
   const c = order.customer;
   // What the customer sent that this person was told about and has not looked at. Being here is looking at it.
-  const news = (await orderNews(ctx, [order.id])).get(order.id);
+  const [newsOf, standing] = await Promise.all([orderNews(ctx, [order.id]), getOrderStanding(ctx, order.id)]);
+  const news = newsOf.get(order.id);
 
   return (
     <>
@@ -51,14 +53,18 @@ export default async function SupportOrderPage({ params, searchParams }: { param
           <span className="flex flex-wrap items-center gap-3">
             {snap.customer.name}
             <span className="text-sm font-normal text-slate-500">{order.orderNo}</span>
-            <StageBadge stage={order.stage} sideState={order.sideState} />
+            <StatusChip status={standing.status} />
           </span>
         }
         description={[snap.property.address, ...(order.jobDoneAt ? [t('Installed {date}', { date: fmtDate(order.jobDoneAt) })] : []), t('Salesperson: {name}', { name: order.owner?.name ?? t('unassigned') })].join(' · ')}
         actions={<NewRequest customer={{ id: order.customerId, orders: [{ id: order.id, label: order.orderNo }] }} />}
       />
 
-      <div className="mb-4 space-y-2 empty:hidden">
+      <div className="mb-4 space-y-2">
+        {/* How far the order is, in the words everybody else reads: a customer who rings asks exactly this. */}
+        <Card className="px-4 py-3">
+          <MilestoneLine status={standing.status} milestones={standing.milestones} />
+        </Card>
         <NewsAlert news={news} mailHref={tab === 'email' ? undefined : `${base}?tab=email`} />
         {order.sideState === 'CANCELLED' && <Alert tone="red" title={t('This order was cancelled')}>{order.cancelNote}</Alert>}
         {order.stage === 'RETURNED' && <Alert tone="amber">{t('Operations sent this order back to sales. It shows as it was when it was last pushed.')}</Alert>}

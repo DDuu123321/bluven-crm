@@ -55,7 +55,7 @@ test('operations connect a mailbox of their own and write to the customer from t
   const accept = page.getByRole('dialog');
   await accept.getByLabel(/^The deposit of .* has arrived in the account$/).check();
   await accept.getByRole('button', { name: 'Accept order' }).click();
-  await expectStage(page, 'With operations');
+  await expectStage(page, 'List to check');
   orderUrl = page.url().split('#')[0]!;
 
   // The installation is in New South Wales: the welcome that was written is that state's.

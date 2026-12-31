@@ -1,10 +1,10 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { DEPOSIT_METHOD_LABEL, can, financeHref, formatAddress, formatCents, fullName, invoiceOutlooks, listDeposits, listFinalPayments, listPaidRefunds, listPendingRefunds } from '@bluven/core';
+import { DEPOSIT_METHOD_LABEL, can, financeHref, formatAddress, formatCents, fullName, invoiceOutlooks, listDeposits, listFinalPayments, listPaidRefunds, listPendingRefunds, orderStatuses } from '@bluven/core';
 import { t } from '#i18n';
 import { ActionButton } from '@/components/client';
 import { CorrectFinalPaymentModal, FinalPaymentModal, ReopenFinalPaymentModal } from '@/components/final-payment';
-import { BalanceState } from '@/components/operations';
+import { StatusCell } from '@/components/status';
 import { Card, CardHeader, EmptyState, PageHeader, Table, Tabs, Td } from '@/components/ui';
 import { fmtDate, fmtDateTime, formatDateOnly, inputDate, relativeTime } from '@/lib/fmt';
 import { one } from '@/lib/params';
@@ -32,6 +32,8 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
   const outlooks = tab === 'final' ? await invoiceOutlooks(ctx.db, due.map((p) => p.orderId)) : null;
   const now = new Date();
   const today = inputDate(now);
+  // How each open balance stands, in the words everybody reads for it.
+  const statuses = await orderStatuses(ctx.db, tab === 'final' ? due.map((p) => p.orderId) : [], now);
 
   return (
     <>
@@ -117,7 +119,7 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
           {due.length === 0 ? (
             <EmptyState title={t('No balance is due')}>{t('A job appears here when operations marks the installation as done, and leaves when its final payment has arrived. The customer is asked for the balance by the thank-you e-mail; one that is not paid by its day goes to the salesperson.')}</EmptyState>
           ) : (
-            <Table head={[t('Order'), t('Customer'), t('Salesperson'), t('Balance'), t('Job done'), t('How it stands'), '']}>
+            <Table head={[t('Order'), t('Customer'), t('Salesperson'), t('Balance'), t('Job done'), t('Status'), '']}>
               {due.map((p) => (
                 <tr key={p.orderId} id={p.orderId} className={`${ROW} hover:bg-slate-50/60`}>
                   <Td>
@@ -137,7 +139,7 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
                   </Td>
                   <Td className="text-slate-600">{fmtDate(p.jobDoneAt)}</Td>
                   <Td className="text-slate-700">
-                    <BalanceState b={{ dueOn: p.balanceDueOn, overdue: p.overdue, withSalesAt: p.withSalesAt, paidSaidAt: p.paidSaidAt, nothingDue: p.askedCents === 0 }} />
+                    {statuses.get(p.orderId) && <StatusCell status={statuses.get(p.orderId)!} />}
                   </Td>
                   <Td className="text-right">
                     <FinalPaymentModal orderId={p.orderId} orderNo={p.orderNo} today={today} outlook={outlooks?.get(p.orderId)} expectedCents={p.askedCents ?? p.balanceCents} variant={p.paidSaidAt ? 'primary' : 'secondary'} />
