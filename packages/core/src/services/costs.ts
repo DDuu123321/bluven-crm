@@ -194,6 +194,11 @@ export const JOB_COST_PAGE = 300;
 /** The jobs that are done, whether or not they are paid, and for which nobody has entered what the installation cost. */
 const INSTALLATION_COST_MISSING = { opsJob: { isNot: null }, sideState: 'NONE', stage: { in: ['INSTALLED', 'COMPLETED'] }, jobCosts: { none: { kind: 'INSTALLATION' } } } satisfies Prisma.OrderWhereInput;
 
+/** The jobs that wait for finance to enter what their installation cost, for the workbench. */
+export async function ordersWithoutInstallationCost(db: DbOrTx): Promise<Set<string>> {
+  return new Set((await db.order.findMany({ where: INSTALLATION_COST_MISSING, select: { id: true } })).map((o) => o.id));
+}
+
 /** How many jobs wait for finance to enter what their installation cost, for the menu. */
 export async function installationCostMissingCount(db: DbOrTx): Promise<number> {
   return db.order.count({ where: INSTALLATION_COST_MISSING });

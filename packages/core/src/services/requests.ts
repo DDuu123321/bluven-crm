@@ -630,17 +630,35 @@ export async function announceRequestMail(tx: Tx, ctx: Ctx, r: RequestRow, m: { 
 /** Whether anybody has the after-sales role. While nobody does, the managers see to the requests themselves. */
 const supportIsStaffed = async (db: DbOrTx): Promise<boolean> => (await db.user.count({ where: { isActive: true, roles: { has: 'SUPPORT' } } })) > 0;
 
+/**
+ * The sides of the business a request can wait for. After-sales, operations and the salesperson
+ * it was passed on to each have their own; the managers have the ones nobody else can take.
+ */
+export const REQUEST_SIDES = ['SUPPORT', 'OPERATIONS', 'SALES', 'MANAGERS'] as const;
+export type RequestSide = (typeof REQUEST_SIDES)[number];
+
+/** Which requests are one side's to see to, as far as this person works on that side. Empty: they do not. */
+async function sideRequestsWhere(db: DbOrTx, actor: UserActor, side: RequestSide): Promise<Prisma.ServiceRequestWhereInput[]> {
+  switch (side) {
+    case 'SUPPORT':
+      return hasRole(actor, 'SUPPORT') ? [{ line: 'SUPPORT' }] : [];
+    case 'OPERATIONS':
+      return hasRole(actor, 'OPS') ? [{ line: 'OPERATIONS' }] : [];
+    case 'SALES':
+      return hasRole(actor, 'SALES') ? [{ line: 'SALES', assigneeId: actor.id }] : [];
+    case 'MANAGERS': {
+      if (!can(actor, 'orders.assign')) return [];
+      // Passed on to sales without saying to whom, or to somebody who cannot take it any more.
+      const or: Prisma.ServiceRequestWhereInput[] = [{ line: 'SALES', OR: [{ assigneeId: null }, { assignee: { is: { OR: [{ isActive: false }, { NOT: { roles: { has: 'SALES' } } }] } } }] }];
+      if (!(await supportIsStaffed(db))) or.push({ line: 'SUPPORT' });
+      return or;
+    }
+  }
+}
+
 /** The open requests that are for this person or their team to see to. */
 async function ownRequestsWhere(db: DbOrTx, actor: UserActor): Promise<Prisma.ServiceRequestWhereInput> {
-  const or: Prisma.ServiceRequestWhereInput[] = [];
-  if (hasRole(actor, 'SUPPORT')) or.push({ line: 'SUPPORT' });
-  if (hasRole(actor, 'OPS')) or.push({ line: 'OPERATIONS' });
-  if (hasRole(actor, 'SALES')) or.push({ line: 'SALES', assigneeId: actor.id });
-  if (can(actor, 'orders.assign')) {
-    // Passed on to sales without saying to whom, or to somebody who cannot take it any more.
-    or.push({ line: 'SALES', OR: [{ assigneeId: null }, { assignee: { is: { OR: [{ isActive: false }, { NOT: { roles: { has: 'SALES' } } }] } } }] });
-    if (!(await supportIsStaffed(db))) or.push({ line: 'SUPPORT' });
-  }
+  const or = (await Promise.all(REQUEST_SIDES.map((side) => sideRequestsWhere(db, actor, side)))).flat();
   return { state: 'OPEN', ...(or.length ? { OR: or } : { id: '__nothing__' }) };
 }
 
@@ -733,6 +751,28 @@ export async function requestListCounts(ctx: Ctx): Promise<Record<RequestList, n
   const count = async (list: RequestList) => ctx.db.serviceRequest.count({ where: await listWhere(ctx.db, actor, list) });
   const [todo, passed, waiting, closed] = await Promise.all([count('todo'), count('passed'), count('waiting'), count('closed')]);
   return { todo, passed, waiting, closed };
+}
+
+/** As many requests as one side of a workbench lists. */
+const SIDE_REQUESTS = 200;
+
+/**
+ * The requests of one side of the business, for its workbench. To do: the open ones that wait
+ * for this side, the customer who has waited longest first. Waiting: the ones this side follows
+ * without having the next move. After-sales follows every request, so that is whatever is with
+ * colleagues or waits for the customer to answer; operations and a salesperson follow their own
+ * while the customer has the next word. Nothing for somebody who does not work on that side.
+ */
+export async function requestsOfSide(ctx: Ctx, side: RequestSide): Promise<{ todo: RequestListRow[]; waiting: RequestListRow[] }> {
+  const actor = requireUser(ctx);
+  const own = can(actor, 'customers.view') ? await sideRequestsWhere(ctx.db, actor, side) : [];
+  if (own.length === 0) return { todo: [], waiting: [] };
+  const followed: Prisma.ServiceRequestWhereInput | null = side === 'SUPPORT' ? { OR: [{ state: 'OPEN', NOT: { OR: own } }, { state: 'WAITING' }] } : side === 'MANAGERS' ? null : { state: 'WAITING', OR: own };
+  const [todo, waiting] = await Promise.all([
+    ctx.db.serviceRequest.findMany({ where: { state: 'OPEN', OR: own }, select: requestSelect, orderBy: [{ stateAt: 'asc' }, { id: 'asc' }], take: SIDE_REQUESTS }),
+    followed ? ctx.db.serviceRequest.findMany({ where: followed, select: requestSelect, orderBy: [{ lastAt: 'desc' }, { id: 'desc' }], take: SIDE_REQUESTS }) : [],
+  ]);
+  return { todo: todo.map(toListRow), waiting: waiting.map(toListRow) };
 }
 
 /** How many requests wait for this person or their team, for the menu. */

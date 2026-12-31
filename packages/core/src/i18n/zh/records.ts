@@ -2036,4 +2036,10 @@ export const records: Catalogue = {
   'The balance is past its day': '尾款过了付款日还没到账',
   'The goods are past the day they were expected': '货过了预计到货日还没到',
   'The installation day has passed, and the job is not marked as done': '安装日已过，工单还没标完工',
+  'Pay the deposit back': '退还定金',
+  'Cancelled on {date}': '{date} 取消',
+  'Get the invoice to the customer': '把发票送到客户手里',
+  'Make the invoice': '开发票',
+  'Enter what the installation cost': '填安装费',
+  'The job is done.': '工单已完工。',
 };

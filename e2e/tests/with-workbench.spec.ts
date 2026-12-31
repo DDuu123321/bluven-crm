@@ -5,8 +5,9 @@ import { expectStage, runScript, shot, signIn, state } from './helpers';
 // The workbench: the page everybody starts from. On the left what is theirs to do now, each row
 // leading to the place where it is done; on the right what waits for somebody else or for a day;
 // above them how many orders stand at each status. A salesperson reads their own orders there,
-// operations every job, the managers the whole business. The rules behind the rows are in the
-// unit tests (work.test.ts, workbench.test.ts); here the page is used as a person would use it.
+// operations every job, finance the money of the jobs, after-sales what customers asked, the
+// managers the whole business. The rules behind the rows are in the unit tests (work.test.ts,
+// workbench.test.ts); here the page is used as a person would use it.
 test.describe.configure({ mode: 'serial' });
 
 const person = (n: number, firstName: string, lastName: string) => ({ externalId: `bench-${n}`, firstName, lastName, phone: `0417 ${100 + n} ${200 + n}`, email: `${firstName}.${lastName}@example.com`.toLowerCase(), address: `${n} Bench Rd`, suburb: 'Ryde', state: 'NSW', postcode: '2112', components: ['Solar'], notes: '' });
@@ -167,7 +168,7 @@ test('somebody with several kinds of work changes between them at the top', asyn
   const { context, page } = await signIn(browser, 'owner');
   await page.goto('/work');
   const sides = page.getByRole('navigation', { name: 'Sections' });
-  await expect(sides.getByRole('link')).toHaveText([/^Overview/, /^Sales/, /^Operations/]);
+  await expect(sides.getByRole('link')).toHaveText([/^Overview/, /^Sales/, /^Operations/, /^Finance/]);
   await expect(sides.getByRole('link', { name: /^Overview/ })).toHaveAttribute('aria-current', 'page');
 
   await sides.getByRole('link', { name: /^Operations/ }).click();
@@ -181,12 +182,108 @@ test('somebody with several kinds of work changes between them at the top', asyn
   await expect(todo(page).getByRole('heading', { name: /^To do now/ })).toBeVisible();
   // Their own orders only: Alex's are not among them.
   await expect(page.locator('#todo li, #waiting li').filter({ hasText: 'Wanda Waiting' })).toHaveCount(0);
-  await context.close();
 
-  // Finance and after-sales keep the pages they had: the workbench is not theirs yet.
-  const fin = await signIn(browser, 'fin');
-  await expect(fin.page).toHaveURL(/\/finance$/);
-  await expect(fin.page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Workbench' })).toHaveCount(0);
-  expect((await fin.page.goto('/work'))?.status()).toBe(404);
-  await fin.context.close();
+  // Finance's side is the money of the jobs, whoever reads it.
+  await sides.getByRole('link', { name: /^Finance/ }).click();
+  await expect(page).toHaveURL(/\/work\?side=finance$/);
+  await expect(sides.getByRole('link', { name: /^Finance/ })).toHaveAttribute('aria-current', 'page');
+  await expect(todo(page).getByRole('heading', { name: /^To do now/ })).toBeVisible();
+  await context.close();
+});
+
+test('after-sales starts on the workbench: a request to answer, and whom it is with once it is passed on', async ({ browser }) => {
+  const SUBJECT = 'When does the installer come?';
+  const sue = await signIn(browser, 'support');
+  await sue.page.goto('/');
+  await expect(sue.page).toHaveURL(/\/work$/);
+  await expect(sue.page.getByRole('heading', { name: 'Workbench', level: 1 })).toBeVisible();
+  await expect(sue.page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Workbench' })).toHaveAttribute('aria-current', 'page');
+  // Requests are not orders: there is no status to count them by.
+  await expect(sue.page.getByRole('navigation', { name: 'Orders by status' })).toHaveCount(0);
+
+  // A call is taken down on the customer's page.
+  await sue.page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Customers' }).click();
+  await sue.page.getByLabel('Search', { exact: true }).fill('Opsdesk');
+  await sue.page.getByRole('button', { name: 'Search', exact: true }).click();
+  await sue.page.getByRole('link', { name: 'Olga Opsdesk' }).click();
+  await sue.page.waitForURL(/\/customers\/cus_/);
+  await sue.page.getByRole('button', { name: 'Enter a request' }).click();
+  const enter = sue.page.getByRole('dialog');
+  await enter.getByLabel('What it is about').fill(SUBJECT);
+  await enter.getByLabel('What they said').fill('Nobody has called about a day yet.');
+  await enter.getByRole('button', { name: 'Enter the request' }).click();
+  await sue.page.waitForURL(/\/support\/srq_/);
+  const request = new URL(sue.page.url()).pathname;
+
+  // It is theirs to answer: on the left, in the customer's words, leading to the request.
+  await sue.page.goto('/work');
+  const asked = row(todo(sue.page), SUBJECT);
+  await expect(asked.getByText('Answer what the customer asked')).toBeVisible();
+  await expect(asked.getByText('Olga Opsdesk')).toBeVisible();
+  await expect(asked.getByText('After-sales request')).toBeVisible();
+  await expect(asked.getByRole('link')).toHaveAttribute('href', request);
+  await shot(sue.page, '87-workbench-after-sales');
+  await asked.getByRole('link').click();
+  await sue.page.waitForURL((url) => url.pathname === request);
+
+  // Passed on to operations, after-sales follows it on the right.
+  await sue.page.getByRole('button', { name: 'Pass on' }).click();
+  const pass = sue.page.getByRole('dialog');
+  await pass.getByLabel('To', { exact: true }).selectOption({ label: 'Operations' });
+  await pass.getByLabel('What they should know').fill('Please tell the customer the day.');
+  await pass.getByRole('button', { name: 'Pass on' }).click();
+  await expect(pass).toBeHidden();
+  await sue.page.goto('/work');
+  await expect(row(todo(sue.page), SUBJECT)).toHaveCount(0);
+  await expect(row(waiting(sue.page), SUBJECT).getByText('With Operations')).toBeVisible();
+  await sue.context.close();
+
+  // Operations has it among what there is to do, before the jobs: a customer is waiting for an answer.
+  const ops = await signIn(browser, 'ops');
+  await ops.page.goto('/work');
+  const theirs = row(todo(ops.page), SUBJECT);
+  await expect(theirs.getByText('Answer what the customer asked')).toBeVisible();
+  const places = await todo(ops.page).getByRole('listitem').getByRole('link').evaluateAll((links) => links.map((a) => a.getAttribute('href') ?? ''));
+  expect(places.indexOf(request)).toBeGreaterThanOrEqual(0);
+  expect(places.indexOf(request)).toBeLessThan(places.findIndex((href) => href.startsWith('/ops/orders/')));
+  await ops.context.close();
+});
+
+test('finance starts on the workbench: a deposit to pay back, at its row among the refunds', async ({ browser }) => {
+  // Operations cancels the job, and the deposit is to be paid back.
+  const ops = await signIn(browser, 'ops');
+  await ops.page.goto(`/ops/orders/${olgaId}`);
+  await ops.page.getByRole('button', { name: 'Cancel order' }).click();
+  const cancel = ops.page.getByRole('dialog');
+  await cancel.getByLabel('Why is the order being cancelled?').fill('The customer is moving house.');
+  await cancel.getByLabel('Deposit refund').selectOption({ label: 'Refund to be paid (finance will be notified)' });
+  await cancel.getByRole('button', { name: 'Cancel order' }).click();
+  await expect(ops.page.getByText('This order was cancelled')).toBeVisible();
+  await ops.context.close();
+
+  const { context, page } = await signIn(browser, 'fin');
+  await page.goto('/');
+  await expect(page).toHaveURL(/\/work$/);
+  await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Workbench' })).toHaveAttribute('aria-current', 'page');
+  const refund = row(todo(page), 'Olga Opsdesk');
+  await expect(refund.getByText('Pay the deposit back')).toBeVisible();
+  await expect(refund.getByText(/^Cancelled on \d+ \w+ \d{4}$/)).toBeVisible();
+  await expect(refund.getByText('Do this first')).toBeVisible();
+  await expect(refund.getByText('Sales: Alex Sales')).toBeVisible();
+  await shot(page, '88-workbench-finance');
+
+  // The row leads to where the refund is marked as paid: the order's own row among the refunds.
+  await refund.getByRole('link').click();
+  await page.waitForURL((url) => `${url.pathname}${url.search}${url.hash}` === `/finance?tab=refunds#${olgaId}`);
+  await expect(page.locator(`#${olgaId}`).getByRole('button', { name: 'Mark as refunded' })).toBeVisible();
+
+  // In Chinese the same row says the same.
+  await useChinese(page);
+  await page.goto('/work');
+  await expect(page.getByRole('heading', { name: '工作台', level: 1 })).toBeVisible();
+  const zh = row(todo(page), 'Olga Opsdesk');
+  await expect(zh.getByText('退还定金')).toBeVisible();
+  await expect(zh.getByText(/^\d{4}年\d+月\d+日取消$/)).toBeVisible();
+  await expect(zh.getByText('已取消', { exact: true })).toBeVisible();
+  await context.close();
 });

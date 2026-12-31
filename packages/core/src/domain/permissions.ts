@@ -31,9 +31,12 @@ export function isAdmin(u: Principal): boolean {
   return hasRole(u, 'ADMIN');
 }
 
-/** Whether the workbench has a side for this person: the page they start from, with what is theirs to do. */
+/**
+ * Whether the workbench has a side for this person: the page they start from, with what is
+ * theirs to do. Every kind of work has one, so this is whoever has a role at all.
+ */
 export function hasWorkbench(u: Principal): boolean {
-  return hasRole(u, 'SALES') || isManager(u) || hasRole(u, 'OPS');
+  return hasRole(u, 'SALES') || isManager(u) || hasRole(u, 'OPS') || hasRole(u, 'FINANCE') || hasRole(u, 'SUPPORT');
 }
 
 export type Capability =

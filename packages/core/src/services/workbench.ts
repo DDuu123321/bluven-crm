@@ -10,7 +10,9 @@ import {
   OPERATIONS_STAGES,
   STATUS_HOLDERS,
   can,
+  financeWork,
   fullName,
+  hasRole,
   idleDays,
   idleTier,
   isIdleTrackedStage,
@@ -22,6 +24,7 @@ import {
   workbenchOf,
   type OrderStatus,
   type OrderStatusKey,
+  type RequestLists,
   type StatusHolder,
   type WorkAction,
   type WorkRow,
@@ -29,12 +32,15 @@ import {
 } from '../domain';
 import { ForbiddenError } from '../errors';
 import { poolWhere } from './assignment';
+import { ordersWithoutInstallationCost } from './costs';
+import { listInvoicesToMake, listUndeliveredInvoices } from './invoices';
 import { orderNews } from './news';
 import { getOperationsSettings, type NoticeView } from './notices';
 import { OPS_JOB_WITH_INSTALLER, jobTodo } from './operations';
 import { CERTIFICATE_DOC_TYPE, CURRENT_DOCUMENT } from './reference';
+import { requestsOfSide, type RequestSide } from './requests';
 import { getSettings } from './settings';
-import { arrangingOf, statusesOf } from './status';
+import { STATUS_SELECT, arrangingOf, statusesOf } from './status';
 import { jobSupplies } from './supply';
 
 function user(ctx: Ctx): UserActor {
@@ -74,6 +80,13 @@ const rowOf = (o: RowSource, status: OrderStatus, more: Pick<WorkRow, 'actions' 
   ...more,
 });
 
+/** What customers asked after the sale, as far as it waits for one side or is followed by it. */
+async function requestsFor(ctx: Ctx, side: RequestSide): Promise<RequestLists> {
+  const { todo, waiting } = await requestsOfSide(ctx, side);
+  const row = (r: (typeof todo)[number]) => ({ id: r.id, requestNo: r.requestNo, subject: r.subject, who: r.who, orderNo: r.orderNo, line: r.line, state: r.state, assignee: r.assignee });
+  return { todo: todo.map(row), waiting: waiting.map(row) };
+}
+
 // ---------------------------------------------------------------------------
 // Operations
 // ---------------------------------------------------------------------------
@@ -100,10 +113,11 @@ export async function opsWorkbench(ctx: Ctx): Promise<Workbench> {
   const ids = orders.map((o) => o.id);
   const jobs = orders.filter((o) => (o.stage === 'IN_PROGRESS' || o.stage === 'INSTALLED') && o.opsJob).map((o) => o.id);
   const supplies = await jobSupplies(ctx.db, arrangingOf(orders));
-  const [statuses, settings, news, notices, certificates] = await Promise.all([
+  const [statuses, settings, news, requests, notices, certificates] = await Promise.all([
     statusesOf(ctx.db, orders, now, supplies),
     getOperationsSettings(ctx.db),
     orderNews(ctx, ids),
+    requestsFor(ctx, 'OPERATIONS'),
     // Newest first: the first of a kind is its last attempt.
     ctx.db.customerNotice.findMany({ where: { orderId: { in: jobs } }, select: { orderId: true, kind: true, status: true, payload: true }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] }),
     ctx.db.document.findMany({ where: { orderId: { in: jobs }, type: { key: CERTIFICATE_DOC_TYPE }, ...CURRENT_DOCUMENT }, select: { orderId: true }, distinct: ['orderId'] }),
@@ -133,7 +147,7 @@ export async function opsWorkbench(ctx: Ctx): Promise<Workbench> {
     );
     return rowOf(o, status, { ...opsWork(todo, heardFrom), heardFrom, next: null, since: (o.stage === 'INSTALLED' ? o.jobDoneAt : o.handedOverAt) ?? o.lastStaffActivityAt });
   });
-  return workbenchOf(rows);
+  return workbenchOf(rows, requests);
 }
 
 // ---------------------------------------------------------------------------
@@ -161,7 +175,7 @@ export async function salesWorkbench(ctx: Ctx): Promise<Workbench> {
   const timeZone = getConfig().timeZone;
   const today = todayDateOnly(now, timeZone);
   const orders = await ctx.db.order.findMany({ where: { AND: [{ ownerId: actor.id }, OPEN] }, select: SALES_SELECT, orderBy: [{ id: 'asc' }], take: MOST });
-  const [statuses, news, settings] = await Promise.all([statusesOf(ctx.db, orders, now), orderNews(ctx, orders.map((o) => o.id)), getSettings(ctx.db)]);
+  const [statuses, news, settings, requests] = await Promise.all([statusesOf(ctx.db, orders, now), orderNews(ctx, orders.map((o) => o.id)), getSettings(ctx.db), requestsFor(ctx, 'SALES')]);
   const rows = orders.map((o): WorkRow => {
     const status = statuses.get(o.id)!;
     const tasks = o.tasks.map((task) => ({ title: task.title, kind: task.kind, dueOn: todayDateOnly(task.dueAt, timeZone) }));
@@ -172,7 +186,72 @@ export async function salesWorkbench(ctx: Ctx): Promise<Workbench> {
     const task = plannedTask(status, tasks, idle);
     return rowOf(o, status, { actions, waitingFor: [], heardFrom, next: task && today < task.dueOn ? task : null, since: o.lastStaffActivityAt });
   });
+  return workbenchOf(rows, requests);
+}
+
+// ---------------------------------------------------------------------------
+// Finance
+// ---------------------------------------------------------------------------
+
+const FINANCE_SELECT = {
+  ...ROW_SELECT,
+  cancelledAt: true,
+  refundStatus: true,
+  lastStaffActivityAt: true,
+  opsJob: { select: STATUS_SELECT.opsJob.select },
+} satisfies Prisma.OrderSelect;
+
+/**
+ * What finance has in hand: the jobs that are done and wait for their balance, the cancelled
+ * orders whose deposit is to be paid back, and the jobs whose invoice or installation cost is
+ * still to be done, whether or not they are paid. To do is what the Payments, Invoices and Costs
+ * pages count in the menu; a balance the customer or the salesperson still has is waited for.
+ */
+export async function financeWorkbench(ctx: Ctx): Promise<Workbench> {
+  if (!can(user(ctx), 'finance.deposits')) throw new ForbiddenError();
+  const now = nowOf(ctx);
+  const timeZone = getConfig().timeZone;
+  const [toMake, notDelivered, withoutCost] = await Promise.all([listInvoicesToMake(ctx), listUndeliveredInvoices(ctx), ordersWithoutInstallationCost(ctx.db)]);
+  // Only the invoices that need a hand: the others the CRM makes with the final payment.
+  const invoiceToMake = new Map(toMake.rows.flatMap((r) => (r.missing ? [[r.orderId, r.missing] as const] : [])));
+  const invoiceNotDelivered = new Map(notDelivered.map((i) => [i.orderId, i.reason] as const));
+  const withSomething = [...new Set([...invoiceToMake.keys(), ...invoiceNotDelivered.keys(), ...withoutCost])];
+  const orders = await ctx.db.order.findMany({
+    where: { OR: [{ stage: 'INSTALLED', sideState: 'NONE' }, { sideState: 'CANCELLED', refundStatus: 'PENDING' }, { id: { in: withSomething }, sideState: 'NONE' }] },
+    select: FINANCE_SELECT,
+    orderBy: [{ id: 'asc' }],
+    take: MOST,
+  });
+  const statuses = await statusesOf(ctx.db, orders, now);
+  const rows = orders.map((o): WorkRow => {
+    const status = statuses.get(o.id)!;
+    const refund = o.sideState === 'CANCELLED' && o.refundStatus === 'PENDING';
+    const actions = financeWork({
+      status,
+      refundSince: refund ? todayDateOnly(o.cancelledAt ?? now, timeZone) : null,
+      paidSaid: !!o.opsJob?.balancePaidSaidAt,
+      nothingDue: o.opsJob?.balanceAskedCents === 0,
+      invoiceNotDelivered: invoiceNotDelivered.get(o.id) ?? null,
+      invoiceToMake: invoiceToMake.get(o.id) ?? null,
+      installationCostMissing: withoutCost.has(o.id),
+    });
+    return rowOf(o, status, { actions, waitingFor: [], heardFrom: false, next: null, since: (refund ? o.cancelledAt : o.jobDoneAt) ?? o.lastStaffActivityAt });
+  });
   return workbenchOf(rows);
+}
+
+// ---------------------------------------------------------------------------
+// After-sales
+// ---------------------------------------------------------------------------
+
+/**
+ * What after-sales has in hand. Their work is not orders but what customers ask: the requests
+ * that wait for after-sales, and the ones they follow while a colleague or the customer has the
+ * next move.
+ */
+export async function supportWorkbench(ctx: Ctx): Promise<Workbench> {
+  if (!hasRole(user(ctx), 'SUPPORT')) throw new ForbiddenError();
+  return workbenchOf([], await requestsFor(ctx, 'SUPPORT'));
 }
 
 // ---------------------------------------------------------------------------
@@ -214,7 +293,7 @@ export async function businessOverview(ctx: Ctx): Promise<BusinessOverview> {
   // An order nobody has is counted on its own: the pool has a page, and it is for the managers to hand it out.
   const taken: Prisma.OrderWhereInput = { NOT: { ownerId: null, stage: { notIn: OPERATIONS_STAGES } } };
   const orders = await ctx.db.order.findMany({ where: { AND: [OPEN, taken] }, select: { ...SALES_SELECT, returnedAt: true }, orderBy: [{ id: 'asc' }], take: 5 * MOST });
-  const [statuses, settings, unassigned] = await Promise.all([statusesOf(ctx.db, orders, now), getSettings(ctx.db), ctx.db.order.count({ where: poolWhere() })]);
+  const [statuses, settings, unassigned, requests] = await Promise.all([statusesOf(ctx.db, orders, now), getSettings(ctx.db), ctx.db.order.count({ where: poolWhere() }), requestsFor(ctx, 'MANAGERS')]);
   const rows = orders.map((o): WorkRow => {
     const status = statuses.get(o.id)!;
     const why: WorkAction[] = [];
@@ -231,5 +310,5 @@ export async function businessOverview(ctx: Ctx): Promise<BusinessOverview> {
     const held = rows.filter((r) => r.status.holder === holder);
     return { holder, label: HOLDER_LABEL[holder], count: held.length, late: held.filter((r) => r.status.late).length };
   }).filter((h) => h.count > 0);
-  return { bench: workbenchOf(rows), holders, unassigned, open: rows.length };
+  return { bench: workbenchOf(rows, requests), holders, unassigned, open: rows.length };
 }

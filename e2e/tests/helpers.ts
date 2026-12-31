@@ -17,10 +17,9 @@ const sessions = new Map<string, Awaited<ReturnType<BrowserContext['storageState
 /**
  * Where the tests begin for each kind of person: the list they work from. Signing in leads to
  * the workbench, which has tests of its own (with-workbench.spec.ts). The other tests are about
- * what is on the lists and behind them, so they start there. Finance and after-sales start where
- * signing in leads them.
+ * what is on the lists and behind them, so they start there.
  */
-const START: Partial<Record<keyof E2EState['users'], string>> = { admin: '/dashboard', manager: '/dashboard', owner: '/dashboard', sam: '/orders', alex: '/orders', ops: '/ops' };
+const START: Partial<Record<keyof E2EState['users'], string>> = { admin: '/dashboard', manager: '/dashboard', owner: '/dashboard', sam: '/orders', alex: '/orders', ops: '/ops', fin: '/finance', support: '/support' };
 
 export async function signIn(browser: Browser, who: keyof E2EState['users']): Promise<{ context: BrowserContext; page: Page }> {
   const saved = sessions.get(who);

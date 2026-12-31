@@ -1,7 +1,8 @@
 // The rules of the workbench: what is a salesperson's to do on an order and what waits, how a
-// job's own list is told there, and how the rows are put in order and counted.
+// job's own list is told there, what finance has to do about the money of an order, and how the
+// rows are put in order and counted.
 import { describe, expect, it } from 'vitest';
-import { opsWork, orderStatus, plannedTask, salesWork, workbenchOf, type Idle, type JobStatusFacts, type OpsTodo, type OrderStage, type PlannedTask, type SalesWorkFacts, type StatusFacts, type WorkAction, type WorkRow } from '../src/domain';
+import { financeWork, opsWork, orderStatus, plannedTask, salesWork, workbenchOf, type FinanceWorkFacts, type Idle, type JobStatusFacts, type OpsTodo, type OrderStage, type PlannedTask, type SalesWorkFacts, type StatusFacts, type WorkAction, type WorkRow } from '../src/domain';
 import { recordsTranslator } from '../src/i18n/records';
 
 const day = (s: string) => new Date(`${s}T00:00:00Z`);
@@ -136,6 +137,45 @@ describe('what operations has to do for a job, on the workbench', () => {
   });
 });
 
+describe('what finance has to do on an order', () => {
+  const money = (stage: OrderStage, more: Partial<FinanceWorkFacts> & { facts?: Partial<StatusFacts> } = {}) => {
+    const { facts, ...rest } = more;
+    return financeWork({ status: status(stage, facts), refundSince: null, paidSaid: false, nothingDue: false, invoiceNotDelivered: null, invoiceToMake: null, installationCostMissing: false, ...rest });
+  };
+  const installed = (more: Partial<JobStatusFacts> = {}) => ({ job: job({ balanceDueOn: day('2026-11-17'), ...more }) });
+
+  it('is nothing while the customer or the salesperson has the balance', () => {
+    expect(money('INSTALLED', { facts: installed() })).toEqual([]);
+    // Also once its day has passed: the salesperson is after it, and finance hears when it is said to be paid.
+    expect(money('INSTALLED', { facts: installed({ balanceDueOn: day('2026-11-09'), balanceWithSalesAt: day('2026-11-09') }) })).toEqual([]);
+  });
+
+  it('is to look for a balance the salesperson says is paid, at once', () => {
+    expect(said(money('INSTALLED', { facts: installed({ balancePaidSaidAt: day('2026-11-10') }), paidSaid: true }))).toEqual([['balance', 'Check whether the balance has arrived', 'The salesperson says the customer has paid.', true]]);
+  });
+
+  it('is to close a job on which nothing is left to pay', () => {
+    expect(said(money('INSTALLED', { facts: installed({ balanceNothingDue: true }), nothingDue: true }))).toEqual([['balance', 'Close the job', 'Nothing is left to pay.', false]]);
+  });
+
+  it('is to pay back the deposit of a cancelled order, at once', () => {
+    expect(said(money('DEPOSIT_PAID', { facts: { sideState: 'CANCELLED' }, refundSince: day('2026-11-09') }))).toEqual([['refund', 'Pay the deposit back', 'Cancelled on 9 Nov 2026', true]]);
+  });
+
+  it('is the invoice and the cost of a job that is done, whether or not it is paid', () => {
+    const open = { invoiceToMake: 'The job comes with a rebate.', installationCostMissing: true };
+    expect(said(money('COMPLETED', open))).toEqual([
+      ['invoice', 'Make the invoice', 'The job comes with a rebate.', false],
+      ['cost', 'Enter what the installation cost', 'The job is done.', false],
+    ]);
+    // An invoice that is made and did not reach the customer comes before what can wait.
+    expect(said(money('INSTALLED', { facts: installed(), ...open, invoiceToMake: null, invoiceNotDelivered: 'The e-mail did not go out.' })).map((x) => [x[0], x[3]])).toEqual([
+      ['invoice', true],
+      ['cost', false],
+    ]);
+  });
+});
+
 describe('a workbench', () => {
   let n = 0;
   const row = (stage: OrderStage, more: { actions?: WorkAction[]; since?: string; facts?: Partial<StatusFacts> } = {}): WorkRow => {
@@ -179,7 +219,7 @@ describe('a workbench', () => {
   });
 
   it('is empty without orders', () => {
-    expect(workbenchOf([])).toEqual({ todo: [], waiting: [], counts: [] });
+    expect(workbenchOf([])).toEqual({ todo: [], waiting: [], counts: [], requests: { todo: [], waiting: [] } });
   });
 });
 
@@ -205,5 +245,14 @@ describe('the words of the workbench in Chinese', () => {
     expect(retell('Was due 9 Nov 2026')).toBe('原定 2026年11月9日办');
     expect(retell('Nothing done for 8 days')).toBe('已有 8 天没人动');
     expect(retell('Complete the handover and push the order to operations')).toBe('补齐交接资料，把订单推送给运营');
+  });
+
+  it('are there for everything finance is told to do', () => {
+    const told = financeWork({ status: status('INSTALLED', { job: job({ balancePaidSaidAt: day('2026-11-10') }) }), refundSince: day('2026-11-09'), paidSaid: true, nothingDue: false, invoiceNotDelivered: null, invoiceToMake: 'Not made yet.', installationCostMissing: true });
+    const closing = financeWork({ status: status('INSTALLED', { job: job({ balanceNothingDue: true }) }), refundSince: null, paidSaid: false, nothingDue: true, invoiceNotDelivered: 'Not made yet.', invoiceToMake: null, installationCostMissing: false });
+    const words = [...told, ...closing].flatMap((a) => [a.title, a.detail]).filter(Boolean);
+    expect(words.length).toBe(12);
+    expect(words.map((x) => retell(x)).filter((zh) => /[A-Za-z]{2}/.test(zh))).toEqual([]);
+    expect(retell('Cancelled on 9 Nov 2026')).toBe('2026年11月9日取消');
   });
 });

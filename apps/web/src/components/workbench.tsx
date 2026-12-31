@@ -1,9 +1,11 @@
 // The workbench: what somebody has in hand, as two lists. On the left what is theirs to do now,
 // each row leading to the place on the order where it is done; on the right the orders that wait
 // for somebody else, with whose move it is. Above them how many orders stand at each status.
+// What customers ask after the sale is listed with the orders: a request that waits for this
+// side comes before them, since a customer is waiting for an answer.
 import Link from 'next/link';
 import { ChevronRight } from 'lucide-react';
-import { HOLDER_LABEL, type OrderStatusKey, type WorkAction, type WorkRow, type Workbench } from '@bluven/core';
+import { HOLDER_LABEL, REQUEST_LINE_LABEL, REQUEST_STATE_LABEL, type OrderStatusKey, type RequestLists, type RequestWork, type WorkAction, type WorkRow, type Workbench } from '@bluven/core';
 import { retell, t } from '#i18n';
 import { formatDateOnly } from '@/lib/fmt';
 import { StatusChip } from './status';
@@ -126,9 +128,77 @@ function WaitingRow({ row, href, showSalesperson }: { row: WorkRow; href: string
   );
 }
 
+/** Who asked, and under which numbers. */
+function Asked({ r }: { r: RequestWork }) {
+  return (
+    <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
+      <span className="font-medium text-slate-700">{r.who}</span>
+      <span className="tabular-nums">{r.requestNo}</span>
+      {r.orderNo && <span className="tabular-nums">{r.orderNo}</span>}
+    </span>
+  );
+}
+
+/** A request that waits for this side: what the customer asked, in their words or those of whoever took the call. */
+function RequestTodoRow({ r }: { r: RequestWork }) {
+  return (
+    <li>
+      <Link href={`/support/${r.id}`} className="group flex items-start gap-3 px-5 py-3 transition-colors hover:bg-slate-50/70">
+        <span aria-hidden className="mt-1.5 size-2 shrink-0 rounded-full bg-amber-500" />
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-medium text-slate-900">{t('Answer what the customer asked')}</span>
+          <span className="mt-0.5 block text-xs leading-relaxed text-slate-500">{r.subject}</span>
+          <Asked r={r} />
+        </span>
+        <span className="flex shrink-0 items-center gap-2 pt-0.5">
+          <Badge tone="violet" dot>
+            {t('After-sales request')}
+          </Badge>
+          <ChevronRight aria-hidden className="size-4 text-slate-300 transition-colors group-hover:text-slate-500" />
+        </span>
+      </Link>
+    </li>
+  );
+}
+
+/** A request this side follows: whom it is with, or that the customer has the next word. */
+function RequestWaitingRow({ r }: { r: RequestWork }) {
+  const withWhom = r.state === 'WAITING' ? t(REQUEST_STATE_LABEL.WAITING) : r.assignee ? t('With {name}', { name: r.assignee }) : t('With {team}', { team: t(REQUEST_LINE_LABEL[r.line]) });
+  return (
+    <li>
+      <Link href={`/support/${r.id}`} className="group flex items-start gap-3 px-5 py-3 transition-colors hover:bg-slate-50/70">
+        <span className="min-w-0 flex-1">
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+            <Badge tone="violet" dot>
+              {t('After-sales request')}
+            </Badge>
+            <span className="text-slate-700">{withWhom}</span>
+          </span>
+          <span className="mt-0.5 block text-xs leading-relaxed text-slate-500">{r.subject}</span>
+          <Asked r={r} />
+        </span>
+        <ChevronRight aria-hidden className="mt-1 size-4 shrink-0 text-slate-300 transition-colors group-hover:text-slate-500" />
+      </Link>
+    </li>
+  );
+}
+
 function More({ hidden }: { hidden: number }) {
   if (hidden <= 0) return null;
   return <p className="border-t border-slate-100 px-5 py-3 text-xs text-slate-500">{t('And {n} more. Choose a status above to narrow the list.', { n: hidden })}</p>;
+}
+
+/** Requests beyond the length of a list: the After-sales page has them all. */
+function MoreRequests({ hidden }: { hidden: number }) {
+  if (hidden <= 0) return null;
+  return (
+    <p className="border-t border-slate-100 px-5 py-3 text-xs text-slate-500">
+      {t('And {n} more requests.', { n: hidden })}{' '}
+      <Link href="/support" className="font-medium text-brand-700 hover:underline">
+        {t('See all of them')}
+      </Link>
+    </p>
+  );
 }
 
 /**
@@ -138,12 +208,15 @@ function More({ hidden }: { hidden: number }) {
 export function WorkLists({
   todo,
   waiting,
+  requests,
   hrefFor,
   showSalesperson,
   words,
 }: {
   todo: WorkRow[];
   waiting: WorkRow[] | null;
+  /** What customers asked after the sale, as far as it is this side's. */
+  requests: RequestLists;
   /** Where a row leads: to the place of the thing to do, or to the order when it waits. */
   hrefFor: (row: WorkRow, action: WorkAction | null) => string;
   showSalesperson: boolean;
@@ -161,34 +234,42 @@ export function WorkLists({
     <div className={cx('grid grid-cols-1 items-start gap-4', waiting && 'xl:grid-cols-5')}>
       <Card id="todo" className={cx(waiting && 'xl:col-span-3')}>
         <CardHeader
-          title={counted(words.todo, todo.length)}
+          title={counted(words.todo, todo.length + requests.todo.length)}
           description={words.todoHint}
           actions={urgent > 0 ? <Badge tone="red">{t('{n} first', { n: urgent })}</Badge> : undefined}
         />
-        {todo.length === 0 ? (
+        {todo.length + requests.todo.length === 0 ? (
           <p className="px-5 py-6 text-sm text-slate-600">{words.todoEmpty}</p>
         ) : (
           <ul className="divide-y divide-slate-100">
+            {requests.todo.slice(0, MOST_ROWS).map((r) => (
+              <RequestTodoRow key={r.id} r={r} />
+            ))}
             {todo.slice(0, MOST_ROWS).map((row) => (
               <TodoRow key={row.orderId} row={row} hrefFor={hrefFor} showSalesperson={showSalesperson} />
             ))}
           </ul>
         )}
+        <MoreRequests hidden={requests.todo.length - MOST_ROWS} />
         <More hidden={todo.length - MOST_ROWS} />
       </Card>
       {waiting && (
         <Card id="waiting" className="xl:col-span-2">
-          <CardHeader title={counted(words.waiting, waiting.length)} description={words.waitingHint} />
-          {waiting.length === 0 ? (
+          <CardHeader title={counted(words.waiting, waiting.length + requests.waiting.length)} description={words.waitingHint} />
+          {waiting.length + requests.waiting.length === 0 ? (
             <p className="px-5 py-6 text-sm text-slate-600">{words.waitingEmpty}</p>
           ) : (
             <ul className="divide-y divide-slate-100">
               {waiting.slice(0, MOST_ROWS).map((row) => (
                 <WaitingRow key={row.orderId} row={row} href={hrefFor(row, null)} showSalesperson={showSalesperson} />
               ))}
+              {requests.waiting.slice(0, MOST_ROWS).map((r) => (
+                <RequestWaitingRow key={r.id} r={r} />
+              ))}
             </ul>
           )}
           <More hidden={waiting.length - MOST_ROWS} />
+          <MoreRequests hidden={requests.waiting.length - MOST_ROWS} />
         </Card>
       )}
     </div>

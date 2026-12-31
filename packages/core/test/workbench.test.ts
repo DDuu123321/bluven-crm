@@ -1,26 +1,41 @@
-// The workbenches as they are read from the database: what operations, a salesperson and the
-// managers have in hand. The rules behind the rows are in work.test.ts.
+// The workbenches as they are read from the database: what operations, a salesperson, finance,
+// after-sales and the managers have in hand. The rules behind the rows are in work.test.ts.
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  addJobCost,
   askForBalance,
   businessOverview,
+  cancelOrder,
+  confirmFinalPayment,
   createInstaller,
+  createRequest,
   createTask,
+  financeWorkbench,
   getOperationsView,
   holdOrder,
+  installationCostMissingCount,
+  invoicesToDoCount,
   logActivity,
   markLost,
   opsWork,
   opsWorkbench,
   parseDateOnly,
+  passRequest,
+  pendingRefundCount,
   returnHandoff,
   salesWorkbench,
+  sayBalancePaid,
+  setHasRebate,
+  setRefundStatus,
+  setRequestState,
+  supportWorkbench,
+  updateCompanyDetails,
   updateOpsJob,
   type OpsJobInput,
   type WorkRow,
   type Workbench,
 } from '../src';
-import { as, goodsFromStock, resetDb, testDb } from './helpers';
+import { as, goodsFromStock, makeUser, resetDb, testDb } from './helpers';
 import { makeWorld, orderAt, type Upto, type World } from './setup-order';
 
 const db = testDb();
@@ -103,7 +118,7 @@ describe('the workbench of operations', () => {
   it('leaves out what is closed, cancelled or still with sales', async () => {
     await order('READY');
     await order('QUOTED');
-    expect(await opsWorkbench(ops())).toEqual({ todo: [], waiting: [], counts: [] });
+    expect(await opsWorkbench(ops())).toEqual({ todo: [], waiting: [], counts: [], requests: { todo: [], waiting: [] } });
   });
 
   it('is for operations', async () => {
@@ -200,9 +215,9 @@ describe('the workbench of a salesperson', () => {
     const mine = await order('OPENED');
     await order('NEW');
     expect(inTodo(await salesWorkbench(sam()))).toEqual([mine]);
-    expect(await salesWorkbench(as(w.alex, w.clock))).toEqual({ todo: [], waiting: [], counts: [] });
+    expect(await salesWorkbench(as(w.alex, w.clock))).toEqual({ todo: [], waiting: [], counts: [], requests: { todo: [], waiting: [] } });
     // A manager who sells nothing has nothing of their own; the whole business is in the overview.
-    expect(await salesWorkbench(manager())).toEqual({ todo: [], waiting: [], counts: [] });
+    expect(await salesWorkbench(manager())).toEqual({ todo: [], waiting: [], counts: [], requests: { todo: [], waiting: [] } });
     await expect(salesWorkbench(ops())).rejects.toMatchObject({ code: 'forbidden' });
   });
 });
@@ -275,5 +290,111 @@ describe('the overview of the managers', () => {
   it('is for the managers', async () => {
     await expect(businessOverview(sam())).rejects.toMatchObject({ code: 'forbidden' });
     await expect(businessOverview(ops())).rejects.toMatchObject({ code: 'forbidden' });
+  });
+});
+
+describe('the workbench of finance', () => {
+  const fin = () => as(w.fin, w.clock);
+  const said = (row: WorkRow | undefined) => row?.actions.map((a) => [a.key, a.title, a.urgent]);
+  /** The company can write invoices, so that the CRM makes one by itself with the final payment of a job without a rebate. */
+  const company = async () =>
+    updateCompanyDetails(as(await makeUser(['ADMIN']), w.clock), { legalName: 'Sunny Example Pty Ltd', abn: '51824753556', address: '1 Example St\nSydney NSW 2000', email: 'accounts@example.com', phone: '02 5550 0000', accountName: '', bsb: '062000', accountNumber: '12345678', footer: '' });
+
+  it('lists a job that is done with what its money still needs, and waits for the balance', async () => {
+    const done = await order('INSTALLED');
+    let bench = await financeWorkbench(fin());
+    // The customer has the balance. The invoice cannot be made by the CRM itself, and nobody has said what the installation cost.
+    expect(rowOf(bench, done)!.status).toMatchObject({ key: 'BALANCE_DUE', holder: 'CUSTOMER' });
+    expect(said(rowOf(bench, done))).toEqual([
+      ['invoice', 'Make the invoice', false],
+      ['cost', 'Enter what the installation cost', false],
+    ]);
+    expect(bench.counts).toEqual([{ key: 'BALANCE_DUE', label: 'Installed, balance due', count: 1, late: 0 }]);
+    // The same jobs the menu counts on Invoices and on Costs.
+    expect([await invoicesToDoCount(db), await installationCostMissingCount(db)]).toEqual([1, 1]);
+
+    await addJobCost(fin(), { orderId: done, kind: 'INSTALLATION', amountCents: 150_000, note: '' });
+    await company();
+    await setHasRebate(ops(), { orderId: done, hasRebate: false });
+    bench = await financeWorkbench(fin());
+    // Nothing is left for finance: the CRM makes the invoice when the balance is confirmed.
+    expect([inTodo(bench), inWaiting(bench), await invoicesToDoCount(db), await installationCostMissingCount(db)]).toEqual([[], [done], 0, 0]);
+
+    await sayBalancePaid(sam(), { orderId: done, note: 'Paid this morning.' });
+    bench = await financeWorkbench(fin());
+    expect(rowOf(bench, done)!.status).toMatchObject({ key: 'BALANCE_TO_CHECK', holder: 'ACCOUNTS' });
+    expect(said(rowOf(bench, done))).toEqual([['balance', 'Check whether the balance has arrived', true]]);
+
+    await confirmFinalPayment(fin(), { orderId: done, amountCents: 810_000 });
+    // Closed, with its invoice made: off the workbench, unless the invoice does not reach the customer.
+    expect((await financeWorkbench(fin())).todo.map((r) => r.actions.map((a) => a.key))).toEqual(await invoicesToDoCount(db) ? [['invoice']] : []);
+  });
+
+  it('asks for the deposit of a cancelled order to be paid back', async () => {
+    const cancelled = await order('DEPOSIT_PAID');
+    expect(await financeWorkbench(fin())).toMatchObject({ todo: [], waiting: [] });
+    await cancelOrder(sam(), { orderId: cancelled, note: 'The customer is selling the house.', refundStatus: 'PENDING' });
+    const bench = await financeWorkbench(fin());
+    expect(rowOf(bench, cancelled)).toMatchObject({ status: { key: 'CANCELLED' }, salesperson: 'Sam Sales', actions: [{ key: 'refund', urgent: true, title: 'Pay the deposit back', detail: 'Cancelled on 10 Nov 2026' }] });
+    expect(await pendingRefundCount(db)).toBe(1);
+    await setRefundStatus(fin(), { orderId: cancelled, refundStatus: 'REFUNDED' });
+    expect(await financeWorkbench(fin())).toMatchObject({ todo: [], waiting: [] });
+  });
+
+  it('is for finance', async () => {
+    for (const who of [sam, ops, manager]) await expect(financeWorkbench(who())).rejects.toMatchObject({ code: 'forbidden' });
+  });
+});
+
+describe('what customers ask after the sale, on the workbench', () => {
+  const titles = (list: { subject: string }[]) => list.map((r) => r.subject);
+
+  it('is with whoever it waits for: after-sales, operations, the salesperson, or the managers when nobody else can take it', async () => {
+    const sue = await makeUser(['SUPPORT'], 'Sue Support');
+    const support = () => as(sue, w.clock);
+    const accepted = await order('ACCEPTED', 'Rita');
+    const { customerId } = await db.order.findUniqueOrThrow({ where: { id: accepted }, select: { customerId: true } });
+    const { id } = await createRequest(support(), { customerId, channel: 'PHONE', subject: 'A panel rattles in the wind' });
+    const asked = async () => ({
+      support: await supportWorkbench(support()).then((b) => b.requests),
+      ops: await opsWorkbench(ops()).then((b) => b.requests),
+      sam: await salesWorkbench(sam()).then((b) => b.requests),
+      managers: await businessOverview(manager()).then((v) => v.bench.requests),
+    });
+    const nothing = { todo: [], waiting: [] };
+
+    // After-sales has it. Their workbench has no orders at all.
+    let now = await asked();
+    expect(now.support.todo).toEqual([{ id, requestNo: 'SR-2026-00001', subject: 'A panel rattles in the wind', who: 'Rita Test', orderNo: 'BLV-2026-00001', line: 'SUPPORT', state: 'OPEN', assignee: null }]);
+    expect([now.support.waiting, now.ops, now.sam, now.managers]).toEqual([[], nothing, nothing, nothing]);
+    expect(await supportWorkbench(support())).toMatchObject({ todo: [], waiting: [], counts: [] });
+
+    // Passed on to operations: theirs to do, and after-sales follows it.
+    await passRequest(support(), { requestId: id, line: 'OPERATIONS', note: 'Can the electrician go back?' });
+    now = await asked();
+    expect([titles(now.ops.todo), now.support.todo, titles(now.support.waiting), now.sam, now.managers]).toEqual([['A panel rattles in the wind'], [], ['A panel rattles in the wind'], nothing, nothing]);
+    expect(now.support.waiting[0]).toMatchObject({ line: 'OPERATIONS', state: 'OPEN' });
+
+    // On to the salesperson, by name.
+    await passRequest(ops(), { requestId: id, line: 'SALES', assigneeId: w.sam.id });
+    now = await asked();
+    expect([titles(now.sam.todo), now.ops, now.managers]).toEqual([['A panel rattles in the wind'], nothing, nothing]);
+    expect(now.support.waiting[0]).toMatchObject({ line: 'SALES', assignee: 'Sam Sales' });
+    expect((await salesWorkbench(as(w.alex, w.clock))).requests).toEqual(nothing);
+
+    // The salesperson answered and waits for the customer: it is theirs to follow.
+    await setRequestState(sam(), { requestId: id, state: 'WAITING' });
+    now = await asked();
+    expect([now.sam.todo, titles(now.sam.waiting), now.support.todo, titles(now.support.waiting)]).toEqual([[], ['A panel rattles in the wind'], [], ['A panel rattles in the wind']]);
+    await setRequestState(sam(), { requestId: id, state: 'OPEN' });
+
+    // To sales without a name: the managers say who.
+    await passRequest(sam(), { requestId: id, line: 'SALES' });
+    now = await asked();
+    expect([titles(now.managers.todo), now.managers.waiting, now.sam]).toEqual([['A panel rattles in the wind'], [], nothing]);
+  });
+
+  it('gives after-sales a workbench, and nobody else that one', async () => {
+    for (const who of [sam, ops, manager]) await expect(supportWorkbench(who())).rejects.toMatchObject({ code: 'forbidden' });
   });
 });

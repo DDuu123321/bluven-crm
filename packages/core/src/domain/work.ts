@@ -2,10 +2,14 @@
 // for. A row of the workbench is one order. The salesperson's side is worked out here, from the
 // status of the order, its next task and how long nothing has been done. Operations' side comes
 // from the job's own list of things to do (opsTodo), so that the workbench and the job's page
-// never say different things. Pure functions, safe for browser code.
+// never say different things. Finance's side is worked out here as well, from the money of an
+// order: its balance, its refund, its invoice and what its installation cost. What customers
+// ask after the sale is not an order: those requests are rows of their own.
+// Pure functions, safe for browser code.
 
 import type { OpsTodo } from './operations';
 import { ORDER_STATUSES, type OrderStatus, type OrderStatusKey } from './status';
+import type { RequestLine, RequestState } from './support';
 
 /** One thing to do on an order. */
 export interface WorkAction {
@@ -122,6 +126,68 @@ export function opsWork(todo: readonly OpsTodo[], heardFrom: boolean): { actions
   return { actions, waitingFor: todo.filter((i) => i.state === 'WAITING').map((i) => i.title) };
 }
 
+export const FINANCE_WORK_KEYS = ['refund', 'balance', 'invoice', 'cost'] as const;
+export type FinanceWorkKey = (typeof FINANCE_WORK_KEYS)[number];
+
+export interface FinanceWorkFacts {
+  status: OrderStatus;
+  /** The order is cancelled and its deposit is still to be paid back: the day it was cancelled. Null: nothing is to be paid back. */
+  refundSince: Date | null;
+  /** The salesperson says the customer has paid the balance: the account is to be looked at. */
+  paidSaid: boolean;
+  /** The job is done and nothing is left to pay: it only has to be closed. */
+  nothingDue: boolean;
+  /** An invoice that is made did not reach the customer: why. Null: none is held up. */
+  invoiceNotDelivered: string | null;
+  /** The job is done, has no invoice, and the CRM does not make one by itself: why. Null: none is to be made by hand. */
+  invoiceToMake: string | null;
+  /** The job is done and nobody has entered what the installation cost. */
+  installationCostMissing: boolean;
+}
+
+/**
+ * What finance has to do on an order now, what is pressing first. Nothing: finance waits for the
+ * money, and the status says from whom. A balance that is said to be paid is looked for at once,
+ * and so is a deposit that is owed back; an invoice and a cost wait for nobody, and are done when
+ * there is time.
+ */
+export function financeWork(f: FinanceWorkFacts): WorkAction[] {
+  const out: WorkAction[] = [];
+  const add = (key: FinanceWorkKey, words: { title: string; detail?: string }, urgent = false) => out.push({ key, urgent, title: words.title, detail: words.detail ?? '' });
+  if (f.refundSince) add('refund', { title: 'Pay the deposit back', detail: `Cancelled on ${dateOnly(f.refundSince)}` }, true);
+  if (f.status.key === 'BALANCE_TO_CHECK') {
+    if (f.paidSaid) add('balance', { title: 'Check whether the balance has arrived', detail: 'The salesperson says the customer has paid.' }, true);
+    else if (f.nothingDue) add('balance', { title: 'Close the job', detail: 'Nothing is left to pay.' });
+  }
+  if (f.invoiceNotDelivered) add('invoice', { title: 'Get the invoice to the customer', detail: f.invoiceNotDelivered }, true);
+  if (f.invoiceToMake) add('invoice', { title: 'Make the invoice', detail: f.invoiceToMake });
+  if (f.installationCostMissing) add('cost', { title: 'Enter what the installation cost', detail: 'The job is done.' });
+  return out.sort((a, b) => Number(b.urgent) - Number(a.urgent));
+}
+
+/** What a customer asked after the sale, as a row of a workbench. */
+export interface RequestWork {
+  id: string;
+  requestNo: string;
+  subject: string;
+  /** Who got in touch. */
+  who: string;
+  orderNo: string | null;
+  /** The team it is with. */
+  line: RequestLine;
+  state: RequestState;
+  /** The salesperson it was passed on to. */
+  assignee: string | null;
+}
+
+/** The requests on one side of the business: the ones that wait for it, and the ones it follows. */
+export interface RequestLists {
+  /** Waiting for this side, the customer who has waited longest first. */
+  todo: RequestWork[];
+  /** With colleagues, or waiting for the customer to answer. */
+  waiting: RequestWork[];
+}
+
 /** One order on a workbench. */
 export interface WorkRow {
   orderId: string;
@@ -150,6 +216,8 @@ export interface Workbench {
   waiting: WorkRow[];
   /** How many orders stand at each status, in the order of the line. Statuses without any are left out. */
   counts: { key: OrderStatusKey; label: string; count: number; late: number }[];
+  /** What customers asked after the sale, as far as it is this side's. */
+  requests: RequestLists;
 }
 
 const statusRank = (row: WorkRow): number => ORDER_STATUSES.indexOf(row.status.key);
@@ -159,7 +227,7 @@ const statusRank = (row: WorkRow): number => ORDER_STATUSES.indexOf(row.status.k
  * order is, the earliest step first, then the one that has waited longest. Waiting: what is late
  * first, then along the line.
  */
-export function workbenchOf(rows: readonly WorkRow[]): Workbench {
+export function workbenchOf(rows: readonly WorkRow[], requests: RequestLists = { todo: [], waiting: [] }): Workbench {
   const byLine = (a: WorkRow, b: WorkRow) => statusRank(a) - statusRank(b) || a.since.getTime() - b.since.getTime() || a.orderNo.localeCompare(b.orderNo);
   const urgent = (row: WorkRow) => Number(row.actions.some((a) => a.urgent));
   const todo = rows.filter((r) => r.actions.length > 0).sort((a, b) => urgent(b) - urgent(a) || byLine(a, b));
@@ -168,5 +236,5 @@ export function workbenchOf(rows: readonly WorkRow[]): Workbench {
     const at = rows.filter((r) => r.status.key === key);
     return { key, label: at[0]?.status.label ?? '', count: at.length, late: at.filter((r) => r.status.late).length };
   }).filter((c) => c.count > 0);
-  return { todo, waiting, counts };
+  return { todo, waiting, counts, requests };
 }

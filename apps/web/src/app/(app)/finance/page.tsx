@@ -16,6 +16,9 @@ export const generateMetadata = pageTitle('Payments');
 const TABS = ['deposits', 'final', 'closed', 'refunds'] as const;
 type Tab = (typeof TABS)[number];
 
+/** A row the workbench leads to: it comes into view under the page's header, and stands out. */
+const ROW = 'scroll-mt-24 target:bg-brand-50';
+
 export default async function FinancePage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const { user, ctx } = await requireSession();
   if (!can(user, 'finance.deposits')) notFound();
@@ -116,7 +119,7 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
           ) : (
             <Table head={[t('Order'), t('Customer'), t('Salesperson'), t('Balance'), t('Job done'), t('How it stands'), '']}>
               {due.map((p) => (
-                <tr key={p.orderId} className="hover:bg-slate-50/60">
+                <tr key={p.orderId} id={p.orderId} className={`${ROW} hover:bg-slate-50/60`}>
                   <Td>
                     <Link href={financeHref(p.orderId)} className="font-medium text-brand-700 hover:underline">
                       {p.orderNo}
@@ -186,7 +189,7 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
               {refunds.map((o) => {
                 const dep = o.deposits[0];
                 return (
-                  <tr key={o.id}>
+                  <tr key={o.id} id={o.id} className={ROW}>
                     <Td className="font-medium text-slate-900">{o.orderNo}</Td>
                     <Td className="text-slate-700">{fullName(o.customer)}</Td>
                     <Td className="tabular-nums text-slate-700">
