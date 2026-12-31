@@ -193,8 +193,14 @@ test('accepting the order wrote the job’s list from the quote, and operations 
   await expect(list.getByText('List to check', { exact: true })).toHaveCount(0);
   await expect(list.getByText('To order', { exact: true })).toBeVisible();
 
-  // Read again, the quote says the same: the list stays checked.
+  // Read again, which asks first, as what was read before is replaced. The quote says the same: the list stays checked.
+  const asked: string[] = [];
+  page.once('dialog', (dialog) => {
+    asked.push(dialog.message());
+    void dialog.accept();
+  });
   await list.getByRole('button', { name: 'Read it again' }).click();
+  expect(asked.join()).toContain('takes the place of what it read before');
   await expect(list.getByText('Read: 3 items.')).toBeVisible();
   await expect(list.getByText('Check this list against the quote')).toHaveCount(0);
   await context.close();

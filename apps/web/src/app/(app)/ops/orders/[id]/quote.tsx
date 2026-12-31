@@ -12,7 +12,13 @@ export function QuoteReader({ orderId, read, waiting }: { orderId: string; read:
   return (
     <>
       {waiting && <span>{t('The assistant reads it within a few minutes of the push.')}</span>}
-      <ActionButton action={readQuoteAction.bind(null, orderId)} variant="link" size="sm">
+      <ActionButton
+        action={readQuoteAction.bind(null, orderId)}
+        variant="link"
+        size="sm"
+        // What was read before is gone once it is read again, so a slip of the hand is asked first.
+        confirm={read ? t('Read the quote again? What the assistant reads now takes the place of what it read before. If that differs from the job’s list, the list is to be checked again before anything more is ordered.') : undefined}
+      >
         {read ? t('Read it again') : t('Read the quote')}
       </ActionButton>
     </>

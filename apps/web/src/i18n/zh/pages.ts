@@ -2254,4 +2254,5 @@ export const pages: Catalogue = {
   'Tick every line that is still to come': '全选还没到的行',
   'Change {quantity} × {equipment}': '修改 {quantity} × {equipment}',
   'For a number that was typed wrongly, or that the supplier changed. To order something else, or for another job or for stock, remove the line and add it again.': '数量填错了，或者供应商改了数量时用。要换成别的货，或者改成给另一张工单、给库存，请删除这一行再重新添加。',
+  'Read the quote again? What the assistant reads now takes the place of what it read before. If that differs from the job’s list, the list is to be checked again before anything more is ordered.': '再读一次报价单？这次读到的内容会替换上次读到的。如果和工单清单对不上，清单要重新核对，核对前不再订货。',
 };
