@@ -72,7 +72,11 @@ spending alert.
   wrong amount or day is corrected by operations or finance: what sales recorded stays beside it,
   and the balance to collect and the invoice follow. Finance is told of money that comes in
   through Pylon without being a deposit, and of what a cancelled order leaves behind: an invoice
-  that still stands, or a deposit that nobody is asked to pay back.
+  that still stands, or a deposit that nobody is asked to pay back. On a purchase order the
+  number of a line is corrected where it stands as long as the goods have not arrived; a delivery
+  is marked with nothing ticked beforehand when several lines wait, and one box ticks them all;
+  the number beside Purchasing counts the jobs something can be ordered for, not those whose list
+  is still to be checked.
 - **Deployed on Railway on 20 December:** in a project of its own, on the Hobby plan, in Southeast
   Asia, from the `main` branch. On the temporary address: the four start-up markers, the first
   admin, sign-in and password change, the audit log with the right visitor address, a lead, uploads

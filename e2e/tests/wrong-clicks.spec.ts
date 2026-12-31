@@ -9,6 +9,8 @@ import { expectSaid, expectStage, openTab, runScript, shot, signIn, state } from
 // that follows it waits ten minutes, and does not go once the step is taken back. The same for
 // the smaller steps: goods said to have left a warehouse, and a proposal marked as sent or as
 // accepted. (The check of a job's list is taken back in with-operations.spec.ts, where it is made.)
+// And the slips that are caught before they are made: a delivery is marked line by line, with
+// nothing ticked beforehand, and a wrong number on a purchase order is corrected where it stands.
 test.describe.configure({ mode: 'serial' });
 
 const lead = { externalId: 'undo-1', firstName: 'Uma', lastName: 'Undo', phone: '0415 222 333', email: 'uma.undo@example.com', address: '5 Mistake Ln', suburb: 'Ryde', state: 'NSW', postcode: '2112', components: ['Solar'], notes: '' };
@@ -18,6 +20,8 @@ let orderNo = '';
 /** Goods of this file's own, on a shelf of its own: what other files left in stock does not matter here. */
 const ITEM = 'Undo 5 kW inverter';
 const STORE = 'Undo store';
+/** A second item, for an order with two lines. */
+const SECOND = 'Undo 3 kW inverter';
 const goodsCard = (page: Page) => page.locator('section').filter({ has: page.getByRole('heading', { name: 'What the customer bought', exact: true }) });
 
 /** The next question the browser asks ("Take … back?") is answered with yes. */
@@ -434,5 +438,87 @@ test('the salesperson takes back "sent" and "accepted" on a proposal', async ({ 
   // Both are on the order's timeline.
   await page.goto(`/orders/${lenaId}`);
   for (const entry of [/marked as not sent after all$/, /marked as not accepted after all$/]) await expect(page.getByText(entry).first()).toBeVisible();
+  await context.close();
+});
+
+test('a delivery is marked line by line with nothing ticked beforehand, and a wrong number on a line is corrected', async ({ browser }) => {
+  // The second item is put in the catalogue by counting none of it.
+  runScript('count-shelf.ts', [SECOND, STORE, '0']);
+  const { context, page } = await signIn(browser, 'ops');
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Suppliers' }).click();
+  await page.getByRole('button', { name: 'Add supplier' }).click();
+  const supplier = page.getByRole('dialog');
+  await supplier.getByLabel('Name').fill('Undo Supply');
+  await supplier.getByLabel('Days to pay').fill('30');
+  await supplier.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(supplier).toBeHidden();
+
+  // ---- an order for stock
+  await page.goto('/ops/purchasing/new');
+  await page.getByLabel('Supplier', { exact: true }).selectOption({ label: 'Undo Supply (30 days to pay)' });
+  await page.getByLabel('Purchase order number').fill('PO-UNDO-1');
+  await page.getByLabel('Supplier’s quote number').fill('SQ-UNDO-1');
+  await page.getByRole('button', { name: 'Enter the purchase order' }).click();
+  await expect(page.getByRole('heading', { name: 'Purchase order PO-UNDO-1' })).toBeVisible();
+  const addLine = async (item: string, quantity: string) => {
+    await page.getByRole('button', { name: 'Add a line' }).click();
+    const line = page.getByRole('dialog');
+    await line.getByLabel('Equipment').selectOption({ label: item });
+    await line.getByLabel('How many').fill(quantity);
+    await line.getByRole('button', { name: 'Add the line' }).click();
+    await expect(line).toBeHidden();
+  };
+  const all = page.getByRole('checkbox', { name: 'Tick every line that is still to come' });
+  await addLine(ITEM, '4');
+  // One line waits: there is nothing to tell apart, so it is ticked.
+  await expect(page.getByRole('checkbox', { name: `4 × ${ITEM} has arrived` })).toBeChecked();
+  await expect(all).toHaveCount(0);
+  await addLine(SECOND, '2');
+
+  // ---- two lines wait: what is marked as arrived is what somebody ticked
+  const first = page.getByRole('checkbox', { name: `4 × ${ITEM} has arrived` });
+  const second = page.getByRole('checkbox', { name: `2 × ${SECOND} has arrived` });
+  await expect(second).not.toBeChecked();
+  await expect(first).not.toBeChecked();
+  await page.getByRole('button', { name: 'Mark the ticked lines as arrived' }).click();
+  await expect(page.getByText('Tick what has arrived.')).toBeVisible();
+  await expect(page.getByText('0 of 6 here')).toBeVisible();
+  // The box at the top ticks them all, and says what is ticked below it.
+  await all.check();
+  await expect(first).toBeChecked();
+  await expect(second).toBeChecked();
+  await second.uncheck();
+  await expect(all).not.toBeChecked();
+  await second.check();
+  await expect(all).toBeChecked();
+  await all.uncheck();
+  await expect(first).not.toBeChecked();
+  await expect(second).not.toBeChecked();
+
+  // ---- four was a slip of the finger: the supplier confirmed three
+  const row = page.getByRole('row').filter({ hasText: ITEM });
+  await row.getByRole('button', { name: 'Change' }).click();
+  const change = page.getByRole('dialog');
+  await expect(change.getByRole('heading', { name: `Change 4 × ${ITEM}` })).toBeVisible();
+  await change.getByLabel('How many').fill('0');
+  await change.getByRole('button', { name: 'Save' }).click();
+  await expect(change.getByText('Enter how many, as a whole number from 1.')).toBeVisible();
+  await change.getByLabel('How many').fill('3');
+  await change.getByRole('button', { name: 'Save' }).click();
+  await expect(change).toBeHidden();
+  await expectSaid(page, 'The line is changed.');
+  await expect(page.getByText(`3 × ${ITEM}`, { exact: true })).toBeVisible();
+  await expect(page.getByText('0 of 5 here')).toBeVisible();
+  await shot(page, '94-purchase-lines-ticked-by-hand');
+
+  // ---- the delivery brings the first line only
+  await page.getByRole('checkbox', { name: `3 × ${ITEM} has arrived` }).check();
+  await page.getByLabel('For stock', { exact: true }).selectOption({ label: STORE });
+  await page.getByRole('button', { name: 'Mark the ticked lines as arrived' }).click();
+  await expect(page.getByText('3 of 5 here')).toBeVisible();
+  // What has arrived is not changed any more. One line is left: it is ticked, and there is no box for "all".
+  await expect(row.getByRole('button', { name: 'Change' })).toHaveCount(0);
+  await expect(second).toBeChecked();
+  await expect(all).toHaveCount(0);
   await context.close();
 });

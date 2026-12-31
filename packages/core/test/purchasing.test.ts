@@ -52,6 +52,7 @@ import {
   undoPurchaseArrival,
   updateEquipment,
   updateOpsJob,
+  updatePurchaseLine,
   updatePurchaseOrder,
   updateSupplier,
   type OpsJobInput,
@@ -397,6 +398,71 @@ describe('a purchase order', () => {
     await expect(removePurchaseLine(ops(), { lineId: view.lines[0]!.id })).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('not arrived first') });
   });
 
+  it('is not said to have been placed after its goods arrived, or after it was paid', async () => {
+    const id = (await createPurchaseOrder(ops(), po())).id;
+    await addPurchaseLine(ops(), { purchaseOrderId: id, equipmentId: panel, quantity: 4, orderId: null });
+    await addPurchaseLine(ops(), { purchaseOrderId: id, equipmentId: battery, quantity: 1, orderId: null });
+    const [panels, batteries] = (await getPurchaseOrder(ops(), id)).lines;
+    const placedOn = (on: string) => updatePurchaseOrder(ops(), { ...po({ orderedOn: day(on) }), purchaseOrderId: id, freightCents: null });
+    at('2026-11-20T01:00:00Z');
+    // Nothing has come and nothing is paid: the day is free, up to today.
+    await placedOn('2026-11-11');
+    await arrive(id, [batteries!.id], '2026-11-16');
+    await arrive(id, [panels!.id], '2026-11-13');
+    await markPurchasePaid(ops(), { purchaseOrderId: id, paidOn: day('2026-11-12') });
+
+    // The first goods came on the 13th, and the money went out on the 12th.
+    await expect(placedOn('2026-11-14')).rejects.toMatchObject({ fieldErrors: { orderedOn: 'Goods of this order arrived on 13 Nov 2026. It cannot have been placed after that.' } });
+    await expect(placedOn('2026-11-13')).rejects.toMatchObject({ fieldErrors: { orderedOn: 'This order was paid on 12 Nov 2026. It cannot have been placed after that.' } });
+    expect((await getPurchaseOrder(ops(), id)).orderedOn).toEqual(day('2026-11-11'));
+    await placedOn('2026-11-12');
+    expect((await getPurchaseOrder(ops(), id)).orderedOn).toEqual(day('2026-11-12'));
+  });
+
+  it('lets the number of a line be corrected while the goods have not arrived', async () => {
+    const { orderId } = await orderAt(w, 'ACCEPTED');
+    await need(orderId, panel, 15);
+    const id = (await createPurchaseOrder(ops(), po())).id;
+    await addPurchaseLine(ops(), { purchaseOrderId: id, equipmentId: panel, quantity: 10, orderId });
+    await addPurchaseLine(ops(), { purchaseOrderId: id, equipmentId: battery, quantity: 2, orderId: null });
+    const [forJob, forStock] = (await getPurchaseOrder(ops(), id)).lines;
+    expect(await state(orderId)).toBe('TO_ORDER');
+    await expect(updatePurchaseLine(as(w.sam, w.clock), { lineId: forJob!.id, quantity: 15 })).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(updatePurchaseLine(ops(), { lineId: forJob!.id, quantity: 0 })).rejects.toMatchObject({ fieldErrors: { quantity: expect.any(String) } });
+    await expect(updatePurchaseLine(ops(), { lineId: forJob!.id, quantity: 1.5 })).rejects.toMatchObject({ fieldErrors: { quantity: expect.any(String) } });
+    await expect(updatePurchaseLine(ops(), { lineId: 'pol_nothing', quantity: 3 })).rejects.toMatchObject({ code: 'not_found' });
+    expect(await db.auditLog.count({ where: { action: 'purchase.line_update' } })).toBe(0);
+
+    // Ten was a slip of the finger: fifteen were ordered. From that moment the job has all it needs on order.
+    await updatePurchaseLine(ops(), { lineId: forJob!.id, quantity: 15 });
+    expect((await getPurchaseOrder(ops(), id)).lines.map((l) => [l.equipment, l.quantity])).toEqual([['Helio 440 W panel', 15], ['Stratus 13.5 kWh battery', 2]]);
+    expect(await state(orderId)).toBe('ORDERED');
+    expect(await listOpenNeeds(ops())).toEqual([]);
+    expect((await getOperationsView(ops(), orderId))!.supply.purchaseOrders).toMatchObject([{ poNumber: 'PO-1', lines: [{ quantity: 15 }] }]);
+    expect(await db.activity.findFirstOrThrow({ where: { orderId, summary: 'Operations updated the job', body: { contains: 'Changed on PO' } } })).toMatchObject({ opsSide: true, body: expect.stringContaining('Changed on PO PO-1: 10 × Helio 440 W panel to 15') });
+    expect(await db.auditLog.findFirstOrThrow({ where: { action: 'purchase.line_update' } })).toMatchObject({ orderId, entityId: id, summary: 'Purchase order PO-1: changed 10 × Helio 440 W panel to 15', before: { quantity: 10 }, after: { quantity: 15 } });
+    // The same number again writes nothing.
+    await updatePurchaseLine(ops(), { lineId: forJob!.id, quantity: 15 });
+    expect(await db.auditLog.count({ where: { action: 'purchase.line_update' } })).toBe(1);
+
+    // The supplier can send twelve only: the job waits for three again, and they are to order.
+    await updatePurchaseLine(ops(), { lineId: forJob!.id, quantity: 12 });
+    expect(await state(orderId)).toBe('TO_ORDER');
+    expect((await listOpenNeeds(ops())).map((n) => [n.equipment, n.missing])).toEqual([['Helio 440 W panel', 3]]);
+
+    // A line for stock is corrected the same way, and no job hears of it.
+    const said = await db.activity.count({ where: { orderId } });
+    await updatePurchaseLine(ops(), { lineId: forStock!.id, quantity: 4 });
+    expect((await listPurchaseOrders(ops(), 'OPEN'))[0]).toMatchObject({ units: 16 });
+    expect(await db.activity.count({ where: { orderId } })).toBe(said);
+    expect(await db.auditLog.findFirstOrThrow({ where: { action: 'purchase.line_update', summary: { contains: 'Stratus' } } })).toMatchObject({ orderId: null, summary: 'Purchase order PO-1: changed 2 × Stratus 13.5 kWh battery to 4' });
+
+    // What has arrived is not changed: it is marked as not arrived first.
+    await arrive(id, [forJob!.id]);
+    await expect(updatePurchaseLine(ops(), { lineId: forJob!.id, quantity: 15 })).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('not arrived first') });
+    expect((await getPurchaseOrder(ops(), id)).lines[0]).toMatchObject({ quantity: 12 });
+  });
+
   it('can be removed while nothing of it has arrived and it is not paid', async () => {
     const { orderId } = await orderAt(w, 'ACCEPTED');
     await need(orderId, panel, 15);
@@ -720,6 +786,8 @@ describe('the list of what the customer bought', () => {
 
     // Nothing is ordered for it, and nobody is booked, until operations has been through it.
     expect((await listOpenNeeds(ops())).map((n) => [n.equipment, n.blocked])).toEqual([['Helio 440 W panel', 'CHECK'], ['Bollard', 'CHECK']]);
+    // The number on the menu leaves the job out for as long: nothing of it can be ordered yet.
+    expect(await purchasingCounts(ops())).toMatchObject({ jobsToOrder: 0 });
     const open = await listOpenNeeds(ops());
     await expect(createPurchaseOrder(ops(), { ...po(), needIds: open.map((n) => n.needId) })).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('check its list against the quote') });
     const empty = (await createPurchaseOrder(ops(), po({ poNumber: 'PO-9' }))).id;
@@ -735,6 +803,7 @@ describe('the list of what the customer bought', () => {
     await markListChecked(ops(), { orderId });
     view = (await getOperationsView(ops(), orderId))!;
     expect(view.supply).toMatchObject({ state: 'TO_ORDER', checkDue: false, checked: { by: 'Olly Ops' } });
+    expect(await purchasingCounts(ops())).toMatchObject({ jobsToOrder: 1 });
     expect(await db.activity.count({ where: { orderId, summary: 'Operations checked the list' } })).toBe(1);
     // Checked once is enough.
     await markListChecked(ops(), { orderId });

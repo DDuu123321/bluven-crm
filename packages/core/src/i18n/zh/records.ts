@@ -2077,4 +2077,12 @@ export const records: Catalogue = {
   'Nobody had confirmed that the deposit arrived.': '这笔定金一直没有人确认到账。',
   'The invoice could not be sent to the customer': '发票没能发给客户',
   'The invoice {number} could not be sent to the customer': '发票 {number} 没能发给客户',
+  'The line is changed.': '这一行已修改。',
+  'This line is no longer on the order.': '这一行已经不在订货单上了。',
+  'Changed on PO {name}: {quantity} to {n}': '订货单 {name} 上改了数量：{quantity} 改为 {n} 个',
+  'Purchase order {name}: changed {quantity} to {n}': '订货单 {name}：{quantity} 改为 {n} 个',
+  '{orderNo} went back to sales and still has the invoice {number}': '{orderNo} 已退回销售，但发票 {number} 还有效',
+  'If the price or what is sold changes, void the invoice and make a new one once operations has accepted the order again.': '如果价格或卖的东西变了，请把这张发票作废，等运营重新接受订单后再开一张新的。',
+  'Goods of this order arrived on {date}. It cannot have been placed after that.': '这张订货单的货在 {date} 就到了，下单日不能晚于这一天。',
+  'This order was paid on {date}. It cannot have been placed after that.': '这张订货单在 {date} 已经付款，下单日不能晚于这一天。',
 };

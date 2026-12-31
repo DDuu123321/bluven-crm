@@ -369,6 +369,10 @@ describe('invoices of an order', () => {
     const next = await makeInvoice(fin(), input(orderId));
     w.clock.advanceDays(1);
     await returnHandoff(ops(), { orderId, reason: 'The customer wants a bigger battery.' });
+    // The invoice stands on what was accepted before, and nothing changes it by itself: finance is told.
+    expect(await db.notification.findMany({ where: { orderId, type: 'payment.invoice_stands' } })).toMatchObject([
+      { userId: w.fin.id, title: expect.stringMatching(/^BLV-\d{4}-\d+ went back to sales and still has the invoice INV-\d{4}-\d+$/), body: expect.stringContaining('void the invoice and make a new one') },
+    ]);
     await pushOrder(sam(), { orderId });
     w.clock.advanceMinutes(5);
     await acceptHandoff(ops(), { orderId, depositReceived: true });

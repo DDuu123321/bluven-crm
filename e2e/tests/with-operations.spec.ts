@@ -169,10 +169,15 @@ test('accepting the order wrote the job’s list from the quote, and operations 
   await expect(list.getByText('1 × Freight', { exact: true })).toBeVisible();
   await expect(list.getByRole('link', { name: 'Enter a purchase order for this job' })).toHaveCount(0);
   await expect(list).toContainText('The assistant read the quote');
+  // The number beside "Purchasing" on the menu is the jobs something can be ordered for. This one is not among
+  // them until its list is checked.
+  const toOrder = async () => Number((await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Purchasing/ }).innerText()).replace(/\D/g, '') || '0');
+  const before = await toOrder();
 
   await list.getByRole('button', { name: 'Mark the list as checked' }).click();
   await expect(list.getByText('List to check', { exact: true })).toHaveCount(0);
   await expect(list.getByText('To order', { exact: true })).toBeVisible();
+  await expect.poll(toOrder).toBe(before + 1);
 
   // One click too many: the check is taken back, and the list waits to be checked as it did.
   await expect(list.getByText(/^List checked against the quote on .+ by Olly Ops\.$/)).toBeVisible();
@@ -181,6 +186,7 @@ test('accepting the order wrote the job’s list from the quote, and operations 
   await list.getByRole('button', { name: 'Not checked after all' }).click();
   await expectSaid(page, 'The list is to be checked again.');
   await expect(list.getByText('List to check', { exact: true })).toBeVisible();
+  await expect.poll(toOrder).toBe(before);
   await expect(list.getByText('Check this list against the quote')).toBeVisible();
   await expect(list.getByRole('button', { name: 'Not checked after all' })).toHaveCount(0);
   await list.getByRole('button', { name: 'Mark the list as checked' }).click();

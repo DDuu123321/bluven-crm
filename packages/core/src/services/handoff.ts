@@ -9,9 +9,10 @@ import { newId } from '../ids';
 import { addActivity } from './activity';
 import { audit } from './audit';
 import { confirmDepositReceived } from './deposits';
+import { financeHref } from './invoices';
 import { itemsOfJob } from './joblist';
 import { WELCOME_TAKEN_BACK, afterNoticeDelay, queueNotice, withdrawNotices } from './notices';
-import { managerIds, notifyRoles, notifyUsers } from './notify';
+import { managerIds, notifyFinance, notifyRoles, notifyUsers } from './notify';
 import { lockOrder, lockOrderForStaff, lockOrderForWork, loadOrderState, opsFolderBlockReason, orderHref, syncOrderStage, touchStaffActivity, workBlockReason } from './orders';
 import { applyQuoteReading } from './quotelist';
 import { keepStockForJobs } from './stockkeep';
@@ -505,6 +506,18 @@ export async function returnHandoff(ctx: Ctx, input: { orderId: string; reason: 
       href: orderHref(order.id),
       orderId: order.id,
     });
+    // An invoice made since the acceptance stands on what was accepted then. Sales may come back with another
+    // price, and nothing changes an invoice by itself: finance is told, and decides.
+    const invoice = accepted ? await tx.invoice.findFirst({ where: { orderId: order.id, status: 'ISSUED' }, select: { number: true } }) : null;
+    if (invoice) {
+      await notifyFinance(tx, ctx, {
+        type: 'payment.invoice_stands',
+        title: `${order.orderNo} went back to sales and still has the invoice ${invoice.number}`,
+        body: 'If the price or what is sold changes, void the invoice and make a new one once operations has accepted the order again.',
+        href: financeHref(order.id),
+        orderId: order.id,
+      });
+    }
   });
 }
 

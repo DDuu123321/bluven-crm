@@ -884,7 +884,7 @@ interface CleanPurchaseOrder {
  * the number of the supplier's quote, and the day of the order, which with the supplier's days
  * gives the day the payment falls due.
  */
-async function cleanPurchaseOrder(tx: DbOrTx, ctx: Ctx, input: PurchaseOrderInput, current: { id: string; supplierId: string; expectedOn: Date | null } | null): Promise<CleanPurchaseOrder> {
+async function cleanPurchaseOrder(tx: DbOrTx, ctx: Ctx, input: PurchaseOrderInput, current: { id: string; supplierId: string; expectedOn: Date | null; paidOn: Date | null } | null): Promise<CleanPurchaseOrder> {
   const errors = new FieldErrors();
   const poNumber = tidy(input.poNumber);
   const quoteNumber = tidy(input.quoteNumber);
@@ -897,6 +897,13 @@ async function cleanPurchaseOrder(tx: DbOrTx, ctx: Ctx, input: PurchaseOrderInpu
   const today = todayDateOnly(nowOf(ctx), getConfig().timeZone);
   if (!input.orderedOn) errors.add('orderedOn', 'Enter the day the order was placed.');
   else if (input.orderedOn.getTime() > today.getTime()) errors.add('orderedOn', 'An order is entered once it has been placed: this day is still to come.');
+  // An order that is corrected keeps to what is on record of it: goods do not arrive, and money does not go out,
+  // before the order is placed. Those days are checked against this one when they are entered, so this one against them.
+  if (current && input.orderedOn && !errors.has('orderedOn')) {
+    const first = await tx.purchaseOrderLine.findFirst({ where: { purchaseOrderId: current.id, arrivedOn: { not: null } }, orderBy: { arrivedOn: 'asc' }, select: { arrivedOn: true } });
+    if (first?.arrivedOn && first.arrivedOn.getTime() < input.orderedOn.getTime()) errors.add('orderedOn', `Goods of this order arrived on ${formatDateOnly(first.arrivedOn)}. It cannot have been placed after that.`);
+    else if (current.paidOn && current.paidOn.getTime() < input.orderedOn.getTime()) errors.add('orderedOn', `This order was paid on ${formatDateOnly(current.paidOn)}. It cannot have been placed after that.`);
+  }
   if (input.orderedOn && input.payBy && input.payBy.getTime() < input.orderedOn.getTime()) errors.add('payBy', 'The payment cannot fall due before the order was placed.');
   // The jobs that wait for these goods, and whoever sold them, read this day.
   const expectedOn = input.expectedOn === undefined ? (current?.expectedOn ?? null) : input.expectedOn;
@@ -1025,6 +1032,39 @@ export async function addPurchaseLine(ctx: Ctx, input: { purchaseOrderId: string
     if (order) await noteOnJobs(tx, ctx, [{ orderId: order.id, summary: 'Equipment ordered', body: orderedBody({ poNumber: po.poNumber, supplierName: po.supplier.name }, [times(input.quantity, equipment.name)]) }], before);
     await audit(tx, ctx, { action: 'purchase.line_add', entityType: 'PurchaseOrder', entityId: po.id, orderId: order?.id, customerId: order?.customerId, summary: `Purchase order ${po.poNumber}: added ${times(input.quantity, equipment.name)} ${order ? `for ${order.orderNo}` : 'for stock'}`, after: { lineId, equipment: equipment.name, quantity: input.quantity, orderNo: order?.orderNo ?? null } });
   });
+}
+
+/**
+ * Corrects how many a line of a purchase order is for, as long as they have not arrived: a number
+ * typed wrongly, or one the supplier changed. The job it is for reads the new number at once, and
+ * where it gets fewer, what is free in stock is kept for it.
+ */
+export async function updatePurchaseLine(ctx: Ctx, input: { lineId: string; quantity: number }): Promise<void> {
+  requireOps(ctx);
+  const errors = new FieldErrors();
+  wholeNumber(errors, 'quantity', input.quantity, 1, 9999, 'Enter how many, as a whole number from 1.');
+  errors.throwIfAny();
+  const item = await inTx(ctx.db, async (tx) => {
+    const found = await tx.purchaseOrderLine.findUnique({ where: { id: input.lineId }, select: { purchaseOrderId: true } });
+    if (!found) throw new NotFoundError('This line is no longer on the order.');
+    const po = await lockPurchaseOrder(tx, found.purchaseOrderId);
+    const line = await tx.purchaseOrderLine.findUnique({ where: { id: input.lineId }, include: { equipment: { select: { name: true } } } });
+    if (!line) throw new NotFoundError('This line is no longer on the order.');
+    if (line.arrivedOn) throw new ConflictError('These have arrived. Mark them as not arrived first.');
+    if (line.quantity === input.quantity) return null;
+    const orderIds = await lockJobs(tx, [line.orderId]);
+    const before = await supplyStates(tx, orderIds);
+    await tx.purchaseOrderLine.update({ where: { id: line.id }, data: { quantity: input.quantity } });
+    const was = times(line.quantity, line.equipment.name);
+    if (line.orderId) {
+      const supply = (await jobSupplies(tx, orderIds)).get(line.orderId)!.supply;
+      await noteOnJobs(tx, ctx, [{ orderId: line.orderId, summary: 'Operations updated the job', body: `Goods: ${supplyDetail(supply)}\nChanged on PO ${po.poNumber}: ${was} to ${input.quantity}` }], before);
+    }
+    await audit(tx, ctx, { action: 'purchase.line_update', entityType: 'PurchaseOrder', entityId: po.id, orderId: line.orderId, summary: `Purchase order ${po.poNumber}: changed ${was} to ${input.quantity}`, before: { lineId: line.id, equipment: line.equipment.name, quantity: line.quantity }, after: { lineId: line.id, equipment: line.equipment.name, quantity: input.quantity } });
+    // A job that gets fewer waits for the rest again: what is free in stock is its.
+    return line.orderId ? line.equipmentId : null;
+  });
+  await keepStockForJobs(ctx, [item]);
 }
 
 /** Takes a line off a purchase order. One that has arrived has to be marked as not arrived first. */
@@ -1437,7 +1477,8 @@ export async function purchasingCounts(ctx: Ctx): Promise<{ jobsToOrder: number;
     ctx.db.purchaseOrder.count({ where: { lines: { some: { arrivedOn: null } } } }),
     ctx.db.purchaseOrder.count({ where: { paidOn: null } }),
   ]);
-  return { jobsToOrder: new Set(needs.map((n) => n.orderId)).size, awaitingGoods, unpaid };
+  // A job whose list is still to be checked has nothing that can be ordered yet. It is counted where its list is checked, not here.
+  return { jobsToOrder: new Set(needs.filter((n) => n.blocked !== 'CHECK').map((n) => n.orderId)).size, awaitingGoods, unpaid };
 }
 
 // ---------------------------------------------------------------------------

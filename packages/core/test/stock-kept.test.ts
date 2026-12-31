@@ -29,6 +29,7 @@ import {
   stockToKeep,
   takeJobLineFromStock,
   undoPurchaseArrival,
+  updatePurchaseLine,
   updateWarehouse,
 } from '../src';
 import { recordsTranslator } from '../src/i18n/records';
@@ -239,6 +240,25 @@ describe('free stock is kept for the jobs that wait for it', () => {
     expect(await stockAt(store, panel)).toEqual({ onShelf: 2, held: 0, free: 2 });
     await count(store, { [panel]: 30 });
     expect((await db.jobEquipment.findFirstOrThrow({ where: { orderId: c, equipmentId: panel } })).fromStock).toBe(8);
+  });
+
+  it('when a purchase line for a job is corrected to fewer than it was', async () => {
+    const a = await accepted();
+    await list(a, panel, 15);
+    const { id } = await createPurchaseOrder(ops(), { supplierId, poNumber: 'PO-9', quoteNumber: 'SQ-1', orderedOn: day('2026-11-10'), payBy: null });
+    await addPurchaseLine(ops(), { purchaseOrderId: id, equipmentId: panel, quantity: 15, orderId: a });
+    // Five come in for stock. The job has all it needs on order, so they stay free.
+    await stockArrives(panel, 5, store);
+    expect(await taken(a, panel)).toEqual([0, null, 0]);
+    expect(await stockAt(store, panel)).toEqual({ onShelf: 5, held: 0, free: 5 });
+
+    // The supplier sends ten only. The five the job waits for again are on the shelf: they are its.
+    const line = (await getPurchaseOrder(ops(), id)).lines[0]!;
+    await updatePurchaseLine(ops(), { lineId: line.id, quantity: 10 });
+    expect(await taken(a, panel)).toEqual([5, store, 0]);
+    expect(await stockAt(store, panel)).toEqual({ onShelf: 5, held: 5, free: 0 });
+    expect(await notes(a, 'Stock kept for the job')).toHaveLength(1);
+    expect(await listOpenNeeds(ops())).toEqual([]);
   });
 
   it('for every job at once from the purchasing page, for stock that stood there before', async () => {

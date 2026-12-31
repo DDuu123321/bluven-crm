@@ -50,6 +50,7 @@ import {
   updateEquipment,
   updateInstaller,
   updateOpsJob,
+  updatePurchaseLine,
   updatePurchaseOrder,
   updateSupplier,
   updateWarehouse,
@@ -617,6 +618,15 @@ export async function addPurchaseLineAction(purchaseOrderId: string, formData: F
   if (!validArgs(purchaseOrderId, formData)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
     await addPurchaseLine(ctx, { purchaseOrderId, equipmentId: str(formData, 'equipmentId'), quantity: int(formData, 'quantity') ?? 0, orderId: str(formData, 'orderId') || null });
+  });
+}
+
+/** How many a line of a purchase order is for, corrected while they have not arrived. */
+export async function updatePurchaseLineAction(lineId: string, formData: FormData): Promise<ActionResult> {
+  if (!validArgs(lineId, formData)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await updatePurchaseLine(ctx, { lineId, quantity: int(formData, 'quantity') ?? 0 });
+    return { message: 'The line is changed.' };
   });
 }
 

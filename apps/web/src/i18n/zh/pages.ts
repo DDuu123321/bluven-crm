@@ -2250,4 +2250,8 @@ export const pages: Catalogue = {
   'For a deposit that was confirmed with a wrong amount or day. Enter what the account shows. What sales recorded stays as it is, the balance to collect follows, and the invoice’s file is written again.': '定金确认时金额或日期记错了，就在这里改。请填账户里实际显示的数字。销售当初登记的数字保持不变，待收尾款会跟着变，发票文件会重新生成。',
   'Why it is corrected': '更正原因',
   'For example: the transfer was for 5,000, not 500': '例如：实际转账是 5,000，不是 500',
+  'Each line is for a job, or for stock. Tick the lines that have come in and mark them as arrived. The box at the top ticks them all.': '每一行要么给某张工单，要么给库存。勾选到了的行，再标记为到货。表头的勾选框可以一次全选。',
+  'Tick every line that is still to come': '全选还没到的行',
+  'Change {quantity} × {equipment}': '修改 {quantity} × {equipment}',
+  'For a number that was typed wrongly, or that the supplier changed. To order something else, or for another job or for stock, remove the line and add it again.': '数量填错了，或者供应商改了数量时用。要换成别的货，或者改成给另一张工单、给库存，请删除这一行再重新添加。',
 };

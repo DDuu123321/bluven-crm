@@ -5,6 +5,7 @@ import { EQUIPMENT_CATEGORIES, EQUIPMENT_CATEGORY_LABEL, NotFoundError, arrivalG
 import { rich, t } from '#i18n';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
 import { PaymentBadge } from '@/components/operations';
+import { TickAll } from '@/components/tick-all';
 import { Badge, Card, CardBody, CardHeader, Dl, EmptyState, Input, Label, PageHeader, Select, Table, Td, Textarea } from '@/components/ui';
 import { formatDateOnly, inputDate } from '@/lib/fmt';
 import { pageTitle, requireSession } from '@/lib/session';
@@ -16,12 +17,16 @@ import {
   markPurchaseUnpaidAction,
   removePurchaseLineAction,
   undoPurchaseArrivalAction,
+  updatePurchaseLineAction,
   updatePurchaseOrderAction,
 } from '../../actions';
 
 export const generateMetadata = pageTitle('Purchase order');
 
 const dollars = (cents: number | null): string => (cents === null ? '' : (cents / 100).toFixed(2));
+
+/** The form that marks arrivals. The tick boxes of the lines stand outside it, in the table, and belong to it by this name. */
+const ARRIVALS = 'arrivals';
 
 export default async function PurchaseOrderPage({ params }: { params: Promise<{ id: string }> }) {
   const { user, ctx } = await requireSession();
@@ -67,7 +72,11 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
         <Card>
           <CardHeader
             title={t('What is on the order')}
-            description={t('Each line is for a job, or for stock. Tick what has come in and mark it as arrived: all of it, or only the lines that came.')}
+            description={
+              waiting.length > 1
+                ? t('Each line is for a job, or for stock. Tick the lines that have come in and mark them as arrived. The box at the top ticks them all.')
+                : t('Each line is for a job, or for stock. Tick what has come in and mark it as arrived: all of it, or only the lines that came.')
+            }
             actions={
               <>
                 {units > 0 && (unitsHere === units ? <Badge tone="green">{t('All here')}</Badge> : <Badge tone="blue">{t('{unitsHere} of {units} here', { unitsHere, units })}</Badge>)}
@@ -123,18 +132,24 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
           {po.lines.length === 0 ? (
             <EmptyState title={t('Nothing is on this order yet')}>{t('Add its lines: what was ordered, how many, and whether for a job or for stock.')}</EmptyState>
           ) : (
-            <ActionForm action={markPurchaseArrivedAction.bind(null, po.id)}>
-              <Table head={['', t('Equipment'), t('Arrived'), '']}>
+            <>
+              {/* With several lines still to come, none is ticked beforehand: what is marked as arrived is what somebody ticked. */}
+              <Table head={[waiting.length > 1 ? <TickAll key={waiting.map((l) => l.id).join()} form={ARRIVALS} name="lineIds" label={t('Tick every line that is still to come')} /> : '', t('Equipment'), t('Arrived'), '']}>
                 {po.lines.map((l) => (
                   <tr key={l.id}>
                     <Td className="w-8">
                       {!l.arrivedOn && (
                         <input
+                          // A box keeps the tick it was drawn with, whatever the page says later. So it is drawn anew
+                          // when a second line joins the one that was ticked, or when one line is left.
+                          key={waiting.length === 1 ? 'the only one' : 'one of several'}
                           type="checkbox"
+                          form={ARRIVALS}
                           name="lineIds"
                           value={l.id}
-                          // Goods for stock come in at a warehouse: with none on the list, they cannot be marked yet.
-                          defaultChecked={!!l.job || warehouses.length > 0}
+                          // The one line that is left is ticked: there is nothing to tell apart. Goods for stock come
+                          // in at a warehouse: with none on the list, they cannot be marked yet.
+                          defaultChecked={waiting.length === 1 && (!!l.job || warehouses.length > 0)}
                           aria-label={t('{quantity} × {equipment} has arrived', { quantity: l.quantity, equipment: l.equipment })}
                           className="size-4 rounded border-slate-300 accent-brand-600"
                         />
@@ -178,16 +193,38 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
                           </ActionButton>
                         )
                       ) : (
-                        <ActionButton action={removePurchaseLineAction.bind(null, l.id)} variant="link-danger" size="sm" confirm={t('Take {quantity} × {equipment} off this order?', { quantity: l.quantity, equipment: l.equipment })}>
-                          {t('Remove')}
-                        </ActionButton>
+                        <div className="flex items-center justify-end gap-3">
+                          <Modal
+                            trigger={t('Change')}
+                            title={t('Change {quantity} × {equipment}', { quantity: l.quantity, equipment: l.equipment })}
+                            variant="link"
+                            size="sm"
+                            description={t('For a number that was typed wrongly, or that the supplier changed. To order something else, or for another job or for stock, remove the line and add it again.')}
+                          >
+                            <ActionForm key={l.quantity} action={updatePurchaseLineAction.bind(null, l.id)} className="space-y-4">
+                              <div>
+                                <Label htmlFor={`quantity-${l.id}`}>{t('How many')}</Label>
+                                <Input id={`quantity-${l.id}`} name="quantity" required inputMode="numeric" defaultValue={l.quantity} className="w-32" />
+                                <FieldError name="quantity" />
+                              </div>
+                              <FormMessage />
+                              <div className="flex justify-end gap-2">
+                                <CancelButton />
+                                <SubmitButton pendingLabel={t('Saving…')}>{t('Save')}</SubmitButton>
+                              </div>
+                            </ActionForm>
+                          </Modal>
+                          <ActionButton action={removePurchaseLineAction.bind(null, l.id)} variant="link-danger" size="sm" confirm={t('Take {quantity} × {equipment} off this order?', { quantity: l.quantity, equipment: l.equipment })}>
+                            {t('Remove')}
+                          </ActionButton>
+                        </div>
                       )}
                     </Td>
                   </tr>
                 ))}
               </Table>
               {waiting.length > 0 && (
-                <div className="space-y-3 border-t border-slate-100 px-5 py-3">
+                <ActionForm id={ARRIVALS} action={markPurchaseArrivedAction.bind(null, po.id)} className="space-y-3 border-t border-slate-100 px-5 py-3">
                   <FieldError name="lineIds" />
                   <fieldset>
                     <legend className="mb-1.5 text-xs font-medium text-slate-600">{t('Where they came in')}</legend>
@@ -243,9 +280,9 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
                   </p>
                   {stockWaits && warehouses.length === 0 && <p className="text-xs text-amber-700">{t('The lines for stock are not ticked: they can be marked as arrived once a warehouse is on the list.')}</p>}
                   <FormMessage />
-                </div>
+                </ActionForm>
               )}
-            </ActionForm>
+            </>
           )}
         </Card>
 
