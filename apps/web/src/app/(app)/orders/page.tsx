@@ -2,11 +2,12 @@ import type { ReactNode } from 'react';
 import Form from 'next/form';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { ORDER_STAGES, ORDER_VIEWS, STAGE_LABEL, can, formatAddress, fullName, getSettings, idleTier, isManager, isWithOperations, listPipelineOrders, listSalespeople, orderNews, orderStatuses, pipelineStageCounts, type OrderListView, type OrderStage } from '@bluven/core';
+import { ORDER_STAGES, ORDER_VIEWS, STAGE_LABEL, addressLines, can, fullName, getSettings, idleTier, isManager, isWithOperations, listPipelineOrders, listSalespeople, orderNews, orderStatuses, pipelineStageCounts, type OrderListView, type OrderStage } from '@bluven/core';
 import { t } from '#i18n';
 import { NewsBadge } from '@/components/customer-news';
+import { FilterSearch, FilterSelect } from '@/components/list-filters';
 import { StatusCell } from '@/components/status';
-import { Badge, Card, EmptyState, Input, LinkButton, PageHeader, Pagination, Select, StageBadge, Table, Td, buttonClass, cx } from '@/components/ui';
+import { Badge, Card, EmptyState, LinkButton, PageHeader, Pagination, StageBadge, Table, Tabs, Td, buttonClass, cx } from '@/components/ui';
 import { fmtDate, fmtDateTime, relativeTime, taskWords } from '@/lib/fmt';
 import { one, withParams } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
@@ -75,81 +76,55 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
         }
       />
 
-      <Card className="mb-4">
-        <Form action="/orders" className="flex flex-wrap items-end gap-3 px-5 py-3">
-          <div className="min-w-56 flex-1">
-            <label htmlFor="q" className="mb-1 block text-xs font-medium text-slate-600">
-              {t('Search')}
-            </label>
-            <Input id="q" name="q" type="search" defaultValue={q} placeholder={t('Name, phone, email, address or order number')} />
-          </div>
-          <div>
-            <label htmlFor="view" className="mb-1 block text-xs font-medium text-slate-600">
-              {t('Show')}
-            </label>
-            <Select id="view" name="view" defaultValue={view}>
-              {ORDER_VIEWS.map((v) => (
-                <option key={v} value={v}>
-                  {t(VIEW_LABEL[v])}
-                </option>
-              ))}
-            </Select>
-          </div>
-          {manager && (
-            <div>
-              <label htmlFor="owner" className="mb-1 block text-xs font-medium text-slate-600">
-                {t('Salesperson')}
-              </label>
-              <Select id="owner" name="owner" defaultValue={owner ?? ''}>
-                <option value="">{t('Everyone')}</option>
-                {salespeople.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name} ({s.openOrders})
-                  </option>
-                ))}
-              </Select>
-            </div>
-          )}
-          <div>
-            <label htmlFor="origin" className="mb-1 block text-xs font-medium text-slate-600">
-              {t('Lead source')}
-            </label>
-            <Select id="origin" name="origin" defaultValue={originId ?? ''}>
-              <option value="">{t('Any')}</option>
-              {origins.map((o) => (
-                <option key={o.id} value={o.id}>
-                  {o.isActive ? t(o.label) : t('{label} (no longer offered)', { label: t(o.label) })}
-                </option>
-              ))}
-              <option value="none">{t('Not recorded')}</option>
-            </Select>
-          </div>
-          <div>
-            <label htmlFor="source" className="mb-1 block text-xs font-medium text-slate-600">
-              {t('Came in through')}
-            </label>
-            <Select id="source" name="source" defaultValue={sourceId ?? ''}>
-              <option value="">{t('Any channel')}</option>
-              {sources.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {t(s.name)}
-                </option>
-              ))}
-            </Select>
-          </div>
-          {stage && <input type="hidden" name="stage" value={stage} />}
+      {/* Which orders: one tab for each kind, so that the choice is in sight and not inside a list to open. */}
+      <Tabs current={view} tabs={ORDER_VIEWS.map((v) => ({ key: v, label: t(VIEW_LABEL[v]), href: withParams('/orders', { ...base, view: v === 'active' ? undefined : v, stage: undefined, idle: undefined, page: undefined }) }))} />
+
+      <Card>
+        {/* One row of filters. A choice applies at once; the words are searched with Enter or the button. */}
+        <Form action="/orders" className="flex flex-wrap items-center gap-2 px-4 py-3">
+          <FilterSearch id="q" name="q" label={t('Search')} value={q} placeholder={t('Search in this list')} className="min-w-56 flex-1" />
           <button type="submit" className={buttonClass('secondary')}>
-            {t('Apply')}
+            {t('Search')}
           </button>
-          {(q || owner || sourceId || originId || stage || idleOnly || view !== 'active') && (
-            <Link href="/orders" className="pb-2 text-xs text-slate-500 hover:text-slate-800">
+          {manager && (
+            <FilterSelect id="owner" name="owner" label={t('Salesperson')} value={owner ?? ''}>
+              <option value="">{t('Everyone')}</option>
+              {salespeople.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} ({s.openOrders})
+                </option>
+              ))}
+            </FilterSelect>
+          )}
+          <FilterSelect id="origin" name="origin" label={t('Lead source')} value={originId ?? ''}>
+            <option value="">{t('Any')}</option>
+            {origins.map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.isActive ? t(o.label) : t('{label} (no longer offered)', { label: t(o.label) })}
+              </option>
+            ))}
+            <option value="none">{t('Not recorded')}</option>
+          </FilterSelect>
+          <FilterSelect id="source" name="source" label={t('Came in through')} value={sourceId ?? ''}>
+            <option value="">{t('Any channel')}</option>
+            {sources.map((s) => (
+              <option key={s.id} value={s.id}>
+                {t(s.name)}
+              </option>
+            ))}
+          </FilterSelect>
+          {view !== 'active' && <input type="hidden" name="view" value={view} />}
+          {stage && <input type="hidden" name="stage" value={stage} />}
+          {idle && <input type="hidden" name="idle" value={idle} />}
+          {(q || owner || sourceId || originId || stage || idleOnly) && (
+            <Link href={withParams('/orders', { view: base.view })} className="px-1 text-xs text-slate-500 hover:text-slate-800">
               {t('Clear filters')}
             </Link>
           )}
         </Form>
         {view === 'active' && (
-          <div className="flex flex-wrap gap-1.5 border-t border-slate-100 px-5 py-2.5">
-            <Chip href={withParams('/orders', { ...base, stage: undefined, page: undefined })} active={!stage && !idleOnly}>
+          <div className="flex flex-wrap gap-1.5 border-t border-slate-100 px-4 py-2.5">
+            <Chip href={withParams('/orders', { ...base, stage: undefined, idle: undefined, page: undefined })} active={!stage && !idleOnly}>
               {t('All stages')}
             </Chip>
             {ORDER_STAGES.filter((s) => !isWithOperations(s)).map((s) => (
@@ -173,65 +148,115 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
             )}
           </div>
         )}
-      </Card>
-
-      <Card>
-        {result.rows.length === 0 ? (
-          <EmptyState title={q ? t('No orders match your search') : t('No orders here')}>
-            {q ? t('Try fewer words, or search by phone number or order number.') : manager ? t('Assign leads from the Unassigned leads page to get started.') : t('Leads you take, and leads your manager gives you, appear here. Those nobody has yet are under Unassigned leads.')}
-          </EmptyState>
-        ) : (
-          <>
-            <Table head={[t('Order'), t('Contact'), t('Address'), t('Status'), ...(manager ? [t('Salesperson')] : []), t('Lead source'), t('Last activity'), t('Next task')]}>
-              {result.rows.map((o) => (
-                <tr key={o.id} className="hover:bg-slate-50/60">
-                  <Td>
-                    <Link href={`/orders/${o.id}`} className="font-medium text-slate-900 hover:text-brand-700">
-                      {fullName(o.customer)}
-                    </Link>
-                    <div className="text-xs text-slate-500">{o.orderNo}</div>
-                    <NewsBadge news={news.get(o.id)} />
-                  </Td>
-                  <Td className="text-slate-600">
-                    <div>{o.customer.phones[0]?.raw}</div>
-                    <div className="text-xs text-slate-500">{o.customer.emails[0]?.email}</div>
-                  </Td>
-                  <Td className="max-w-48 text-slate-600">{formatAddress(o.property) || <span className="text-slate-300">—</span>}</Td>
-                  <Td>
-                    {statuses.get(o.id) ? <StatusCell status={statuses.get(o.id)!} /> : <StageBadge stage={o.stage} sideState={o.sideState} />}
-                    {o.returnCount > 0 && !isWithOperations(o.stage) && <div className="mt-0.5 text-xs text-slate-500">{t('Returned {returnCount}×', { returnCount: o.returnCount })}</div>}
-                  </Td>
-                  {manager && <Td className="text-slate-600">{o.owner?.name ?? <Badge tone="amber">{t('Unassigned')}</Badge>}</Td>}
-                  <Td className="max-w-36 text-slate-600">
-                    {o.leadOrigin ? t(o.leadOrigin.label) : <span className="text-slate-400">{t('Not recorded')}</span>}
-                    <div className="text-xs text-slate-500">{t('via {name}', { name: t(o.source.name) })}</div>
-                  </Td>
-                  <Td className="text-slate-600">
-                    <span title={fmtDateTime(o.lastStaffActivityAt)}>{relativeTime(o.lastStaffActivityAt, now)}</span>
-                    {idleTier(o, now, settings.idle) > 0 && (
-                      <div className="mt-1">
-                        <Badge tone={idleTier(o, now, settings.idle) > 1 ? 'red' : 'amber'}>{t('Idle')}</Badge>
-                      </div>
-                    )}
-                  </Td>
-                  <Td className="max-w-48 text-slate-600">
-                    {o.tasks[0] ? (
-                      <>
-                        <div className="truncate">{taskWords(o.tasks[0]).title}</div>
-                        <div className={cx('text-xs', o.tasks[0].dueAt <= now ? 'font-medium text-red-600' : 'text-slate-500')}>
-                          {o.tasks[0].dueAt <= now ? t('Overdue') : t('Due')} {fmtDate(o.tasks[0].dueAt)}
+        <div className="border-t border-slate-200">
+          {result.rows.length === 0 ? (
+            <EmptyState title={q ? t('No orders match your search') : t('No orders here')}>
+              {q ? t('Try fewer words, or search by phone number or order number.') : manager ? t('Assign leads from the Unassigned leads page to get started.') : t('Leads you take, and leads your manager gives you, appear here. Those nobody has yet are under Unassigned leads.')}
+            </EmptyState>
+          ) : (
+            <>
+              {/*
+                Who, where the order stands and what comes next stand first; how to reach the customer and
+                where they came from after that. A row is two lines, and the columns share the width of the
+                page: what is too long for its column is cut short and is read in full by pointing at it.
+              */}
+              <Table
+                dense
+                widths={manager ? ['13%', '19%', '14%', '8%', '11%', '15%', '8%', '12%'] : ['14%', '21%', '15%', '8%', '14%', '16%', '12%']}
+                head={[t('Order'), t('Status'), t('Next task'), t('Last activity'), t('Contact'), t('Address'), ...(manager ? [t('Salesperson')] : []), t('Lead source')]}
+              >
+                {result.rows.map((o) => {
+                  const [street, locality] = addressLines(o.property);
+                  const tier = idleTier(o, now, settings.idle);
+                  const task = o.tasks[0];
+                  // Where the customer came from, as the salesperson recorded it. Until it is recorded, the channel the lead arrived through is what is known.
+                  const origin = o.leadOrigin ? t(o.leadOrigin.label) : t('Not recorded');
+                  const channel = o.leadOrigin ? '' : t('via {name}', { name: t(o.source.name) });
+                  return (
+                    <tr key={o.id}>
+                      <Td>
+                        <Link href={`/orders/${o.id}`} title={fullName(o.customer)} className="block truncate font-medium text-slate-900 hover:text-brand-700">
+                          {fullName(o.customer)}
+                        </Link>
+                        <div className="truncate text-xs text-slate-500">{o.orderNo}</div>
+                        <NewsBadge news={news.get(o.id)} />
+                      </Td>
+                      <Td>
+                        {statuses.get(o.id) ? (
+                          <StatusCell status={statuses.get(o.id)!} extra={o.returnCount > 0 && !isWithOperations(o.stage) ? t('Returned {returnCount}×', { returnCount: o.returnCount }) : undefined} />
+                        ) : (
+                          <StageBadge stage={o.stage} sideState={o.sideState} />
+                        )}
+                      </Td>
+                      <Td className="text-slate-600">
+                        {task ? (
+                          <>
+                            <div className="truncate" title={taskWords(task).title}>
+                              {taskWords(task).title}
+                            </div>
+                            <div className={cx('truncate text-xs', task.dueAt <= now ? 'font-medium text-red-600' : 'text-slate-500')}>
+                              {task.dueAt <= now ? t('Overdue') : t('Due')} {fmtDate(task.dueAt)}
+                            </div>
+                          </>
+                        ) : (
+                          <span className="text-slate-300">—</span>
+                        )}
+                      </Td>
+                      <Td className="text-slate-600">
+                        <div title={fmtDateTime(o.lastStaffActivityAt)}>{relativeTime(o.lastStaffActivityAt, now)}</div>
+                        {tier > 0 && <Badge tone={tier > 1 ? 'red' : 'amber'}>{t('Idle')}</Badge>}
+                      </Td>
+                      <Td className="text-slate-600">
+                        <div className="truncate">{o.customer.phones[0]?.raw}</div>
+                        <div className="truncate text-xs text-slate-500" title={o.customer.emails[0]?.email}>
+                          {o.customer.emails[0]?.email}
                         </div>
-                      </>
-                    ) : (
-                      <span className="text-slate-300">—</span>
-                    )}
-                  </Td>
-                </tr>
-              ))}
-            </Table>
-            <Pagination page={result.page} pageCount={result.pageCount} total={result.total} hrefFor={(p) => withParams('/orders', { ...base, page: p > 1 ? String(p) : undefined })} />
-          </>
-        )}
+                      </Td>
+                      <Td className="text-slate-600">
+                        {street || locality ? (
+                          <>
+                            <div className="truncate" title={street || locality}>
+                              {street || locality}
+                            </div>
+                            {street && locality && (
+                              <div className="truncate text-xs text-slate-500" title={locality}>
+                                {locality}
+                              </div>
+                            )}
+                          </>
+                        ) : (
+                          <span className="text-slate-300">—</span>
+                        )}
+                      </Td>
+                      {manager && (
+                        <Td className="text-slate-600">
+                          {o.owner ? (
+                            <div className="truncate" title={o.owner.name}>
+                              {o.owner.name}
+                            </div>
+                          ) : (
+                            <Badge tone="amber">{t('Unassigned')}</Badge>
+                          )}
+                        </Td>
+                      )}
+                      <Td className="text-slate-600">
+                        <div className={cx('truncate', !o.leadOrigin && 'text-slate-400')} title={origin}>
+                          {origin}
+                        </div>
+                        {channel && (
+                          <div className="truncate text-xs text-slate-500" title={channel}>
+                            {channel}
+                          </div>
+                        )}
+                      </Td>
+                    </tr>
+                  );
+                })}
+              </Table>
+              <Pagination page={result.page} pageCount={result.pageCount} total={result.total} hrefFor={(p) => withParams('/orders', { ...base, page: p > 1 ? String(p) : undefined })} />
+            </>
+          )}
+        </div>
       </Card>
     </>
   );

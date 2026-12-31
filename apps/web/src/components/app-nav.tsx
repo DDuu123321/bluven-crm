@@ -4,10 +4,11 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import {
-  Bell, Building2, Calculator, ChartColumn, Circle, CircleDollarSign, ClipboardList, Contact, FileClock, FileText, HardHat, Headset, LayoutDashboard, ListChecks, ListTodo, Mail, Package, Plug, ReceiptText, ScrollText, Settings2, Signpost,
+  Bell, Building2, Calculator, ChartColumn, ChevronDown, Circle, CircleDollarSign, ClipboardList, Contact, FileClock, FileText, HardHat, Headset, LayoutDashboard, ListChecks, ListTodo, Mail, Package, Plug, ReceiptText, ScrollText, Settings2, Signpost,
   SlidersHorizontal, SolarPanel, Sparkles, Sun, Truck, Upload, UserCog, UserPlus, Users, Wallet, Warehouse, Wrench, CircleX, type LucideIcon,
 } from 'lucide-react';
 import { t } from '#i18n';
+import { NAV_FOLDED_COOKIE, foldedCookie, type NavGroup } from '@/lib/nav-folded';
 import { cx } from './ui';
 
 /** An icon for each place in the menu. The server sends plain data, so the pictures are picked here. */
@@ -58,6 +59,8 @@ export interface NavItem {
 }
 
 export interface NavSection {
+  /** A group with a key can be folded away by its title. The key is what the choice is remembered by. */
+  key?: NavGroup;
   title?: string;
   items: NavItem[];
 }
@@ -97,9 +100,26 @@ export function refreshCounts(now = false): Promise<void> {
   return inflight;
 }
 
-/** The sidebar. Highlights the current section and keeps the counters fresh. */
-export function AppNav({ sections, initialCounts }: { sections: NavSection[]; initialCounts: Counts }) {
+/** Remembers which groups are folded for a year, so that the menu comes up the way it was left. */
+function remember(folded: NavGroup[]) {
+  const secure = window.location.protocol === 'https:' ? '; secure' : '';
+  document.cookie = `${NAV_FOLDED_COOKIE}=${foldedCookie(folded)}; path=/; max-age=31536000; samesite=lax${secure}`;
+}
+
+/**
+ * The sidebar. Highlights the current section and keeps the counters fresh. A group folds away
+ * when its title is pressed. What stays of a folded group is its title with the sum of its
+ * counters, and the entry of the page that is open, so that nothing that waits goes unseen and
+ * nobody loses their place. The choice is remembered on the person's browser.
+ */
+export function AppNav({ sections, initialCounts, initialFolded = [] }: { sections: NavSection[]; initialCounts: Counts; initialFolded?: NavGroup[] }) {
   const pathname = usePathname();
+  const [folded, setFolded] = useState<NavGroup[]>(initialFolded);
+  const toggle = (key: NavGroup) => {
+    const next = folded.includes(key) ? folded.filter((k) => k !== key) : [...folded, key];
+    setFolded(next);
+    remember(next);
+  };
   // Counts polled since the last server render. A new server render brings fresh numbers and wins.
   const [polled, setPolled] = useState<{ base: Counts; counts: Counts } | null>(null);
   const counts = polled && polled.base === initialCounts ? polled.counts : initialCounts;
@@ -122,12 +142,43 @@ export function AppNav({ sections, initialCounts }: { sections: NavSection[]; in
   const hrefs = sections.flatMap((s) => s.items.map((i) => i.href));
   return (
     <nav aria-label={t('Main')} className="flex flex-col gap-5">
-      {sections.map((section, i) => (
-        <div key={i}>
-          {section.title && <p className="mb-1.5 px-2.5 text-[11px] font-medium tracking-wider text-slate-400 uppercase">{section.title}</p>}
+      {sections.map((section, i) => {
+        const isFolded = section.key !== undefined && folded.includes(section.key);
+        const shown = isFolded ? section.items.filter((item) => isActive(pathname, item.href, hrefs)) : section.items;
+        // What waits behind a folded group: the sum of its counters, red when one of them is pressing.
+        const behind = isFolded ? section.items.filter((item) => !shown.includes(item) && item.countKey && (counts[item.countKey] ?? 0) > 0) : [];
+        const waiting = behind.reduce((sum, item) => sum + (counts[item.countKey!] ?? 0), 0);
+        return (
+        <div key={section.key ?? i}>
+          {section.title && !section.key && <p className="mb-1.5 px-2.5 text-[11px] font-medium tracking-wider text-slate-400 uppercase">{section.title}</p>}
+          {section.title && section.key && (
+            <button
+              type="button"
+              onClick={() => toggle(section.key!)}
+              aria-expanded={!isFolded}
+              aria-controls={`nav-${section.key}`}
+              className={cx(
+                'group/title flex w-full items-center gap-1.5 rounded-md px-2.5 py-0.5 text-left text-[11px] font-medium tracking-wider text-slate-400 uppercase transition-colors hover:text-slate-700 focus-visible:text-slate-700',
+                (!isFolded || shown.length > 0) && 'mb-1',
+              )}
+            >
+              <span className="min-w-0 flex-1 truncate">{section.title}</span>
+              {waiting > 0 && (
+                <span
+                  className={cx(
+                    'rounded-md px-1.5 text-[11px] leading-[18px] font-medium tracking-normal tabular-nums',
+                    behind.some((item) => item.urgent) ? 'bg-red-50 text-red-700 ring-1 ring-red-600/20 ring-inset' : 'bg-slate-200/70 text-slate-600',
+                  )}
+                >
+                  {waiting > 99 ? '99+' : waiting}
+                </span>
+              )}
+              <ChevronDown aria-hidden strokeWidth={2} className={cx('size-3.5 shrink-0 transition-transform duration-150', isFolded ? '-rotate-90 text-slate-500' : 'text-slate-300 group-hover/title:text-slate-500')} />
+            </button>
+          )}
           {/* On a small screen the menu stands above the page: two columns keep it short. */}
-          <ul className="grid grid-cols-2 gap-px sm:grid-cols-3 md:grid-cols-1">
-            {section.items.map((item) => {
+          <ul id={section.key ? `nav-${section.key}` : undefined} className="grid grid-cols-2 gap-px sm:grid-cols-3 md:grid-cols-1">
+            {shown.map((item) => {
               const active = isActive(pathname, item.href, hrefs);
               const count = item.countKey ? (counts[item.countKey] ?? 0) : 0;
               const Icon = ICONS[item.href] ?? Circle;
@@ -159,7 +210,8 @@ export function AppNav({ sections, initialCounts }: { sections: NavSection[]; in
             })}
           </ul>
         </div>
-      ))}
+        );
+      })}
     </nav>
   );
 }

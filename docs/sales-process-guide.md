@@ -1,6 +1,6 @@
 # Bluven CRM 流程说明（销售与运营）
 
-版本：v3.13
+版本：v3.14
 日期：2026-12-31
 读者：销售、销售主管、运营、财务、售后，以及所有需要了解一张订单怎么走完的人
 配套文档：技术设计见 `docs/sales-crm-design.md`
@@ -836,7 +836,19 @@ AI 自动做的那几件事，管理员可以在 Administration → AI assistant
 
 通知是否同时发到邮箱，取决于部署时有没有配置通知邮件（部署指南第 9 节）：配置了就发，在系统里已经读过的不发；没配置时只有系统内通知，每日摘要也不发。客户来信的通知只在系统内显示，因为那封信本身已经在你的邮箱里。嫌邮件多的人，在 Notifications 页底部勾上 **Send me one summary each morning**，改成每天早上一封摘要。这是每个人自己的选择。服务器没有配置通知邮件时，这个选项不显示，页面上会说明。
 
-**订单列表。** All orders / My orders 默认显示还在销售手里的订单，按阶段分组。**Show** 下拉可以切到 With operations（运营处理中）、Completed（已完成）、On hold、Lost、Cancelled 或 Everything。可以按线索来源（Lead source）和接入渠道（Came in through）筛选。
+**订单列表。** All orders / My orders 默认显示还在销售手里的订单。
+
+- **上面一排标签**选看哪一类：With sales（在销售手里）、On hold（暂缓）、With operations（运营处理中）、Completed（已完成）、Lost（丢单）、Cancelled（已取消）、Everything（全部）。
+- **标签下面一行是筛选**：搜索框、销售（主管才有）、线索来源（Lead source）、接入渠道（Came in through）。下拉框一选就生效，不用再点按钮。搜索只搜当前这个标签里的订单，按回车或点 **Search**；要搜全部订单，用页面最上面那个搜索框。**Clear filters** 把这一行清空，标签不变。
+- With sales 这个标签下面有一排阶段，带数量，点一个只看这个阶段；闲置的订单也从这里看。
+- **每一行从左到右**：客户和订单号，状态和下一步在谁，下一项待办和到期日，最近一次动作，然后是电话邮箱、地址、销售、线索来源。一行两行字；太长的地方截短了，鼠标停在上面看全文。
+
+**左侧菜单。** 菜单分 Sales、Finance、Operations、Customer care、Administration 几组，你有哪几种工作就有哪几组。
+
+- 点一组的标题把它收起来，再点一下展开。用不着的那几组收起来，菜单就短了。
+- 收起的一组，标题上写着组里一共有几件事在等；有红色数字的，合计也是红色。
+- **Administration（系统管理）一开始是收起的**，因为设置用得少。要改规则、加用户、填公司资料，先点一下 Administration 把它展开。这份说明里写的"Administration → Rules"都是这个意思。
+- 收起还是展开，记在你这台电脑的浏览器里，下次打开还是这样。换一台电脑要重新点一次。
 
 **报表。** 主管的 Reports（原来叫 Dashboard）和销售的 My numbers 是同一张报表，销售只看到自己的订单。
 

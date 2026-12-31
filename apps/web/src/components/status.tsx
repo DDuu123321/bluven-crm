@@ -1,5 +1,6 @@
 // Where an order stands, shown the same way everywhere: the status as a chip, the milestones as a
 // line, and what operations has arranged as a read-only summary for whoever sold the job.
+import type { ReactNode } from 'react';
 import { CA_STATUS_LABEL, HOLDER_LABEL, formatCents, isOurMove, type MilestoneStep, type OrderProgress, type OrderStage, type OrderStatus, type SideState } from '@bluven/core';
 import { Check } from 'lucide-react';
 import { retell, t } from '#i18n';
@@ -34,12 +35,20 @@ export function StandingBadge({ status, stage, sideState }: { status: OrderStatu
 }
 
 /** The status with what is known beyond it, and whose move it is: for a row of a list. */
-export function StatusCell({ status }: { status: OrderStatus }) {
+export function StatusCell({ status, extra }: { status: OrderStatus; extra?: ReactNode }) {
   return (
     <div>
-      <StatusChip status={status} />
-      {status.detail && <div className={cx('mt-1 text-xs', status.late ? 'font-medium text-red-600' : 'text-slate-500')}>{retell(status.detail)}</div>}
-      {status.holder !== 'NOBODY' && <div className="mt-0.5 text-xs text-slate-400">{t('Next move: {holder}', { holder: t(HOLDER_LABEL[status.holder]) })}</div>}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+        <StatusChip status={status} />
+        {status.holder !== 'NOBODY' && <span className="text-xs whitespace-nowrap text-slate-400">{t('Next move: {holder}', { holder: t(HOLDER_LABEL[status.holder]) })}</span>}
+      </div>
+      {(status.detail || extra) && (
+        <div className="mt-0.5 text-xs text-slate-500">
+          {status.detail && <span className={cx(status.late && 'font-medium text-red-600')}>{retell(status.detail)}</span>}
+          {status.detail && extra ? ' · ' : null}
+          {extra && <span>{extra}</span>}
+        </div>
+      )}
     </div>
   );
 }

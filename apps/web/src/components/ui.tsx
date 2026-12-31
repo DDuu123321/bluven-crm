@@ -354,20 +354,33 @@ export function Pagination({ page, pageCount, total, hrefFor }: { page: number; 
 }
 
 /** Table shell with consistent header and row styling. */
-export function Table({ head, children, className }: { head: ReactNode[]; children: ReactNode; className?: string }) {
+/**
+ * `dense`: less room around the rows, for a list that is read by running an eye down it.
+ * `widths`: the share of the width each column gets, such as `14%`. The table then keeps to the
+ * width of the page and what is too long for its column is cut short there, where otherwise every
+ * column is as wide as its longest text and the table runs off the page.
+ */
+export function Table({ head, children, className, dense, widths }: { head: ReactNode[]; children: ReactNode; className?: string; dense?: boolean; widths?: string[] }) {
   return (
     <div className={cx('overflow-x-auto', className)}>
-      <table className="w-full min-w-max border-collapse text-left text-sm">
+      <table className={cx('w-full border-collapse text-left text-sm', widths ? 'min-w-[62rem] table-fixed' : 'min-w-max')}>
+        {widths && (
+          <colgroup>
+            {widths.map((width, i) => (
+              <col key={i} style={{ width }} />
+            ))}
+          </colgroup>
+        )}
         <thead>
           <tr className="border-b border-slate-200 text-xs text-slate-500">
             {head.map((h, i) => (
-              <th key={i} scope="col" className="px-3 py-2.5 font-medium whitespace-nowrap first:pl-5 last:pr-5">
+              <th key={i} scope="col" className={cx('py-2.5 font-medium whitespace-nowrap first:pl-5 last:pr-5', dense ? 'px-2.5' : 'px-3', widths && 'truncate')}>
                 {h}
               </th>
             ))}
           </tr>
         </thead>
-        <tbody className="divide-y divide-slate-100 [&>tr]:transition-colors [&>tr:hover]:bg-slate-50/70">{children}</tbody>
+        <tbody className={cx('divide-y divide-slate-100 [&>tr]:transition-colors [&>tr:hover]:bg-slate-50/70', dense && '[&>tr>td]:px-2.5 [&>tr>td]:py-2 [&>tr>td:first-child]:pl-5 [&>tr>td:last-child]:pr-5')}>{children}</tbody>
       </table>
     </div>
   );

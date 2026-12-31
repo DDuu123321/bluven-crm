@@ -2235,4 +2235,5 @@ export const pages: Catalogue = {
   'Orders by milestone': '按节点排列的订单',
   'No order here': '没有订单',
   'And {n} more': '还有 {n} 张',
+  'Search in this list': '在这个列表里搜索',
 };

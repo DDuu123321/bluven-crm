@@ -741,7 +741,11 @@ test('finance enters what the jobs cost in one place, and makes the invoice', as
   await expect(waiting.getByText('The company’s details for invoices are not filled in yet.', { exact: false })).toBeVisible();
 
   const admin = await signIn(browser, 'admin');
-  await admin.page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Company details' }).click();
+  // The settings are folded away in the menu until somebody opens them.
+  const settings = admin.page.getByRole('navigation', { name: 'Main' });
+  await expect(settings.getByRole('link', { name: 'Company details' })).toHaveCount(0);
+  await settings.getByRole('button', { name: 'Administration' }).click();
+  await settings.getByRole('link', { name: 'Company details' }).click();
   await admin.page.getByLabel('Registered name of the company').fill('Sunny Example Pty Ltd');
   await admin.page.getByLabel('ABN').fill('51 824 753 557');
   await admin.page.getByLabel('BSB').fill('062-000');

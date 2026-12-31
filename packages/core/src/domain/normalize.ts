@@ -216,18 +216,26 @@ function streetWithoutLocality(line: string, suburb: string, postcode: string): 
   return /\d/.test(street) && street.includes(' ') ? street : line;
 }
 
-/** One-line display form of an address. */
-export function formatAddress(a: {
+/** An address as it is stored on a property. */
+interface StoredAddress {
   addressLine1?: string | null;
   addressLine2?: string | null;
   suburb?: string | null;
   state?: string | null;
   postcode?: string | null;
-}): string {
+}
+
+/** An address in two parts, for where it is shown on two lines: the street, and the suburb with the state and the postcode. Either can be empty. */
+export function addressLines(a: StoredAddress): [street: string, locality: string] {
   const line1 = streetWithoutLocality((a.addressLine1 ?? '').trim(), (a.suburb ?? '').trim(), (a.postcode ?? '').trim());
   const street = [line1, (a.addressLine2 ?? '').trim()].filter(Boolean).join(', ');
   const locality = [a.suburb, a.state, a.postcode].map((s) => (s ?? '').trim()).filter(Boolean).join(' ');
-  return [street, locality].filter(Boolean).join(', ');
+  return [street, locality];
+}
+
+/** One-line display form of an address. */
+export function formatAddress(a: StoredAddress): string {
+  return addressLines(a).filter(Boolean).join(', ');
 }
 
 /** The telephone numbers, e-mail addresses and order numbers that stand in full somewhere in a text, in the form they are stored in. */

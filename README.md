@@ -65,8 +65,10 @@ spending alert.
   well: a column for each milestone of that line, the orders in it by status, and on each card
   the first thing to do or what the order waits for. The salesperson's order page says in one
   place where the order stands and what moves it on, with the button that does it, and lists only
-  the details that are filled in. Still to come from the same request: the list of orders and the
-  menu at the side.
+  the details that are filled in. The list of orders has a tab for each kind of order, its filters
+  in one row that apply at once, and rows of two lines that keep to the width of the page. The
+  groups of the menu at the side fold away by their title, with the sum of what waits in them on
+  it; the settings are folded until somebody opens them.
 - **Deployed on Railway on 20 December:** in a project of its own, on the Hobby plan, in Southeast
   Asia, from the `main` branch. On the temporary address: the four start-up markers, the first
   admin, sign-in and password change, the audit log with the right visitor address, a lead, uploads

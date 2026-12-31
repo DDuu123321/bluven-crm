@@ -384,3 +384,103 @@ test('finance starts on the workbench: a deposit to pay back, at its row among t
   await expect(zh.getByText('已取消', { exact: true })).toBeVisible();
   await context.close();
 });
+
+// ---- the list of orders and the menu at the side: what every page of work is reached through
+
+test('the list of orders: a tab for each kind, filters in one row that apply at once, and rows that keep to the page', async ({ browser }) => {
+  const { context, page } = await signIn(browser, 'manager');
+  await page.goto('/orders');
+  const listed = (name: string) => page.getByRole('row').filter({ hasText: name });
+  // Which orders are listed is chosen by a tab, in sight, and not inside a list to open.
+  const kinds = page.getByRole('navigation', { name: 'Sections' });
+  await expect(kinds.getByRole('link')).toHaveText(['With sales', 'On hold', 'With operations', 'Completed', 'Lost', 'Cancelled', 'Everything']);
+  await expect(kinds.getByRole('link', { name: 'With sales' })).toHaveAttribute('aria-current', 'page');
+  await expect(listed('Wanda Waiting')).toBeVisible();
+  await expect(listed('Olga Opsdesk')).toHaveCount(0);
+  await kinds.getByRole('link', { name: 'Cancelled' }).click();
+  await expect(page).toHaveURL(/\/orders\?view=cancelled$/);
+  await expect(kinds.getByRole('link', { name: 'Cancelled' })).toHaveAttribute('aria-current', 'page');
+  await expect(listed('Olga Opsdesk')).toBeVisible();
+  await expect(listed('Wanda Waiting')).toHaveCount(0);
+  await kinds.getByRole('link', { name: 'Everything' }).click();
+  await expect(page).toHaveURL(/\/orders\?view=all$/);
+
+  // A filter applies as soon as it is chosen, and the words are searched in the kind that is open.
+  const salesperson = page.getByLabel('Salesperson');
+  const search = page.getByLabel('Search', { exact: true });
+  const alex = (await salesperson.locator('option').allTextContents()).find((text) => text.startsWith('Alex Sales'))!;
+  await salesperson.selectOption({ label: alex });
+  await expect(page).toHaveURL(/owner=usr_/);
+  await search.fill('Bench Rd');
+  await search.press('Enter');
+  await expect(page).toHaveURL(/q=Bench\+Rd.*owner=usr_.*view=all/);
+  await expect(listed('Wanda Waiting')).toBeVisible();
+  await expect(listed('Olga Opsdesk')).toBeVisible();
+
+  // What matters first stands first: who it is, where the order stands and whose move it is, what comes next.
+  await expect(page.getByRole('columnheader')).toHaveText(['Order', 'Status', 'Next task', 'Last activity', 'Contact', 'Address', 'Salesperson', 'Lead source']);
+  const cell = (n: number) => listed('Wanda Waiting').getByRole('cell').nth(n);
+  await expect(cell(0).getByRole('link', { name: 'Wanda Waiting' })).toBeVisible();
+  await expect(cell(1).getByText('Following up', { exact: true })).toBeVisible();
+  await expect(cell(1).getByText('Next move: Sales')).toBeVisible();
+  await expect(cell(2)).toContainText('Call back about the roof');
+  // The address is on two lines, the street above the suburb, and the source is what the salesperson recorded.
+  await expect(cell(5).locator('div')).toHaveText(['1 Bench Rd', 'Ryde NSW 2112']);
+  await expect(cell(6)).toHaveText('Alex Sales');
+  await expect(cell(7)).toHaveText('Partner');
+  // However long the texts are, the table keeps to the width of the page.
+  expect(await page.locator('table').evaluate((table) => table.parentElement!.scrollWidth <= table.parentElement!.clientWidth)).toBe(true);
+  await shot(page, '91-orders-list');
+
+  // Clearing the filters clears what they show as well, and the kind of orders stays.
+  await page.getByRole('link', { name: 'Clear filters' }).click();
+  await expect(page).toHaveURL(/\/orders\?view=all$/);
+  await expect(search).toHaveValue('');
+  await expect(salesperson).toHaveValue('');
+  await expect(page.getByRole('link', { name: 'Clear filters' })).toHaveCount(0);
+  await context.close();
+});
+
+test('the groups of the menu fold away: the choice is kept, and what waits behind a folded group is still counted', async ({ browser }) => {
+  // A lead nobody has yet, so that the group of sales has something that waits.
+  const res = await fetch(`${E2E.baseURL}/api/intake/leads`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${state().intakeToken}` }, body: JSON.stringify({ leads: [person(3, 'Fiona', 'Folded')] }) });
+  expect(res.status).toBe(200);
+
+  const { context, page } = await signIn(browser, 'owner');
+  // On the workbench, which belongs to no group: a group that is folded then shows nothing but its title.
+  await page.goto('/work');
+  const menu = page.getByRole('navigation', { name: 'Main' });
+  const group = (name: string) => menu.getByRole('button', { name: new RegExp(`^${name}`) });
+  // Every group is open at first but the settings: they are needed rarely, and are the longest group.
+  for (const name of ['Sales', 'Finance', 'Operations', 'Customer care']) await expect(group(name)).toHaveAttribute('aria-expanded', 'true');
+  await expect(group('Administration')).toHaveAttribute('aria-expanded', 'false');
+  await expect(menu.getByRole('link', { name: 'Users' })).toHaveCount(0);
+  await group('Administration').click();
+  await expect(group('Administration')).toHaveAttribute('aria-expanded', 'true');
+  await expect(menu.getByRole('link', { name: 'Users' })).toBeVisible();
+
+  // Folding a group takes its entries away, and its title carries the sum of what waits in them.
+  const sales = menu.locator('#nav-sales').getByRole('link');
+  await expect(sales.filter({ hasText: 'Unassigned leads' })).toContainText(/\d/);
+  const waits = (await sales.allTextContents()).reduce((sum, text) => sum + Number(/(\d+)$/.exec(text.trim())?.[1] ?? 0), 0);
+  expect(waits).toBeGreaterThan(0);
+  await group('Sales').click();
+  await expect(group('Sales')).toHaveAttribute('aria-expanded', 'false');
+  await expect(sales).toHaveCount(0);
+  await expect(group('Sales')).toHaveText(new RegExp(`^Sales\\s*${waits}$`));
+  await shot(page, '92-menu-folded');
+
+  // The choice is kept on this browser: the page comes with the same groups folded.
+  await page.reload();
+  await expect(group('Sales')).toHaveAttribute('aria-expanded', 'false');
+  await expect(group('Administration')).toHaveAttribute('aria-expanded', 'true');
+  await expect(menu.getByRole('link', { name: 'Users' })).toBeVisible();
+  // On a page of a folded group its own entry stays, so that nobody loses their place.
+  await page.goto('/orders');
+  await expect(sales).toHaveText(['All orders']);
+  await expect(sales).toHaveAttribute('aria-current', 'page');
+  await group('Sales').click();
+  await expect(menu.getByRole('link', { name: /Unassigned leads/ })).toBeVisible();
+  await expect(group('Sales')).toHaveText('Sales');
+  await context.close();
+});

@@ -13,7 +13,7 @@ const useChinese = (page: Page) => page.context().addCookies([{ name: 'language'
 
 /** The headings, buttons, labels, column heads and menu entries of a page that have no Chinese in them. */
 async function english(page: Page): Promise<string[]> {
-  const said = await page.locator('h1, h2, h3, legend, label, th, dt, nav a, main button').evaluateAll((all) => all.map((e) => (e.textContent ?? '').replace(/\s+/g, ' ').trim()));
+  const said = await page.locator('h1, h2, h3, legend, label, th, dt, nav a, nav button, main button').evaluateAll((all) => all.map((e) => (e.textContent ?? '').replace(/\s+/g, ' ').trim()));
   return [...new Set(said)].filter((text) => text && !HAN.test(text) && !SAME.test(text));
 }
 
@@ -65,6 +65,8 @@ for (const [who, pages] of Object.entries(PAGES) as [keyof typeof PAGES, readonl
   test(`every page of ${who} is in Chinese`, async ({ browser }) => {
     const { context, page } = await signIn(browser, who);
     await useChinese(page);
+    // Every group of the menu open, the settings as well, so that each of its entries is read.
+    await context.addCookies([{ name: 'navfolded', value: 'none', url: E2E.baseURL }]);
     const left: Record<string, string[]> = {};
     for (const path of pages) {
       const response = await page.goto(path);

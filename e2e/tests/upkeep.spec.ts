@@ -20,6 +20,7 @@ test('a manager adds an e-mail template and a salesperson writes from it', async
   await manager.page.getByRole('button', { name: 'Assign', exact: true }).click();
   await expect(manager.page.getByLabel('Select Rex Retain')).toHaveCount(0);
 
+  await manager.page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Administration' }).click();
   await manager.page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Email templates' }).click();
   // The texts to start from are there.
   await expect(manager.page.getByRole('cell', { name: 'First contact', exact: true })).toBeVisible();

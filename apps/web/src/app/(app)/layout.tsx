@@ -12,6 +12,7 @@ import { LanguageCheck } from '@/components/language-switch';
 import { NewsBell } from '@/components/news';
 import { UserMenu } from '@/components/user-menu';
 import { navCounts } from '@/lib/counts';
+import { NAV_FOLDED_COOKIE, foldedFrom } from '@/lib/nav-folded';
 import { newsFor } from '@/lib/news';
 import { requireSession } from '@/lib/session';
 import { THEME_COOKIE, parseThemePref } from '@/lib/theme';
@@ -31,7 +32,8 @@ function Brand({ className }: { className?: string }) {
 export default async function AppLayout({ children }: { children: ReactNode }) {
   const { user, ctx } = await requireSession();
   const [counts, news] = await Promise.all([navCounts(ctx, user), newsFor(ctx, pageLanguage())]);
-  const theme = parseThemePref((await cookies()).get(THEME_COOKIE)?.value);
+  const jar = await cookies();
+  const theme = parseThemePref(jar.get(THEME_COOKIE)?.value);
 
   // What is new comes first: it is the one entry everybody has, and it must not sit below the fold of a long menu.
   // Then the workbench: what is theirs to do, for everybody who sells, runs the business or arranges the jobs.
@@ -45,6 +47,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   ];
   if (can(user, 'orders.work')) {
     sections.push({
+      key: 'sales',
       title: t('Sales'),
       items: [
         ...(can(user, 'dashboard.view') ? [{ href: '/dashboard', label: t('Reports') }] : []),
@@ -61,6 +64,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   // order. The pricing is for both, and for nobody else.
   if (can(user, 'finance.deposits') || isManager(user)) {
     sections.push({
+      key: 'finance',
       title: t('Finance'),
       items: [
         ...(can(user, 'finance.deposits') ? [{ href: '/finance', label: t('Payments'), countKey: 'finance', urgent: true }] : []),
@@ -72,6 +76,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   }
   if (can(user, 'ops.handoffs')) {
     sections.push({
+      key: 'ops',
       title: t('Operations'),
       items: [
         { href: '/ops', label: t('Orders and jobs'), countKey: 'handoffs', urgent: true },
@@ -86,6 +91,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   // Everybody who deals with customers finds them again here, and what they got in touch about.
   if (can(user, 'customers.view')) {
     sections.push({
+      key: 'care',
       title: t('Customer care'),
       items: [
         { href: '/customers', label: t('Customers') },
@@ -109,7 +115,9 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
     ...(isManager(user) ? [{ href: '/settings/email', label: t('Email') }, { href: '/settings/assistant', label: t('AI assistant') }] : []),
     ...(can(user, 'audit.view') ? [{ href: '/audit', label: t('Audit log') }] : []),
   ];
-  if (admin.length > 0) sections.push({ title: t('Administration'), items: admin });
+  if (admin.length > 0) sections.push({ key: 'admin', title: t('Administration'), items: admin });
+  // The groups this person folded away, so that the page comes with them folded.
+  const folded = foldedFrom(jar.get(NAV_FOLDED_COOKIE)?.value, sections.flatMap((s) => (s.key ? [s.key] : [])));
 
   return (
     <div className="flex min-h-screen">
@@ -127,7 +135,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
               {t('New lead')}
             </Link>
           )}
-          <AppNav sections={sections} initialCounts={counts} />
+          <AppNav sections={sections} initialCounts={counts} initialFolded={folded} />
         </div>
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
