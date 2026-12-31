@@ -7,7 +7,7 @@ import { Card, CardBody, CardHeader, EmptyState, Input, PageHeader, Stat, Table,
 import { one, withParams } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
 
-export const generateMetadata = pageTitle('Dashboard');
+export const generateMetadata = pageTitle('Reports');
 
 function Bar({ value, max, tone = 'bg-brand-500' }: { value: number; max: number; tone?: string }) {
   const width = max > 0 ? Math.max(value > 0 ? 2 : 0, Math.round((value / max) * 100)) : 0;
@@ -47,7 +47,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   return (
     <>
       <PageHeader
-        title={manager ? t('Dashboard') : t('My numbers')}
+        title={manager ? t('Reports') : t('My numbers')}
         description={manager ? t('How leads are coming in, how they are converting, and where things are waiting.') : t('Your own leads and orders: how they are converting, and what is waiting on you.')}
         actions={
           <Form action="/dashboard" className="flex flex-wrap items-end gap-2">

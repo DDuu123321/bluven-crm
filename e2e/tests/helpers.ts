@@ -14,12 +14,20 @@ export const state = (): E2EState => JSON.parse(readFileSync(E2E.stateFile, 'utf
 const sessions = new Map<string, Awaited<ReturnType<BrowserContext['storageState']>>>();
 
 /** A fresh browser context signed in as one of the prepared users, on the page they land on after signing in. */
+/**
+ * Where the tests begin for each kind of person: the list they work from. Signing in leads to
+ * the workbench, which has tests of its own (with-workbench.spec.ts). The other tests are about
+ * what is on the lists and behind them, so they start there. Finance and after-sales start where
+ * signing in leads them.
+ */
+const START: Partial<Record<keyof E2EState['users'], string>> = { admin: '/dashboard', manager: '/dashboard', owner: '/dashboard', sam: '/orders', alex: '/orders', ops: '/ops' };
+
 export async function signIn(browser: Browser, who: keyof E2EState['users']): Promise<{ context: BrowserContext; page: Page }> {
   const saved = sessions.get(who);
   if (saved) {
     const context = await browser.newContext({ storageState: saved });
     const page = await context.newPage();
-    await page.goto('/');
+    await page.goto(START[who] ?? '/');
     await page.waitForURL((url) => url.pathname !== '/' && url.pathname !== '/login');
     return { context, page };
   }
@@ -31,6 +39,8 @@ export async function signIn(browser: Browser, who: keyof E2EState['users']): Pr
   await page.getByRole('button', { name: 'Sign in' }).click();
   await page.waitForURL((url) => url.pathname !== '/login');
   sessions.set(who, await context.storageState());
+  const start = START[who];
+  if (start) await page.goto(start);
   return { context, page };
 }
 

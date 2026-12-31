@@ -1,0 +1,235 @@
+// The workbenches: what each side of the business has in hand, one row per order. What is theirs
+// to do on it now, whom they wait for otherwise, and how many orders stand at each status.
+// Nothing is stored: every row is worked out from the order as it stands, with the same rules
+// its own page uses, so a workbench never says anything the order's page does not.
+import type { Prisma } from '@bluven/db';
+import { getConfig } from '../config';
+import { nowOf, type Ctx, type UserActor } from '../context';
+import {
+  HOLDER_LABEL,
+  OPERATIONS_STAGES,
+  STATUS_HOLDERS,
+  can,
+  fullName,
+  idleDays,
+  idleTier,
+  isIdleTrackedStage,
+  isManager,
+  opsWork,
+  plannedTask,
+  salesWork,
+  todayDateOnly,
+  workbenchOf,
+  type OrderStatus,
+  type OrderStatusKey,
+  type StatusHolder,
+  type WorkAction,
+  type WorkRow,
+  type Workbench,
+} from '../domain';
+import { ForbiddenError } from '../errors';
+import { poolWhere } from './assignment';
+import { orderNews } from './news';
+import { getOperationsSettings, type NoticeView } from './notices';
+import { OPS_JOB_WITH_INSTALLER, jobTodo } from './operations';
+import { CERTIFICATE_DOC_TYPE, CURRENT_DOCUMENT } from './reference';
+import { getSettings } from './settings';
+import { arrangingOf, statusesOf } from './status';
+import { jobSupplies } from './supply';
+
+function user(ctx: Ctx): UserActor {
+  if (ctx.actor.kind !== 'user') throw new ForbiddenError();
+  return ctx.actor;
+}
+
+/** What every row says of its order, whoever reads it. */
+const ROW_SELECT = {
+  id: true,
+  orderNo: true,
+  stage: true,
+  sideState: true,
+  ownerId: true,
+  onHoldUntil: true,
+  jobDoneAt: true,
+  customer: { select: { firstName: true, lastName: true } },
+  property: { select: { suburb: true, state: true } },
+  owner: { select: { name: true } },
+} satisfies Prisma.OrderSelect;
+
+type RowSource = Prisma.OrderGetPayload<{ select: typeof ROW_SELECT }>;
+
+/** The orders somebody still has to do something about: open, or put on hold until a day. */
+const OPEN: Prisma.OrderWhereInput = { OR: [{ sideState: 'NONE', stage: { not: 'COMPLETED' } }, { sideState: 'ON_HOLD' }] };
+
+/** More than this many orders are not read for one workbench: it is a page to work from, not a report. */
+const MOST = 1000;
+
+const rowOf = (o: RowSource, status: OrderStatus, more: Pick<WorkRow, 'actions' | 'waitingFor' | 'heardFrom' | 'next' | 'since'>): WorkRow => ({
+  orderId: o.id,
+  orderNo: o.orderNo,
+  customer: fullName(o.customer),
+  place: [o.property?.suburb, o.property?.state].filter(Boolean).join(' '),
+  salesperson: o.owner?.name ?? null,
+  status,
+  ...more,
+});
+
+// ---------------------------------------------------------------------------
+// Operations
+// ---------------------------------------------------------------------------
+
+const OPS_SELECT = {
+  ...ROW_SELECT,
+  pushedAt: true,
+  returnedAt: true,
+  handedOverAt: true,
+  hasRebate: true,
+  lastStaffActivityAt: true,
+  opsJob: { include: OPS_JOB_WITH_INSTALLER },
+} satisfies Prisma.OrderSelect;
+
+/**
+ * What operations has in hand: the orders that wait to be accepted, every job that is being
+ * arranged or waits for its balance, and the orders that are back with sales. Jobs are not
+ * personal, so every one of operations reads the same.
+ */
+export async function opsWorkbench(ctx: Ctx): Promise<Workbench> {
+  if (!can(user(ctx), 'ops.handoffs')) throw new ForbiddenError();
+  const now = nowOf(ctx);
+  const orders = await ctx.db.order.findMany({ where: { stage: { in: ['PUSHED', 'IN_PROGRESS', 'INSTALLED', 'RETURNED'] }, sideState: 'NONE' }, select: OPS_SELECT, orderBy: [{ id: 'asc' }], take: MOST });
+  const ids = orders.map((o) => o.id);
+  const jobs = orders.filter((o) => (o.stage === 'IN_PROGRESS' || o.stage === 'INSTALLED') && o.opsJob).map((o) => o.id);
+  const supplies = await jobSupplies(ctx.db, arrangingOf(orders));
+  const [statuses, settings, news, notices, certificates] = await Promise.all([
+    statusesOf(ctx.db, orders, now, supplies),
+    getOperationsSettings(ctx.db),
+    orderNews(ctx, ids),
+    // Newest first: the first of a kind is its last attempt.
+    ctx.db.customerNotice.findMany({ where: { orderId: { in: jobs } }, select: { orderId: true, kind: true, status: true, payload: true }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] }),
+    ctx.db.document.findMany({ where: { orderId: { in: jobs }, type: { key: CERTIFICATE_DOC_TYPE }, ...CURRENT_DOCUMENT }, select: { orderId: true }, distinct: ['orderId'] }),
+  ]);
+  const noticesOf = new Map<string, Pick<NoticeView, 'kind' | 'status' | 'payload'>[]>();
+  for (const n of notices) {
+    const list = noticesOf.get(n.orderId) ?? [];
+    list.push({ kind: n.kind as NoticeView['kind'], status: n.status as NoticeView['status'], payload: (typeof n.payload === 'object' && n.payload !== null ? n.payload : {}) as NoticeView['payload'] });
+    noticesOf.set(n.orderId, list);
+  }
+  const withCertificate = new Set(certificates.map((d) => d.orderId));
+
+  const rows = orders.map((o): WorkRow => {
+    const status = statuses.get(o.id)!;
+    const heardFrom = news.has(o.id);
+    const letter: WorkAction[] = heardFrom ? [{ key: 'answer', urgent: false, title: 'Read what the customer wrote', detail: '' }] : [];
+    if (o.stage === 'PUSHED') {
+      const accept: WorkAction = { key: 'accept', urgent: false, title: 'Accept or refuse the order', detail: 'Check the handover and that the deposit has arrived.' };
+      return rowOf(o, status, { actions: [accept, ...letter], waitingFor: [], heardFrom, next: null, since: o.pushedAt ?? o.lastStaffActivityAt });
+    }
+    // Back with sales: theirs to sort out. A letter from the customer is still read.
+    if (o.stage === 'RETURNED' || !o.opsJob) return rowOf(o, status, { actions: letter, waitingFor: [], heardFrom, next: null, since: o.returnedAt ?? o.lastStaffActivityAt });
+    const todo = jobTodo(
+      { order: { stage: o.stage, sideState: o.sideState, jobDoneAt: o.jobDoneAt, hasRebate: o.hasRebate }, job: o.opsJob, supply: supplies.get(o.id)?.supply ?? null, notices: noticesOf.get(o.id) ?? [], certificateOnFile: withCertificate.has(o.id) },
+      settings,
+      now,
+    );
+    return rowOf(o, status, { ...opsWork(todo, heardFrom), heardFrom, next: null, since: (o.stage === 'INSTALLED' ? o.jobDoneAt : o.handedOverAt) ?? o.lastStaffActivityAt });
+  });
+  return workbenchOf(rows);
+}
+
+// ---------------------------------------------------------------------------
+// Sales
+// ---------------------------------------------------------------------------
+
+const SALES_SELECT = {
+  ...ROW_SELECT,
+  lastStaffActivityAt: true,
+  opsJob: { select: { supplyTracked: true, purchaseStatus: true, installerId: true, installDate: true, installDateConfirmedAt: true, deliveryMode: true, deliveryEta: true, balanceAskedCents: true, balanceChaseAskedAt: true, balancePaidSaidAt: true } },
+  // A few, not one: the first may say what the status already says.
+  tasks: { where: { status: 'OPEN' }, orderBy: [{ dueAt: 'asc' }, { id: 'asc' }], take: 5, select: { title: true, kind: true, dueAt: true } },
+} satisfies Prisma.OrderSelect;
+
+/**
+ * What a salesperson has in hand: every open order that is theirs, from the new lead to the job
+ * whose balance has not come in. What is theirs to do, and the ones that wait for the customer,
+ * for operations or for a day that was planned. A manager reads their own orders here too; the
+ * whole business is in the overview.
+ */
+export async function salesWorkbench(ctx: Ctx): Promise<Workbench> {
+  const actor = user(ctx);
+  if (!can(actor, 'orders.work')) throw new ForbiddenError();
+  const now = nowOf(ctx);
+  const timeZone = getConfig().timeZone;
+  const today = todayDateOnly(now, timeZone);
+  const orders = await ctx.db.order.findMany({ where: { AND: [{ ownerId: actor.id }, OPEN] }, select: SALES_SELECT, orderBy: [{ id: 'asc' }], take: MOST });
+  const [statuses, news, settings] = await Promise.all([statusesOf(ctx.db, orders, now), orderNews(ctx, orders.map((o) => o.id)), getSettings(ctx.db)]);
+  const rows = orders.map((o): WorkRow => {
+    const status = statuses.get(o.id)!;
+    const tasks = o.tasks.map((task) => ({ title: task.title, kind: task.kind, dueOn: todayDateOnly(task.dueAt, timeZone) }));
+    const heardFrom = news.has(o.id);
+    const idle = o.sideState === 'NONE' && isIdleTrackedStage(o.stage) ? { days: Math.floor(idleDays(o.lastStaffActivityAt, now)), tier: idleTier(o, now, settings.idle) } : null;
+    const actions = salesWork({ status, tasks, today, heardFrom, idle });
+    // A task for a later day is what an order that waits has planned next.
+    const task = plannedTask(status, tasks, idle);
+    return rowOf(o, status, { actions, waitingFor: [], heardFrom, next: task && today < task.dueOn ? task : null, since: o.lastStaffActivityAt });
+  });
+  return workbenchOf(rows);
+}
+
+// ---------------------------------------------------------------------------
+// The whole business, for the managers
+// ---------------------------------------------------------------------------
+
+export interface BusinessOverview {
+  /**
+   * Every open order somebody has. To do: the ones to look at, because a day that was set has
+   * passed, operations sent them back, or nothing has been done for long. Waiting: all the others.
+   */
+  bench: Workbench;
+  /** Whose move the open orders wait for. */
+  holders: { holder: StatusHolder; label: string; count: number; late: number }[];
+  /** Leads and orders nobody has: the pool the managers hand out from. */
+  unassigned: number;
+  open: number;
+}
+
+/** Why a manager looks at an order whose day has passed: said by what the day was for. */
+const PAST: Partial<Record<OrderStatusKey, { title: string }>> = {
+  BALANCE_DUE: { title: 'The balance is past its day' },
+  BALANCE_WITH_SALES: { title: 'The balance is past its day' },
+  WAITING_FOR_GOODS: { title: 'The goods are past the day they were expected' },
+  INSTALLATION_DUE: { title: 'The installation day has passed, and the job is not marked as done' },
+};
+const PAST_ANY = { title: 'A day that was set has passed' };
+
+/**
+ * Where everything stands, for the managers: how many orders are at each status, whose move
+ * they wait for, and the ones that are stuck. A manager does none of that work here: every row
+ * leads to the order, and says why it is on the list.
+ */
+export async function businessOverview(ctx: Ctx): Promise<BusinessOverview> {
+  if (!isManager(user(ctx))) throw new ForbiddenError();
+  const now = nowOf(ctx);
+  const timeZone = getConfig().timeZone;
+  const today = todayDateOnly(now, timeZone);
+  // An order nobody has is counted on its own: the pool has a page, and it is for the managers to hand it out.
+  const taken: Prisma.OrderWhereInput = { NOT: { ownerId: null, stage: { notIn: OPERATIONS_STAGES } } };
+  const orders = await ctx.db.order.findMany({ where: { AND: [OPEN, taken] }, select: { ...SALES_SELECT, returnedAt: true }, orderBy: [{ id: 'asc' }], take: 5 * MOST });
+  const [statuses, settings, unassigned] = await Promise.all([statusesOf(ctx.db, orders, now), getSettings(ctx.db), ctx.db.order.count({ where: poolWhere() })]);
+  const rows = orders.map((o): WorkRow => {
+    const status = statuses.get(o.id)!;
+    const why: WorkAction[] = [];
+    if (status.late) why.push({ key: 'late', urgent: true, title: (PAST[status.key] ?? PAST_ANY).title, detail: status.detail });
+    if (status.key === 'RETURNED') why.push({ key: 'returned', urgent: false, title: 'Sent back by operations', detail: 'With the salesperson, to sort out and push again.' });
+    const tier = idleTier(o, now, settings.idle);
+    const days = Math.floor(idleDays(o.lastStaffActivityAt, now));
+    if (tier >= 2) why.push({ key: 'idle', urgent: tier >= 3, title: 'Nothing has been done for long', detail: `Nothing done for ${days} days` });
+    // What the salesperson has planned for a later day is said on an order that runs as planned.
+    const task = plannedTask(status, o.tasks.map((t) => ({ title: t.title, kind: t.kind, dueOn: todayDateOnly(t.dueAt, timeZone) })), tier >= 1 ? { days, tier } : null);
+    return rowOf(o, status, { actions: why, waitingFor: [], heardFrom: false, next: task && today < task.dueOn ? task : null, since: (status.key === 'RETURNED' ? o.returnedAt : null) ?? o.lastStaffActivityAt });
+  });
+  const holders = STATUS_HOLDERS.map((holder) => {
+    const held = rows.filter((r) => r.status.holder === holder);
+    return { holder, label: HOLDER_LABEL[holder], count: held.length, late: held.filter((r) => r.status.late).length };
+  }).filter((h) => h.count > 0);
+  return { bench: workbenchOf(rows), holders, unassigned, open: rows.length };
+}

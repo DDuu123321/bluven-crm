@@ -36,9 +36,9 @@ test('Chinese is chosen on the sign-in page and goes along with the account', as
 
   await page.getByLabel('密码').fill(E2E.password);
   await page.getByRole('button', { name: '登录' }).click();
-  await expect(page.getByRole('heading', { name: '我的订单' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '工作台', level: 1 })).toBeVisible();
   // The number in front is how many notifications are unread.
-  await expect(page).toHaveTitle(/^(\(\d+\) )?订单 · Bluven CRM$/);
+  await expect(page).toHaveTitle(/^(\(\d+\) )?工作台 · Bluven CRM$/);
 
   // Another computer, where nobody has chosen anything: the account knows.
   const session = (await context.cookies()).filter((c) => c.name !== 'language');
@@ -53,12 +53,12 @@ test('Chinese is chosen on the sign-in page and goes along with the account', as
 
 const PAGES = {
   admin: ['/dashboard', '/settings/users', '/settings/rules', '/settings/assistant', '/settings/email', '/settings/pylon', '/settings/intake-channels', '/settings/lead-sources', '/settings/lost-reasons', '/settings/checklist', '/settings/email-templates', '/settings/operations', '/settings/company', '/audit'],
-  manager: ['/dashboard', '/orders', '/orders/unassigned', '/orders/new', '/leads/import', '/team', '/tasks', '/costs', '/costs?tab=closed', '/invoices', '/pricing', '/pricing?tab=orders', '/pricing?tab=standard', '/notifications'],
-  owner: ['/orders/unassigned', '/orders/unassigned?tab=history'],
-  alex: ['/dashboard', '/orders', '/orders/unassigned', '/orders/unassigned?q=nobody', '/orders/new', '/tasks', '/notifications', '/account/email', '/account/password'],
+  manager: ['/work', '/dashboard', '/orders', '/orders/unassigned', '/orders/new', '/leads/import', '/team', '/tasks', '/costs', '/costs?tab=closed', '/invoices', '/pricing', '/pricing?tab=orders', '/pricing?tab=standard', '/notifications'],
+  owner: ['/work', '/work?side=sales', '/work?side=ops', '/orders/unassigned', '/orders/unassigned?tab=history'],
+  alex: ['/work', '/dashboard', '/orders', '/orders/unassigned', '/orders/unassigned?q=nobody', '/orders/new', '/tasks', '/notifications', '/account/email', '/account/password'],
   fin: ['/finance', '/finance?tab=closed', '/costs', '/costs?tab=missing', '/costs?tab=closed', '/costs?tab=cancelled', '/invoices', '/invoices?tab=without', '/pricing', '/pricing?tab=orders', '/pricing?tab=standard', '/notifications'],
   support: ['/support', '/support?list=passed', '/support?list=closed', '/support?q=Jane', '/customers', '/customers?view=all', '/customers?q=nobody', '/notifications', '/account/email'],
-  ops: ['/customers', '/support', '/ops', '/ops?tab=jobs', '/ops?tab=closed', '/ops/installers', '/ops/purchasing', '/ops/purchasing?tab=orders', '/ops/purchasing/equipment', '/ops/purchasing/suppliers', '/ops/purchasing/stock', '/notifications', '/account/email'],
+  ops: ['/work', '/customers', '/support', '/ops', '/ops?tab=jobs', '/ops?tab=closed', '/ops/installers', '/ops/purchasing', '/ops/purchasing?tab=orders', '/ops/purchasing/equipment', '/ops/purchasing/suppliers', '/ops/purchasing/stock', '/notifications', '/account/email'],
 } as const;
 
 for (const [who, pages] of Object.entries(PAGES) as [keyof typeof PAGES, readonly string[]][]) {

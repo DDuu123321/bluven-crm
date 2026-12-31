@@ -1002,7 +1002,8 @@ test('an admin can add a user who must change their password at first sign-in', 
   await page.getByLabel('New password', { exact: true }).fill('My-own-password-22');
   await page.getByLabel('New password again').fill('My-own-password-22');
   await page.getByRole('button', { name: 'Change password' }).click();
-  await expect(page).toHaveURL(/\/orders$/);
+  // Like everybody who sells, she starts on the workbench.
+  await expect(page).toHaveURL(/\/work$/);
 
   // Deleting her ends what she has open and takes her off the list. Nobody can delete themselves.
   const again = await signIn(browser, 'admin');

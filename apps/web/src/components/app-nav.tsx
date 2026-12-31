@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import {
-  Bell, Building2, Calculator, Circle, CircleDollarSign, ClipboardList, Contact, FileClock, FileText, HardHat, Headset, LayoutDashboard, ListChecks, ListTodo, Mail, Package, Plug, ReceiptText, ScrollText, Settings2, Signpost,
+  Bell, Building2, Calculator, ChartColumn, Circle, CircleDollarSign, ClipboardList, Contact, FileClock, FileText, HardHat, Headset, LayoutDashboard, ListChecks, ListTodo, Mail, Package, Plug, ReceiptText, ScrollText, Settings2, Signpost,
   SlidersHorizontal, SolarPanel, Sparkles, Sun, Truck, Upload, UserCog, UserPlus, Users, Wallet, Warehouse, Wrench, CircleX, type LucideIcon,
 } from 'lucide-react';
 import { t } from '#i18n';
@@ -12,7 +12,8 @@ import { cx } from './ui';
 
 /** An icon for each place in the menu. The server sends plain data, so the pictures are picked here. */
 const ICONS: Record<string, LucideIcon> = {
-  '/dashboard': LayoutDashboard,
+  '/work': LayoutDashboard,
+  '/dashboard': ChartColumn,
   '/orders': ClipboardList,
   '/orders/unassigned': UserPlus,
   '/tasks': ListTodo,

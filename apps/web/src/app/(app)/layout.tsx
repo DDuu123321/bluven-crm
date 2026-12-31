@@ -4,7 +4,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { Plus, Search } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { ROLE_LABEL, can, isManager } from '@bluven/core';
+import { ROLE_LABEL, can, hasWorkbench, isManager } from '@bluven/core';
 import { pageLanguage, t } from '#i18n';
 import { AppNav, type NavSection } from '@/components/app-nav';
 import { SaidOnPage } from '@/components/client';
@@ -34,12 +34,20 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   const theme = parseThemePref((await cookies()).get(THEME_COOKIE)?.value);
 
   // What is new comes first: it is the one entry everybody has, and it must not sit below the fold of a long menu.
-  const sections: NavSection[] = [{ items: [{ href: '/notifications', label: t('Notifications'), countKey: 'notifications', urgent: true }] }];
+  // Then the workbench: what is theirs to do, for everybody who sells, runs the business or arranges the jobs.
+  const sections: NavSection[] = [
+    {
+      items: [
+        { href: '/notifications', label: t('Notifications'), countKey: 'notifications', urgent: true },
+        ...(hasWorkbench(user) ? [{ href: '/work', label: t('Workbench') }] : []),
+      ],
+    },
+  ];
   if (can(user, 'orders.work')) {
     sections.push({
       title: t('Sales'),
       items: [
-        ...(can(user, 'dashboard.view') ? [{ href: '/dashboard', label: t('Dashboard') }] : []),
+        ...(can(user, 'dashboard.view') ? [{ href: '/dashboard', label: t('Reports') }] : []),
         { href: '/orders', label: isManager(user) ? t('All orders') : t('My orders') },
         ...(can(user, 'dashboard.view') ? [] : [{ href: '/dashboard', label: t('My numbers') }]),
         ...(can(user, 'orders.assign') || can(user, 'leads.claim') ? [{ href: '/orders/unassigned', label: t('Unassigned leads'), countKey: 'unassigned', urgent: true }] : []),

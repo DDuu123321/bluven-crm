@@ -31,6 +31,11 @@ export function isAdmin(u: Principal): boolean {
   return hasRole(u, 'ADMIN');
 }
 
+/** Whether the workbench has a side for this person: the page they start from, with what is theirs to do. */
+export function hasWorkbench(u: Principal): boolean {
+  return hasRole(u, 'SALES') || isManager(u) || hasRole(u, 'OPS');
+}
+
 export type Capability =
   | 'orders.work' // has a pipeline of their own or manages one
   | 'orders.create'

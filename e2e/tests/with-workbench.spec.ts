@@ -1,0 +1,192 @@
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { E2E } from '../env';
+import { expectStage, runScript, shot, signIn, state } from './helpers';
+
+// The workbench: the page everybody starts from. On the left what is theirs to do now, each row
+// leading to the place where it is done; on the right what waits for somebody else or for a day;
+// above them how many orders stand at each status. A salesperson reads their own orders there,
+// operations every job, the managers the whole business. The rules behind the rows are in the
+// unit tests (work.test.ts, workbench.test.ts); here the page is used as a person would use it.
+test.describe.configure({ mode: 'serial' });
+
+const person = (n: number, firstName: string, lastName: string) => ({ externalId: `bench-${n}`, firstName, lastName, phone: `0417 ${100 + n} ${200 + n}`, email: `${firstName}.${lastName}@example.com`.toLowerCase(), address: `${n} Bench Rd`, suburb: 'Ryde', state: 'NSW', postcode: '2112', components: ['Solar'], notes: '' });
+const wanda = person(1, 'Wanda', 'Waiting');
+const olga = person(2, 'Olga', 'Opsdesk');
+let olgaId = '';
+
+const todo = (page: Page) => page.locator('#todo');
+const waiting = (page: Page) => page.locator('#waiting');
+const row = (list: Locator, name: string) => list.getByRole('listitem').filter({ hasText: name });
+const useChinese = (page: Page) => page.context().addCookies([{ name: 'language', value: 'zh', url: E2E.baseURL }]);
+
+/** A new enquiry arrives from the website and a manager gives it to Alex. */
+async function leadForAlex(browser: Parameters<typeof signIn>[0], l: typeof wanda): Promise<void> {
+  const res = await fetch(`${E2E.baseURL}/api/intake/leads`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${state().intakeToken}` }, body: JSON.stringify({ leads: [l] }) });
+  expect(res.status).toBe(200);
+  const manager = await signIn(browser, 'manager');
+  await manager.page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /Unassigned leads/ }).click();
+  const name = `${l.firstName} ${l.lastName}`;
+  await manager.page.getByLabel(`Select ${name}`).check();
+  const alex = (await manager.page.getByLabel('Assign selected to').locator('option').allTextContents()).find((text) => text.startsWith('Alex Sales'))!;
+  await manager.page.getByLabel('Assign selected to').selectOption({ label: alex });
+  await manager.page.getByRole('button', { name: 'Assign', exact: true }).click();
+  await expect(manager.page.getByLabel(`Select ${name}`)).toHaveCount(0);
+  await manager.context.close();
+}
+
+test('a salesperson starts on the workbench: a lead to open, and an order that waits once its next step is planned', async ({ browser }) => {
+  await leadForAlex(browser, wanda);
+  const { context, page } = await signIn(browser, 'alex');
+  // Whoever signs in is sent here.
+  await page.goto('/');
+  await expect(page).toHaveURL(/\/work$/);
+  await expect(page.getByRole('heading', { name: 'Workbench', level: 1 })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Workbench' })).toHaveAttribute('aria-current', 'page');
+  // A salesperson has one kind of work: nothing to change between.
+  await expect(page.getByRole('navigation', { name: 'Sections' })).toHaveCount(0);
+
+  // A lead that was given to them is theirs to open. The row leads to the order.
+  const lead = row(todo(page), 'Wanda Waiting');
+  await expect(lead.getByText('Open the job')).toBeVisible();
+  await expect(lead.getByText('A new lead: nobody has worked on it yet.')).toBeVisible();
+  await expect(lead.getByText('New', { exact: true })).toBeVisible();
+  await lead.getByRole('link').click();
+  await page.waitForURL(/\/orders\/ord_\w+$/);
+  await page.getByLabel('Lead source').selectOption({ label: 'Partner' });
+  await page.getByRole('button', { name: 'Open job' }).click();
+  await expectStage(page, 'Following up');
+
+  // Opened, the next move is theirs and no day is set for it: it stays on the left, and says why.
+  await page.goto('/work');
+  await expect(row(todo(page), 'Wanda Waiting').getByText('Follow up with the customer')).toBeVisible();
+  await expect(row(todo(page), 'Wanda Waiting').getByText('No next step is planned.')).toBeVisible();
+  await shot(page, '84-workbench-sales');
+
+  // Planning the next step for another day lets the order wait until then.
+  await row(todo(page), 'Wanda Waiting').getByRole('link').click();
+  await page.getByRole('button', { name: 'Add task' }).click();
+  await page.getByRole('dialog').getByLabel('What needs doing?').fill('Call back about the roof');
+  await page.getByRole('dialog').getByRole('button', { name: 'Add task' }).click();
+  await expect(page.getByText('Call back about the roof', { exact: true })).toBeVisible();
+  await page.goto('/work');
+  await expect(row(todo(page), 'Wanda Waiting')).toHaveCount(0);
+  const planned = row(waiting(page), 'Wanda Waiting');
+  await expect(planned.getByText(/Planned: Call back about the roof, /)).toBeVisible();
+  await expect(planned.getByText('Next move: Sales')).toBeVisible();
+
+  // The statuses above narrow both lists to one of them.
+  const strip = page.getByRole('navigation', { name: 'Orders by status' });
+  await strip.getByRole('link', { name: /^Following up/ }).click();
+  await expect(page).toHaveURL(/\/work\?status=FOLLOW_UP$/);
+  await expect(strip.getByRole('link', { name: /^Following up/ })).toHaveAttribute('aria-current', 'true');
+  await expect(row(waiting(page), 'Wanda Waiting')).toBeVisible();
+  const rows = page.locator('#todo li, #waiting li');
+  expect(await rows.count()).toBeGreaterThan(0);
+  expect(await rows.count()).toBe(await rows.filter({ hasText: 'Following up' }).count());
+  await strip.getByRole('link', { name: /^Everything/ }).click();
+  await expect(page).toHaveURL(/\/work$/);
+  await context.close();
+});
+
+test('operations start on the workbench: an order to accept, then what its job asks for first', async ({ browser }) => {
+  await leadForAlex(browser, olga);
+  const alex = await signIn(browser, 'alex');
+  await alex.page.goto('/work');
+  olgaId = (await row(todo(alex.page), 'Olga Opsdesk').getByRole('link').getAttribute('href'))!.split('?')[0]!.split('/').pop()!;
+  expect(runScript('push-order.ts', [olgaId, 'alex'])).toMatchObject({ version: 1 });
+  // Pushed: for the salesperson it waits for operations now.
+  await alex.page.reload();
+  await expect(row(waiting(alex.page), 'Olga Opsdesk').getByText('Waiting for operations to accept')).toBeVisible();
+  await expect(row(waiting(alex.page), 'Olga Opsdesk').getByText('Next move: Operations')).toBeVisible();
+  await alex.context.close();
+
+  const { context, page } = await signIn(browser, 'ops');
+  await page.goto('/');
+  await expect(page).toHaveURL(/\/work$/);
+  const pushed = row(todo(page), 'Olga Opsdesk');
+  await expect(pushed.getByText('Accept or refuse the order')).toBeVisible();
+  await expect(pushed.getByText('Check the handover and that the deposit has arrived.')).toBeVisible();
+  await expect(pushed.getByText('Sales: Alex Sales')).toBeVisible();
+  await pushed.getByRole('link').click();
+  await page.waitForURL(new RegExp(`/ops/orders/${olgaId}$`));
+  await page.getByRole('button', { name: 'Accept order' }).click();
+  const accept = page.getByRole('dialog');
+  await accept.getByLabel(/The deposit of .+ has arrived in the account/).check();
+  await accept.getByRole('button', { name: 'Accept order' }).click();
+  await expectStage(page, 'With operations');
+
+  // The job's own page says what there is to do. The workbench says the same, the first thing first.
+  const asked = (await page.locator('#todo ul > li span.font-medium').allInnerTexts()).map((text) => text.split('\n')[0]!.trim());
+  expect(asked.length).toBeGreaterThan(1);
+  await page.goto('/work');
+  const job = row(todo(page), 'Olga Opsdesk');
+  await expect(job.getByText(asked[0]!, { exact: true })).toBeVisible();
+  await expect(job.getByText(`Also: ${asked.slice(1).join(', ')}`)).toBeVisible();
+  await shot(page, '85-workbench-operations');
+  // And leads to the place on the job where that first thing is done.
+  const place = (await job.getByRole('link').getAttribute('href'))!;
+  expect(place.startsWith(`/ops/orders/${olgaId}`)).toBe(true);
+  await job.getByRole('link').click();
+  await page.waitForURL((url) => `${url.pathname}${url.search}${url.hash}` === place);
+  await expect(page.getByRole('heading', { name: 'Olga Opsdesk' })).toBeVisible();
+  await context.close();
+});
+
+test('a manager starts on the overview of the whole business, in English or in Chinese', async ({ browser }) => {
+  const { context, page } = await signIn(browser, 'manager');
+  await page.goto('/');
+  await expect(page).toHaveURL(/\/work$/);
+  // Whose move the open orders wait for, and the leads nobody has yet.
+  const holders = page.getByRole('region', { name: 'Whose move it is' });
+  await expect(holders.getByText('Next move: Sales')).toBeVisible();
+  await expect(holders.getByText('Next move: Operations')).toBeVisible();
+  await expect(holders.getByRole('link', { name: /Unassigned leads/ })).toHaveAttribute('href', '/orders/unassigned');
+  // What needs a look on the left, everything else on the right, with whose order it is.
+  await expect(todo(page).getByRole('heading', { name: /^To look at/ })).toBeVisible();
+  await expect(waiting(page).getByRole('heading', { name: /^Running as planned/ })).toBeVisible();
+  const planned = row(waiting(page), 'Wanda Waiting');
+  await expect(planned.getByText('Sales: Alex Sales')).toBeVisible();
+  await expect(planned.getByRole('link')).toHaveAttribute('href', /^\/orders\/ord_\w+$/);
+  await expect(page.locator('#todo li, #waiting li').filter({ hasText: 'Olga Opsdesk' }).getByText('Next move: Operations')).toBeVisible();
+  await shot(page, '86-workbench-overview');
+
+  // The same page in Chinese: what the rules say is told in Chinese, what a person wrote stays as written.
+  await useChinese(page);
+  await page.goto('/work');
+  await expect(page.getByRole('heading', { name: '工作台', level: 1 })).toBeVisible();
+  await expect(todo(page).getByRole('heading', { name: /^需要过问/ })).toBeVisible();
+  await expect(waiting(page).getByRole('heading', { name: /^按计划进行/ })).toBeVisible();
+  const zh = row(waiting(page), 'Wanda Waiting');
+  await expect(zh.getByText('跟进中', { exact: true })).toBeVisible();
+  await expect(zh.getByText(/下一步：销售 · 已安排：Call back about the roof，/)).toBeVisible();
+  await expect(zh.getByText('销售：Alex Sales')).toBeVisible();
+  await context.close();
+});
+
+test('somebody with several kinds of work changes between them at the top', async ({ browser }) => {
+  const { context, page } = await signIn(browser, 'owner');
+  await page.goto('/work');
+  const sides = page.getByRole('navigation', { name: 'Sections' });
+  await expect(sides.getByRole('link')).toHaveText([/^Overview/, /^Sales/, /^Operations/]);
+  await expect(sides.getByRole('link', { name: /^Overview/ })).toHaveAttribute('aria-current', 'page');
+
+  await sides.getByRole('link', { name: /^Operations/ }).click();
+  await expect(page).toHaveURL(/\/work\?side=ops$/);
+  await expect(sides.getByRole('link', { name: /^Operations/ })).toHaveAttribute('aria-current', 'page');
+  // Operations' side is every job, whoever reads it.
+  await expect(row(todo(page), 'Olga Opsdesk').getByRole('link')).toHaveAttribute('href', new RegExp(`^/ops/orders/${olgaId}`));
+
+  await sides.getByRole('link', { name: /^Sales/ }).click();
+  await expect(page).toHaveURL(/\/work\?side=sales$/);
+  await expect(todo(page).getByRole('heading', { name: /^To do now/ })).toBeVisible();
+  // Their own orders only: Alex's are not among them.
+  await expect(page.locator('#todo li, #waiting li').filter({ hasText: 'Wanda Waiting' })).toHaveCount(0);
+  await context.close();
+
+  // Finance and after-sales keep the pages they had: the workbench is not theirs yet.
+  const fin = await signIn(browser, 'fin');
+  await expect(fin.page).toHaveURL(/\/finance$/);
+  await expect(fin.page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Workbench' })).toHaveCount(0);
+  expect((await fin.page.goto('/work'))?.status()).toBe(404);
+  await fin.context.close();
+});

@@ -260,7 +260,8 @@ export function opsTodo(facts: OpsTodoFacts): OpsTodo[] {
       // A customer who has agreed knows the date: nothing more is to be sent, unless they were told of a delivery that has changed.
       else if (!open('delivery') && facts.datesEmail === 'DELIVERY_MOVED') now('tellDates', { title: 'Tell the customer the delivery has changed', detail: 'The dates e-mail they were sent says otherwise.' });
     }
-    if (job.installDate && due(job.installDate)) now('jobDone', { title: 'Mark the job as done', detail: `Booked for ${dateOnly(job.installDate)}. Press “Job done” at the top once it is finished.` });
+    // On the day itself the job is being done. From the day after, saying so is overdue.
+    if (job.installDate && due(job.installDate)) now('jobDone', { title: 'Mark the job as done', detail: `Booked for ${dateOnly(job.installDate)}. Press “Job done” at the top once it is finished.` }, today > job.installDate);
   } else {
     if (stage === 'INSTALLED') {
       approvalAndPlatform();

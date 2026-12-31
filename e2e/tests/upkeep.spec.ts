@@ -163,7 +163,7 @@ test('notifications are filtered by kind, and the daily summary is each personâ€
 
 test('the report shows twelve months and idle orders by one measure, and exports the orders behind it', async ({ browser }) => {
   const { context, page } = await signIn(browser, 'manager');
-  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Dashboard' }).click();
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Reports' }).click();
   const months = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Last twelve months' }) });
   await expect(months.locator('tbody tr')).toHaveCount(12);
   const thisMonth = new Intl.DateTimeFormat('en-AU', { month: 'short', year: 'numeric', timeZone: 'Australia/Sydney' }).format(new Date());

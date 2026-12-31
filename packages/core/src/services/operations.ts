@@ -972,6 +972,53 @@ export interface OperationsView {
   notes: { id: string; body: string; at: Date; by: string }[];
 }
 
+/** How the dates e-mail stands: whether the last one that went out, or is on its way, says what stands now. */
+export function datesEmailOf(
+  notices: readonly Pick<NoticeView, 'kind' | 'status' | 'payload'>[],
+  job: Pick<OpsJob, 'installDate' | 'deliveryMode' | 'deliveryEta'>,
+  enabled: boolean,
+): { datesEmail: DatesEmail; scheduleUpToDate: boolean } {
+  const last = notices.find((n) => n.kind === 'SCHEDULE' && (n.status === 'SENT' || n.status === 'PENDING'));
+  const day = (d: Date | null) => d?.toISOString().slice(0, 10) ?? null;
+  const toldDate = !!last && last.payload.installDate === day(job.installDate);
+  const scheduleUpToDate = toldDate && (last.payload.deliveryMode ?? null) === job.deliveryMode && (last.payload.deliveryEta ?? null) === day(job.deliveryEta);
+  return { datesEmail: !enabled ? 'OFF' : scheduleUpToDate ? 'SENT' : toldDate ? 'DELIVERY_MOVED' : 'TO_SEND', scheduleUpToDate };
+}
+
+/** What the list of things to do is worked out from, beyond the job's own record. */
+export interface JobTodoSource {
+  order: { stage: OrderStage; sideState: string; jobDoneAt: Date | null; hasRebate: boolean | null };
+  job: JobRow;
+  /** What the job needs, with what is ordered and arrived. Null: not read, or the job does not follow its list. */
+  supply: JobSupply | null;
+  /** The automatic e-mails of the order, newest first. */
+  notices: readonly Pick<NoticeView, 'kind' | 'status' | 'payload'>[];
+  certificateOnFile: boolean;
+}
+
+/**
+ * What operations has to do for a job now, and what is waited for. One place for the job's own
+ * page and for the workbench, which reads many jobs at once, so that both say the same. Nothing
+ * for an order that is off the line or not with operations.
+ */
+export function jobTodo(source: JobTodoSource, settings: OperationsSettings, now: Date): OpsTodo[] {
+  const { order, job } = source;
+  if (order.sideState !== 'NONE' || !isWithOperations(order.stage)) return [];
+  const timeZone = getConfig().timeZone;
+  const applies = rebateApplies(order.hasRebate);
+  const doneOn = order.jobDoneAt ? todayDateOnly(order.jobDoneAt, timeZone) : null;
+  return opsTodo({
+    stage: order.stage,
+    job: opsJobFacts(job, source.supply),
+    today: todayDateOnly(now, timeZone),
+    datesEmail: datesEmailOf(source.notices, job, settings.notices.SCHEDULE.enabled).datesEmail,
+    // Newest first: the first of each kind is its last attempt.
+    notSent: NOTICE_KINDS.filter((kind) => ['FAILED', 'SKIPPED'].includes(source.notices.find((n) => n.kind === kind)?.status ?? '')),
+    rebate: { applies, applied: !!job.rebateAppliedAt, received: !!job.rebateReceivedAt, dueOn: applies && doneOn ? addWorkingDays(doneOn, settings.rebateReminderDays) : null },
+    balance: { certificateOnFile: source.certificateOnFile, dueOn: balanceDueOn(order.jobDoneAt, settings, timeZone), withSales: !!job.balanceChaseAskedAt, paidSaid: !!job.balancePaidSaidAt, nothingDue: job.balanceAskedCents === 0 },
+  });
+}
+
 /**
  * How the job stands with operations, for operations themselves and the managers, with everything
  * they arrange and note. Null before operations has accepted it, and for the salesperson, who
@@ -1002,29 +1049,12 @@ export async function getOperationsView(ctx: Ctx, orderId: string): Promise<Oper
     orderBy: [{ occurredAt: 'desc' }, { id: 'desc' }],
     take: 100,
   });
-  const lastSchedule = notices.find((n) => n.kind === 'SCHEDULE' && (n.status === 'SENT' || n.status === 'PENDING'));
-  const day = (d: Date | null) => d?.toISOString().slice(0, 10) ?? null;
-  const toldDate = !!lastSchedule && lastSchedule.payload.installDate === day(job.installDate);
-  const scheduleUpToDate = toldDate && (lastSchedule.payload.deliveryMode ?? null) === job.deliveryMode && (lastSchedule.payload.deliveryEta ?? null) === day(job.deliveryEta);
-  const datesEmail: DatesEmail = !settings.notices.SCHEDULE.enabled ? 'OFF' : scheduleUpToDate ? 'SENT' : toldDate ? 'DELIVERY_MOVED' : 'TO_SEND';
+  const { datesEmail, scheduleUpToDate } = datesEmailOf(notices, job, settings.notices.SCHEDULE.enabled);
   const hasCertificate = await certificateOnFile(ctx.db, order.id);
-  // Newest first: the first of each kind is its last attempt.
-  const notSent = NOTICE_KINDS.filter((kind) => ['FAILED', 'SKIPPED'].includes(notices.find((n) => n.kind === kind)?.status ?? ''));
   return {
     stage: order.stage,
     items,
-    todo:
-      order.sideState === 'NONE' && isWithOperations(order.stage)
-        ? opsTodo({
-            stage: order.stage,
-            job: opsJobFacts(job, supply.supply),
-            today,
-            datesEmail,
-            notSent,
-            rebate: { applies, applied: !!job.rebateAppliedAt, received: !!job.rebateReceivedAt, dueOn: applies ? rebateDue : null },
-            balance: { certificateOnFile: hasCertificate, dueOn: balanceDue, withSales: !!job.balanceChaseAskedAt, paidSaid: !!job.balancePaidSaidAt, nothingDue: job.balanceAskedCents === 0 },
-          })
-        : [],
+    todo: jobTodo({ order: { stage: order.stage, sideState: order.sideState, jobDoneAt: row.jobDoneAt, hasRebate: row.hasRebate }, job, supply: supply.supply, notices, certificateOnFile: hasCertificate }, settings, nowOf(ctx)),
     job: Object.fromEntries(JOB_FIELDS.map((f) => [f, job[f]])) as JobFields,
     acceptedAt: row.handedOverAt,
     jobDoneAt: row.jobDoneAt,

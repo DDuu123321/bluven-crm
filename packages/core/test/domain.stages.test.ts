@@ -325,7 +325,9 @@ describe('what operations has to do now', () => {
     // On the day itself a date nobody confirmed comes first; afterwards there is nothing to confirm or to announce.
     expect(says({ job: { ...settled, installDateConfirmed: false }, today: day('2027-01-12') })).toEqual(['URGENT confirmDate', 'NOW jobDone']);
     expect(says({ job: { ...settled, installDateConfirmed: false }, datesEmail: 'SENT', today: day('2027-01-12') })).toEqual(['URGENT confirmDate', 'NOW jobDone']);
-    expect(says({ job: { ...settled, installDateConfirmed: false }, today: day('2027-01-13') })).toEqual(['NOW jobDone']);
+    // From the day after, a job nobody has marked as done is overdue.
+    expect(says({ job: { ...settled, installDateConfirmed: false }, today: day('2027-01-13') })).toEqual(['URGENT jobDone']);
+    expect(says({ job: settled, today: day('2027-01-20') })).toEqual(['URGENT jobDone']);
   });
 
   it('asks for the rebate, the certificate and the balance after the installation', () => {

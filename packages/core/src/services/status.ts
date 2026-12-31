@@ -90,16 +90,20 @@ function jobFacts(o: StatusSource, extras: StatusExtras, settings: OperationsSet
   };
 }
 
+/** The jobs among these orders that are being arranged: the ones whose status reads their goods and their dates e-mail. */
+export const arrangingOf = (rows: readonly Pick<StatusSource, 'id' | 'stage' | 'sideState' | 'opsJob'>[]): string[] => rows.filter((o) => o.stage === 'IN_PROGRESS' && o.sideState === 'NONE' && o.opsJob).map((o) => o.id);
+
 /**
  * The status of each of the given orders, as they are read here or as the caller already has
- * them. Jobs that are being arranged cost three more reads, however many there are.
+ * them. Jobs that are being arranged cost three more reads, however many there are; a caller
+ * that has read what those jobs need hands it over as `supplies`, and saves one of the three.
  */
-export async function statusesOf(db: DbOrTx, rows: readonly StatusSource[], now: Date): Promise<Map<string, OrderStatus>> {
+export async function statusesOf(db: DbOrTx, rows: readonly StatusSource[], now: Date, supplies?: ReadonlyMap<string, { supply: Parameters<typeof supplyState>[0] }>): Promise<Map<string, OrderStatus>> {
   const settings = await getOperationsSettings(db);
   const timeZone = getConfig().timeZone;
   const today = todayDateOnly(now, timeZone);
-  const arranging = rows.filter((o) => o.stage === 'IN_PROGRESS' && o.sideState === 'NONE' && o.opsJob).map((o) => o.id);
-  const supplies = arranging.length > 0 ? await jobSupplies(db, arranging) : new Map<string, { supply: Parameters<typeof supplyState>[0] }>();
+  const arranging = arrangingOf(rows);
+  supplies ??= arranging.length > 0 ? await jobSupplies(db, arranging) : new Map<string, { supply: Parameters<typeof supplyState>[0] }>();
   const expected = new Map<string, Date>();
   const told = new Map<string, DatesTold>();
   if (arranging.length > 0) {

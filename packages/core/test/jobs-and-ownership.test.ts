@@ -61,15 +61,16 @@ describe('idle rules', () => {
     await expect(requireOrderView(db, as(w.sam), orderId)).rejects.toMatchObject({ code: 'not_found' });
     expect(await count(w.sam.id, 'order.unassigned')).toBe(1);
     expect(await count(w.manager.id, 'order.idle_returned')).toBe(1);
-    // The open task waits in the pool with nobody assigned.
-    expect((await db.task.findFirstOrThrow({ where: { orderId } })).assigneeId).toBeNull();
+    // The open task waits in the pool with nobody assigned. The reminder about the idle days is void, and keeps its name.
+    expect((await db.task.findFirstOrThrow({ where: { orderId, status: 'OPEN' } })).assigneeId).toBeNull();
+    expect(await db.task.findMany({ where: { orderId, status: { not: 'OPEN' } }, select: { kind: true, status: true, assigneeId: true } })).toEqual([{ kind: 'IDLE', status: 'CANCELLED', assigneeId: w.sam.id }]);
     const activity = await db.activity.findFirstOrThrow({ where: { orderId, type: 'ASSIGNMENT' }, orderBy: [{ occurredAt: 'desc' }, { id: 'desc' }] });
     expect(activity.summary).toBe('Returned to the unassigned pool automatically after 10 days without activity (was with Sam Sales)');
     expect(activity.actorLabel).toBe('System');
 
     // The next owner inherits the task.
     await assignOrders(as(w.manager, w.clock), { orderIds: [orderId], ownerId: w.alex.id });
-    expect((await db.task.findFirstOrThrow({ where: { orderId } })).assigneeId).toBe(w.alex.id);
+    expect((await db.task.findFirstOrThrow({ where: { orderId, status: 'OPEN' } })).assigneeId).toBe(w.alex.id);
   });
 
   it('restarts the clock on staff activity only', async () => {

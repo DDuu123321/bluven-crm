@@ -2,6 +2,7 @@
 // so it can be imported from browser code.
 export * from './stages';
 export * from './status';
+export * from './work';
 export * from './purchasing';
 export * from './stock';
 export * from './cost';

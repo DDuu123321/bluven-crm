@@ -1,26 +1,9 @@
 import Link from 'next/link';
 import { ChevronRight } from 'lucide-react';
-import type { OperationsView, OpsTodoKey } from '@bluven/core';
+import type { OperationsView } from '@bluven/core';
 import { retell, t } from '#i18n';
 import { Badge, Card, CardHeader, cx } from '@/components/ui';
-
-/** Where each thing is done: further down on the first section, or on another one. */
-const PLACE: Record<OpsTodoKey, string | null> = {
-  notice: '?tab=email#notices',
-  list: '?tab=goods#equipment',
-  purchase: '?tab=goods#equipment',
-  ca: '#job-item-ca',
-  stc: '#job-item-stc',
-  delivery: '#job-item-delivery',
-  installer: '#job-item-installer',
-  installDate: '#job-item-date',
-  confirmDate: '#job-dates',
-  tellDates: '#job-dates',
-  jobDone: null,
-  rebate: '#after',
-  certificate: '?tab=documents#folder-compliance_certificate',
-  balance: '#after',
-};
+import { OPS_PLACE as PLACE } from '@/lib/places';
 
 /** The first thing on the page: what operations has to do for this job now, each with the way there, and what is being waited for. */
 export function TodoCard({ view, base, description }: { view: OperationsView; base: string; description?: string }) {

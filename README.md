@@ -51,8 +51,13 @@ spending alert.
   written off, a proposal marked as sent and a version marked as accepted are each taken back
   where they were made. A count is never rewritten: where a shelf was counted in between, the
   result says what to count again. A job that is done or cancelled no longer says that goods are
-  to order. Still to come from the same request: a workbench per role and the pages laid out
-  anew.
+  to order. The first page after signing in is now a workbench, with a side for sales, for
+  operations and for the managers: how many orders stand at each status, what is one's own to do
+  now, one row per order with the first thing to do and a link to where it is done, and what is
+  waited for, with whose move it is. The managers' side lists the orders to look at: past their
+  day, sent back, or left alone for long. The former Dashboard is now called Reports. Still to
+  come from the same request: the workbench for finance and for after-sales, and the pages laid
+  out anew.
 - **Deployed on Railway on 20 December:** in a project of its own, on the Hobby plan, in Southeast
   Asia, from the `main` branch. On the temporary address: the four start-up markers, the first
   admin, sign-in and password change, the audit log with the right visitor address, a lead, uploads
@@ -346,10 +351,10 @@ The first start builds the application and takes several minutes. Then open
 
 | Sign in as | Role | What you see first |
 |---|---|---|
-| `manager@bluven.demo` | Manager | The dashboard, every order, the unassigned leads |
-| `sam@bluven.demo`, `alex@bluven.demo` | Sales | Their own orders, tasks and reminders |
+| `manager@bluven.demo` | Manager | The workbench with the whole business, the reports, every order, the unassigned leads |
+| `sam@bluven.demo`, `alex@bluven.demo` | Sales | The workbench with their own orders: what to do now and what they wait for |
 | `finance@bluven.demo` | Finance | Balances that are due, final payments, costs, invoices and pricing |
-| `ops@bluven.demo` | Operations | The order to accept, the jobs being arranged and the one waiting for its balance |
+| `ops@bluven.demo` | Operations | The workbench: the order to accept, the jobs being arranged and the one waiting for its balance |
 | `support@bluven.demo` | After-sales | What customers got in touch about, everybody who has bought and their orders |
 | `admin@bluven.demo` | Admin | Users, rules and the integrations |
 
