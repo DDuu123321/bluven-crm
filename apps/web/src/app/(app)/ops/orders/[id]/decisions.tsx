@@ -1,18 +1,51 @@
 import type { ReactNode } from 'react';
-import { DEPOSIT_METHOD_LABEL, REFUND_LABEL, THANK_YOU_DELAY_MINUTES, formatCents, type OperationsView } from '@bluven/core';
+import { Undo2 } from 'lucide-react';
+import { DEPOSIT_METHOD_LABEL, NOTICE_DELAY_MINUTES, REFUND_LABEL, formatCents, type OperationsView } from '@bluven/core';
 import { t } from '#i18n';
-import { ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
+import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
 import { FinalPaymentModal } from '@/components/final-payment';
 import { Alert, Checkbox, Dl, Input, Label, Select, Textarea } from '@/components/ui';
 import { cancelOrderAction } from '../../../orders/[id]/actions';
-import { acceptHandoffAction, markJobDoneAction, returnHandoffAction } from '../../actions';
+import { acceptHandoffAction, markJobDoneAction, markJobNotDoneAction, returnHandoffAction, undoAcceptanceAction } from '../../actions';
 import type { OpsOrder } from './order';
 
-/** The steps that move the order on, at the top of the page whatever section is open. */
+/**
+ * The steps that move the order on, at the top of the page whatever section is open. And, before
+ * them and quieter, the step that takes the last one back: a click on the wrong order, or the
+ * wrong button, is put right where it was made.
+ */
 export function Decisions({ o }: { o: OpsOrder }) {
   const { order, view, pending, arranging, installed, today } = o;
   return (
     <>
+      {arranging && (
+        <ActionButton
+          variant="ghost"
+          saysOnPage
+          action={undoAcceptanceAction.bind(null, order.id)}
+          confirm={t(
+            'Take the acceptance of {orderNo} back? The order waits for your decision again, under “To accept”. If this acceptance confirmed the deposit, it is unconfirmed again, and a welcome e-mail that has not gone out does not go. What you have arranged on the job stays.',
+            { orderNo: order.orderNo },
+          )}
+        >
+          <Undo2 aria-hidden className="size-4" />
+          {t('Not accepted after all')}
+        </ActionButton>
+      )}
+      {installed && (
+        <ActionButton
+          variant="ghost"
+          saysOnPage
+          action={markJobNotDoneAction.bind(null, order.id)}
+          confirm={t(
+            'Mark {orderNo} as not done after all? The job is being arranged again and its goods are held for it as before. Nothing is asked of the customer: a thank-you e-mail that has not gone out does not go, and the salesperson no longer has a balance to collect.',
+            { orderNo: order.orderNo },
+          )}
+        >
+          <Undo2 aria-hidden className="size-4" />
+          {t('Not done after all')}
+        </ActionButton>
+      )}
       {(pending || arranging) && <ReturnModal o={o} />}
       {arranging && <CancelModal o={o} />}
       {pending && <AcceptModal o={o} />}
@@ -118,7 +151,7 @@ function AcceptModal({ o }: { o: OpsOrder }) {
       trigger={t('Accept order')}
       title={t('Accept {orderNo}', { orderNo: order.orderNo })}
       variant="primary"
-      description={t('Accepting makes the job yours. Finance is told that the deposit has arrived, sales is told that you have taken the order on, and the customer gets the welcome e-mail.')}
+      description={t('Accepting makes the job yours. Finance is told that the deposit has arrived, sales is told that you have taken the order on, and the customer gets the welcome e-mail, which goes out in {minutes} minutes.', { minutes: NOTICE_DELAY_MINUTES })}
     >
       <ActionForm action={acceptHandoffAction.bind(null, order.id)} className="space-y-4">
         {dep && (
@@ -177,7 +210,7 @@ function JobDoneModal({ o, view }: { o: OpsOrder; view: OperationsView }) {
       variant="primary"
       description={
         settings.notices.JOB_DONE.enabled
-          ? t('The customer is thanked by e-mail and asked for the balance in the same letter, to be paid within {days} working days. It goes out in {minutes} minutes.', { days: settings.balanceDays, minutes: THANK_YOU_DELAY_MINUTES })
+          ? t('The customer is thanked by e-mail and asked for the balance in the same letter, to be paid within {days} working days. It goes out in {minutes} minutes.', { days: settings.balanceDays, minutes: NOTICE_DELAY_MINUTES })
           : t('The thank-you e-mail is switched off, so nobody asks the customer for the balance. It goes to the salesperson to collect.')
       }
     >

@@ -3,10 +3,10 @@ import { getOrderHandoff, isWithOperations, readsOpsSide, type Ctx, type OrderHe
 import { assistantConfigured, getAssistantSettings, storedBrief } from '@bluven/integrations';
 import { pageLanguage, retell, rich, t } from '#i18n';
 import { BriefCard } from '@/components/assistant';
-import { ActionForm, FieldError, FormMessage, SubmitButton } from '@/components/client';
+import { ActionButton, ActionForm, FieldError, FormMessage, SubmitButton } from '@/components/client';
 import { Alert, Badge, Card, CardBody, CardHeader, Label, Select, Textarea, cx } from '@/components/ui';
 import { fmtDateTime, sentenceGap } from '@/lib/fmt';
-import { handoffAction, writeBriefAction } from './actions';
+import { handoffAction, withdrawPushAction, writeBriefAction } from './actions';
 
 export async function HandoffTab({ ctx, header, editable, staff }: { ctx: Ctx; header: OrderHeader; editable: boolean; staff: boolean }) {
   const { order } = header;
@@ -89,7 +89,17 @@ export async function HandoffTab({ ctx, header, editable, staff }: { ctx: Ctx; h
                       : t('They arrange the installation with the customer from here.')}
                   </>
                 ) : (
-                  t('Pushed on {date}. Waiting for operations to accept it.', { date: fmtDateTime(order.pushedAt) })
+                  <>
+                    {t('Pushed on {date}. Waiting for operations to accept it.', { date: fmtDateTime(order.pushedAt) })}
+                    {/* Until they decide, the push can be taken back: it went too early, or it was the wrong order. */}
+                    {staff && order.sideState === 'NONE' && (
+                      <div className="mt-2">
+                        <ActionButton size="sm" saysOnPage action={withdrawPushAction.bind(null, order.id)} confirm={t('Take {orderNo} back from operations? They are told, and you can push it again when it is ready.', { orderNo: order.orderNo })}>
+                          {t('Withdraw the push')}
+                        </ActionButton>
+                      </div>
+                    )}
+                  </>
                 )}
               </Alert>
             ) : !staff || !editable ? (
@@ -158,7 +168,7 @@ export async function HandoffTab({ ctx, header, editable, staff }: { ctx: Ctx; h
                     </Badge>
                   </div>
                   <p className="mt-0.5 text-xs text-slate-500">
-                    {p.pushedBy ? p.decidedAt ? p.decision === 'ACCEPTED' ? p.decidedBy ? t('Pushed {date} by {name} · accepted {date2} by {name2}', { date: fmtDateTime(p.pushedAt), name: p.pushedBy.name, date2: fmtDateTime(p.decidedAt), name2: p.decidedBy.name }) : t('Pushed {date} by {name} · accepted {date2}', { date: fmtDateTime(p.pushedAt), name: p.pushedBy.name, date2: fmtDateTime(p.decidedAt) }) : p.decision === 'RETURNED' ? p.decidedBy ? t('Pushed {date} by {name} · returned {date2} by {name2}', { date: fmtDateTime(p.pushedAt), name: p.pushedBy.name, date2: fmtDateTime(p.decidedAt), name2: p.decidedBy.name }) : t('Pushed {date} by {name} · returned {date2}', { date: fmtDateTime(p.pushedAt), name: p.pushedBy.name, date2: fmtDateTime(p.decidedAt) }) : p.decidedBy ? t('Pushed {date} by {name} · closed {date2} by {name2}', { date: fmtDateTime(p.pushedAt), name: p.pushedBy.name, date2: fmtDateTime(p.decidedAt), name2: p.decidedBy.name }) : t('Pushed {date} by {name} · closed {date2}', { date: fmtDateTime(p.pushedAt), name: p.pushedBy.name, date2: fmtDateTime(p.decidedAt) }) : t('Pushed {date} by {name}', { date: fmtDateTime(p.pushedAt), name: p.pushedBy.name }) : p.decidedAt ? p.decision === 'ACCEPTED' ? p.decidedBy ? t('Pushed {date} · accepted {date2} by {name}', { date: fmtDateTime(p.pushedAt), date2: fmtDateTime(p.decidedAt), name: p.decidedBy.name }) : t('Pushed {date} · accepted {date2}', { date: fmtDateTime(p.pushedAt), date2: fmtDateTime(p.decidedAt) }) : p.decision === 'RETURNED' ? p.decidedBy ? t('Pushed {date} · returned {date2} by {name}', { date: fmtDateTime(p.pushedAt), date2: fmtDateTime(p.decidedAt), name: p.decidedBy.name }) : t('Pushed {date} · returned {date2}', { date: fmtDateTime(p.pushedAt), date2: fmtDateTime(p.decidedAt) }) : p.decidedBy ? t('Pushed {date} · closed {date2} by {name}', { date: fmtDateTime(p.pushedAt), date2: fmtDateTime(p.decidedAt), name: p.decidedBy.name }) : t('Pushed {date} · closed {date2}', { date: fmtDateTime(p.pushedAt), date2: fmtDateTime(p.decidedAt) }) : t('Pushed {date}', { date: fmtDateTime(p.pushedAt) })}
+                    {p.pushedBy ? p.decidedAt ? p.decision === 'ACCEPTED' ? p.decidedBy ? t('Pushed {date} by {name} · accepted {date2} by {name2}', { date: fmtDateTime(p.pushedAt), name: p.pushedBy.name, date2: fmtDateTime(p.decidedAt), name2: p.decidedBy.name }) : t('Pushed {date} by {name} · accepted {date2}', { date: fmtDateTime(p.pushedAt), name: p.pushedBy.name, date2: fmtDateTime(p.decidedAt) }) : p.decision === 'RETURNED' ? p.decidedBy ? t('Pushed {date} by {name} · returned {date2} by {name2}', { date: fmtDateTime(p.pushedAt), name: p.pushedBy.name, date2: fmtDateTime(p.decidedAt), name2: p.decidedBy.name }) : t('Pushed {date} by {name} · returned {date2}', { date: fmtDateTime(p.pushedAt), name: p.pushedBy.name, date2: fmtDateTime(p.decidedAt) }) : p.decidedBy ? t('Pushed {date} by {name} · withdrawn {date2} by {name2}', { date: fmtDateTime(p.pushedAt), name: p.pushedBy.name, date2: fmtDateTime(p.decidedAt), name2: p.decidedBy.name }) : t('Pushed {date} by {name} · withdrawn {date2}', { date: fmtDateTime(p.pushedAt), name: p.pushedBy.name, date2: fmtDateTime(p.decidedAt) }) : t('Pushed {date} by {name}', { date: fmtDateTime(p.pushedAt), name: p.pushedBy.name }) : p.decidedAt ? p.decision === 'ACCEPTED' ? p.decidedBy ? t('Pushed {date} · accepted {date2} by {name}', { date: fmtDateTime(p.pushedAt), date2: fmtDateTime(p.decidedAt), name: p.decidedBy.name }) : t('Pushed {date} · accepted {date2}', { date: fmtDateTime(p.pushedAt), date2: fmtDateTime(p.decidedAt) }) : p.decision === 'RETURNED' ? p.decidedBy ? t('Pushed {date} · returned {date2} by {name}', { date: fmtDateTime(p.pushedAt), date2: fmtDateTime(p.decidedAt), name: p.decidedBy.name }) : t('Pushed {date} · returned {date2}', { date: fmtDateTime(p.pushedAt), date2: fmtDateTime(p.decidedAt) }) : p.decidedBy ? t('Pushed {date} · withdrawn {date2} by {name}', { date: fmtDateTime(p.pushedAt), date2: fmtDateTime(p.decidedAt), name: p.decidedBy.name }) : t('Pushed {date} · withdrawn {date2}', { date: fmtDateTime(p.pushedAt), date2: fmtDateTime(p.decidedAt) }) : t('Pushed {date}', { date: fmtDateTime(p.pushedAt) })}
                   </p>
                   {p.returnReason && <p className="mt-1.5 rounded-md bg-red-50 px-3 py-2 whitespace-pre-wrap text-red-800">{p.returnReason}</p>}
                   {p.returnMissing.length > 0 && <p className="mt-1 text-xs text-slate-600">{t('Flagged: {returnMissing}', { returnMissing: p.returnMissing.map((k) => t(labelFor.get(k) ?? k)).join(t(', ')) })}</p>}

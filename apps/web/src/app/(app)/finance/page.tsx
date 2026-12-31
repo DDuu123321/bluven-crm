@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { DEPOSIT_METHOD_LABEL, can, financeHref, formatAddress, formatCents, fullName, invoiceOutlooks, listDeposits, listFinalPayments, listPendingRefunds } from '@bluven/core';
+import { DEPOSIT_METHOD_LABEL, can, financeHref, formatAddress, formatCents, fullName, invoiceOutlooks, listDeposits, listFinalPayments, listPaidRefunds, listPendingRefunds } from '@bluven/core';
 import { t } from '#i18n';
 import { ActionButton } from '@/components/client';
 import { CorrectFinalPaymentModal, FinalPaymentModal, ReopenFinalPaymentModal } from '@/components/final-payment';
@@ -9,7 +9,7 @@ import { Card, CardHeader, EmptyState, PageHeader, Table, Tabs, Td } from '@/com
 import { fmtDate, fmtDateTime, formatDateOnly, inputDate, relativeTime } from '@/lib/fmt';
 import { one } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
-import { markRefundedAction } from './actions';
+import { markNotRefundedAction, markRefundedAction } from './actions';
 
 export const generateMetadata = pageTitle('Payments');
 
@@ -196,7 +196,7 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
                     <Td className="text-slate-600">{fmtDate(o.cancelledAt)}</Td>
                     <Td className="max-w-sm whitespace-pre-wrap text-slate-600">{o.cancelNote}</Td>
                     <Td className="text-right">
-                      <ActionButton action={markRefundedAction.bind(null, o.id)} size="sm" confirm={t('Mark the refund for {orderNo} as paid?', { orderNo: o.orderNo })}>
+                      <ActionButton action={markRefundedAction.bind(null, o.id)} size="sm" saysOnPage confirm={t('Mark the refund for {orderNo} as paid?', { orderNo: o.orderNo })}>
                         {t('Mark as refunded')}
                       </ActionButton>
                     </Td>
@@ -207,6 +207,35 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
           )}
         </Card>
       )}
+      {tab === 'refunds' && <PaidRefunds refunds={await listPaidRefunds(ctx)} />}
     </>
+  );
+}
+
+/** The refunds marked as paid, the last few: one that was marked by mistake is set back here. */
+function PaidRefunds({ refunds }: { refunds: Awaited<ReturnType<typeof listPaidRefunds>> }) {
+  if (refunds.length === 0) return null;
+  return (
+    <Card className="mt-4">
+      <CardHeader title={t('Refunded')} description={t('The last refunds that were marked as paid. One that was marked by mistake is set back here.')} />
+      <Table head={[t('Order'), t('Customer'), t('Deposit'), t('Cancelled'), '']}>
+        {refunds.map((o) => {
+          const dep = o.deposits[0];
+          return (
+            <tr key={o.id}>
+              <Td className="font-medium text-slate-900">{o.orderNo}</Td>
+              <Td className="text-slate-700">{fullName(o.customer)}</Td>
+              <Td className="tabular-nums text-slate-700">{dep ? formatCents(dep.receivedAmountCents ?? dep.amountCents, dep.currency) : <span className="text-slate-300">—</span>}</Td>
+              <Td className="text-slate-600">{fmtDate(o.cancelledAt)}</Td>
+              <Td className="text-right">
+                <ActionButton action={markNotRefundedAction.bind(null, o.id)} size="sm" variant="ghost" saysOnPage confirm={t('Set the refund for {orderNo} back to “to be paid”?', { orderNo: o.orderNo })}>
+                  {t('Not refunded after all')}
+                </ActionButton>
+              </Td>
+            </tr>
+          );
+        })}
+      </Table>
+    </Card>
   );
 }

@@ -30,21 +30,27 @@ export async function quoteReaderFor(ctx: Ctx, orderId: string): Promise<ReactNo
  * What the quote of the submission waiting to be accepted lists, as the assistant read it. To
  * read only: once the order is accepted, a job's empty list is taken from it and checked. A job
  * that has a list already, from a submission accepted before, keeps it, to be checked against
- * this quote.
+ * this quote. Where that was this very submission, whose acceptance was taken back, the list
+ * stands as it is.
  */
 export function QuoteToAccept({
   reading,
   reader,
   hasList,
+  listStands,
 }: {
   reading: AcceptedReading | null;
   reader?: ReactNode;
   /** The order has a job whose list has something on it, from a submission accepted before. */
   hasList: boolean;
+  /** That was this very submission, and its acceptance was taken back: the list was made from this quote. */
+  listStands: boolean;
 }) {
   const notes = readingNotes(reading);
   const onAccept = hasList
-    ? t('This job already has a list: accepting the order keeps it, and marks it to be checked against this quote before anything more is ordered.')
+    ? listStands
+      ? t('This job already has a list, from when this submission was accepted before: accepting the order leaves it as it is.')
+      : t('This job already has a list: accepting the order keeps it, and marks it to be checked against this quote before anything more is ordered.')
     : t('When you accept the order, the job’s list is taken from it, and you check it before anything is ordered.');
   return (
     <Card id="quote-lists">

@@ -1,12 +1,15 @@
 import { notFound } from 'next/navigation';
-import { can, getOrderTimeline, orderNews, type Ctx } from '@bluven/core';
+import { can, getOrderTimeline, isManager, isWithOperations, orderNews, type Ctx } from '@bluven/core';
 import { t } from '#i18n';
+import { ActionButton } from '@/components/client';
 import { NewsAlert } from '@/components/customer-news';
 import { Timeline } from '@/components/timeline';
 import { Alert, Card, CardHeader, PageHeader, StageBadge, Tabs } from '@/components/ui';
 import { fmtDateTime } from '@/lib/fmt';
 import { one } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
+import { restoreCancelledAction } from '../../../orders/[id]/actions';
+import { undoReturnAction } from '../../actions';
 import { CustomerTab } from './customer';
 import { Decisions } from './decisions';
 import { DocumentsTab } from './documents';
@@ -54,7 +57,28 @@ export default async function OpsOrderPage({ params, searchParams }: { params: P
 
       <div className="mb-4 space-y-2">
         <NewsAlert news={news} mailHref={tab === 'email' ? undefined : `${base}?tab=email#mail`} />
-        {order.sideState === 'CANCELLED' && <Alert tone="red" title={t('This order was cancelled')}>{order.cancelNote}</Alert>}
+        {order.sideState === 'CANCELLED' && (
+          <Alert tone="red" title={t('This order was cancelled')}>
+            <p className="whitespace-pre-wrap">{order.cancelNote}</p>
+            {/* Whoever could cancel it can take that back: operations once the order was theirs, a manager always. */}
+            {(isWithOperations(order.stage) || isManager(user)) &&
+              (order.refundStatus === 'REFUNDED' ? (
+                <p className="mt-1">{t('The deposit is marked as refunded, so the order stays cancelled. If it was not paid back, finance sets that right first.')}</p>
+              ) : (
+                <div className="mt-2">
+                  <ActionButton
+                    size="sm"
+                    saysOnPage
+                    action={restoreCancelledAction.bind(null, order.id)}
+                    confirm={t('Take the cancellation of {orderNo} back? The order stands where it stood, and its goods come back to it as far as they are still there.', { orderNo: order.orderNo })}
+                  >
+                    {t('Take the cancellation back')}
+                  </ActionButton>
+                </div>
+              ))}
+          </Alert>
+        )}
+        {latest.decision === 'WITHDRAWN' && active && <Alert tone="amber">{t('Sales took this order back before a decision was made on it. It will reappear under “To accept” once sales pushes it again.')}</Alert>}
         {latest.decision === 'ACCEPTED' && active && order.stage === 'COMPLETED' && (
           <Alert tone="green">
             {latest.decidedBy ? t('Accepted {date} by {name}. The final payment has arrived and the job was closed {date2}.', { date: fmtDateTime(latest.decidedAt), name: latest.decidedBy.name, date2: fmtDateTime(order.completedAt) }) : t('Accepted {date}. The final payment has arrived and the job was closed {date2}.', { date: fmtDateTime(latest.decidedAt), date2: fmtDateTime(order.completedAt) })}
@@ -64,6 +88,22 @@ export default async function OpsOrderPage({ params, searchParams }: { params: P
           <Alert tone="amber" title={latest.acceptedAt ? latest.decidedBy ? t('Returned to sales {date} by {name}', { date: fmtDateTime(latest.decidedAt), name: latest.decidedBy.name }) : t('Returned to sales {date}', { date: fmtDateTime(latest.decidedAt) }) : latest.decidedBy ? t('Refused {date} by {name}', { date: fmtDateTime(latest.decidedAt), name: latest.decidedBy.name }) : t('Refused {date}', { date: fmtDateTime(latest.decidedAt) })}>
             <p className="whitespace-pre-wrap">{latest.returnReason}</p>
             <p className="mt-1">{t('It will reappear under “To accept” once sales pushes it again.')}</p>
+            {active && order.stage === 'RETURNED' && (
+              <div className="mt-2">
+                <ActionButton
+                  size="sm"
+                  saysOnPage
+                  action={undoReturnAction.bind(null, order.id)}
+                  confirm={
+                    latest.acceptedAt
+                      ? t('Take the return of {orderNo} back? The job is yours again as it was, and the salesperson is told that there is nothing to sort out.', { orderNo: order.orderNo })
+                      : t('Take the refusal of {orderNo} back? The order waits for your decision again, and the salesperson is told that there is nothing to sort out.', { orderNo: order.orderNo })
+                  }
+                >
+                  {latest.acceptedAt ? t('Take the return back') : t('Take the refusal back')}
+                </ActionButton>
+              </div>
+            )}
           </Alert>
         )}
         {deciding && earlierReturns.length > 0 && (

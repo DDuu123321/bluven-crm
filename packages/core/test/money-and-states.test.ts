@@ -236,7 +236,7 @@ describe('deposits', () => {
 });
 
 describe('lost, on hold and cancelled', () => {
-  it('marks an order lost with a reason and lets only a manager restore it', async () => {
+  it('marks an order lost with a reason, and its salesperson or a manager restores it', async () => {
     const { orderId } = await orderAt(w, 'QUOTED');
     const sam = as(w.sam, w.clock);
     const reason = await db.lostReason.findFirstOrThrow({ where: { key: 'competitor' } });
@@ -246,10 +246,15 @@ describe('lost, on hold and cancelled', () => {
     expect(o).toMatchObject({ sideState: 'LOST', stage: 'PROPOSAL_SENT', lostReasonId: reason.id, lostNote: 'Went with a cheaper installer.' });
     // Read-only now.
     await expect(createQuote(sam, { orderId, title: '', dcWatts: 5000, storageWh: null, totalCents: 1, depositCents: null, notes: '' })).rejects.toMatchObject({ code: 'conflict' });
-    await expect(restoreLost(sam, { orderId })).rejects.toMatchObject({ code: 'forbidden' });
-    await restoreLost(as(w.manager, w.clock), { orderId });
+    // Whoever marked it can take that back: a click on the wrong order, or the customer comes back.
+    await expect(restoreLost(as(w.alex, w.clock), { orderId })).rejects.toMatchObject({ code: 'not_found' });
+    await restoreLost(sam, { orderId });
     o = await order(orderId);
     expect(o).toMatchObject({ sideState: 'NONE', stage: 'PROPOSAL_SENT', lostReasonId: null });
+    await expect(restoreLost(sam, { orderId })).rejects.toMatchObject({ code: 'conflict' });
+    await markLost(sam, { orderId, reasonId: reason.id });
+    await restoreLost(as(w.manager, w.clock), { orderId });
+    expect(await order(orderId)).toMatchObject({ sideState: 'NONE', stage: 'PROPOSAL_SENT' });
   });
 
   it('uses lost before a deposit and cancelled after one', async () => {

@@ -669,6 +669,26 @@ export async function listPendingRefunds(ctx: Ctx) {
   });
 }
 
+/**
+ * The refunds that are marked as paid, the last cancelled first: for setting one back that was
+ * marked by mistake. A handful is enough to find the one that was just clicked.
+ */
+export async function listPaidRefunds(ctx: Ctx, take = 10) {
+  if (!can(user(ctx), 'finance.deposits')) throw new ForbiddenError();
+  return ctx.db.order.findMany({
+    where: { sideState: 'CANCELLED', refundStatus: 'REFUNDED' },
+    select: {
+      id: true,
+      orderNo: true,
+      cancelledAt: true,
+      customer: { select: { firstName: true, lastName: true } },
+      deposits: { where: { status: { in: ['PENDING', 'CONFIRMED'] } }, select: { amountCents: true, receivedAmountCents: true, currency: true, status: true } },
+    },
+    orderBy: [{ cancelledAt: 'desc' }, { id: 'desc' }],
+    take,
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Operations
 // ---------------------------------------------------------------------------

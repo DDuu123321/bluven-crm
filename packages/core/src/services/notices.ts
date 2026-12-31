@@ -296,6 +296,27 @@ export async function customerAskedForBalance(db: DbOrTx, orderId: string, jobDo
   return notices.some((n) => (n.payload as { balance?: unknown } | null)?.balance === 'asked');
 }
 
+/**
+ * How long an e-mail that follows a step waits before it goes out: the welcome after an order is
+ * accepted, the thank-you after a job is marked as done. A step taken by mistake can be taken
+ * back in that time without the customer having heard of it.
+ */
+export const NOTICE_DELAY_MINUTES = 10;
+
+/** When an e-mail queued at `now` goes out, where it waits for its step to stand. */
+export const afterNoticeDelay = (now: Date): Date => new Date(now.getTime() + NOTICE_DELAY_MINUTES * 60_000);
+
+/** What a welcome that did not go out says once the acceptance it followed is taken back. The next acceptance writes a new one. */
+export const WELCOME_TAKEN_BACK = 'Operations took the acceptance of the order back before this went out.';
+/** The same for the thank-you of a job that turned out not to be done. */
+export const THANK_YOU_TAKEN_BACK = 'The job was marked as not done after all before this went out.';
+
+/** What an e-mail that was waiting to go out says once its order is cancelled. */
+export const HELD_BY_CANCELLATION = 'The order was cancelled before this went out.';
+
+/** The note of an e-mail that was held back because the step it followed was taken back. Such a one is not sent again: a new one is written when the step is taken again. */
+export const noticeTakenBack = (note: string): boolean => note === WELCOME_TAKEN_BACK || note === THANK_YOU_TAKEN_BACK;
+
 export interface QueueOptions {
   /** Somebody asked for this very e-mail: it goes out although its kind is switched off. */
   byHand?: boolean;
@@ -376,12 +397,16 @@ export async function queueNotice(tx: Tx, ctx: Ctx, orderId: string, kind: Notic
 }
 
 /**
- * Holds back the e-mails of one kind that are still waiting to go out for an order, because the
- * step they followed was taken back. Returns how many went out already: those cannot be recalled.
+ * Holds back the e-mails of one kind that a step queued for an order and that have not gone out,
+ * because the step was taken back: those that wait, and those that could not be sent and wait for
+ * somebody to send them again. `since` is when the step was taken: what an earlier step queued is
+ * that step's, and is left alone. Returns how many it held back, and how many had gone out
+ * already: those cannot be recalled.
  */
-export async function withdrawNotices(tx: Tx, orderId: string, kind: NoticeKind, why: string): Promise<{ withdrawn: number; sent: number }> {
-  const { count: withdrawn } = await tx.customerNotice.updateMany({ where: { orderId, kind, status: 'PENDING' }, data: { status: 'SKIPPED', nextAttemptAt: null, note: why } });
-  const sent = await tx.customerNotice.count({ where: { orderId, kind, status: 'SENT' } });
+export async function withdrawNotices(tx: Tx, orderId: string, kind: NoticeKind, why: string, since: Date | null): Promise<{ withdrawn: number; sent: number }> {
+  const ofTheStep = { orderId, kind, ...(since ? { createdAt: { gte: since } } : {}) };
+  const { count: withdrawn } = await tx.customerNotice.updateMany({ where: { ...ofTheStep, status: { in: ['PENDING', 'FAILED', 'SKIPPED'] } }, data: { status: 'SKIPPED', nextAttemptAt: null, note: why } });
+  const sent = await tx.customerNotice.count({ where: { ...ofTheStep, status: 'SENT' } });
   return { withdrawn, sent };
 }
 
@@ -440,6 +465,18 @@ export const NO_NOTICE_MAILBOX =
   'There is no mailbox to send it from. Connect yours under your name at the top right, “Mailbox”, or have an administrator choose one under Administration, “Operations and customer e-mails”. Then send it again from here.';
 
 /**
+ * Queues again the e-mails a cancellation held back, now that the cancellation itself is taken
+ * back: the order goes ahead, and what was on its way to the customer goes after all. They wait as
+ * long as an e-mail that follows a step does, so that there is time to look. `ids` are those the
+ * cancellation held back; one that was dealt with since is left alone. Returns how many go.
+ */
+export async function requeueNotices(tx: Tx, orderId: string, ids: readonly string[], sendAt: Date): Promise<number> {
+  if (ids.length === 0) return 0;
+  const { count } = await tx.customerNotice.updateMany({ where: { id: { in: [...ids] }, orderId, status: 'SKIPPED', note: HELD_BY_CANCELLATION }, data: { status: 'PENDING', attempts: 0, nextAttemptAt: sendAt, note: '' } });
+  return count;
+}
+
+/**
  * Puts an e-mail that did not go out back in the queue, as it was written. For operations, after
  * whatever stopped it has been put right: a mailbox connected, an address added to the customer.
  * Whoever sends it again has now taken the step: it goes out from their mailbox, unless one is
@@ -453,6 +490,7 @@ export async function retryNotice(ctx: Ctx, input: { noticeId: string }): Promis
     if (!notice) throw new NotFoundError('E-mail not found.');
     if (notice.status !== 'FAILED' && notice.status !== 'SKIPPED') throw new ConflictError(notice.status === 'SENT' ? 'This e-mail has already been sent.' : 'This e-mail is already waiting to be sent.');
     if (notice.order.sideState === 'CANCELLED') throw new ConflictError('This order has been cancelled.');
+    if (noticeTakenBack(notice.note)) throw new ConflictError('The step this e-mail followed was taken back. A new one is written when the step is taken again.');
     if (notice.kind === 'INVOICE') throw new ConflictError('Finance sends the invoice again, from the page of its order.');
     const to = notice.toAddress || (await recipientOf(tx, notice.order.customerId)).to;
     if (!to) throw new ConflictError('The customer still has no confirmed e-mail address on record.');

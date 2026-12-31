@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { acceptHandoff, acceptQuote, archiveContract, cancelOrder, createEquipment, createQuote, markListChecked, markQuoteSent, parseDateOnly, pushOrder, returnHandoff, setJobEquipment, systemCtx, updateEquipment, type Ctx } from '@bluven/core';
+import { acceptHandoff, acceptQuote, archiveContract, cancelOrder, createEquipment, createQuote, markListChecked, markQuoteSent, parseDateOnly, pushOrder, returnHandoff, setJobEquipment, systemCtx, withdrawPush, updateEquipment, type Ctx } from '@bluven/core';
 import { as, makeUser, pdf, png, resetDb, staged, testDb, type TestUser } from '../../core/test/helpers';
 import { makeWorld, orderAt, type World } from '../../core/test/setup-order';
 import {
@@ -494,6 +494,11 @@ describe('the quote a customer accepted', () => {
     expect(await idsOf(pendingQuotes(db, w.clock.now(), 10))).toEqual([(await latest(going.orderId)).id, (await latest(accepted.orderId)).id]);
     expect(await idsOf(pendingQuotes(db, w.clock.now(), 1))).toEqual([(await latest(going.orderId)).id]);
     await expect(readQuoteNow(ops(), model, cancelled.orderId)).rejects.toThrow('cancelled');
+    // A push the salesperson took back is not with operations either: its quote waits for the next push.
+    const withdrawn = await orderAt(w, 'PUSHED', { phone: '0400 555 888', email: 'fourth@example.com', address: '4 Other Rd' });
+    await withdrawPush(sam(), { orderId: withdrawn.orderId });
+    expect(await idsOf(pendingQuotes(db, w.clock.now(), 10))).toEqual([(await latest(going.orderId)).id, (await latest(accepted.orderId)).id]);
+    await expect(readQuoteNow(ops(), model, withdrawn.orderId)).rejects.toThrow('Sales took this order back before operations decided on it.');
 
     w.clock.advanceDays(15);
     expect(await pendingQuotes(db, w.clock.now(), 10)).toEqual([]);

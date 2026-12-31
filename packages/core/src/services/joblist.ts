@@ -97,6 +97,39 @@ export async function movePurchaseLinesToStock(tx: Tx, ctx: Ctx, orderId: string
 }
 
 /**
+ * What marking a job done, or cancelling an order, changed elsewhere. Kept on the order while the
+ * step stands (`Order.undo`), so that taking the step back puts things where they were.
+ */
+export interface StepRecord {
+  step: 'DONE' | 'CANCELLED';
+  /** The purchase order lines that were for the job and became stock with the step. */
+  poLines: string[];
+  /** What the lines of the job's list took from stock, where the step put it back. */
+  stock: { lineId: string; fromStock: number; warehouseId: string }[];
+  /** The tasks the step closed. */
+  tasks: string[];
+  /** The submission the step took out of operations' inbox. */
+  handoffId: string | null;
+  /** The e-mails to the customer that were waiting to go out, and that the step held back. */
+  notices: string[];
+}
+
+const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+
+/** Reads what is kept on an order as the record of the given step. Null when it holds none, or that of another step. */
+export function stepRecord(value: unknown, step: StepRecord['step']): StepRecord | null {
+  if (typeof value !== 'object' || value === null || (value as { step?: unknown }).step !== step) return null;
+  const v = value as Record<string, unknown>;
+  const stock = (Array.isArray(v.stock) ? v.stock : []).flatMap((s) => {
+    const row = s as { lineId?: unknown; fromStock?: unknown; warehouseId?: unknown } | null;
+    return row && typeof row.lineId === 'string' && typeof row.warehouseId === 'string' && typeof row.fromStock === 'number' && Number.isInteger(row.fromStock) && row.fromStock > 0
+      ? [{ lineId: row.lineId, fromStock: row.fromStock, warehouseId: row.warehouseId }]
+      : [];
+  });
+  return { step, poLines: strings(v.poLines), stock, tasks: strings(v.tasks), handoffId: typeof v.handoffId === 'string' ? v.handoffId : null, notices: strings(v.notices) };
+}
+
+/**
  * The catalogue entries a job has on its list or on purchase orders. Read before the job lets its
  * goods go (done, or cancelled): what it frees is of these, and is then kept for the jobs that
  * wait for it.
@@ -120,9 +153,9 @@ async function warehouseNames(tx: Tx, ids: Iterable<string>): Promise<Map<string
  * what it needed, and the rest becomes free stock. What is still on order for it now comes in for
  * stock, from `doneAt`, the moment the job is marked done: not in the job's own stock freight, as
  * it had not come in for it. Run before the job is marked done, while it still holds its goods.
- * Returns what to say on the job's timeline.
+ * Returns what to say on the job's timeline, and the lines that became stock, for taking the step back.
  */
-export async function settleStockAtJobDone(tx: Tx, ctx: Ctx, orderId: string, doneAt: Date): Promise<string[]> {
+export async function settleStockAtJobDone(tx: Tx, ctx: Ctx, orderId: string, doneAt: Date): Promise<{ said: string[]; released: string[] }> {
   const lines = ((await jobLines(tx, [orderId])).get(orderId) ?? []).filter((l) => l.kind === 'GOODS' && l.equipmentId);
   const poLines = await tx.purchaseOrderLine.findMany({ where: { orderId }, select: { id: true, equipmentId: true, quantity: true, arrivedOn: true, arrivedPlace: true, equipment: { select: { name: true } }, purchaseOrder: { select: { poNumber: true } } } });
   const sentRows = await tx.stockMovement.findMany({ where: { orderId, reason: 'SENT' }, select: { equipmentId: true, quantity: true } });
@@ -156,7 +189,7 @@ export async function settleStockAtJobDone(tx: Tx, ctx: Ctx, orderId: string, do
     await movePurchaseLinesToStock(tx, ctx, orderId, { lineIds: waiting.map((l) => l.id) }, doneAt);
     said.push(`Still on order, now for stock: ${waiting.map((l) => `PO ${l.purchaseOrder.poNumber}: ${times(l.quantity, l.equipment.name)}`).join(', ')}`);
   }
-  return said;
+  return { said, released: waiting.map((l) => l.id) };
 }
 
 /**
@@ -168,11 +201,12 @@ export async function settleStockAtJobDone(tx: Tx, ctx: Ctx, orderId: string, do
  * what was sent there, stays with the job. Run before the order is marked cancelled, while it
  * still holds its goods. Returns what to say on the job's timeline: what it still held, per item
  * and warehouse, is what goes back to free stock; what had left a warehouse for it before is said
- * apart.
+ * apart. And, for taking the cancellation back, the lines that became stock and what the list took
+ * from stock.
  */
-export async function releaseStockOfCancelledJob(tx: Tx, ctx: Ctx, orderId: string, cancelledAt: Date): Promise<string[]> {
+export async function releaseStockOfCancelledJob(tx: Tx, ctx: Ctx, orderId: string, cancelledAt: Date): Promise<{ said: string[]; released: string[]; stock: StepRecord['stock'] }> {
   const job = await tx.opsJob.findUnique({ where: { orderId }, select: { orderId: true } });
-  if (!job) return [];
+  if (!job) return { said: [], released: [], stock: [] };
   const taken = await tx.jobEquipment.findMany({ where: { orderId, fromStock: { gt: 0 } }, select: { id: true, equipmentId: true, fromStock: true, stockWarehouseId: true } });
   const poLines = await tx.purchaseOrderLine.findMany({
     where: { orderId },
@@ -222,5 +256,6 @@ export async function releaseStockOfCancelledJob(tx: Tx, ctx: Ctx, orderId: stri
   if (coming.length > 0) said.push(`Still on order, now for stock: ${coming.map((l) => `PO ${l.purchaseOrder.poNumber}: ${times(l.quantity, l.equipment.name)}`).join(', ')}`);
   if (onSite.length > 0) said.push(`Already at the site: ${onSite.join(', ')}`);
   if (writtenOff.length > 0) said.push(`Already written off: ${writtenOff.join(', ')}`);
-  return said;
+  const stock = taken.flatMap((t) => (t.stockWarehouseId ? [{ lineId: t.id, fromStock: t.fromStock, warehouseId: t.stockWarehouseId }] : []));
+  return { said, released: toStock.map((l) => l.id), stock };
 }

@@ -19,6 +19,7 @@ import {
   moveOrderToNewProperty,
   openJob,
   pushOrder,
+  restoreCancelled,
   restoreLost,
   resumeOrder,
   returnOrdersToPool,
@@ -34,6 +35,7 @@ import {
   updateQuote,
   voidContract,
   withdrawDeposit,
+  withdrawPush,
 } from '@bluven/core';
 import {
   addSenderToCustomer,
@@ -194,6 +196,25 @@ export async function restoreLostAction(orderId: string): Promise<ActionResult> 
   if (!validArgs(orderId)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
     await restoreLost(ctx, { orderId });
+    return { message: 'The order is open again.' };
+  });
+}
+
+/** The cancellation was a mistake, or the customer goes ahead after all. For whoever could cancel it. */
+export async function restoreCancelledAction(orderId: string): Promise<ActionResult> {
+  if (!validArgs(orderId)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    const { notices } = await restoreCancelled(ctx, { orderId });
+    return { message: notices > 0 ? 'The order is open again. What was on its way to the customer when it was cancelled goes out in a few minutes.' : 'The order is open again.' };
+  });
+}
+
+/** The push went too early, or it was the wrong order: back before operations decides on it. */
+export async function withdrawPushAction(orderId: string): Promise<ActionResult> {
+  if (!validArgs(orderId)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await withdrawPush(ctx, { orderId });
+    return { message: 'Taken back. Operations has been told.' };
   });
 }
 

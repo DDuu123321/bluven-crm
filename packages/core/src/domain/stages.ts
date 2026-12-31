@@ -61,7 +61,7 @@ export interface StageFacts {
   proposalSent: boolean;
   /** State of the open deposit, if any. Rejected and withdrawn deposits count as NONE. */
   deposit: 'NONE' | 'PENDING' | 'CONFIRMED';
-  /** Decision on the most recent handoff package. Withdrawn packages count as NONE. */
+  /** Decision on the most recent handoff package that was not withdrawn. NONE when there is none. */
   handoff: 'NONE' | 'PENDING' | 'RETURNED' | 'ACCEPTED';
   /** Operations has marked the installation as done. */
   jobDone: boolean;

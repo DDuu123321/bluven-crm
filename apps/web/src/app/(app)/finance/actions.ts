@@ -13,6 +13,16 @@ export async function markRefundedAction(orderId: string): Promise<ActionResult>
   if (!validArgs(orderId)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
     await setRefundStatus(ctx, { orderId, refundStatus: 'REFUNDED' });
+    return { message: 'Marked as refunded. It is listed below, where it can be set back.' };
+  });
+}
+
+/** The refund was marked as paid by mistake: it is to be paid again. */
+export async function markNotRefundedAction(orderId: string): Promise<ActionResult> {
+  if (!validArgs(orderId)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await setRefundStatus(ctx, { orderId, refundStatus: 'PENDING' });
+    return { message: 'Set back: the refund is to be paid.' };
   });
 }
 

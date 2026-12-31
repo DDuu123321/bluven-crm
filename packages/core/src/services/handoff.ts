@@ -1,17 +1,20 @@
 // Handoff to operations: what has to be in the folder, the push, and operations accepting the
-// order or, as the exception, sending it back.
+// order or, as the exception, sending it back. Each of these steps can be taken back by whoever
+// took it, while nothing later stands on it.
 import type { DbOrTx, Prisma, Tx } from '@bluven/db';
-import { inTx, nowOf, type Ctx } from '../context';
+import { actorId, inTx, nowOf, type Ctx } from '../context';
 import { STAGE_LABEL, can, formatAddress, formatCents, fullName, isOrderStaff, isWithOperations } from '../domain';
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../errors';
 import { newId } from '../ids';
 import { addActivity } from './activity';
 import { audit } from './audit';
 import { confirmDepositReceived } from './deposits';
-import { queueNotice } from './notices';
+import { itemsOfJob } from './joblist';
+import { WELCOME_TAKEN_BACK, afterNoticeDelay, queueNotice, withdrawNotices } from './notices';
 import { managerIds, notifyRoles, notifyUsers } from './notify';
 import { lockOrder, lockOrderForStaff, lockOrderForWork, loadOrderState, opsFolderBlockReason, orderHref, syncOrderStage, touchStaffActivity, workBlockReason } from './orders';
 import { applyQuoteReading } from './quotelist';
+import { keepStockForJobs } from './stockkeep';
 import { CURRENT_DOCUMENT } from './reference';
 import { completeSystemTasks } from './timeline';
 
@@ -395,8 +398,10 @@ export async function acceptHandoff(ctx: Ctx, input: { orderId: string; depositR
     await syncOrderStage(tx, ctx, order.id);
     // What the customer bought, as the quote was read: an empty list is written from it, a list that reads differently is to be checked.
     // A job accepted again after it went back to sales forgets what its list was last checked against, and a list it has is
-    // checked against the new submission's quote, whatever it reads.
-    await applyQuoteReading(tx, ctx, order.id, first ? {} : { acceptedAgain: pkg.version });
+    // checked against the new submission's quote, whatever it reads. Not so when this very submission was accepted before and
+    // that was taken back: its quote is the one the list was made from, and the list stands as operations left it.
+    const sameSubmission = !first && (await acceptedBefore(tx, pkg.id));
+    await applyQuoteReading(tx, ctx, order.id, first || sameSubmission ? {} : { acceptedAgain: pkg.version });
     await audit(tx, ctx, {
       action: 'handoff.accept',
       entityType: 'HandoffPackage',
@@ -414,9 +419,12 @@ export async function acceptHandoff(ctx: Ctx, input: { orderId: string; depositR
       href: orderHref(order.id),
       orderId: order.id,
     });
-    // Once per order: a customer whose order came back and was accepted again has been welcomed.
+    // Once per order: a customer whose order came back and was accepted again has been welcomed. One whose
+    // welcome was held back with an acceptance that was taken back has not. It waits before it goes out,
+    // so that an acceptance by mistake can be taken back without the customer having heard of it.
+    const lastWelcome = first ? null : await tx.customerNotice.findFirst({ where: { orderId: order.id, kind: 'WELCOME' }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], select: { status: true, note: true } });
+    if (first || (lastWelcome?.status === 'SKIPPED' && lastWelcome.note === WELCOME_TAKEN_BACK)) await queueNotice(tx, ctx, order.id, 'WELCOME', { sendAt: afterNoticeDelay(now) });
     if (first) {
-      await queueNotice(tx, ctx, order.id, 'WELCOME');
       // The first thing to do with a new job, and the one with the longest wait. Shown in the CRM
       // only, and to the person who accepted as well: it is their reminder as much as anyone's.
       await notifyRoles(tx, ctx, ['OPS'], {
@@ -497,5 +505,218 @@ export async function returnHandoff(ctx: Ctx, input: { orderId: string; reason: 
       href: orderHref(order.id),
       orderId: order.id,
     });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Taking a step back
+// ---------------------------------------------------------------------------
+
+const notActive = (sideState: string): string => `This order is ${sideState === 'CANCELLED' ? 'cancelled' : 'not active'}.`;
+
+/** The submission that says where the order stands: the last one that was not taken back. */
+async function standingSubmission(tx: Tx, orderId: string) {
+  return tx.handoffPackage.findFirst({ where: { orderId, decision: { not: 'WITHDRAWN' } }, orderBy: { version: 'desc' } });
+}
+
+/**
+ * The salesperson takes a push back while operations has not decided on it: it went too early, or
+ * it was the wrong order. The order is theirs again as it was before the push, with the task from
+ * an earlier refusal where there was one, and operations is told. Once operations has accepted,
+ * it is theirs to send back.
+ */
+export async function withdrawPush(ctx: Ctx, input: { orderId: string }): Promise<void> {
+  await inTx(ctx.db, async (tx) => {
+    const order = await lockOrderForStaff(tx, ctx, input.orderId);
+    if (order.sideState !== 'NONE') throw new ConflictError(notActive(order.sideState));
+    if (isWithOperations(order.stage)) throw new ConflictError('Operations has already accepted this order. Ask them to send it back.');
+    const pkg = await standingSubmission(tx, order.id);
+    if (!pkg || pkg.decision !== 'PENDING') throw new ConflictError('This order is not waiting for operations.');
+    const now = nowOf(ctx);
+    await tx.handoffPackage.update({ where: { id: pkg.id }, data: { decision: 'WITHDRAWN', decidedById: actorId(ctx), decidedAt: now } });
+    const before = await standingSubmission(tx, order.id);
+    await tx.order.update({ where: { id: order.id }, data: { pushedAt: before?.pushedAt ?? null } });
+    // The push had closed the task from operations' refusal or return. The order is back where that left it.
+    if (before?.decision === 'RETURNED') {
+      await tx.task.updateMany({ where: { orderId: order.id, kind: 'RETURNED', status: 'DONE', completedAt: { gte: pkg.pushedAt } }, data: { status: 'OPEN', completedAt: null, completedById: null } });
+    }
+    await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'HANDOFF', summary: pkg.version === 1 ? 'Push to operations withdrawn' : `Push to operations withdrawn (submission ${pkg.version})`, payload: { handoffId: pkg.id, version: pkg.version } });
+    await touchStaffActivity(tx, ctx, order);
+    await syncOrderStage(tx, ctx, order.id);
+    await audit(tx, ctx, {
+      action: 'handoff.withdraw',
+      entityType: 'HandoffPackage',
+      entityId: pkg.id,
+      orderId: order.id,
+      customerId: order.customerId,
+      summary: `${order.orderNo}: push to operations withdrawn`,
+      before: { decision: 'PENDING' },
+      after: { decision: 'WITHDRAWN' },
+    });
+    await notifyRoles(tx, ctx, ['OPS'], {
+      type: 'handoff.withdrawn',
+      title: `${order.orderNo} was withdrawn by sales`,
+      body: 'It is out of your inbox, and comes again when sales pushes it.',
+      href: `/ops/orders/${order.id}`,
+      orderId: order.id,
+    });
+  });
+}
+
+/**
+ * Operations takes back a refusal, or a return to sales: it was the wrong order, or the wrong
+ * button. The submission stands as it did before, waiting for their decision or accepted with the
+ * job as it was, and the salesperson's task to sort it out is closed. Not once sales has pushed
+ * the order again or cancelled it: then that is what counts.
+ */
+export async function undoReturn(ctx: Ctx, input: { orderId: string }): Promise<void> {
+  requireOps(ctx);
+  const items = await inTx(ctx.db, async (tx) => {
+    await lockOrder(tx, input.orderId);
+    const order = await loadOrderState(tx, input.orderId);
+    if (!order || !order.firstPushedAt) throw new NotFoundError('Order not found.');
+    if (order.sideState !== 'NONE') throw new ConflictError(notActive(order.sideState));
+    const pkg = await standingSubmission(tx, order.id);
+    if (!pkg || pkg.decision !== 'RETURNED') {
+      // Sent back once, and pushed again since: the new submission is what counts.
+      const pushedAgain = pkg?.decision === 'PENDING' && (await tx.handoffPackage.count({ where: { orderId: order.id, decision: 'RETURNED' } })) > 0;
+      throw new ConflictError(pushedAgain ? 'Sales has pushed this order again since. Decide on the new submission.' : 'This order was not sent back to sales.');
+    }
+    // A push that sales took back again leaves the order with sales: what operations decided before it is history.
+    if ((await tx.handoffPackage.count({ where: { orderId: order.id, version: { gt: pkg.version } } })) > 0) {
+      throw new ConflictError('Sales has pushed this order again since, and took that back. It comes again when they push it.');
+    }
+    const accepted = !!pkg.acceptedAt;
+    // Who accepted it is not on the submission any more, as whoever sent it back is: the record of the acceptance says.
+    const acceptedBy = accepted ? ((await tx.auditLog.findFirst({ where: { entityType: 'HandoffPackage', entityId: pkg.id, action: 'handoff.accept' }, orderBy: { at: 'desc' }, select: { actorId: true } }))?.actorId ?? null) : null;
+    await tx.handoffPackage.update({
+      where: { id: pkg.id },
+      data: accepted ? { decision: 'ACCEPTED', decidedById: acceptedBy, decidedAt: pkg.acceptedAt, returnReason: '', returnMissing: [] } : { decision: 'PENDING', decidedById: null, decidedAt: null, returnReason: '', returnMissing: [] },
+    });
+    // The order counts one return fewer, and the day it last came back is that of the return before, if any.
+    const earlier = await tx.handoffPackage.findFirst({ where: { orderId: order.id, decision: 'RETURNED' }, orderBy: { version: 'desc' }, select: { decidedAt: true } });
+    const { returnCount } = await tx.order.findUniqueOrThrow({ where: { id: order.id }, select: { returnCount: true } });
+    await tx.order.update({ where: { id: order.id }, data: { returnedAt: earlier?.decidedAt ?? null, returnCount: Math.max(0, returnCount - 1) } });
+    await tx.task.updateMany({ where: { orderId: order.id, kind: 'RETURNED', status: 'OPEN' }, data: { status: 'CANCELLED' } });
+    const summary = accepted ? 'Return to sales taken back by operations' : 'Refusal taken back by operations';
+    await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'HANDOFF', summary, body: pkg.returnReason ? `It had said: ${pkg.returnReason}` : '', payload: { handoffId: pkg.id } });
+    await syncOrderStage(tx, ctx, order.id);
+    await audit(tx, ctx, {
+      action: 'handoff.return_undone',
+      entityType: 'HandoffPackage',
+      entityId: pkg.id,
+      orderId: order.id,
+      customerId: order.customerId,
+      summary: `${order.orderNo}: ${summary.charAt(0).toLowerCase()}${summary.slice(1)}`,
+      before: { decision: 'RETURNED', reason: pkg.returnReason, missing: pkg.returnMissing },
+      after: { decision: accepted ? 'ACCEPTED' : 'PENDING' },
+    });
+    await notifyUsers(tx, ctx, [order.ownerId, ...(await managerIds(tx))], {
+      type: 'handoff.return_undone',
+      title: accepted ? `${order.orderNo}: operations took the return back` : `${order.orderNo}: operations took the refusal back`,
+      body: accepted ? 'It came back to you by mistake. Operations goes on with the job: there is nothing for you to sort out.' : 'It was refused by mistake. It waits for operations to accept it: there is nothing for you to sort out.',
+      href: orderHref(order.id),
+      orderId: order.id,
+    });
+    return accepted ? itemsOfJob(tx, order.id) : [];
+  });
+  // A job that is being arranged again is served again: while it was with sales it got nothing new.
+  await keepStockForJobs(ctx, items);
+}
+
+/**
+ * Whether this very submission was accepted before. A submission is accepted once, unless that was
+ * taken back: so for one that waits for a decision, yes means its acceptance was taken back. The
+ * job's list was made from its quote then, and accepting it again leaves the list as it is. The
+ * record of the acceptance says so: the submission itself is back as it was before it.
+ */
+export async function acceptedBefore(db: DbOrTx, handoffId: string): Promise<boolean> {
+  return (await db.auditLog.count({ where: { entityType: 'HandoffPackage', entityId: handoffId, action: 'handoff.accept' } })) > 0;
+}
+
+export interface AcceptanceUndone {
+  /** What became of the welcome e-mail: held back before it went out, already with the customer, or there was none waiting. */
+  welcome: 'HELD_BACK' | 'SENT' | 'NONE';
+  /** The deposit this acceptance confirmed is not confirmed any more. */
+  depositUnconfirmed: boolean;
+}
+
+/**
+ * Operations takes an acceptance back: it was the wrong order, or the deposit turns out not to be
+ * there. The submission waits for their decision again. What the acceptance did by itself goes
+ * with it: the deposit it confirmed is unconfirmed and finance is told, and a welcome e-mail that
+ * has not gone out does not go. What they have arranged on the job since stays, as it does for a
+ * job that goes back to sales. Not once the installation is marked as done: that is taken back
+ * first. And not while an invoice counts the deposit this acceptance confirmed: finance voids it first.
+ */
+export async function undoAcceptance(ctx: Ctx, input: { orderId: string }): Promise<AcceptanceUndone> {
+  requireOps(ctx);
+  return inTx(ctx.db, async (tx) => {
+    await lockOrder(tx, input.orderId);
+    const order = await loadOrderState(tx, input.orderId);
+    if (!order || !order.firstPushedAt) throw new NotFoundError('Order not found.');
+    if (order.sideState !== 'NONE') throw new ConflictError(notActive(order.sideState));
+    const pkg = await standingSubmission(tx, order.id);
+    if (!pkg || pkg.decision !== 'ACCEPTED') throw new ConflictError('This order is not accepted.');
+    if (order.stage === 'INSTALLED') throw new ConflictError('The job is marked as done. Take that back first.');
+    if (order.stage !== 'IN_PROGRESS') throw new ConflictError('This job is closed.');
+    const acceptedAt = pkg.acceptedAt ?? pkg.decidedAt;
+    // A deposit is confirmed by an acceptance and by nothing else. The one this acceptance confirmed: nobody
+    // has vouched for it after all. One confirmed when the order was accepted before stays confirmed.
+    const deposit = await tx.deposit.findFirst({ where: { orderId: order.id, status: 'CONFIRMED' }, orderBy: { submittedAt: 'desc' } });
+    const depositUnconfirmed = !!deposit && !!acceptedAt && !!deposit.decidedAt && deposit.decidedAt >= acceptedAt;
+    // An invoice that counts this deposit as received stands on the acceptance.
+    if (depositUnconfirmed && (await tx.invoice.count({ where: { orderId: order.id, status: 'ISSUED' } })) > 0) {
+      throw new ConflictError('The invoice of this order counts the deposit as received, which this acceptance confirmed. Finance voids the invoice first.');
+    }
+    await tx.handoffPackage.update({ where: { id: pkg.id }, data: { decision: 'PENDING', decidedById: null, decidedAt: null, acceptedAt: null } });
+    const earlier = await tx.handoffPackage.findFirst({ where: { orderId: order.id, acceptedAt: { not: null } }, orderBy: { version: 'desc' }, select: { acceptedAt: true } });
+    await tx.order.update({ where: { id: order.id }, data: { handedOverAt: earlier?.acceptedAt ?? null } });
+
+    if (deposit && depositUnconfirmed) {
+      await tx.deposit.update({ where: { id: deposit.id }, data: { status: 'PENDING', receivedAmountCents: null, receivedOn: null, decidedById: null, decidedAt: null } });
+      const said = `Deposit of ${formatCents(deposit.amountCents, deposit.currency)} no longer confirmed as received`;
+      await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'DEPOSIT', summary: said, body: 'It was confirmed with an acceptance that operations took back.', payload: { depositId: deposit.id } });
+      await audit(tx, ctx, {
+        action: 'deposit.unconfirm',
+        entityType: 'Deposit',
+        entityId: deposit.id,
+        orderId: order.id,
+        customerId: order.customerId,
+        summary: `${order.orderNo}: ${said.charAt(0).toLowerCase()}${said.slice(1)}`,
+        before: { status: 'CONFIRMED', receivedAmountCents: deposit.receivedAmountCents, receivedOn: deposit.receivedOn },
+        after: { status: 'PENDING' },
+      });
+      await notifyRoles(tx, ctx, ['FINANCE'], {
+        type: 'deposit.unconfirmed',
+        title: `Deposit not confirmed after all: ${order.orderNo}, ${formatCents(deposit.amountCents, deposit.currency)}`,
+        body: 'Operations took the acceptance of the order back, and with it the word that the deposit arrived.',
+        href: `/finance/deposits/${deposit.id}`,
+        orderId: order.id,
+      });
+    }
+    const { withdrawn, sent } = await withdrawNotices(tx, order.id, 'WELCOME', WELCOME_TAKEN_BACK, acceptedAt);
+    const welcome = withdrawn > 0 ? 'HELD_BACK' : sent > 0 ? 'SENT' : 'NONE';
+    const told = welcome === 'HELD_BACK' ? 'The welcome e-mail had not gone out, and does not go.' : welcome === 'SENT' ? 'The customer has already received the welcome e-mail.' : '';
+    await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'HANDOFF', summary: 'Acceptance taken back by operations', body: told, payload: { handoffId: pkg.id } });
+    await syncOrderStage(tx, ctx, order.id);
+    await audit(tx, ctx, {
+      action: 'handoff.accept_undone',
+      entityType: 'HandoffPackage',
+      entityId: pkg.id,
+      orderId: order.id,
+      customerId: order.customerId,
+      summary: `${order.orderNo}: acceptance taken back by operations`,
+      before: { decision: 'ACCEPTED', acceptedAt },
+      after: { decision: 'PENDING', welcome, depositUnconfirmed },
+    });
+    await notifyUsers(tx, ctx, [order.ownerId, ...(await managerIds(tx))], {
+      type: 'handoff.accept_undone',
+      title: `${order.orderNo}: operations took their acceptance back`,
+      body: depositUnconfirmed ? 'It was accepted by mistake and waits for their decision again. The deposit is not confirmed after all.' : 'It was accepted by mistake and waits for their decision again.',
+      href: orderHref(order.id),
+      orderId: order.id,
+    });
+    return { welcome, depositUnconfirmed };
   });
 }

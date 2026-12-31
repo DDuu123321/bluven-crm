@@ -208,7 +208,8 @@ export async function buildOrderContext(db: Db, orderId: string): Promise<OrderC
       tasks: { where: { status: 'OPEN' }, orderBy: { dueAt: 'asc' }, take: 20 },
       documents: { where: { ...CURRENT_DOCUMENT, OR: [{ opsSide: false }, { type: { is: { key: CERTIFICATE_DOC_TYPE } } }] }, select: { type: { select: { label: true, sortOrder: true } } } },
       billReadings: { where: { isBill: true, document: { deletedAt: null, opsSide: false } }, include: { document: { select: { fileName: true } } }, orderBy: { createdAt: 'asc' } },
-      handoffs: { orderBy: { version: 'desc' }, take: 1, select: { version: true, decision: true, returnReason: true, pushedAt: true } },
+      // The last one that was not taken back: it says where the order stands with operations.
+      handoffs: { where: { decision: { not: 'WITHDRAWN' } }, orderBy: { version: 'desc' }, take: 1, select: { version: true, decision: true, returnReason: true, pushedAt: true } },
     },
   });
   const activities = await db.activity.findMany({

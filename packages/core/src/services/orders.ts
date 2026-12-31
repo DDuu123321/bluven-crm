@@ -146,7 +146,7 @@ export async function lockOrderForStaff(tx: Tx, ctx: Ctx, orderId: string, what 
 
 /** Why the order's content cannot be changed right now, or null when it can. */
 export function editBlockReason(o: Pick<OrderState, 'stage' | 'sideState'>): string | null {
-  if (o.sideState === 'LOST') return 'This order is marked as lost. A manager can restore it.';
+  if (o.sideState === 'LOST') return 'This order is marked as lost. Restore it first.';
   if (o.sideState === 'CANCELLED') return 'This order has been cancelled.';
   if (o.stage === 'PUSHED') return 'This order is waiting for operations. It can be changed again if they return it.';
   if (isWithOperations(o.stage)) return 'Operations has accepted this order. It can no longer be changed here.';
@@ -289,7 +289,8 @@ export async function syncOrderStage(tx: Tx, ctx: Ctx, orderId: string): Promise
       completedAt: true,
       depositAt: true,
       deposits: { where: { status: { in: ['PENDING', 'CONFIRMED'] } }, orderBy: { submittedAt: 'desc' }, select: { status: true, submittedAt: true } },
-      handoffs: { orderBy: { version: 'desc' }, take: 1, select: { decision: true } },
+      // A submission that was taken back does not count: the one before it says where the order stands.
+      handoffs: { where: { decision: { not: 'WITHDRAWN' } }, orderBy: { version: 'desc' }, take: 1, select: { decision: true } },
     },
   });
   const depositStatuses = o.deposits.map((d) => d.status);

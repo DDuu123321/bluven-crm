@@ -12,7 +12,7 @@ import {
   getOrderInvoices,
   listNotices,
   makeInvoice,
-  THANK_YOU_DELAY_MINUTES,
+  NOTICE_DELAY_MINUTES,
   markJobDone,
   parseDateOnly,
   retryNotice,
@@ -59,6 +59,12 @@ let outbox: Outbox;
 const mailbox = (userId: string, address: string) =>
   db.emailAccount.create({ data: { id: `mbx_${userId}`, userId, address, addresses: [address], displayName: '', providerAccountId: `acc_${address}`, refreshTokenEnc: 'x', syncFrom: w.clock.current } });
 const send = () => sendCustomerNotices(ctx, { apiFor: outbox.api });
+/** An order operations have accepted, at the moment its welcome is due: that is some minutes after the acceptance. */
+const accepted = async (over?: Parameters<typeof orderAt>[2]) => {
+  const order = await orderAt(w, 'ACCEPTED', over);
+  w.clock.advanceMinutes(NOTICE_DELAY_MINUTES);
+  return order;
+};
 
 beforeEach(async () => {
   await resetDb();
@@ -71,6 +77,10 @@ describe('sending the e-mails to customers', () => {
   it('sends the welcome from the mailbox of whoever accepted the order, and files it on the order', async () => {
     await mailbox(w.ops.id, 'olly@bluven.example');
     const { orderId } = await orderAt(w, 'ACCEPTED');
+    // The welcome waits a few minutes, so that an order accepted by mistake can be put right unseen.
+    w.clock.advanceMinutes(NOTICE_DELAY_MINUTES - 1);
+    expect(await send()).toEqual({ sent: 0, waiting: 0, stopped: 0 });
+    w.clock.advanceMinutes(1);
     expect(await send()).toEqual({ sent: 1, waiting: 0, stopped: 0 });
     expect(outbox.sent).toHaveLength(1);
     expect(outbox.sent[0]).toMatchObject({ account: 'acc_olly@bluven.example', from: 'olly@bluven.example', to: ['jane@example.com'], cc: [], subject: 'Welcome to Bluven: your order BLV-2026-00001', attachments: [] });
@@ -100,7 +110,7 @@ describe('sending the e-mails to customers', () => {
     await expect(updateOperationsSettings(as(admin), { ...settings, mailboxUserId: w.sam.id })).rejects.toMatchObject({ fieldErrors: { mailboxUserId: expect.any(String) } });
     await updateOperationsSettings(as(admin), { ...settings, mailboxUserId: shared.id });
 
-    const first = await orderAt(w, 'ACCEPTED');
+    const first = await accepted();
     await send();
     expect(outbox.sent[0]).toMatchObject({ from: 'operations@bluven.example' });
 
@@ -108,7 +118,7 @@ describe('sending the e-mails to customers', () => {
     await markJobDone(as(w.ops, w.clock), { orderId: first.orderId });
     // The thank-you waits a few minutes, so that a job marked done by mistake can be put right unseen.
     expect(await send()).toEqual({ sent: 0, waiting: 0, stopped: 0 });
-    w.clock.advanceMinutes(THANK_YOU_DELAY_MINUTES);
+    w.clock.advanceMinutes(NOTICE_DELAY_MINUTES);
     await send();
     expect(outbox.sent[1]).toMatchObject({ from: 'olly@bluven.example', subject: 'Your Bluven installation is complete' });
     // It asks for the balance in the same letter: what is left of the price, by when, and how to pay.
@@ -117,7 +127,7 @@ describe('sending the e-mails to customers', () => {
   });
 
   it('sets an e-mail aside, and says why, when there is no mailbox to send it from', async () => {
-    const { orderId } = await orderAt(w, 'ACCEPTED');
+    const { orderId } = await accepted();
     expect(await send()).toEqual({ sent: 0, waiting: 0, stopped: 1 });
     const [notice] = await listNotices(db, orderId);
     expect(notice).toMatchObject({ status: 'SKIPPED', note: expect.stringContaining('no mailbox to send it from') });
@@ -133,7 +143,7 @@ describe('sending the e-mails to customers', () => {
   });
 
   it('goes out from the mailbox of whoever sends it again, not of the colleague who accepted without one', async () => {
-    const { orderId } = await orderAt(w, 'ACCEPTED');
+    const { orderId } = await accepted();
     await send();
     const [notice] = await listNotices(db, orderId);
     const colleague = await makeUser(['OPS'], 'Oscar Ops');
@@ -149,7 +159,7 @@ describe('sending the e-mails to customers', () => {
 
   it('waits while the CRM holds back from the mail service, and goes out afterwards', async () => {
     await mailbox(w.ops.id, 'olly@bluven.example');
-    const { orderId } = await orderAt(w, 'ACCEPTED');
+    const { orderId } = await accepted();
     const until = new Date(w.clock.current.getTime() + 20 * 60_000);
     await db.setting.create({ data: { key: 'mailPause', value: { until: until.toISOString(), strikes: 1, reason: 'Zoho asked the CRM to slow down' } } });
     expect(await send()).toEqual({ sent: 0, waiting: 0, stopped: 0 });
@@ -162,8 +172,8 @@ describe('sending the e-mails to customers', () => {
 
   it('says so on the order when something unforeseen goes wrong, and does not hold up the others', async () => {
     await mailbox(w.ops.id, 'olly@bluven.example');
-    const first = await orderAt(w, 'ACCEPTED', { externalId: 'n-1', email: 'one@example.com', phone: '0400 000 201' });
-    const second = await orderAt(w, 'ACCEPTED', { externalId: 'n-2', email: 'two@example.com', phone: '0400 000 202' });
+    const first = await accepted({ externalId: 'n-1', email: 'one@example.com', phone: '0400 000 201' });
+    const second = await accepted({ externalId: 'n-2', email: 'two@example.com', phone: '0400 000 202' });
     const works = outbox.api({ providerAccountId: 'acc' });
     const api = { send: async (account: string, mail: OutgoingMail) => (mail.to[0] === 'one@example.com' ? Promise.reject(new TypeError('not foreseen')) : works.send(account, mail)) } as unknown as MailApi;
     expect(await sendCustomerNotices(ctx, { apiFor: () => api })).toEqual({ sent: 1, waiting: 1, stopped: 0 });
@@ -173,7 +183,7 @@ describe('sending the e-mails to customers', () => {
 
   it('counts as sent once the customer has it, also when the copy cannot be filed', async () => {
     await mailbox(w.ops.id, 'olly@bluven.example');
-    const { orderId } = await orderAt(w, 'ACCEPTED');
+    const { orderId } = await accepted();
     // Reading the sent folder was faster: the copy is on the order already.
     const order = await db.order.findUniqueOrThrow({ where: { id: orderId } });
     await db.emailMessage.create({
@@ -188,7 +198,7 @@ describe('sending the e-mails to customers', () => {
 
   it('tries again later when the mail service cannot be reached, and gives up after the fourth time', async () => {
     await mailbox(w.ops.id, 'olly@bluven.example');
-    const { orderId } = await orderAt(w, 'ACCEPTED');
+    const { orderId } = await accepted();
     outbox.fail = new MailApiError('Zoho Mail answered 503', 503, true);
     expect(await send()).toEqual({ sent: 0, waiting: 1, stopped: 0 });
     expect((await listNotices(db, orderId))[0]).toMatchObject({ status: 'PENDING', note: expect.stringContaining('Trying again in 5 minutes') });
@@ -212,7 +222,7 @@ describe('sending the e-mails to customers', () => {
 
   it('asks for the mailbox to be connected again when the provider has withdrawn our access', async () => {
     await mailbox(w.ops.id, 'olly@bluven.example');
-    const { orderId } = await orderAt(w, 'ACCEPTED');
+    const { orderId } = await accepted();
     outbox.fail = new MailApiError('Zoho Mail answered 401 (INVALID_OAUTHTOKEN)', 401, false, true);
     expect(await send()).toEqual({ sent: 0, waiting: 0, stopped: 1 });
     expect((await db.emailAccount.findUniqueOrThrow({ where: { userId: w.ops.id } })).needsReconnect).toBe(true);
@@ -221,7 +231,7 @@ describe('sending the e-mails to customers', () => {
 
   it('sends nothing for an order that was cancelled in the meantime', async () => {
     await mailbox(w.ops.id, 'olly@bluven.example');
-    const { orderId } = await orderAt(w, 'ACCEPTED');
+    const { orderId } = await accepted();
     await cancelOrder(as(w.ops, w.clock), { orderId, note: 'The roof cannot take the panels.', refundStatus: 'PENDING' });
     expect(await send()).toEqual({ sent: 0, waiting: 0, stopped: 0 });
     expect(outbox.sent).toEqual([]);
@@ -230,7 +240,7 @@ describe('sending the e-mails to customers', () => {
 
   it('sends the dates when operations says so, with the dates as they stood then', async () => {
     await mailbox(w.ops.id, 'olly@bluven.example');
-    const { orderId } = await orderAt(w, 'ACCEPTED');
+    const { orderId } = await accepted();
     const ops = as(w.ops, w.clock);
     await send();
     await goodsFromStock(orderId);
@@ -250,7 +260,7 @@ describe('sending the e-mails to customers', () => {
   });
 
   it('sets everything aside on a server without customer e-mail, for operations to see on the order', async () => {
-    const { orderId } = await orderAt(w, 'ACCEPTED');
+    const { orderId } = await accepted();
     expect(await setAsideCustomerNotices(ctx)).toBe(1);
     expect((await listNotices(db, orderId))[0]).toMatchObject({ status: 'SKIPPED', note: expect.stringContaining('Customer e-mail is not set up on this server') });
     expect(await setAsideCustomerNotices(ctx)).toBe(0);

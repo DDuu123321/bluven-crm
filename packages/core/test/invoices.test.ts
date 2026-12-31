@@ -5,6 +5,7 @@ import { PDFDocument, PDFRawStream, decodePDFRawStream } from 'pdf-lib';
 import {
   DEFAULT_OPERATIONS_SETTINGS,
   NO_COMPANY_DETAILS,
+  acceptHandoff,
   askForBalance,
   cancelOrder,
   companyDetailsComplete,
@@ -34,11 +35,14 @@ import {
   markJobDone,
   openDocument,
   parseDateOnly,
+  pushOrder,
   reopenFinalPayment,
   retryNotice,
+  returnHandoff,
   sendInvoice,
   setHasRebate,
   setRebateApplied,
+  undoAcceptance,
   unprintable,
   updateCompanyDetails,
   updateOperationsSettings,
@@ -321,6 +325,34 @@ describe('invoices of an order', () => {
     expect((await listInvoices(ops())).rows).toMatchObject([{ number: 'INV-2026-00001', isVoid: false, sideState: 'CANCELLED' }]);
     await voidInvoice(fin(), { invoiceId: id, reason: 'The order was cancelled' });
     expect((await listInvoices(ops())).rows).toMatchObject([{ isVoid: true }]);
+  });
+
+  it('stands on the acceptance that confirmed the deposit it counts: that one is not taken back until the invoice is voided', async () => {
+    await company();
+    const { orderId, depositId } = await orderAt(w, 'ACCEPTED');
+    const deposit = () => db.deposit.findUniqueOrThrow({ where: { id: depositId! } });
+    const { id } = await makeInvoice(fin(), input(orderId));
+    w.clock.advanceMinutes(1);
+    await expect(undoAcceptance(ops(), { orderId })).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('Finance voids the invoice first.') });
+    expect(await deposit()).toMatchObject({ status: 'CONFIRMED' });
+    expect(await db.handoffPackage.findFirstOrThrow({ where: { orderId } })).toMatchObject({ decision: 'ACCEPTED' });
+    await voidInvoice(fin(), { invoiceId: id, reason: 'The order was accepted by mistake' });
+    expect(await undoAcceptance(ops(), { orderId })).toMatchObject({ depositUnconfirmed: true });
+    expect(await deposit()).toMatchObject({ status: 'PENDING' });
+
+    // An acceptance that confirmed nothing is taken back with the invoice standing: the deposit on it stays received.
+    w.clock.advanceMinutes(1);
+    await acceptHandoff(ops(), { orderId, depositReceived: true });
+    const next = await makeInvoice(fin(), input(orderId));
+    w.clock.advanceDays(1);
+    await returnHandoff(ops(), { orderId, reason: 'The customer wants a bigger battery.' });
+    await pushOrder(sam(), { orderId });
+    w.clock.advanceMinutes(5);
+    await acceptHandoff(ops(), { orderId, depositReceived: true });
+    w.clock.advanceMinutes(1);
+    expect(await undoAcceptance(ops(), { orderId })).toMatchObject({ depositUnconfirmed: false });
+    expect(await deposit()).toMatchObject({ status: 'CONFIRMED' });
+    expect(await db.invoice.findUniqueOrThrow({ where: { id: next.id } })).toMatchObject({ status: 'ISSUED' });
   });
 
   it('goes to the customer with the final payment on it once that is confirmed, also by finance', async () => {

@@ -461,6 +461,11 @@ model Order {
   cancelledAt  DateTime?
   cancelNote   String       @default("")
   refundStatus RefundStatus @default(NOT_REQUIRED)
+  /// What marking the job done, or cancelling the order, changed elsewhere, while that step stands:
+  /// the purchase order lines it sent to stock, what the lines of the list took from stock, the tasks
+  /// it closed and the submission it took out of operations' inbox. Taking the step back puts them
+  /// where they were. Null otherwise, and for an order closed before this was kept.
+  undo         Json?
 
   // ---- idle tracking (staff actions only)
   lastStaffActivityAt DateTime

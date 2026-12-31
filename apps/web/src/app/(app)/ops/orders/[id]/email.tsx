@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { getOrderDocuments, replySubject } from '@bluven/core';
+import { getOrderDocuments, noticeTakenBack, replySubject } from '@bluven/core';
 import { getMailPause, getOrderMail, getOwnMailbox, getOwnSignature, zohoSettings } from '@bluven/integrations';
 import { pageLanguage, t } from '#i18n';
 import { ActionButton, Modal } from '@/components/client';
@@ -100,7 +100,7 @@ export async function EmailTab({ o }: { o: OpsOrder }) {
               </ul>
             </div>
           )}
-          <NoticeList notices={view.notices} pausedUntil={mailPause?.until ?? null} retry={active ? (notice) => (notice.kind === 'INVOICE' ? null : retryNoticeAction.bind(null, notice.id)) : undefined} />
+          <NoticeList notices={view.notices} pausedUntil={mailPause?.until ?? null} retry={active ? (notice) => (notice.kind === 'INVOICE' || noticeTakenBack(notice.note) ? null : retryNoticeAction.bind(null, notice.id)) : undefined} />
         </Card>
       )}
     </div>

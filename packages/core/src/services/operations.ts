@@ -2,7 +2,7 @@
 // arranged, telling the customer the dates, marking the job as done, and closing it when the
 // final payment has arrived. The managers read all of it and change none of it. The salesperson
 // reads how far the job has got (services/status.ts) and collects a balance that was not paid.
-import type { Db, DbOrTx, OpsJob, Prisma, Tx } from '@bluven/db';
+import { Prisma, type Db, type DbOrTx, type OpsJob, type Tx } from '@bluven/db';
 import { inTx, nowOf, systemCtx, type Ctx, type UserActor } from '../context';
 import { getConfig } from '../config';
 import {
@@ -43,14 +43,15 @@ import { addActivity } from './activity';
 import { audit, diff } from './audit';
 import { createInstaller, type InstallerInput } from './installers';
 import { withJobLock } from './jobs';
-import { asksForBalance, customerAskedForBalance, getOperationsSettings, listNotices, queueNotice, type NoticeView, type OperationsSettings, type QueueOutcome } from './notices';
+import { THANK_YOU_TAKEN_BACK, afterNoticeDelay, asksForBalance, customerAskedForBalance, getOperationsSettings, listNotices, queueNotice, withdrawNotices, type NoticeView, type OperationsSettings, type QueueOutcome } from './notices';
 import { managerIds, notifyRoles, notifyUsers, userIdsWithRoles } from './notify';
 import { lockOrder, lockOrderForStaff, loadOrderState, orderHref, readsOpsSide, requireOrderView, syncOrderStage, type OrderState } from './orders';
 import { CERTIFICATE_DOC_TYPE, CURRENT_DOCUMENT } from './reference';
 import { fixJobPrices } from './costs';
 import { cleanupStaged, type StagedFile } from './documents';
 import { getCompanyDetails, holdInvoiceAfterFailure, resettleInvoice, settleInvoice } from './invoices';
-import { itemsOfJob, settleStockAtJobDone } from './joblist';
+import { itemsOfJob, settleStockAtJobDone, stepRecord, type StepRecord } from './joblist';
+import { itemsToReclaim, lockForReopening, reclaimGoods } from './reopen';
 import { keepStockForJobs } from './stockkeep';
 import { jobSupplies, loadJobSupply, supplyOfJob, type JobSupplyView } from './supply';
 import { completeSystemTasks } from './timeline';
@@ -304,12 +305,6 @@ export async function certificateOnFile(db: DbOrTx, orderId: string): Promise<bo
   return !!(await db.document.findFirst({ where: { orderId, type: { key: CERTIFICATE_DOC_TYPE }, ...CURRENT_DOCUMENT }, select: { id: true } }));
 }
 
-/**
- * How long the thank-you e-mail waits before it goes out. A job that was marked as done by
- * mistake can be put back in that time without the customer having been asked for money.
- */
-export const THANK_YOU_DELAY_MINUTES = 10;
-
 export interface ExpectedBalance {
   /** The total of the proposal the customer accepted. Null: the CRM does not know it. */
   totalCents: number | null;
@@ -418,9 +413,11 @@ export async function markJobDone(ctx: Ctx, input: JobDoneInput): Promise<void> 
     const items = await itemsOfJob(tx, order.id);
     // While the job still holds its goods: what it used leaves the warehouse, the rest is free stock.
     // What goes to stock does so at the moment written as the job done.
-    const stock = await settleStockAtJobDone(tx, ctx, order.id, now);
+    const { said: stock, released } = await settleStockAtJobDone(tx, ctx, order.id, now);
     const asked = input.balanceCents === undefined ? (await expectedBalance(tx, order.id)).balanceCents : input.balanceCents;
-    await tx.order.update({ where: { id: order.id }, data: { jobDoneAt: now, jobDoneById: actor.id } });
+    // What the step moved elsewhere is kept with it, for taking it back.
+    const record: StepRecord = { step: 'DONE', poLines: released, stock: [], tasks: [], handoffId: null, notices: [] };
+    await tx.order.update({ where: { id: order.id }, data: { jobDoneAt: now, jobDoneById: actor.id, undo: record as unknown as Prisma.InputJsonValue } });
     await tx.opsJob.update({
       where: { orderId: order.id },
       data: { balanceAskedCents: asked, balanceChaseAskedAt: null, balanceChaseAskedById: null, balancePaidSaidAt: null, balancePaidSaidById: null, balanceRemindedAt: null, rebateRemindedAt: null, updatedById: actor.id },
@@ -432,7 +429,7 @@ export async function markJobDone(ctx: Ctx, input: JobDoneInput): Promise<void> 
     const outcome = await queueNotice(tx, ctx, order.id, 'JOB_DONE', {
       values: balanceWords(order.orderNo, asked, dueOn, await getCompanyDetails(tx)),
       payload: { balance: asked === 0 ? 'none' : inWriting ? 'asked' : 'not_asked' },
-      sendAt: new Date(now.getTime() + THANK_YOU_DELAY_MINUTES * 60_000),
+      sendAt: afterNoticeDelay(now),
     });
     const customerIsAsked = outcome === 'queued' && inWriting;
     const unasked = NOBODY_ASKED[outcome === 'queued' ? 'SILENT' : outcome === 'off' ? 'OFF' : 'HELD'];
@@ -455,6 +452,71 @@ export async function markJobDone(ctx: Ctx, input: JobDoneInput): Promise<void> 
   });
   // What the job held and did not use is free stock again: the jobs that wait for it get it.
   await keepStockForJobs(ctx, freed);
+}
+
+export interface JobNotDone {
+  /** What became of the thank-you e-mail: held back before it went out, already with the customer, or there was none waiting. */
+  thankYou: 'HELD_BACK' | 'SENT' | 'NONE';
+}
+
+/**
+ * Operations takes "job done" back: it was the wrong job, or the installation is not finished
+ * after all. The job is being arranged again as it was. Its goods are held for it again: what it
+ * used is back on the shelf, and what was still on order for it comes in for it. Nothing is asked
+ * of the customer: the balance, the reminders and the salesperson's task to collect it are gone,
+ * and a thank-you e-mail that has not gone out does not go. One that has gone out cannot be
+ * recalled, and the result says so. Not once the final payment is recorded: that is taken back first.
+ */
+export async function markJobNotDone(ctx: Ctx, input: { orderId: string }): Promise<JobNotDone> {
+  const actor = requireOps(ctx);
+  // Read before anything is locked, to know which jobs to lock with this one.
+  const before = await ctx.db.order.findUnique({ where: { id: input.orderId }, select: { undo: true } });
+  const items = await itemsToReclaim(ctx.db, input.orderId, stepRecord(before?.undo, 'DONE'));
+  const result = await inTx(ctx.db, async (tx) => {
+    const locked = await lockForReopening(tx, input.orderId, items);
+    const order = await loadOrderState(tx, input.orderId);
+    if (!order || !order.firstPushedAt) throw new NotFoundError('Order not found.');
+    if (order.sideState !== 'NONE') throw new ConflictError(`This order is ${order.sideState === 'CANCELLED' ? 'cancelled' : 'not active'}.`);
+    if (order.stage === 'COMPLETED') throw new ConflictError('The final payment is recorded and the job is closed. Take the payment back first.');
+    if (order.stage !== 'INSTALLED') throw new ConflictError('This job is not marked as done.');
+    const was = await tx.order.findUniqueOrThrow({ where: { id: order.id }, select: { jobDoneAt: true, undo: true, opsJob: { select: { balanceAskedCents: true } } } });
+    const record = stepRecord(was.undo, 'DONE');
+    await tx.order.update({ where: { id: order.id }, data: { jobDoneAt: null, jobDoneById: null, undo: Prisma.DbNull } });
+    await tx.opsJob.update({
+      where: { orderId: order.id },
+      data: { balanceAskedCents: null, balanceChaseAskedAt: null, balanceChaseAskedById: null, balancePaidSaidAt: null, balancePaidSaidById: null, balanceRemindedAt: null, rebateRemindedAt: null, updatedById: actor.id },
+    });
+    // Nobody is to collect a balance that is not due.
+    await tx.task.updateMany({ where: { orderId: order.id, kind: 'BALANCE', status: 'OPEN' }, data: { status: 'CANCELLED' } });
+    const { withdrawn, sent } = await withdrawNotices(tx, order.id, 'JOB_DONE', THANK_YOU_TAKEN_BACK, was.jobDoneAt);
+    const thankYou: JobNotDone['thankYou'] = withdrawn > 0 ? 'HELD_BACK' : sent > 0 ? 'SENT' : 'NONE';
+    const stock = await reclaimGoods(tx, ctx, order.id, record, locked, 'A job that held these goods was marked as done by mistake, and is being arranged again.');
+    const told = thankYou === 'HELD_BACK' ? 'The thank-you e-mail had not gone out, and does not go.' : thankYou === 'SENT' ? 'The customer has already received the thank-you e-mail that asks for the balance.' : '';
+    await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'HANDOFF', summary: 'Job marked as not done after all', body: told });
+    if (stock.length > 0) await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'HANDOFF', summary: 'Stock after the job was opened again', body: stock.join('\n'), payload: { items: ['purchase'] }, opsSide: true });
+    await syncOrderStage(tx, ctx, order.id);
+    await audit(tx, ctx, {
+      action: 'ops.job_done_undone',
+      entityType: 'Order',
+      entityId: order.id,
+      orderId: order.id,
+      customerId: order.customerId,
+      summary: `${order.orderNo}: job marked as not done after all`,
+      before: { jobDoneAt: was.jobDoneAt, balanceAskedCents: was.opsJob?.balanceAskedCents ?? null },
+      after: { jobDoneAt: null, thankYou, stock },
+    });
+    await notifyUsers(tx, ctx, [order.ownerId, ...(await managerIds(tx))], {
+      type: 'ops.job_done_undone',
+      title: `${order.orderNo}: the installation is not done after all`,
+      body: thankYou === 'SENT' ? 'Operations took it back. The customer has already received the thank-you e-mail that asks for the balance: there is nothing to collect yet.' : 'Operations took it back. Nothing is asked of the customer for now.',
+      href: orderHref(order.id),
+      orderId: order.id,
+    });
+    return { thankYou };
+  });
+  // The job is served again like any job being arranged, and what it no longer claims goes to the others.
+  await keepStockForJobs(ctx, items);
+  return result;
 }
 
 export interface RebateInput {

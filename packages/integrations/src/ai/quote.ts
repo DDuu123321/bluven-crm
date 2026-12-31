@@ -442,7 +442,7 @@ export async function readQuoteNow(ctx: Ctx, model: AiModel, orderId: string): P
   const pkg = await ctx.db.handoffPackage.findFirst({ where: { orderId: order.id }, orderBy: { version: 'desc' }, select: { id: true, orderId: true, version: true, decision: true } });
   if (!pkg) throw new NotFoundError('This order has not been pushed to operations yet.');
   if (pkg.decision === 'RETURNED') throw new ConflictError('This order was sent back to sales. Its quote is read again when it comes back to operations.');
-  if (pkg.decision === 'WITHDRAWN') throw new ConflictError('This order was cancelled before operations decided on it.');
+  if (pkg.decision === 'WITHDRAWN') throw new ConflictError(order.sideState === 'CANCELLED' ? 'This order was cancelled before operations decided on it.' : 'Sales took this order back before operations decided on it. Its quote is read when it comes back to operations.');
   if (order.sideState !== 'NONE') throw new ConflictError(`This order is ${order.sideState === 'CANCELLED' ? 'cancelled' : order.sideState === 'ON_HOLD' ? 'on hold' : 'not active'}.`);
   const { reading, notRead } = await readFor(ctx, pkg, model, true);
   return { ...(await viewOf(ctx.db, reading)), filesNotRead: notRead };

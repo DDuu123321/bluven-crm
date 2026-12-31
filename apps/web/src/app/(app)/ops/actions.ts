@@ -22,6 +22,7 @@ import {
   linkJobLine,
   linkJobLineToNew,
   markJobDone,
+  markJobNotDone,
   markListChecked,
   markPurchaseArrived,
   markPurchasePaid,
@@ -38,6 +39,8 @@ import {
   setJobEquipment,
   setRebateApplied,
   setRebateReceived,
+  undoAcceptance,
+  undoReturn,
   takeBalanceBack,
   takeJobLineFromStock,
   undoPurchaseArrival,
@@ -72,6 +75,31 @@ export async function returnHandoffAction(orderId: string, formData: FormData): 
   if (!validArgs(orderId, formData)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
     await returnHandoff(ctx, { orderId, reason: str(formData, 'reason'), missing: list(formData, 'missing') });
+  });
+}
+
+/** The refusal, or the return to sales, was a mistake: the submission stands as it did. */
+export async function undoReturnAction(orderId: string): Promise<ActionResult> {
+  if (!validArgs(orderId)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await undoReturn(ctx, { orderId });
+    return { message: 'Taken back. The order is with operations again.' };
+  });
+}
+
+/** The acceptance was a mistake: the order waits for a decision again. */
+export async function undoAcceptanceAction(orderId: string): Promise<ActionResult> {
+  if (!validArgs(orderId)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    const { welcome } = await undoAcceptance(ctx, { orderId });
+    return {
+      message:
+        welcome === 'SENT'
+          ? 'The acceptance is taken back. The customer has already received the welcome e-mail: let them know.'
+          : welcome === 'HELD_BACK'
+            ? 'The acceptance is taken back. The welcome e-mail had not gone out, and does not go.'
+            : 'The acceptance is taken back.',
+    };
   });
 }
 
@@ -179,6 +207,22 @@ export async function markJobDoneAction(orderId: string, formData: FormData): Pr
   return runAction(async (ctx) => {
     await markJobDone(ctx, { orderId, balanceCents: money(formData, 'balance') });
     return { message: 'The job is marked as done.' };
+  });
+}
+
+/** The job is not done after all: it is being arranged again. */
+export async function markJobNotDoneAction(orderId: string): Promise<ActionResult> {
+  if (!validArgs(orderId)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    const { thankYou } = await markJobNotDone(ctx, { orderId });
+    return {
+      message:
+        thankYou === 'SENT'
+          ? 'The job is open again. The customer has already received the thank-you e-mail that asks for the balance: let them know.'
+          : thankYou === 'HELD_BACK'
+            ? 'The job is open again. The thank-you e-mail had not gone out, and does not go.'
+            : 'The job is open again.',
+    };
   });
 }
 

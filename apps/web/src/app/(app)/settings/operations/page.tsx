@@ -9,7 +9,7 @@ import { updateOperationsAction } from '../actions';
 export const generateMetadata = pageTitle('Operations and customer e-mails');
 
 const WHEN: Record<NoticeKind, string> = {
-  WELCOME: 'Goes out when operations accepts an order for the first time.',
+  WELCOME: 'Goes out a few minutes after operations accepts an order for the first time, so that an acceptance taken back in that time is never seen by the customer.',
   SCHEDULE: 'Goes out when operations presses “Send the dates to the customer”, once the installation date and the delivery are settled, and again whenever they send changed dates.',
   JOB_DONE: 'Goes out a few minutes after operations marks the job as done. It thanks the customer and asks for the balance: keep {{balance}} and {{payment_details}} in the text. Without {{balance}}, or with this e-mail switched off, nobody asks the customer, and the balance goes to the salesperson at once.',
   INVOICE: 'Goes out with the invoice as a PDF when the final payment is confirmed. Unticked, it never goes out by itself; finance can still send an invoice by hand, with this text.',

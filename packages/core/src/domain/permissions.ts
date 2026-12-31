@@ -36,7 +36,6 @@ export type Capability =
   | 'orders.create'
   | 'orders.assign'
   | 'leads.claim' // takes a lead nobody has yet for themselves
-  | 'orders.restoreLost'
   | 'leads.import'
   | 'dashboard.view'
   | 'audit.view'
@@ -61,7 +60,6 @@ export function can(u: Principal, capability: Capability): boolean {
     case 'leads.claim':
       return hasRole(u, 'SALES');
     case 'orders.assign':
-    case 'orders.restoreLost':
     case 'leads.import':
     case 'dashboard.view':
     case 'audit.view':

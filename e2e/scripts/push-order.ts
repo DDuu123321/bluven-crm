@@ -9,18 +9,19 @@ import { createDb } from '@bluven/db';
 import { E2E, type E2EState } from '../env';
 
 const orderId = process.argv[2];
-if (!orderId) throw new Error('Usage: push-order.ts <orderId>');
+const who = process.argv[3] ?? 'sam';
+if (!orderId || (who !== 'sam' && who !== 'alex')) throw new Error('Usage: push-order.ts <orderId> [sam|alex]');
 const pdf = (label: string): Buffer => Buffer.from(`%PDF-1.4\n% ${label}\n1 0 obj << >> endobj\ntrailer << >>\n%%EOF\n`);
 
 const db = createDb(E2E.databaseUrl);
 const state = JSON.parse(readFileSync(E2E.stateFile, 'utf8')) as E2EState;
-const as = async (who: 'sam') => {
+const as = async (who: 'sam' | 'alex') => {
   const u = await db.user.findUniqueOrThrow({ where: { email: state.users[who].email } });
   return userCtx(db, { id: u.id, name: u.name, email: u.email, roles: u.roles });
 };
 const staged = (data: Buffer, name: string) => stageUpload(Readable.from([data]), name);
 
-const sam = await as('sam');
+const sam = await as(who);
 if (!(await db.order.findUniqueOrThrow({ where: { id: orderId }, select: { openedAt: true } })).openedAt) {
   const origin = await db.leadOrigin.findFirstOrThrow({ where: { isActive: true }, orderBy: { sortOrder: 'asc' } });
   await openJob(sam, { orderId, leadOriginId: origin.id });

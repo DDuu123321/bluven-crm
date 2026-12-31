@@ -254,6 +254,8 @@ function waitingFor(n: NoticeView, pausedUntil: Date | null): string {
   const now = Date.now();
   if (pausedUntil && pausedUntil.getTime() > now) return t('On hold until {date}, because the CRM is not getting through to the mail service. It goes out by itself once that works again.', { date: fmtDateTime(pausedUntil) });
   if (n.dueAt && now - n.dueAt.getTime() > 10 * 60_000) return t('This should have gone out by now. Ask an administrator to look under Administration, “Email”, and at the server’s log.');
+  // It waits on purpose: the step it follows can still be taken back, and then it does not go.
+  if (n.dueAt && n.dueAt.getTime() - now > 2 * 60_000) return t('Goes out {date}. Until then the step it follows can be taken back, and it does not go.', { date: fmtDateTime(n.dueAt) });
   return t('Goes out within a minute or two. This page shows it by itself.');
 }
 

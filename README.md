@@ -9,11 +9,13 @@ proposal by e-mail → deposit → push to operations → operations accept the 
 deposit has arrived) or refuse it, check the list of what the customer bought (read from the quote
 by the assistant), order what the warehouses do not hold (what is free on a shelf is kept for the
 job by the CRM itself), book the electrician and the date once the goods are in, and mark the job as done → the
-certificate of compliance goes on file and sales is asked to collect the balance → final payment,
-job closed, tax invoice sent. The customer is written to automatically at four points. From the push onwards the
-salesperson sees the order's stage and its turning points, not what operations arrange.
+customer is thanked and asked for the balance, which goes to the salesperson to collect when it is
+not paid by its day; the certificate of compliance goes on file meanwhile → final payment,
+job closed, tax invoice sent. The customer is written to automatically at four points. After the
+handover the salesperson reads how the job stands, not what operations write or what it costs.
+A step taken by mistake is taken back where it was taken.
 
-**Status (30 December 2026):** the flow is built, and it was deployed on Railway on 20 December; the
+**Status (31 December 2026):** the flow is built, and it was deployed on Railway on 20 December; the
 system is not in use yet. Since 21 December it answers at `https://crm.bluven.com.au`. The
 deployment step still lacks the backups of the database and the disk, a restore drill and a
 spending alert.
@@ -39,8 +41,14 @@ spending alert.
   order can say when its goods are expected. The pricing page fills in sizes and purchase prices
   from the equipment chosen. Free stock is kept for the jobs that wait for it by the CRM itself,
   the job accepted first before the others, so that only what stock does not cover is left to
-  order; a person can still decide a line by hand. Still to come from the same request: a way
-  back from every step, a workbench per role and the pages laid out anew.
+  order; a person can still decide a line by hand. On 31 December the steps got their way back:
+  a push is withdrawn by the salesperson; a refusal, a return to sales, an acceptance and "job
+  done" are taken back by operations; a cancellation by whoever could cancel; a refund marked as
+  paid is set back by finance; a lost order is restored by its salesperson. The goods of a job
+  that is open again come back to it, and the e-mails that follow an acceptance and a job done
+  wait ten minutes, so that a step taken back in that time is never seen by the customer. Still
+  to come from the same request: the way back for the steps on goods (a list marked as checked,
+  goods sent to the site or written off), a workbench per role and the pages laid out anew.
 - **Deployed on Railway on 20 December:** in a project of its own, on the Hobby plan, in Southeast
   Asia, from the `main` branch. On the temporary address: the four start-up markers, the first
   admin, sign-in and password change, the audit log with the right visitor address, a lead, uploads

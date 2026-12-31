@@ -1,0 +1,218 @@
+import { expect, test, type Page } from '@playwright/test';
+import { E2E } from '../env';
+import { expectSaid, expectStage, openTab, runScript, shot, signIn, state } from './helpers';
+
+// A click on the wrong order, or on the wrong button: every step that moves an order on is taken
+// back where it was taken, by whoever took it. The salesperson withdraws a push and restores an
+// order marked as lost; operations take back a refusal, an acceptance, "job done" and a
+// cancellation; finance sets a refund back. What a step did by itself goes with it: the e-mail
+// that follows it waits ten minutes, and does not go once the step is taken back.
+test.describe.configure({ mode: 'serial' });
+
+const lead = { externalId: 'undo-1', firstName: 'Uma', lastName: 'Undo', phone: '0415 222 333', email: 'uma.undo@example.com', address: '5 Mistake Ln', suburb: 'Ryde', state: 'NSW', postcode: '2112', components: ['Solar'], notes: '' };
+const other = { ...lead, externalId: 'undo-2', firstName: 'Lena', lastName: 'Lost', phone: '0415 444 555', email: 'lena.lost@example.com', address: '7 Second Thought St' };
+let orderId = '';
+let orderNo = '';
+
+/** The next question the browser asks ("Take … back?") is answered with yes. */
+const yes = (page: Page) => page.once('dialog', (dialog) => void dialog.accept());
+const notices = (page: Page) => page.locator('section').filter({ has: page.getByRole('heading', { name: 'E-mails to the customer' }) });
+
+/** A new enquiry arrives from the website and a manager gives it to Alex. */
+async function leadForAlex(browser: Parameters<typeof signIn>[0], l: typeof lead): Promise<void> {
+  const res = await fetch(`${E2E.baseURL}/api/intake/leads`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${state().intakeToken}` }, body: JSON.stringify({ leads: [l] }) });
+  expect(res.status).toBe(200);
+  const manager = await signIn(browser, 'manager');
+  await manager.page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /Unassigned leads/ }).click();
+  const name = `${l.firstName} ${l.lastName}`;
+  await manager.page.getByLabel(`Select ${name}`).check();
+  const alex = (await manager.page.getByLabel('Assign selected to').locator('option').allTextContents()).find((text) => text.startsWith('Alex Sales'))!;
+  await manager.page.getByLabel('Assign selected to').selectOption({ label: alex });
+  await manager.page.getByRole('button', { name: 'Assign', exact: true }).click();
+  await expect(manager.page.getByLabel(`Select ${name}`)).toHaveCount(0);
+  await manager.context.close();
+}
+
+test('the salesperson takes a push back, and pushes again when the order is ready', async ({ browser }) => {
+  await leadForAlex(browser, lead);
+  const { context, page } = await signIn(browser, 'alex');
+  await page.getByRole('link', { name: 'Uma Undo' }).click();
+  await page.waitForURL(/\/orders\/ord_/);
+  orderId = page.url().split('?')[0]!.split('/').pop()!;
+  expect(runScript('push-order.ts', [orderId, 'alex'])).toMatchObject({ version: 1 });
+
+  await page.goto(`/orders/${orderId}?tab=handoff`);
+  await expectStage(page, 'Pushed to Ops');
+  orderNo = (await page.locator('h1').innerText()).match(/BLV-\d{4}-\d+/)![0];
+  await expect(page.getByText('Waiting for operations to accept it.', { exact: false })).toBeVisible();
+  await shot(page, '74-push-can-be-withdrawn');
+  yes(page);
+  await page.getByRole('button', { name: 'Withdraw the push' }).click();
+  await expectSaid(page, 'Taken back. Operations has been told.');
+  // The order is the salesperson's again, as it was before the push.
+  await expectStage(page, 'Deposit paid');
+  const first = page.getByRole('listitem').filter({ hasText: 'Submission 1' });
+  await expect(first.getByText('Withdrawn', { exact: true })).toBeVisible();
+  await expect(first.getByText(/withdrawn .+ by Alex Sales/)).toBeVisible();
+
+  // Operations no longer has it to decide, and is told where it went.
+  const ops = await signIn(browser, 'ops');
+  await ops.page.goto(`/ops/orders/${orderId}`);
+  await expect(ops.page.getByText('Sales took this order back before a decision was made on it.', { exact: false })).toBeVisible();
+  await expect(ops.page.getByRole('button', { name: 'Accept order' })).toHaveCount(0);
+  await ops.context.close();
+
+  await page.getByRole('button', { name: 'Push to operations' }).click();
+  await expectStage(page, 'Pushed to Ops');
+  await expect(page.getByText('Submission 2').first()).toBeVisible();
+  await context.close();
+});
+
+test('operations take a refusal back, and an acceptance with the welcome that had not gone out', async ({ browser }) => {
+  const { context, page } = await signIn(browser, 'ops');
+  await page.goto(`/ops/orders/${orderId}`);
+
+  // ---- refused by mistake
+  await page.getByRole('button', { name: 'Refuse' }).click();
+  const refuse = page.getByRole('dialog');
+  await refuse.getByLabel('Why do you refuse it?').fill('The proposal on file is for a different address.');
+  await refuse.getByRole('button', { name: 'Refuse' }).click();
+  await expectStage(page, 'Returned by Ops');
+  await expect(page.getByRole('button', { name: 'Take the refusal back' })).toBeVisible();
+  await shot(page, '75-refusal-can-be-taken-back');
+  yes(page);
+  await page.getByRole('button', { name: 'Take the refusal back' }).click();
+  await expectSaid(page, 'Taken back. The order is with operations again.');
+  await expectStage(page, 'Pushed to Ops');
+
+  // ---- accepted by mistake: the welcome waits ten minutes, so the customer has not heard of it
+  await page.getByRole('button', { name: 'Accept order' }).click();
+  const accept = page.getByRole('dialog');
+  await expect(accept.getByText('the customer gets the welcome e-mail, which goes out in 10 minutes', { exact: false })).toBeVisible();
+  await accept.getByLabel(/^The deposit of .* has arrived in the account$/).check();
+  await accept.getByRole('button', { name: 'Accept order' }).click();
+  await expectStage(page, 'With operations');
+  await page.goto(`/ops/orders/${orderId}?tab=email`);
+  await expect(notices(page).getByText('On its way')).toBeVisible();
+  await expect(notices(page).getByText(/^Goes out .+\. Until then the step it follows can be taken back, and it does not go\./)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Not accepted after all' })).toBeVisible();
+  await shot(page, '76-acceptance-can-be-taken-back');
+  yes(page);
+  await page.getByRole('button', { name: 'Not accepted after all' }).click();
+  await expectSaid(page, 'The acceptance is taken back. The welcome e-mail had not gone out, and does not go.');
+  await expectStage(page, 'Pushed to Ops');
+  // The welcome is held back for good: nobody can send it from here.
+  await page.goto(`/ops/orders/${orderId}?tab=email`);
+  await expect(notices(page).getByText('Not sent', { exact: true })).toBeVisible();
+  await expect(notices(page).getByText('Operations took the acceptance of the order back before this went out.')).toBeVisible();
+  await expect(notices(page).getByRole('button', { name: 'Send again' })).toHaveCount(0);
+
+  // The salesperson sees that the deposit is not confirmed after all.
+  const alex = await signIn(browser, 'alex');
+  await alex.page.goto(`/orders/${orderId}`);
+  await expectStage(alex.page, 'Pushed to Ops');
+  await alex.context.close();
+
+  // ---- accepted for good: a new welcome is written
+  await page.getByRole('button', { name: 'Accept order' }).click();
+  await accept.getByLabel(/^The deposit of .* has arrived in the account$/).check();
+  await accept.getByRole('button', { name: 'Accept order' }).click();
+  await expectStage(page, 'With operations');
+  await page.goto(`/ops/orders/${orderId}?tab=email`);
+  await expect(notices(page).getByText('On its way')).toHaveCount(1);
+  await expect(notices(page).getByText('Not sent', { exact: true })).toHaveCount(1);
+  await context.close();
+});
+
+test('operations take "job done" back, and a cancellation, and finance a refund marked as paid', async ({ browser }) => {
+  const { context, page } = await signIn(browser, 'ops');
+  await page.goto(`/ops/orders/${orderId}`);
+
+  // ---- done by mistake
+  await page.getByRole('button', { name: 'Job done' }).click();
+  const done = page.getByRole('dialog');
+  await done.getByRole('button', { name: 'Job done' }).click();
+  await expectSaid(page, 'The job is marked as done.');
+  await expectStage(page, 'Installed, balance due');
+  await expect(page.getByRole('button', { name: 'Not done after all' })).toBeVisible();
+  await shot(page, '77-job-done-can-be-taken-back');
+  yes(page);
+  await page.getByRole('button', { name: 'Not done after all' }).click();
+  await expectSaid(page, 'The job is open again. The thank-you e-mail had not gone out, and does not go.');
+  await expectStage(page, 'With operations');
+  await expect(page.getByRole('button', { name: 'Job done' })).toBeVisible();
+  await page.goto(`/ops/orders/${orderId}?tab=email`);
+  await expect(notices(page).getByText('The job was marked as not done after all before this went out.')).toBeVisible();
+
+  // ---- cancelled by mistake
+  await page.getByRole('button', { name: 'Cancel order' }).click();
+  const cancel = page.getByRole('dialog');
+  await cancel.getByLabel('Why is the order being cancelled?').fill('Cancelled the wrong job.');
+  await cancel.getByLabel('Deposit refund').selectOption({ label: 'Refund to be paid (finance will be notified)' });
+  await cancel.getByRole('button', { name: 'Cancel order' }).click();
+  await expect(page.getByText('This order was cancelled')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Take the cancellation back' })).toBeVisible();
+  // Nothing goes to the customer of a cancelled order: the welcome that was waiting is held back.
+  await expect(notices(page).getByText('The order was cancelled before this went out.')).toBeVisible();
+  await shot(page, '78-cancellation-can-be-taken-back');
+
+  // ---- finance marks the refund as paid, on the wrong order
+  const fin = await signIn(browser, 'fin');
+  await fin.page.goto('/finance?tab=refunds');
+  const toPay = fin.page.getByRole('row').filter({ hasText: orderNo });
+  yes(fin.page);
+  await toPay.getByRole('button', { name: 'Mark as refunded' }).click();
+  await expectSaid(fin.page, 'Marked as refunded. It is listed below, where it can be set back.');
+  const refunded = fin.page.locator('section').filter({ has: fin.page.getByRole('heading', { name: 'Refunded', exact: true }) });
+  await expect(refunded.getByRole('row').filter({ hasText: orderNo }).getByRole('button', { name: 'Not refunded after all' })).toBeVisible();
+  await shot(fin.page, '79-refund-can-be-set-back');
+  // While the money counts as paid back, the order stays cancelled.
+  await page.reload();
+  await expect(page.getByText('The deposit is marked as refunded, so the order stays cancelled.', { exact: false })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Take the cancellation back' })).toHaveCount(0);
+  yes(fin.page);
+  await refunded.getByRole('row').filter({ hasText: orderNo }).getByRole('button', { name: 'Not refunded after all' }).click();
+  await expectSaid(fin.page, 'Set back: the refund is to be paid.');
+  await expect(fin.page.getByRole('row').filter({ hasText: orderNo }).getByRole('button', { name: 'Mark as refunded' })).toBeVisible();
+
+  // ---- and the cancellation is taken back: the job is where it was, and no refund is owed
+  await page.reload();
+  yes(page);
+  await page.getByRole('button', { name: 'Take the cancellation back' }).click();
+  // The welcome was still waiting its ten minutes when the order was cancelled. It goes after all.
+  await expectSaid(page, 'The order is open again. What was on its way to the customer when it was cancelled goes out in a few minutes.');
+  await expectStage(page, 'With operations');
+  await expect(page.getByText('This order was cancelled')).toHaveCount(0);
+  await page.goto(`/ops/orders/${orderId}?tab=email`);
+  await expect(notices(page).getByText('On its way')).toHaveCount(1);
+  await expect(notices(page).getByText('The order was cancelled before this went out.')).toHaveCount(0);
+  await page.goto(`/ops/orders/${orderId}`);
+  await fin.page.reload();
+  await expect(fin.page.getByRole('row').filter({ hasText: orderNo })).toHaveCount(0);
+  await fin.context.close();
+
+  // All of it is on the order's timeline.
+  await openTab(page, 'Timeline');
+  for (const entry of ['Refusal taken back by operations', 'Acceptance taken back by operations', 'Job marked as not done after all', 'Cancellation taken back: the order is open again']) {
+    await expect(page.getByText(entry, { exact: true }).first()).toBeVisible();
+  }
+  await context.close();
+});
+
+test('the salesperson restores an order they marked as lost', async ({ browser }) => {
+  await leadForAlex(browser, other);
+  const { context, page } = await signIn(browser, 'alex');
+  await page.getByRole('link', { name: 'Lena Lost' }).click();
+  await page.waitForURL(/\/orders\/ord_/);
+  await page.getByRole('button', { name: 'Mark as lost' }).click();
+  const lost = page.getByRole('dialog');
+  await lost.getByLabel('Reason').selectOption({ index: 1 });
+  await lost.getByRole('button', { name: 'Mark as lost' }).click();
+  await expect(page.getByText(/^Lost: /)).toBeVisible();
+  // It was the wrong order: whoever marked it puts it back, without waiting for a manager.
+  await page.getByRole('button', { name: 'Restore' }).click();
+  await expectSaid(page, 'The order is open again.');
+  await expect(page.getByText(/^Lost: /)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Mark as lost' })).toBeVisible();
+  await context.close();
+});

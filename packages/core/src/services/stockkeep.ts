@@ -135,13 +135,13 @@ export async function stockToKeep(db: DbOrTx): Promise<KeptForJobs> {
 
 /**
  * The open jobs with a line the CRM keeps stock for that takes one of the given items at the
- * warehouse. Whoever is about to take units off that shelf locks these jobs first, before the
- * items, and hands what was locked to giveBackKeptStock.
+ * warehouse, or at any warehouse when none is given. Whoever is about to take units off that shelf
+ * locks these jobs first, before the items, and hands what was locked to giveBackKeptStock.
  */
-export async function jobsKeptFor(db: DbOrTx, equipmentIds: readonly string[], warehouseId: string): Promise<string[]> {
+export async function jobsKeptFor(db: DbOrTx, equipmentIds: readonly string[], warehouseId?: string): Promise<string[]> {
   if (equipmentIds.length === 0) return [];
   const rows = await db.jobEquipment.findMany({
-    where: { equipmentId: { in: [...equipmentIds] }, stockWarehouseId: warehouseId, fromStock: { gt: 0 }, stockByHand: false, kind: 'GOODS', order: OPEN_JOB },
+    where: { equipmentId: { in: [...equipmentIds] }, ...(warehouseId ? { stockWarehouseId: warehouseId } : { stockWarehouseId: { not: null } }), fromStock: { gt: 0 }, stockByHand: false, kind: 'GOODS', order: OPEN_JOB },
     select: { orderId: true },
     distinct: ['orderId'],
   });
@@ -154,12 +154,12 @@ export async function jobsKeptFor(db: DbOrTx, equipmentIds: readonly string[], w
  * decides, and never units that have left the shelf. Each job is told on its timeline why, and
  * operations hears of every job that has to order again. Returns how many came back; the caller
  * refuses its step when that is not enough. Run with the item locked, and the jobs of `locked`
- * locked before it.
+ * locked before it. `notFrom` is a job that is not asked: the one the units are wanted for.
  */
-export async function giveBackKeptStock(tx: Tx, ctx: Ctx, input: { equipmentId: string; warehouseId: string; short: number; why: string }, locked: ReadonlySet<string>): Promise<number> {
+export async function giveBackKeptStock(tx: Tx, ctx: Ctx, input: { equipmentId: string; warehouseId: string; short: number; why: string; notFrom?: string }, locked: ReadonlySet<string>): Promise<number> {
   if (!(input.short > 0)) return 0;
   const rows = await tx.jobEquipment.findMany({
-    where: { equipmentId: input.equipmentId, stockWarehouseId: input.warehouseId, fromStock: { gt: 0 }, stockByHand: false, kind: 'GOODS', order: OPEN_JOB },
+    where: { equipmentId: input.equipmentId, stockWarehouseId: input.warehouseId, fromStock: { gt: 0 }, stockByHand: false, kind: 'GOODS', order: OPEN_JOB, ...(input.notFrom ? { orderId: { not: input.notFrom } } : {}) },
     select: { id: true, orderId: true, fromStock: true, text: true, equipment: { select: { name: true } }, order: { select: { orderNo: true, customerId: true, opsJob: { select: { createdAt: true } } } } },
   });
   if (rows.length === 0) return 0;

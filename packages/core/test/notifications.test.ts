@@ -11,8 +11,8 @@ const TYPES: Record<NotificationKind, string[]> = {
   idle: ['order.idle_owner', 'order.idle_manager', 'order.idle_returned'],
   email: ['mail.received', 'mail.reconnect', 'mail.unplaced', 'mail.unreadable', 'mail.notice_failed'],
   support: ['support.new', 'support.message', 'support.note', 'support.passed', 'support.closed'],
-  deposits: ['deposit.received', 'deposit.gateway', 'payment.final', 'refund.pending', 'refund.updated', 'order.cancelled'],
-  handoff: ['handoff.pushed', 'handoff.returned', 'handoff.accepted', 'handoff.withdrawn', 'ops.certificate', 'ops.job_done', 'ops.rebate_due', 'ops.balance_due', 'ops.balance_chase'],
+  deposits: ['deposit.received', 'deposit.gateway', 'deposit.unconfirmed', 'payment.final', 'refund.pending', 'refund.updated', 'refund.cancelled', 'order.cancelled', 'order.uncancelled'],
+  handoff: ['handoff.pushed', 'handoff.returned', 'handoff.accepted', 'handoff.withdrawn', 'handoff.return_undone', 'handoff.accept_undone', 'handoff.restored', 'ops.certificate', 'ops.job_done', 'ops.job_done_undone', 'ops.rebate_due', 'ops.balance_due', 'ops.balance_chase'],
   tasks: ['task.due', 'order.hold_ended'],
   documents: ['retention.reminder', 'retention.overdue', 'retention.auto_deleted', 'bill.address_differs'],
   pylon: ['pylon.signed', 'pylon.accepted', 'pylon.conflict', 'pylon.event_failed', 'pylon.unreachable', 'pylon.payment_not_applied', 'pylon.signed_not_applied', 'pylon.signed_other_version'],
@@ -45,8 +45,8 @@ describe('notification kinds', () => {
     await db.notification.updateMany({ where: { userId: sam.id, type: 'task.due' }, data: { readAt: new Date() } });
     const counts = await notificationKindCounts(as(sam));
     expect(counts.map((c) => c.kind)).toEqual([...NOTIFICATION_KINDS]);
-    // Four read out of nine: the kind takes in what operations does after accepting an order as well.
-    expect(counts.find((c) => c.kind === 'handoff')).toEqual({ kind: 'handoff', total: 9, unread: 5 });
+    // Seven read out of thirteen: the kind takes in what operations does after accepting an order as well.
+    expect(counts.find((c) => c.kind === 'handoff')).toEqual({ kind: 'handoff', total: 13, unread: 6 });
     expect(counts.find((c) => c.kind === 'tasks')).toEqual({ kind: 'tasks', total: 2, unread: 1 });
     expect((await listNotifications(as(sam), { kind: 'tasks', unreadOnly: true })).map((n) => n.type)).toEqual(['order.hold_ended']);
     // A kind without notifications is not offered as a filter.

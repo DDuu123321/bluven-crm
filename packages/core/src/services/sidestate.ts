@@ -1,5 +1,5 @@
 // Lost, on hold and cancelled: the side states that run alongside the main stages.
-import type { RefundStatus, Tx } from '@bluven/db';
+import { Prisma, type RefundStatus, type Tx } from '@bluven/db';
 import { inTx, nowOf, type Ctx } from '../context';
 import { getConfig } from '../config';
 import { can, canCancel, canHold, canMarkLost, canRestore, canResume, formatDateOnly, hasRole, isManager, isOrderStaff, isWithOperations, orderViewFor, todayDateOnly } from '../domain';
@@ -7,7 +7,9 @@ import { ConflictError, FieldErrors, ForbiddenError, NotFoundError, ValidationEr
 import { newId } from '../ids';
 import { addActivity } from './activity';
 import { audit } from './audit';
-import { itemsOfJob, releaseStockOfCancelledJob } from './joblist';
+import { itemsOfJob, releaseStockOfCancelledJob, stepRecord, type StepRecord } from './joblist';
+import { itemsToReclaim, lockForReopening, reclaimGoods } from './reopen';
+import { HELD_BY_CANCELLATION, afterNoticeDelay, requeueNotices } from './notices';
 import { managerIds, notifyRoles, notifyUsers } from './notify';
 import { accessFacts, lockOrder, lockOrderForStaff, loadOrderState, orderHref, syncOrderStage, touchStaffActivity, type OrderState } from './orders';
 import { keepStockForJobs } from './stockkeep';
@@ -16,8 +18,11 @@ function ensure(check: { ok: true } | { ok: false; reason: string }): void {
   if (!check.ok) throw new ConflictError(check.reason);
 }
 
-async function cancelOpenTasks(tx: Tx, orderId: string): Promise<void> {
+/** Closes the tasks that are open on an order. Returns which, for a step that may be taken back. */
+async function cancelOpenTasks(tx: Tx, orderId: string): Promise<string[]> {
+  const open = await tx.task.findMany({ where: { orderId, status: 'OPEN' }, select: { id: true } });
   await tx.task.updateMany({ where: { orderId, status: 'OPEN' }, data: { status: 'CANCELLED' } });
+  return open.map((t) => t.id);
 }
 
 export async function markLost(ctx: Ctx, input: { orderId: string; reasonId: string; note?: string }): Promise<void> {
@@ -48,9 +53,11 @@ export async function markLost(ctx: Ctx, input: { orderId: string; reasonId: str
   });
 }
 
-/** Managers only: brings a lost order back to life in the stage it was in. */
+/**
+ * Brings a lost order back to life in the stage it was in: it was marked by mistake, or the
+ * customer comes back. Its salesperson can, and a manager.
+ */
 export async function restoreLost(ctx: Ctx, input: { orderId: string }): Promise<void> {
-  if (ctx.actor.kind === 'user' && !can(ctx.actor, 'orders.restoreLost')) throw new ForbiddenError('Only a manager can restore a lost order.');
   await inTx(ctx.db, async (tx) => {
     const order = await lockOrderForStaff(tx, ctx, input.orderId);
     ensure(canRestore(order));
@@ -179,8 +186,8 @@ export const REFUND_LABEL: Record<RefundStatus, string> = {
 };
 
 /**
- * Who may cancel: the salesperson or a manager while the order is still theirs; once operations
- * has accepted it, operations or a manager.
+ * Who may cancel, and take a cancellation back: the salesperson or a manager while the order is
+ * still theirs; once operations has accepted it, operations or a manager.
  */
 async function lockOrderForCancel(tx: Tx, ctx: Ctx, orderId: string): Promise<OrderState> {
   await lockOrder(tx, orderId);
@@ -189,7 +196,7 @@ async function lockOrderForCancel(tx: Tx, ctx: Ctx, orderId: string): Promise<Or
   if (ctx.actor.kind !== 'user') return order;
   if (!orderViewFor(ctx.actor, accessFacts(order))) throw new NotFoundError('Order not found.');
   if (isWithOperations(order.stage)) {
-    if (!isManager(ctx.actor) && !can(ctx.actor, 'ops.handoffs')) throw new ForbiddenError('Operations has accepted this order. Only operations or a manager can cancel it now.');
+    if (!isManager(ctx.actor) && !can(ctx.actor, 'ops.handoffs')) throw new ForbiddenError('Operations has accepted this order. Only operations or a manager can do this now.');
   } else if (!isOrderStaff(ctx.actor, order)) {
     throw new ForbiddenError('Only the salesperson for this order or a manager can do this.');
   }
@@ -220,15 +227,18 @@ export async function cancelOrder(ctx: Ctx, input: { orderId: string; note: stri
       });
     }
     // Nothing more goes to the customer by itself.
-    await tx.customerNotice.updateMany({ where: { orderId: order.id, status: 'PENDING' }, data: { status: 'SKIPPED', nextAttemptAt: null, note: 'The order was cancelled before this went out.' } });
+    const waiting = (await tx.customerNotice.findMany({ where: { orderId: order.id, status: 'PENDING' }, select: { id: true } })).map((n) => n.id);
+    if (waiting.length > 0) await tx.customerNotice.updateMany({ where: { id: { in: waiting }, status: 'PENDING' }, data: { status: 'SKIPPED', nextAttemptAt: null, note: HELD_BY_CANCELLATION } });
     // Whatever stage it is in now: what operations took from stock or ordered for it is not for this
     // job any more. What goes to stock does so at the moment written as the cancellation.
-    const stock = await releaseStockOfCancelledJob(tx, ctx, order.id, now);
+    const { said: stock, released, stock: taken } = await releaseStockOfCancelledJob(tx, ctx, order.id, now);
+    const tasks = await cancelOpenTasks(tx, order.id);
+    // What the step moved elsewhere is kept with it, for taking it back.
+    const record: StepRecord = { step: 'CANCELLED', poLines: released, stock: taken, tasks, handoffId: pending?.id ?? null, notices: waiting };
     await tx.order.update({
       where: { id: order.id },
-      data: { sideState: 'CANCELLED', cancelledAt: now, cancelNote: note, refundStatus: refundStatus!, onHoldUntil: null },
+      data: { sideState: 'CANCELLED', cancelledAt: now, cancelNote: note, refundStatus: refundStatus!, onHoldUntil: null, undo: record as unknown as Prisma.InputJsonValue },
     });
-    await cancelOpenTasks(tx, order.id);
     if (stock.length > 0) {
       await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'HANDOFF', summary: 'Stock after the cancellation', body: stock.join('\n'), payload: { items: ['purchase'] }, opsSide: true });
     }
@@ -282,6 +292,85 @@ export async function cancelOrder(ctx: Ctx, input: { orderId: string; note: stri
   });
   // What the order held is free stock again: the jobs that wait for it get it.
   await keepStockForJobs(ctx, freed);
+}
+
+export interface CancellationUndone {
+  /** How many e-mails to the customer that the cancellation held back go out after all. */
+  notices: number;
+}
+
+/**
+ * Takes a cancellation back: it was the wrong order, or the customer goes ahead after all. Whoever
+ * could cancel it can. The order stands where it stood: the tasks the cancellation closed are open
+ * again, it is back in operations' inbox if it was taken out of there, its goods come back to it
+ * as far as they are still there, and the e-mails to the customer that were waiting to go out when
+ * it was cancelled go after all, after the wait that follows a step. Not once the deposit is
+ * marked as refunded: then the money has gone back, and finance sets that right first if it has not.
+ */
+export async function restoreCancelled(ctx: Ctx, input: { orderId: string }): Promise<CancellationUndone> {
+  // Read before anything is locked, to know which jobs to lock with this one.
+  const before = await ctx.db.order.findUnique({ where: { id: input.orderId }, select: { undo: true } });
+  const items = await itemsToReclaim(ctx.db, input.orderId, stepRecord(before?.undo, 'CANCELLED'));
+  const result = await inTx(ctx.db, async (tx) => {
+    const locked = await lockForReopening(tx, input.orderId, items);
+    const order = await lockOrderForCancel(tx, ctx, input.orderId);
+    if (order.sideState !== 'CANCELLED') throw new ConflictError('This order is not cancelled.');
+    const was = await tx.order.findUniqueOrThrow({ where: { id: order.id }, select: { cancelledAt: true, cancelNote: true, refundStatus: true, undo: true, opsJob: { select: { orderId: true } } } });
+    if (was.refundStatus === 'REFUNDED') throw new ConflictError('The deposit is marked as refunded. If it was not paid back, finance sets that right first.');
+    const record = stepRecord(was.undo, 'CANCELLED');
+    const now = nowOf(ctx);
+    await tx.order.update({ where: { id: order.id }, data: { sideState: 'NONE', cancelledAt: null, cancelNote: '', refundStatus: 'NOT_REQUIRED', undo: Prisma.DbNull, lastStaffActivityAt: now, idleLevel: 0 } });
+    // Back in operations' inbox, if the cancellation took it out of there and nothing was pushed since.
+    const withdrawn = record?.handoffId ? await tx.handoffPackage.findFirst({ where: { id: record.handoffId, orderId: order.id, decision: 'WITHDRAWN' }, select: { id: true, version: true } }) : null;
+    const backInInbox = !!withdrawn && (await tx.handoffPackage.count({ where: { orderId: order.id, version: { gt: withdrawn.version } } })) === 0;
+    if (withdrawn && backInInbox) await tx.handoffPackage.update({ where: { id: withdrawn.id }, data: { decision: 'PENDING', decidedById: null, decidedAt: null, returnReason: '' } });
+    if (record && record.tasks.length > 0) await tx.task.updateMany({ where: { id: { in: record.tasks }, orderId: order.id, status: 'CANCELLED' }, data: { status: 'OPEN' } });
+    const stock = was.opsJob ? await reclaimGoods(tx, ctx, order.id, record, locked, 'An order that held these goods was cancelled by mistake, and is open again.') : [];
+    // What was on its way to the customer when the order was cancelled goes after all.
+    const notices = await requeueNotices(tx, order.id, record?.notices ?? [], afterNoticeDelay(now));
+    const told = [was.cancelNote ? `It had said: ${was.cancelNote}` : '', notices > 0 ? 'What was on its way to the customer when the order was cancelled goes out in a few minutes.' : ''];
+    await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'SYSTEM', summary: 'Cancellation taken back: the order is open again', body: told.filter(Boolean).join('\n') });
+    if (stock.length > 0) await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'HANDOFF', summary: 'Stock after the order was opened again', body: stock.join('\n'), payload: { items: ['purchase'] }, opsSide: true });
+    const stage = await syncOrderStage(tx, ctx, order.id);
+    await audit(tx, ctx, {
+      action: 'order.uncancel',
+      entityType: 'Order',
+      entityId: order.id,
+      orderId: order.id,
+      customerId: order.customerId,
+      summary: `${order.orderNo}: cancellation taken back`,
+      before: { sideState: 'CANCELLED', cancelledAt: was.cancelledAt, cancelNote: was.cancelNote, refundStatus: was.refundStatus },
+      after: { sideState: 'NONE', backInInbox, stock, notices },
+    });
+    await notifyUsers(tx, ctx, [order.ownerId, ...(await managerIds(tx))], {
+      type: 'order.uncancelled',
+      title: `${order.orderNo} is open again: its cancellation was taken back`,
+      href: orderHref(order.id),
+      orderId: order.id,
+    });
+    if (backInInbox || isWithOperations(stage) || stock.length > 0) {
+      await notifyRoles(tx, ctx, ['OPS'], {
+        type: backInInbox ? 'handoff.pushed' : 'handoff.restored',
+        title: backInInbox ? `${order.orderNo} is back in your inbox: its cancellation was taken back` : `${order.orderNo} is open again: its cancellation was taken back`,
+        body: stock.join('\n'),
+        href: `/ops/orders/${order.id}`,
+        orderId: order.id,
+      });
+    }
+    if (was.refundStatus === 'PENDING') {
+      await notifyRoles(tx, ctx, ['FINANCE'], {
+        type: 'refund.cancelled',
+        title: `No refund for ${order.orderNo} after all`,
+        body: 'The cancellation of the order was taken back.',
+        href: '/finance?tab=refunds',
+        orderId: order.id,
+      });
+    }
+    return { notices };
+  });
+  // An order that is being arranged again is served like any other, and what it no longer claims goes to the others.
+  await keepStockForJobs(ctx, items);
+  return result;
 }
 
 /** Finance or a manager records how the refund of a cancelled order stands. */

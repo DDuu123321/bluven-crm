@@ -355,10 +355,12 @@ test('the welcome goes out by itself, and the order shows it without being reloa
   await page.goto(`${orderUrl}?tab=email`);
   const notices = page.locator('section').filter({ has: page.getByRole('heading', { name: 'E-mails to the customer' }) });
   await expect(notices.getByText('On its way')).toBeVisible();
-  await expect(notices.getByText('Goes out within a minute or two.', { exact: false })).toBeVisible();
+  // It waits ten minutes after the acceptance, which can be taken back meanwhile: then it does not go.
+  await expect(notices.getByText(/^Goes out .+\. Until then the step it follows can be taken back, and it does not go\./)).toBeVisible();
   await shot(page, '19-welcome-waiting');
 
-  const run = runScript<{ sent: number; waiting: number; stopped: number }>('send-notices.ts');
+  // Eleven minutes on, it is due.
+  const run = runScript<{ sent: number; waiting: number; stopped: number }>('send-notices.ts', ['11']);
   expect(run.sent).toBeGreaterThan(0);
   expect(run).toMatchObject({ waiting: 0, stopped: 0 });
   expect(await sentByCrm()).toContainEqual(expect.objectContaining({ to: [CUSTOMER], subject: NSW_SUBJECT }));

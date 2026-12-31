@@ -38,7 +38,7 @@ import { Alert, Badge, Card, EmptyState, Input, Label, LinkButton, PageHeader, S
 import { fmtDate, fmtDateTime, formatDateOnly, inputDate, sentenceGap } from '@/lib/fmt';
 import { one, withParams } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
-import { assignOneAction, cancelOrderAction, dismissDuplicateAction, holdAction, intentAction, leadOriginAction, markLostAction, openJobAction, restoreLostAction, resumeAction, sayBalancePaidAction, unsayBalancePaidAction } from './actions';
+import { assignOneAction, cancelOrderAction, dismissDuplicateAction, holdAction, intentAction, leadOriginAction, markLostAction, openJobAction, restoreCancelledAction, restoreLostAction, resumeAction, sayBalancePaidAction, unsayBalancePaidAction } from './actions';
 import { DealTab } from './deal';
 import { DocumentsTab } from './documents';
 import { EmailTab } from './email';
@@ -192,7 +192,21 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
                 </Modal>
               )}
               {order.sideState === 'ON_HOLD' && <ActionButton action={resumeAction.bind(null, order.id)}>{t('Take off hold')}</ActionButton>}
-              {order.sideState === 'LOST' && can(user, 'orders.restoreLost') && <ActionButton action={restoreLostAction.bind(null, order.id)}>{t('Restore')}</ActionButton>}
+              {order.sideState === 'LOST' && staff && (
+                <ActionButton saysOnPage action={restoreLostAction.bind(null, order.id)}>
+                  {t('Restore')}
+                </ActionButton>
+              )}
+              {/* Whoever could cancel it can take that back: the salesperson or a manager, and once operations had accepted it, operations or a manager. */}
+              {order.sideState === 'CANCELLED' && order.refundStatus !== 'REFUNDED' && (withOps ? manager || can(user, 'ops.handoffs') : staff) && (
+                <ActionButton
+                  saysOnPage
+                  action={restoreCancelledAction.bind(null, order.id)}
+                  confirm={t('Take the cancellation of {orderNo} back? The order stands where it stood, and its goods come back to it as far as they are still there.', { orderNo: order.orderNo })}
+                >
+                  {t('Take the cancellation back')}
+                </ActionButton>
+              )}
               {canHold(stateInput).ok && (
                 <Modal trigger={t('Put on hold')} title={t('Put this order on hold')} description={t('For a customer who asks to be contacted later. Idle reminders pause until the date you set.')}>
                   <ActionForm action={holdAction.bind(null, order.id)} className="space-y-4">
@@ -420,7 +434,6 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
         {order.sideState === 'LOST' && (
           <Alert tone="red" title={t('Lost: {label}', { label: t(order.lostReason?.label ?? 'no reason recorded') })}>
             {order.lostNote}
-            {!can(user, 'orders.restoreLost') && <p className="mt-1">{t('A manager can restore it if the customer comes back.')}</p>}
           </Alert>
         )}
         {order.sideState === 'CANCELLED' && (
@@ -429,6 +442,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
             <p className="mt-1">
               {t('Refund:')}{' '}<Badge tone={order.refundStatus === 'PENDING' ? 'amber' : 'slate'}>{t(REFUND_LABEL[order.refundStatus])}</Badge>
             </p>
+            {order.refundStatus === 'REFUNDED' && <p className="mt-1">{t('The deposit is marked as refunded, so the order stays cancelled. If it was not paid back, finance sets that right first.')}</p>}
           </Alert>
         )}
         {idle >= idleThreshold && <Alert tone="amber">{t('No activity has been recorded on this order for {idle} days.', { idle })}</Alert>}
