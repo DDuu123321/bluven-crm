@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
+import type { ReactNode } from 'react';
 import {
   NotFoundError,
   REFUND_LABEL,
@@ -34,7 +35,7 @@ import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal,
 import { NewsAlert } from '@/components/customer-news';
 import { OrderPricing } from '@/components/order-pricing';
 import { MilestoneLine, ProgressSummary, StatusChip } from '@/components/status';
-import { Alert, Badge, Card, EmptyState, Input, Label, LinkButton, PageHeader, Select, Tabs, Textarea } from '@/components/ui';
+import { Alert, Badge, Card, EmptyState, Input, Label, LinkButton, PageHeader, Select, Tabs, Textarea, cx } from '@/components/ui';
 import { fmtDate, fmtDateTime, formatDateOnly, inputDate, sentenceGap } from '@/lib/fmt';
 import { one, withParams } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
@@ -105,6 +106,12 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
     order.stage === 'RETURNED' ? ctx.db.handoffPackage.findFirst({ where: { orderId: order.id, decision: 'RETURNED' }, orderBy: { version: 'desc' }, include: { decidedBy: { select: { name: true } } } }) : Promise.resolve(null),
   ]);
   const tomorrow = inputDate(new Date(now.getTime() + 86_400_000));
+  // The step that moves the order on, where it is the salesperson's own. It stands on the card at
+  // the top, under the milestones and whose move it is: a lead to open, a stage with one button
+  // that takes the next step, a balance that came to the salesperson to collect.
+  const openStep = staff && !opened && Boolean(order.ownerId) && order.sideState === 'NONE';
+  const nextStep = staff && opened && order.sideState === 'NONE' && isSalesEditableStage(order.stage) && order.stage !== 'RETURNED' && order.stage !== 'NEW';
+  const balanceStep = order.stage === 'INSTALLED' && order.sideState === 'NONE' && progress.job !== null && balanceIsWithSales(progress.job);
 
   return (
     <>
@@ -130,7 +137,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
           staff && (
             <>
               {manager && (
-                <Modal trigger={order.ownerId ? t('Reassign') : t('Assign')} title={order.ownerId ? t('Reassign this order') : t('Assign this lead')} variant={order.ownerId ? 'secondary' : 'primary'}>
+                <Modal trigger={order.ownerId ? t('Reassign') : t('Assign')} title={order.ownerId ? t('Reassign this order') : t('Assign this lead')} variant={order.ownerId ? 'secondary' : 'primary'} size={order.ownerId ? 'sm' : 'md'}>
                   <ActionForm action={assignOneAction.bind(null, order.id)} className="space-y-4">
                     {!order.ownerId && <input type="hidden" name="fromPool" value="1" />}
                     <div>
@@ -160,7 +167,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
               )}
               {claimable && <ClaimLead id={order.id} name={fullName(order.customer)} opened={opened} origins={origins} variant="secondary" size="md" />}
               {opened && editable && (
-                <Modal trigger={order.leadOrigin ? t('Lead source') : t('Record the lead source')} title={t('Where this customer came from')} description={t('Partners are paid by this. Correct it when it turns out to be wrong.')}>
+                <Modal trigger={order.leadOrigin ? t('Lead source') : t('Record the lead source')} title={t('Where this customer came from')} description={t('Partners are paid by this. Correct it when it turns out to be wrong.')} size="sm">
                   <ActionForm action={leadOriginAction.bind(null, order.id)} className="space-y-4">
                     <div>
                       <Label htmlFor="origin-id">{t('Lead source')}</Label>
@@ -208,7 +215,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
                 </ActionButton>
               )}
               {canHold(stateInput).ok && (
-                <Modal trigger={t('Put on hold')} title={t('Put this order on hold')} description={t('For a customer who asks to be contacted later. Idle reminders pause until the date you set.')}>
+                <Modal trigger={t('Put on hold')} title={t('Put this order on hold')} description={t('For a customer who asks to be contacted later. Idle reminders pause until the date you set.')} size="sm">
                   <ActionForm action={holdAction.bind(null, order.id)} className="space-y-4">
                     <div>
                       <Label htmlFor="hold-until">{t('Follow up on')}</Label>
@@ -231,7 +238,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
                 </Modal>
               )}
               {canMarkLost(stateInput).ok && (
-                <Modal trigger={t('Mark as lost')} title={t('Mark this order as lost')} variant="danger">
+                <Modal trigger={t('Mark as lost')} title={t('Mark this order as lost')} variant="danger" size="sm">
                   <ActionForm action={markLostAction.bind(null, order.id)} className="space-y-4">
                     <div>
                       <Label htmlFor="lost-reason">{t('Reason')}</Label>
@@ -262,7 +269,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
                 </Modal>
               )}
               {canCancel(stateInput).ok && (!withOps || manager) && (
-                <Modal trigger={t('Cancel order')} title={t('Cancel this order')} variant="danger" description={t('For a customer who pulls out after paying a deposit.')}>
+                <Modal trigger={t('Cancel order')} title={t('Cancel this order')} variant="danger" size="sm" description={t('For a customer who pulls out after paying a deposit.')}>
                   <ActionForm action={cancelOrderAction.bind(null, order.id)} className="space-y-4">
                     <div>
                       <Label htmlFor="cancel-note">{t('Why is the order being cancelled?')}</Label>
@@ -295,83 +302,87 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
       />
 
       <div className="mb-4 space-y-2">
-        <Card className="px-4 py-3">
-          <MilestoneLine status={progress.status} milestones={progress.milestones} />
+        {/* Where the order stands, whose move it is, and under that the step that moves it on: one place to look. */}
+        <Card className="overflow-hidden">
+          <div className="px-4 py-3">
+            <MilestoneLine status={progress.status} milestones={progress.milestones} />
+          </div>
+          {openStep && (
+            <NextStep>
+              <h2 className="text-sm font-semibold text-slate-900">{t('Open this job')}</h2>
+              <p className="mt-0.5 max-w-3xl text-sm text-slate-600">
+                {order.ownerId === user.id ? t('Until it is opened this is only a lead: nothing can be recorded on it. Opening it makes it your job, and asks where the customer came from. Partners are paid by that, so choose with care.') : t('Until it is opened this is only a lead: nothing can be recorded on it. Opening it makes it {name}’s job, and asks where the customer came from. Partners are paid by that, so choose with care.', { name: order.owner?.name ?? t('the salesperson') })}
+              </p>
+              <ActionForm action={openJobAction.bind(null, order.id)} className="mt-3 flex flex-wrap items-end gap-3">
+                <div>
+                  <Label htmlFor="open-origin">{t('Lead source')}</Label>
+                  <Select id="open-origin" name="leadOriginId" required defaultValue="" className="min-w-56">
+                    <option value="" disabled>
+                      {t('Choose where the customer came from')}
+                    </option>
+                    {origins.map((o) => (
+                      <option key={o.id} value={o.id}>
+                        {t(o.label)}
+                      </option>
+                    ))}
+                  </Select>
+                  <FieldError name="leadOriginId" />
+                </div>
+                <div className="min-w-56 flex-1">
+                  <Label htmlFor="open-note" optional>
+                    {t('Who exactly')}
+                  </Label>
+                  <Input id="open-note" name="leadOriginNote" maxLength={200} placeholder={t('The partner, or the person who referred them')} />
+                  <FieldError name="leadOriginNote" />
+                </div>
+                <SubmitButton>{t('Open job')}</SubmitButton>
+                <FormMessage className="basis-full" />
+              </ActionForm>
+            </NextStep>
+          )}
+          {nextStep && (
+            <NextStep className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+              <p className="min-w-0 flex-1 text-sm text-slate-800">{t(STAGE_HINT[order.stage])}</p>
+              <div className="flex flex-wrap gap-2">
+                {order.stage === 'FOLLOW_UP' && (
+                  <ActionButton action={intentAction.bind(null, order.id, 'DESIGN')} variant="primary">
+                    {t('The customer wants a proposal')}
+                  </ActionButton>
+                )}
+                {order.stage === 'DESIGN' && (
+                  <>
+                    <LinkButton href={`${base}?tab=deal`} variant="primary">
+                      {t('Design and proposal')}
+                    </LinkButton>
+                    <ActionButton action={intentAction.bind(null, order.id, 'FOLLOW_UP')}>
+                      {t('Back to following up')}
+                    </ActionButton>
+                  </>
+                )}
+                {order.stage === 'PROPOSAL_SENT' && (
+                  <LinkButton href={`${base}?tab=deal`} variant="primary">
+                    {t('Record the deposit')}
+                  </LinkButton>
+                )}
+                {order.stage === 'DEPOSIT_PAID' && (
+                  <LinkButton href={`${base}?tab=handoff`} variant="primary">
+                    {t('Complete the folder and push')}
+                  </LinkButton>
+                )}
+              </div>
+            </NextStep>
+          )}
+          {balanceStep && progress.job && (
+            <NextStep tone="amber">
+              <BalanceWithSales orderId={order.id} base={base} job={progress.job} staff={staff} />
+            </NextStep>
+          )}
         </Card>
         <NewsAlert news={news} mailHref={tab === 'email' ? undefined : `${base}?tab=email`} />
         {one(sp.notice) === 'merged' && <Alert tone="blue">{t('This enquiry matched an order that is already in progress, so it was added to this order’s timeline instead of creating a second one.')}</Alert>}
         {!order.ownerId && manager && order.sideState === 'NONE' && !withOps && <Alert tone="amber">{opened
               ? claimable ? t('Nobody is working on this order yet. Assign it to a salesperson, or take it over yourself.') : t('Nobody is working on this order yet. Assign it to a salesperson.')
               : claimable ? t('Nobody is working on this lead yet. Assign it to a salesperson, or open the job and it is yours.') : t('Nobody is working on this lead yet. Assign it to a salesperson.')}</Alert>}
-        {staff && !opened && order.ownerId && order.sideState === 'NONE' && (
-          <Card className="px-4 py-4 ring-2 ring-brand-200">
-            <h2 className="text-sm font-semibold text-slate-900">{t('Open this job')}</h2>
-            <p className="mt-0.5 max-w-3xl text-sm text-slate-600">
-              {order.ownerId === user.id ? t('Until it is opened this is only a lead: nothing can be recorded on it. Opening it makes it your job, and asks where the customer came from. Partners are paid by that, so choose with care.') : t('Until it is opened this is only a lead: nothing can be recorded on it. Opening it makes it {name}’s job, and asks where the customer came from. Partners are paid by that, so choose with care.', { name: order.owner?.name ?? t('the salesperson') })}
-            </p>
-            <ActionForm action={openJobAction.bind(null, order.id)} className="mt-3 flex flex-wrap items-end gap-3">
-              <div>
-                <Label htmlFor="open-origin">{t('Lead source')}</Label>
-                <Select id="open-origin" name="leadOriginId" required defaultValue="" className="min-w-56">
-                  <option value="" disabled>
-                    {t('Choose where the customer came from')}
-                  </option>
-                  {origins.map((o) => (
-                    <option key={o.id} value={o.id}>
-                      {t(o.label)}
-                    </option>
-                  ))}
-                </Select>
-                <FieldError name="leadOriginId" />
-              </div>
-              <div className="min-w-56 flex-1">
-                <Label htmlFor="open-note" optional>
-                  {t('Who exactly')}
-                </Label>
-                <Input id="open-note" name="leadOriginNote" maxLength={200} placeholder={t('The partner, or the person who referred them')} />
-                <FieldError name="leadOriginNote" />
-              </div>
-              <SubmitButton>{t('Open job')}</SubmitButton>
-              <FormMessage className="basis-full" />
-            </ActionForm>
-          </Card>
-        )}
-        {staff && opened && order.sideState === 'NONE' && isSalesEditableStage(order.stage) && order.stage !== 'RETURNED' && order.stage !== 'NEW' && (
-          <Card className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-            <p className="text-sm text-slate-700">
-              <span className="font-medium text-slate-900">{t('Next:')}</span>
-              {sentenceGap()}
-              {t(STAGE_HINT[order.stage])}
-            </p>
-            <div className="flex flex-wrap gap-2">
-              {order.stage === 'FOLLOW_UP' && (
-                <ActionButton action={intentAction.bind(null, order.id, 'DESIGN')} variant="primary" size="sm">
-                  {t('The customer wants a proposal')}
-                </ActionButton>
-              )}
-              {order.stage === 'DESIGN' && (
-                <>
-                  <LinkButton href={`${base}?tab=deal`} variant="primary" size="sm">
-                    {t('Design and proposal')}
-                  </LinkButton>
-                  <ActionButton action={intentAction.bind(null, order.id, 'FOLLOW_UP')} size="sm">
-                    {t('Back to following up')}
-                  </ActionButton>
-                </>
-              )}
-              {order.stage === 'PROPOSAL_SENT' && (
-                <LinkButton href={`${base}?tab=deal`} variant="primary" size="sm">
-                  {t('Record the deposit')}
-                </LinkButton>
-              )}
-              {order.stage === 'DEPOSIT_PAID' && (
-                <LinkButton href={`${base}?tab=handoff`} variant="primary" size="sm">
-                  {t('Complete the folder and push')}
-                </LinkButton>
-              )}
-            </div>
-          </Card>
-        )}
         {manager && order.possibleDuplicateOf && !order.duplicateDismissedAt && (
           <Alert tone="amber" title={t('Possible duplicate')}>
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -425,7 +436,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
             {t('You can still add notes and write to the customer.')}
           </Alert>
         )}
-        {order.stage === 'INSTALLED' && order.sideState === 'NONE' && progress.job && <BalanceCard orderId={order.id} base={base} job={progress.job} staff={staff} />}
+        {order.stage === 'INSTALLED' && order.sideState === 'NONE' && progress.job && !balanceStep && <BalanceCard orderId={order.id} job={progress.job} staff={staff} />}
         {order.sideState === 'ON_HOLD' && (
           <Alert tone="amber" title={t('On hold until {date}', { date: fmtDate(order.onHoldUntil) })}>
             {order.onHoldNote}
@@ -485,12 +496,78 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
   );
 }
 
+type Job = NonNullable<Awaited<ReturnType<typeof getOrderProgress>>['job']>;
+
+/** The lower part of the card at the top of an order: the step that moves it on, set off from where the order stands. */
+function NextStep({ tone = 'brand', className, children }: { tone?: 'brand' | 'amber'; className?: string; children: ReactNode }) {
+  return (
+    <div id="next" className={cx('border-t px-4 py-3', tone === 'amber' ? 'border-amber-200 bg-amber-50/70' : 'border-brand-100 bg-brand-50/60', className)}>
+      {children}
+    </div>
+  );
+}
+
+/** The balance came to the salesperson, and nobody has said yet that it is paid: theirs to collect. */
+function balanceIsWithSales(job: Job): boolean {
+  const b = job.balance;
+  return Boolean(b.withSalesAt) && !b.paidSaidAt && b.askedCents !== 0;
+}
+
+/** Says that the customer has paid, so that operations or finance look for it in the account. */
+function SaysPaid({ orderId, primary }: { orderId: string; primary: boolean }) {
+  return (
+    <Modal trigger={t('The customer says it is paid')} title={t('The customer says the balance is paid')} size={primary ? 'md' : 'sm'} variant={primary ? 'primary' : 'secondary'} description={t('Operations and finance are asked to look for the payment in the account. They close the job once it is there.')}>
+      <ActionForm action={sayBalancePaidAction.bind(null, orderId)} className="space-y-4">
+        <div>
+          <Label htmlFor="paid-note" optional>
+            {t('What the customer told you')}
+          </Label>
+          <Textarea id="paid-note" name="note" rows={2} placeholder={t('For example: paid by transfer on Monday')} />
+        </div>
+        <FormMessage />
+        <div className="flex justify-end gap-2">
+          <CancelButton />
+          <SubmitButton>{t('Ask for the account to be checked')}</SubmitButton>
+        </div>
+      </ActionForm>
+    </Modal>
+  );
+}
+
 /**
- * The balance of an installed job, for whoever sold it. The customer is asked by the thank-you
- * e-mail; what is not paid by its day comes to the salesperson, who says here when the customer
- * has paid. Only operations and finance see the account and close the job.
+ * The balance of an installed job once it has come to whoever sold it. The customer was asked by
+ * the thank-you e-mail; what is not paid by its day comes to the salesperson, who says here when
+ * the customer has paid. Only operations and finance see the account and close the job.
  */
-function BalanceCard({ orderId, base, job, staff }: { orderId: string; base: string; job: NonNullable<Awaited<ReturnType<typeof getOrderProgress>>['job']>; staff: boolean }) {
+function BalanceWithSales({ orderId, base, job, staff }: { orderId: string; base: string; job: Job; staff: boolean }) {
+  const b = job.balance;
+  const amount = b.askedCents !== null ? formatCents(b.askedCents) : null;
+  return (
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="max-w-3xl">
+        <h2 className="text-sm font-semibold text-slate-900">{t('The balance is with you to collect')}</h2>
+        <p className="mt-0.5 text-sm text-slate-600">
+          {!b.customerAsked
+            ? amount
+              ? t('Nobody has asked the customer for it by e-mail. Ask them for {amount}, and say here once they tell you it is paid.', { amount })
+              : t('Nobody has asked the customer for it by e-mail. Ask them for the balance, and say here once they tell you it is paid.')
+            : amount
+              ? t('The customer was asked for {amount} by {date} and it has not been confirmed as paid. Ask them, and say here once they tell you it is paid.', { amount, date: formatDateOnly(b.dueOn) })
+              : t('The customer was asked to pay the balance by {date} and it has not been confirmed as paid. Ask them, and say here once they tell you it is paid.', { date: formatDateOnly(b.dueOn) })}
+        </p>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <LinkButton href={`${base}?tab=email`}>
+          {t('Write to the customer')}
+        </LinkButton>
+        {staff && <SaysPaid orderId={orderId} primary />}
+      </div>
+    </div>
+  );
+}
+
+/** The balance of an installed job while it is not the salesperson's to collect: nothing left to pay, said to be paid, or still within its day. */
+function BalanceCard({ orderId, job, staff }: { orderId: string; job: Job; staff: boolean }) {
   const b = job.balance;
   const amount = b.askedCents !== null ? formatCents(b.askedCents) : null;
   const done = fmtDate(job.jobDoneAt);
@@ -509,56 +586,13 @@ function BalanceCard({ orderId, base, job, staff }: { orderId: string; base: str
       </Alert>
     );
   }
-  const saysPaid = staff && (
-    <Modal trigger={t('The customer says it is paid')} title={t('The customer says the balance is paid')} size="sm" variant={b.withSalesAt ? 'primary' : 'secondary'} description={t('Operations and finance are asked to look for the payment in the account. They close the job once it is there.')}>
-      <ActionForm action={sayBalancePaidAction.bind(null, orderId)} className="space-y-4">
-        <div>
-          <Label htmlFor="paid-note" optional>
-            {t('What the customer told you')}
-          </Label>
-          <Textarea id="paid-note" name="note" rows={2} placeholder={t('For example: paid by transfer on Monday')} />
-        </div>
-        <FormMessage />
-        <div className="flex justify-end gap-2">
-          <CancelButton />
-          <SubmitButton>{t('Ask for the account to be checked')}</SubmitButton>
-        </div>
-      </ActionForm>
-    </Modal>
-  );
-  if (b.withSalesAt) {
-    return (
-      <Card className="px-4 py-4 ring-2 ring-amber-300">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="max-w-3xl">
-            <h2 className="text-sm font-semibold text-slate-900">{t('The balance is with you to collect')}</h2>
-            <p className="mt-0.5 text-sm text-slate-600">
-              {!b.customerAsked
-                ? amount
-                  ? t('Nobody has asked the customer for it by e-mail. Ask them for {amount}, and say here once they tell you it is paid.', { amount })
-                  : t('Nobody has asked the customer for it by e-mail. Ask them for the balance, and say here once they tell you it is paid.')
-                : amount
-                  ? t('The customer was asked for {amount} by {date} and it has not been confirmed as paid. Ask them, and say here once they tell you it is paid.', { amount, date: formatDateOnly(b.dueOn) })
-                  : t('The customer was asked to pay the balance by {date} and it has not been confirmed as paid. Ask them, and say here once they tell you it is paid.', { date: formatDateOnly(b.dueOn) })}
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <LinkButton href={`${base}?tab=email`} size="sm">
-              {t('Write to the customer')}
-            </LinkButton>
-            {saysPaid}
-          </div>
-        </div>
-      </Card>
-    );
-  }
   return (
     <Alert tone="amber">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span>
           {amount ? t('The installation was done on {done}. The customer was asked by e-mail for the balance of {amount}, to be paid by {date}. What is not paid by then comes to you to collect.', { done, amount, date: formatDateOnly(b.dueOn) }) : t('The installation was done on {done}. The customer was asked by e-mail for the balance, to be paid by {date}. What is not paid by then comes to you to collect.', { done, date: formatDateOnly(b.dueOn) })}
         </span>
-        {saysPaid}
+        {staff && <SaysPaid orderId={orderId} primary={false} />}
       </div>
     </Alert>
   );

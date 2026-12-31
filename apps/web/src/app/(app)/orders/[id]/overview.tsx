@@ -25,7 +25,7 @@ import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal,
 import { RequestsCard } from '@/components/requests';
 import { StandingBadge } from '@/components/status';
 import { Timeline } from '@/components/timeline';
-import { Card, CardBody, CardHeader, Dl, Input, Label, Select, Textarea, cx } from '@/components/ui';
+import { Card, CardBody, CardHeader, FilledDl, Input, Label, Select, Textarea, cx } from '@/components/ui';
 import { fmtDateTime, inputDateTime, taskWords } from '@/lib/fmt';
 import { completeTaskAction, createTaskAction } from '../../tasks/actions';
 import { balancePaidTaskAction, confirmEmailAction, logActivityAction, movePropertyAction, readBillAction, summariseAction, summaryHintAction, updateCustomerAction, updatePropertyAction, billValueAction } from './actions';
@@ -229,7 +229,7 @@ export async function OverviewTab({ ctx, header, editable, staff, opened }: { ct
             }
           />
           <CardBody>
-            <Dl
+            <FilledDl
               rows={[
                 [t('Phone'), c.phones.length ? <ContactList items={c.phones.map((ph) => ({ key: ph.id, text: ph.raw, href: `tel:${ph.normalized}` }))} /> : null],
                 [
@@ -284,7 +284,7 @@ export async function OverviewTab({ ctx, header, editable, staff, opened }: { ct
             }
           />
           <CardBody>
-            <Dl
+            <FilledDl
               rows={[
                 [t('Address'), formatAddress(p)],
                 [t('Type'), sourced('propertyType', p.propertyType && t(p.propertyType))],
@@ -329,7 +329,7 @@ export async function OverviewTab({ ctx, header, editable, staff, opened }: { ct
         <Card>
           <CardHeader title={t('Enquiry')} />
           <CardBody>
-            <Dl
+            <FilledDl
               rows={[
                 [t('Came in through'), `${t(order.source.name)}${order.sourceDetail ? ` · ${order.sourceDetail}` : ''}`],
                 [t('Received|date'), fmtDateTime(order.leadCreatedAt)],

@@ -30,11 +30,11 @@ export const STAGE_LABEL: Record<OrderStage, string> = {
   COMPLETED: 'Completed',
 };
 
-/** What each stage means, in a sentence, for pages that explain where an order stands. */
+/** What each stage means, in a sentence, for pages that explain where an order stands. While the order is with sales it says what moves it on. */
 export const STAGE_HINT: Record<OrderStage, string> = {
   NEW: 'Nobody has opened this job yet.',
-  FOLLOW_UP: 'The customer is being followed up.',
-  DESIGN: 'The customer wants a proposal: the system is being designed in Pylon.',
+  FOLLOW_UP: 'Keep in touch with the customer. When they want a proposal, start the design.',
+  DESIGN: 'The customer wants a proposal. Design the system in Pylon and send it to them.',
   PROPOSAL_SENT: 'The proposal is with the customer. Keep following up until the deposit is paid.',
   DEPOSIT_PAID: 'The deposit is paid. Complete the folder and push the order to operations.',
   PUSHED: 'Waiting for operations to accept the order.',

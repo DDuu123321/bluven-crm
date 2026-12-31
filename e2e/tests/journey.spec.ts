@@ -111,7 +111,11 @@ test('the salesperson opens the job and works it up to the deposit', async ({ br
   await expect(page.getByText('12 Sample St, Parramatta NSW 2150').first()).toBeVisible();
 
   // ---- until the job is opened it is only a lead: nothing can be recorded on it
-  await expect(page.getByRole('heading', { name: 'Open this job' })).toBeVisible();
+  // The step that moves an order on stands in one place: on the card at the top, under the
+  // milestones and whose move it is.
+  const next = page.locator('#next');
+  await expect(next.getByRole('heading', { name: 'Open this job' })).toBeVisible();
+  await expect(page.locator('section').filter({ has: page.getByRole('list', { name: 'Order progress' }) }).locator('#next')).toHaveCount(1);
   await expect(page.getByRole('button', { name: 'Add to timeline' })).toHaveCount(0);
   await page.goto(`${orderUrl}?tab=documents`);
   await expect(page.locator('input[type=file]')).toHaveCount(0);
@@ -124,6 +128,13 @@ test('the salesperson opens the job and works it up to the deposit', async ({ br
   await expectStage(page, 'Following up');
   await expect(page.getByText(/Salesperson: Sam Sales · Lead source: Partner \(Northside Electrical\)/)).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Open this job' })).toHaveCount(0);
+  // Opened, the same place says what moves it on from here, with the one button that does it.
+  await expect(next.getByText('Keep in touch with the customer. When they want a proposal, start the design.')).toBeVisible();
+  await expect(next.getByRole('button')).toHaveText(['The customer wants a proposal']);
+  // A field that is empty does not take a row: the empty ones are named in one line.
+  const property = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Property', exact: true }) });
+  await expect(property.locator('dt')).toHaveText(['Address', 'Type']);
+  await expect(property.getByText('Not filled in: NMI, Retailer, Supply, Roof, Storeys, Notes')).toBeVisible();
 
   // ---- log a call: the customer is being followed up
   await page.getByRole('radio', { name: 'Call' }).click();
@@ -143,8 +154,10 @@ test('the salesperson opens the job and works it up to the deposit', async ({ br
   await shot(page, '02-order-overview');
 
   // ---- the customer wants a proposal: Following up -> Design
-  await page.getByRole('button', { name: 'The customer wants a proposal' }).click();
+  await next.getByRole('button', { name: 'The customer wants a proposal' }).click();
   await expectStage(page, 'Design');
+  await expect(next.getByText('The customer wants a proposal. Design the system in Pylon and send it to them.')).toBeVisible();
+  await expect(next.getByRole('link', { name: 'Design and proposal' })).toBeVisible();
 
   // ---- a quote version keeps the stage, sending it moves to Proposal sent
   await openTab(page, 'Proposal & deposit');
@@ -632,7 +645,8 @@ test('the salesperson collects the balance, and reads how the job stands without
   await shot(page, '65-sales-list-status');
   await page.goto(orderUrl);
   await expectStage(page, 'Balance with sales');
-  await expect(page.getByRole('heading', { name: 'The balance is with you to collect' })).toBeVisible();
+  // What is theirs to do stands where the next step always stands: on the card at the top.
+  await expect(page.locator('#next').getByRole('heading', { name: 'The balance is with you to collect' })).toBeVisible();
   await expect(page.getByText(/^The customer was asked for \$16,650\.00 by /)).toBeVisible();
   await expect(page.getByText('Ask the customer for the balance').first()).toBeVisible(); // the task
   await expect(page.getByText('$16,650.00 is still open.').first()).toBeVisible();

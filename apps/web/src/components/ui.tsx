@@ -251,6 +251,23 @@ export function Dl({ rows, className }: { rows: [label: ReactNode, value: ReactN
   );
 }
 
+/**
+ * The same list for a record with many fields of which few are filled: the filled ones as rows,
+ * and the empty ones named in one line under them, so that nothing takes a row to say nothing and
+ * nobody has to guess what could still be asked.
+ */
+export function FilledDl({ rows, className }: { rows: [label: string, value: ReactNode][]; className?: string }) {
+  const empty = (value: ReactNode) => value === null || value === undefined || value === '' || value === false;
+  const filled = rows.filter(([, value]) => !empty(value));
+  const missing = rows.filter(([, value]) => empty(value)).map(([label]) => label);
+  return (
+    <>
+      {filled.length > 0 && <Dl rows={filled} className={className} />}
+      {missing.length > 0 && <p className={cx('text-xs leading-relaxed text-slate-400', filled.length > 0 && 'mt-3')}>{t('Not filled in: {list}', { list: missing.join(t(', ')) })}</p>}
+    </>
+  );
+}
+
 export function Stat({ label, value, hint, href, tone }: { label: string; value: ReactNode; hint?: ReactNode; href?: string; tone?: 'warn' | 'bad' }) {
   const body = (
     <>

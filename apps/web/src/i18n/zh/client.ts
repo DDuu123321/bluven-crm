@@ -374,4 +374,5 @@ export const client: Catalogue = {
   'List|view': '清单',
   Board: '看板',
   View: '视图',
+  'Not filled in: {list}': '未填：{list}',
 };

@@ -1,6 +1,6 @@
 # Bluven CRM 流程说明（销售与运营）
 
-版本：v3.12
+版本：v3.13
 日期：2026-12-31
 读者：销售、销售主管、运营、财务、售后，以及所有需要了解一张订单怎么走完的人
 配套文档：技术设计见 `docs/sales-crm-design.md`
@@ -160,7 +160,7 @@ flowchart TD
 
 ### 第 4 步：销售开工，选线索来源
 
-自己领的线索，领的时候就开工了，这一步已经做完。主管分派下来的，销售打开订单，页面最上面是 **Open this job** 一栏：
+自己领的线索，领的时候就开工了，这一步已经做完。主管分派下来的，销售打开订单，页面最上面那张卡片的下半部分是 **Open this job**：
 
 1. 在 **Lead source** 下拉里选客户是从哪里来的。列表由主管维护，默认有：Bluven website、Partner、Purchased lead、Referral from a customer、Advertising、Called or walked in、Other / not known。
 2. 需要的话在 **Who exactly** 里补一句具体是谁，比如哪家合作方、哪位老客户介绍的。
@@ -617,6 +617,10 @@ Pylon 里每个设计对应 CRM 里的一个报价版本：容量、电池、总
 | | Balance to check | 尾款待核对：销售说客户已付 | 运营或财务 |
 
 订单页页头还有一条节点线，七个节点：Lead（线索）、Proposal（方案）、Deposit（定金）、Handover（交接）、Goods（货）、Installation（安装）、Balance（尾款）。过了的带日期，正在办的高亮，下面一行写现在的状态、补充说明和下一步轮到谁。销售的订单页、运营的工单页、财务的订单页、售后的订单页，页头都是这一条。
+
+**订单页最上面的卡片告诉你下一步。** 节点线下面一行写着现在的状态和轮到谁。轮到你的时候，卡片的下半部分带底色，写着该办的事，右边就是办这件事的按钮：新线索是开工的表单，跟进中是 The customer wants a proposal，设计方案是 Design and proposal，方案已发是 Record the deposit，已付定金是 Complete the folder and push，尾款转到你手里时是 The customer says it is paid。整个页面只有这一处写下一步，不用到处找。右上角的小按钮是不常用的操作：线索来源、暂缓、标记丢单、取消订单。
+
+Overview 页右边的客户、房产、询价三张卡片只列填了的内容，没填的在最下面一行小字里列出名字，比如 Not filled in: NMI, Retailer。
 
 各个列表里提到一张订单时，显示的也是它的状态：运营和财务的列表、工作台、成本、发票、定价、客户列表和客户页。只有一种例外：客户名下某张订单你打不开时，只显示它的阶段。售后看到一位客户还有一张订单在销售手里，只知道在谈，看不到谈到哪一步。
 

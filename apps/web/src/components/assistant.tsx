@@ -42,30 +42,41 @@ function OtherLanguageNote() {
  */
 export function SummaryCard({ summary, available, write, hintAction, orderId }: { summary: OrderSummaryView | null; available: boolean; write?: Action; hintAction?: (formData: FormData) => Promise<ActionResult>; orderId?: string }) {
   if (!summary && (!available || !write)) return null;
+  // Nothing written yet: one line that offers to write it, so that it does not take the best place on the page.
+  if (!summary) {
+    return (
+      <Card id="summary" className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-5 py-3">
+        <div className="min-w-0 flex-1">
+          <h2 className="flex items-center gap-2 text-[13px] font-semibold tracking-[-0.005em] text-slate-900">
+            {t('Summary')} <Badge tone="violet">{t('Written by AI')}</Badge>
+          </h2>
+          <p className="mt-0.5 text-xs leading-relaxed text-slate-500">{t('No summary yet. The assistant writes one from everything on record: the enquiry, the timeline, the e-mails, the quote and the bill. It takes about half a minute.')}</p>
+        </div>
+        <ActionButton action={write!} size="sm" workName={orderId && `summary:${orderId}`}>
+          {t('Write a summary')}
+        </ActionButton>
+      </Card>
+    );
+  }
   return (
     <Card id="summary">
       <CardHeader
         title={
           <span className="flex items-center gap-2">
             {t('Summary')}{' '}<Badge tone="violet">{t('Written by AI')}</Badge>
-            {summary?.outOfDate && <Badge tone="amber">{t('Not up to date')}</Badge>}
+            {summary.outOfDate && <Badge tone="amber">{t('Not up to date')}</Badge>}
           </span>
         }
         actions={
           available &&
           write && (
             <ActionButton action={write} size="sm" workName={orderId && `summary:${orderId}`}>
-              {summary ? t('Write again') : t('Write a summary')}
+              {t('Write again')}
             </ActionButton>
           )
         }
       />
-      {!summary ? (
-        <CardBody>
-          <p className="text-sm text-slate-500">{t('No summary yet. The assistant writes one from everything on record: the enquiry, the timeline, the e-mails, the quote and the bill. It takes about half a minute.')}</p>
-        </CardBody>
-      ) : (
-        <CardBody className="space-y-3">
+      <CardBody className="space-y-3">
           <p className="text-sm font-medium text-slate-900">{summary.content.headline}</p>
           {summary.content.situation && <p className="text-sm text-slate-800">{summary.content.situation}</p>}
           {summary.content.nextStep && (
@@ -122,8 +133,7 @@ export function SummaryCard({ summary, available, write, hintAction, orderId }: 
           <AssistantNote>
             {summary.generatedByName ? summary.outOfDate ? t('Written {date} at {generatedByName}’s request, from what was on record then. Something has been added since. It can be wrong: check the timeline before relying on a detail.', { date: fmtDateTime(summary.generatedAt), generatedByName: summary.generatedByName }) : t('Written {date} at {generatedByName}’s request, from what was on record then. It can be wrong: check the timeline before relying on a detail.', { date: fmtDateTime(summary.generatedAt), generatedByName: summary.generatedByName }) : summary.outOfDate ? t('Written {date} automatically, after the customer wrote, from what was on record then. Something has been added since. It can be wrong: check the timeline before relying on a detail.', { date: fmtDateTime(summary.generatedAt) }) : t('Written {date} automatically, after the customer wrote, from what was on record then. It can be wrong: check the timeline before relying on a detail.', { date: fmtDateTime(summary.generatedAt) })}
           </AssistantNote>
-        </CardBody>
-      )}
+      </CardBody>
     </Card>
   );
 }
