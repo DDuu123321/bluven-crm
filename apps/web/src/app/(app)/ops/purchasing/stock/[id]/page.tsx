@@ -89,8 +89,13 @@ export default async function WarehousePage({ params }: { params: Promise<{ id: 
                       <Td className={i.isActive ? 'text-slate-900' : 'text-slate-500'}>
                         {i.equipment}
                         {!i.isActive && <span className="text-xs">{t('(switched off)')}</span>}
-                        {/* Under the name, where there is room for a sentence: the column of the count is narrow. */}
-                        {warehouse.isActive && <FieldError name={`count-${i.equipmentId}`} />}
+                        {/* Under the name, where there is room for a sentence: the column of the count is narrow. Held to a
+                            width, as the table is as wide as its cells ask: a sentence on one line would push the count out of sight. */}
+                        {warehouse.isActive && (
+                          <div className="max-w-52">
+                            <FieldError name={`count-${i.equipmentId}`} />
+                          </div>
+                        )}
                       </Td>
                       <Td className="tabular-nums text-slate-700">{i.onShelf}</Td>
                       <Td className="tabular-nums text-slate-700">{i.held}</Td>

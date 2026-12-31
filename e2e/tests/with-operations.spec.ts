@@ -288,6 +288,8 @@ test('what comes onto the shelves is kept for the job that waits, and a person c
   await page.getByRole('button', { name: 'Save the count' }).click();
   await expect(page.getByText(/^6 are held here for BLV-/)).toBeVisible();
   await expect(page.getByText('Or, if none of them went to a site, tick this and count again.')).toBeVisible();
+  // The sentence stands under the item's name and leaves the count where it was: still in sight, to be put right.
+  await expect(page.getByRole('textbox', { name: 'Counted: Mono 440W solar panels' })).toBeInViewport();
   await shot(page, '71-count-below-what-is-held');
   await page.getByLabel(/^None of them went to a site/).check();
   await page.getByRole('button', { name: 'Save the count' }).click();
