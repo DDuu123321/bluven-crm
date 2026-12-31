@@ -366,6 +366,10 @@ export async function DealTab({ ctx, header, editable, staff, manager }: { ctx: 
                       openDeposit.status === 'CONFIRMED' ? <Badge key="s" tone="green">{t('Received')}</Badge> : <Badge key="s" tone="amber">{t('Recorded, to be confirmed by operations')}</Badge>,
                     ],
                     [t('Amount'), formatCents(openDeposit.amountCents, openDeposit.currency)],
+                    // Whoever sees the account found another amount: that one counts, and the balance follows it.
+                    ...(openDeposit.status === 'CONFIRMED' && openDeposit.receivedAmountCents !== null && openDeposit.receivedAmountCents !== openDeposit.amountCents
+                      ? ([[t('Received'), t('{amount}, as corrected against the account', { amount: formatCents(openDeposit.receivedAmountCents, openDeposit.currency) })]] as [string, string][])
+                      : []),
                     [t('Paid by'), t(DEPOSIT_METHOD_LABEL[openDeposit.method])],
                     [t('For'), accepted ? (accepted.totalCents !== null ? t('Quote v{version}, {amount}', { version: accepted.version, amount: formatCents(accepted.totalCents, accepted.currency) }) : t('Quote v{version}', { version: accepted.version })) : null],
                     [t('Recorded'), (openDeposit.submittedBy ? t('{date} by {name}', { date: fmtDateTime(openDeposit.submittedAt), name: openDeposit.submittedBy.name }) : `${fmtDateTime(openDeposit.submittedAt)}`)],

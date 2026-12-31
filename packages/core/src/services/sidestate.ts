@@ -2,7 +2,7 @@
 import { Prisma, type RefundStatus, type Tx } from '@bluven/db';
 import { inTx, nowOf, type Ctx } from '../context';
 import { getConfig } from '../config';
-import { can, canCancel, canHold, canMarkLost, canRestore, canResume, formatDateOnly, hasRole, isManager, isOrderStaff, isWithOperations, orderViewFor, todayDateOnly } from '../domain';
+import { can, canCancel, canHold, canMarkLost, canRestore, canResume, formatCents, formatDateOnly, hasRole, isManager, isOrderStaff, isWithOperations, orderViewFor, todayDateOnly } from '../domain';
 import { ConflictError, FieldErrors, ForbiddenError, NotFoundError, ValidationError } from '../errors';
 import { newId } from '../ids';
 import { addActivity } from './activity';
@@ -10,7 +10,8 @@ import { audit } from './audit';
 import { itemsOfJob, releaseStockOfCancelledJob, stepRecord, type StepRecord } from './joblist';
 import { itemsToReclaim, lockForReopening, reclaimGoods } from './reopen';
 import { HELD_BY_CANCELLATION, afterNoticeDelay, requeueNotices } from './notices';
-import { managerIds, notifyRoles, notifyUsers } from './notify';
+import { financeHref } from './invoices';
+import { managerIds, notifyFinance, notifyRoles, notifyUsers } from './notify';
 import { accessFacts, lockOrder, lockOrderForStaff, loadOrderState, orderHref, syncOrderStage, touchStaffActivity, type OrderState } from './orders';
 import { keepStockForJobs } from './stockkeep';
 
@@ -285,6 +286,28 @@ export async function cancelOrder(ctx: Ctx, input: { orderId: string; note: stri
         title: `Refund needed for ${order.orderNo}`,
         body: note,
         href: '/finance?tab=refunds',
+        orderId: order.id,
+      });
+    }
+    // What the cancellation leaves on finance's side, beyond a refund to pay: an invoice that still
+    // stands, and a deposit that is on record while nobody is asked to pay it back.
+    const invoice = await tx.invoice.findFirst({ where: { orderId: order.id, status: 'ISSUED' }, select: { number: true } });
+    if (invoice) {
+      await notifyFinance(tx, ctx, {
+        type: 'payment.invoice_stands',
+        title: `${order.orderNo} was cancelled and still has the invoice ${invoice.number}`,
+        body: 'Void the invoice if nothing of it is owed.',
+        href: financeHref(order.id),
+        orderId: order.id,
+      });
+    }
+    const deposit = await tx.deposit.findFirst({ where: { orderId: order.id, status: { in: ['PENDING', 'CONFIRMED'] } }, orderBy: { submittedAt: 'desc' } });
+    if (deposit && refundStatus !== 'PENDING') {
+      await notifyFinance(tx, ctx, {
+        type: 'deposit.order_cancelled',
+        title: `${order.orderNo} was cancelled with a deposit of ${formatCents(deposit.receivedAmountCents ?? deposit.amountCents, deposit.currency)} on record`,
+        body: [refundStatus === 'REFUNDED' ? 'It was marked as refunded already.' : 'It was marked as needing no refund.', deposit.status === 'PENDING' ? 'Nobody had confirmed that the deposit arrived.' : '', note].filter(Boolean).join('\n'),
+        href: `/finance/deposits/${deposit.id}`,
         orderId: order.id,
       });
     }

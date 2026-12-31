@@ -197,6 +197,7 @@ model User {
   createdContracts  Contract[]
   submittedDeposits Deposit[]        @relation("DepositSubmitter")
   decidedDeposits   Deposit[]        @relation("DepositDecider")
+  correctedDeposits Deposit[]        @relation("DepositCorrector")
   pushedHandoffs    HandoffPackage[] @relation("HandoffPusher")
   decidedHandoffs   HandoffPackage[] @relation("HandoffDecider")
   emailAccount      EmailAccount?
@@ -610,6 +611,10 @@ model Deposit {
   decidedById         String?
   decidedBy           User?         @relation("DepositDecider", fields: [decidedById], references: [id])
   decidedAt           DateTime?
+  /// When somebody who sees the account corrected what was received, and who. Null: never corrected.
+  correctedAt         DateTime?
+  correctedById       String?
+  correctedBy         User?         @relation("DepositCorrector", fields: [correctedById], references: [id])
   /// Set for deposits created from a Pylon gateway payment event (idempotency).
   pylonEventId        String?       @unique
 

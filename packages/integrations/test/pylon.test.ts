@@ -455,6 +455,37 @@ describe('events that cannot be applied', () => {
     expect(await processPylonEvents(ctx, pylon)).toMatchObject({ processed: 1 });
     expect(await db.deposit.count({ where: { orderId } })).toBe(0);
     expect(await db.activity.count({ where: { orderId, summary: 'Pylon gateway payment of $16,650.00 (balance) received' } })).toBe(1);
+    // The timeline is read by chance: finance and the salesperson are told. Operations has no part in an order that is with sales.
+    const told = await db.notification.findMany({ where: { type: 'payment.gateway' } });
+    expect(told.map((n) => [n.userId, n.href]).sort()).toEqual([[w.fin.id, '/finance'], [w.sam.id, `/orders/${orderId}`]].sort());
+    expect(told[0]).toMatchObject({ title: 'BLV-2026-00001: a payment of $16,650.00 arrived through Pylon', body: 'It is not marked as a deposit, so nothing was changed by it. Check what it is for.' });
+  });
+
+  it('tells whoever sees the account when the balance of an installed job is paid through Pylon', async () => {
+    const { orderId, depositId } = await orderAt(w, 'INSTALLED');
+    const pylon = new FakePylon();
+    pylon.projects.set('prj_1', project({ referenceNumber: (await order(orderId)).orderNo }));
+    await db.notification.deleteMany();
+    // Pylon calls it a deposit, as it knows of no other kind. The order has one: nothing is changed, and nobody would know.
+    await recordPylonEvent(db, event('gateway_payments.created', { purpose: 'deposit', amount: 810_000, currency: 'AUD' }, { solar_project: 'prj_1' }), w.clock.current);
+    expect(await processPylonEvents(ctx, pylon)).toMatchObject({ processed: 1 });
+    expect(await db.deposit.count({ where: { orderId } })).toBe(1);
+    expect((await order(orderId)).stage).toBe('INSTALLED');
+    const told = await db.notification.findMany({ where: { type: 'payment.gateway' } });
+    // Each once, where they confirm a final payment or read of it.
+    expect(told.map((n) => [n.userId, n.href]).sort()).toEqual([[w.fin.id, `/finance?tab=final#${orderId}`], [w.ops.id, `/ops/orders/${orderId}`], [w.sam.id, `/orders/${orderId}`]].sort());
+    expect(told[0]).toMatchObject({ title: 'BLV-2026-00001: a payment of $8,100.00 arrived through Pylon', body: 'The job waits for its balance. If this is it, confirm the final payment.' });
+
+    // Before the job is done it is a second payment beside the deposit: finance lands on the deposit there is.
+    const other = await orderAt(w, 'ACCEPTED', { externalId: 'second', phone: '0400 555 666', email: 'second@example.com', address: '2 Other Rd', firstName: 'Bo', lastName: 'Lee' });
+    pylon.projects.set('prj_2', project({ id: 'prj_2', referenceNumber: (await order(other.orderId)).orderNo }));
+    await db.notification.deleteMany();
+    await recordPylonEvent(db, event('gateway_payments.created', { purpose: 'deposit', amount: 50_000, currency: 'AUD' }, { solar_project: 'prj_2' }), w.clock.current);
+    expect(await processPylonEvents(ctx, pylon)).toMatchObject({ processed: 1 });
+    const again = await db.notification.findMany({ where: { type: 'payment.gateway' } });
+    expect(again.map((n) => [n.userId, n.href]).sort()).toEqual([[w.fin.id, `/finance/deposits/${other.depositId}`], [w.ops.id, `/ops/orders/${other.orderId}`], [w.sam.id, `/orders/${other.orderId}`]].sort());
+    expect(again[0]!.body).toBe('The order has a deposit on record already, so nothing was changed by it. Check what it is for.');
+    expect(depositId).toBeTruthy();
   });
 
   it('tells the administrators when an event is given up on', async () => {

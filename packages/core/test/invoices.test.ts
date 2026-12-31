@@ -10,6 +10,7 @@ import {
   cancelOrder,
   companyDetailsComplete,
   confirmFinalPayment,
+  correctDeposit,
   correctFinalPayment,
   deleteDocument,
   formatAbn,
@@ -320,11 +321,33 @@ describe('invoices of an order', () => {
     const { orderId } = await orderAt(w, 'ACCEPTED');
     const { id } = await makeInvoice(fin(), input(orderId));
     await cancelOrder(manager(), { orderId, note: 'Customer moved away.', refundStatus: 'PENDING' });
+    // Finance hears of the refund to pay, and that an invoice still stands. The deposit is part of the refund: no third line.
+    expect((await db.notification.findMany({ where: { userId: w.fin.id, orderId, type: { in: ['payment.invoice_stands', 'refund.pending', 'deposit.order_cancelled'] } }, orderBy: { type: 'asc' } })).map((n) => [n.type, n.title, n.href])).toEqual([
+      ['payment.invoice_stands', 'BLV-2026-00001 was cancelled and still has the invoice INV-2026-00001', `/finance/orders/${orderId}`],
+      ['refund.pending', 'Refund needed for BLV-2026-00001', '/finance?tab=refunds'],
+    ]);
     await expect(sendInvoice(fin(), { invoiceId: id })).rejects.toMatchObject({ code: 'conflict', message: 'This order is cancelled.' });
     await expect(makeInvoice(fin(), input(orderId, { replaceReason: 'x' }))).rejects.toMatchObject({ code: 'conflict' });
     expect((await listInvoices(ops())).rows).toMatchObject([{ number: 'INV-2026-00001', isVoid: false, sideState: 'CANCELLED' }]);
     await voidInvoice(fin(), { invoiceId: id, reason: 'The order was cancelled' });
     expect((await listInvoices(ops())).rows).toMatchObject([{ isVoid: true }]);
+  });
+
+  it('tells finance of a deposit that stays on record when an order is cancelled without a refund to pay', async () => {
+    const told = async (orderId: string) => (await db.notification.findMany({ where: { type: 'deposit.order_cancelled', orderId } })).map((n) => [n.userId, n.title, n.body, n.href]);
+    // Confirmed, and kept: no refund is due.
+    const kept = await orderAt(w, 'ACCEPTED');
+    await cancelOrder(manager(), { orderId: kept.orderId, note: 'Customer changed their mind after the site visit.', refundStatus: 'NOT_REQUIRED' });
+    expect(await told(kept.orderId)).toEqual([[w.fin.id, 'BLV-2026-00001 was cancelled with a deposit of $900.00 on record', 'It was marked as needing no refund.\nCustomer changed their mind after the site visit.', `/finance/deposits/${kept.depositId}`]]);
+    // Never confirmed, and said to be paid back already: whether it arrived at all is for finance to check.
+    const unseen = await orderAt(w, 'DEPOSIT_PAID', second);
+    await cancelOrder(sam(), { orderId: unseen.orderId, note: 'Paid back on the spot.', refundStatus: 'REFUNDED' });
+    expect(await told(unseen.orderId)).toEqual([[w.fin.id, 'BLV-2026-00002 was cancelled with a deposit of $900.00 on record', 'It was marked as refunded already.\nNobody had confirmed that the deposit arrived.\nPaid back on the spot.', `/finance/deposits/${unseen.depositId}`]]);
+    // A refund to pay says it all by itself, and an order without a deposit has nothing to say.
+    const owed = await orderAt(w, 'DEPOSIT_PAID', third);
+    await cancelOrder(sam(), { orderId: owed.orderId, note: 'No roof space.', refundStatus: 'PENDING' });
+    expect(await told(owed.orderId)).toEqual([]);
+    expect(await db.notification.count({ where: { type: 'refund.pending', orderId: owed.orderId, userId: w.fin.id } })).toBe(1);
   });
 
   it('stands on the acceptance that confirmed the deposit it counts: that one is not taken back until the invoice is voided', async () => {
@@ -412,8 +435,9 @@ describe('invoices of an order', () => {
 
     // Finance makes it afterwards, looks at it and sends it. Until then it waits for them.
     const { id } = await makeInvoice(fin(), input(orderId));
-    expect(await listUndeliveredInvoices(fin())).toEqual([{ orderId, orderNo: 'BLV-2026-00001', number: 'INV-2026-00001', reason: expect.stringContaining('comes with a rebate') }]);
-    expect((await getOrderInvoices(fin(), orderId))!.live!.problem).toContain('comes with a rebate');
+    // What it says now is what is left to do: it no longer asks for an invoice that is there.
+    expect(await listUndeliveredInvoices(fin())).toEqual([{ orderId, orderNo: 'BLV-2026-00001', number: 'INV-2026-00001', reason: expect.stringContaining('It has been made since: send it') }]);
+    expect((await getOrderInvoices(fin(), orderId))!.live!.problem).not.toContain('Make the invoice by hand');
     expect(await invoicesToDoCount(db)).toBe(1);
     expect(await sendInvoice(fin(), { invoiceId: id })).toBe('queued');
     expect(await listUndeliveredInvoices(fin())).toEqual([]);
@@ -537,6 +561,105 @@ describe('invoices of an order', () => {
     expect(await fileOf(live!.documentId!)).toContain('Balance due');
   });
 
+  it('lets whoever sees the account correct a confirmed deposit: what sales recorded stays, and the balance, the invoice and the people follow', async () => {
+    await company();
+    const { orderId, depositId } = await orderAt(w, 'INSTALLED');
+    const id = depositId!;
+    const deposit = () => db.deposit.findUniqueOrThrow({ where: { id } });
+    const job = () => db.opsJob.findUniqueOrThrow({ where: { orderId } });
+    const told = async () => (await db.notification.findMany({ where: { type: 'deposit.corrected' } })).map((n) => [n.userId, n.href, n.body]);
+    const first = await makeInvoice(fin(), input(orderId));
+    const before = (await getOrderInvoices(fin(), orderId))!.live!;
+    expect(await job()).toMatchObject({ balanceAskedCents: 810_000 });
+    w.clock.advanceDays(3); // Friday 13 November
+
+    // Sales does not see the account. What is entered has to be an amount, and a day that can be.
+    await expect(correctDeposit(sam(), { depositId: id, amountCents: 95_000, receivedOn: day('2026-11-12') })).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(correctDeposit(fin(), { depositId: id, amountCents: 0, receivedOn: null })).rejects.toMatchObject({ fieldErrors: { amount: expect.any(String), receivedOn: expect.any(String) } });
+    await expect(correctDeposit(fin(), { depositId: id, amountCents: 95_000, receivedOn: day('2026-11-14') })).rejects.toMatchObject({ fieldErrors: { receivedOn: 'This date cannot be in the future.' } });
+    await expect(correctDeposit(fin(), { depositId: id, amountCents: 95_000, receivedOn: day('2025-11-12') })).rejects.toMatchObject({ fieldErrors: { receivedOn: expect.stringContaining('before the order came in') } });
+    await expect(correctDeposit(fin(), { depositId: 'nothing', amountCents: 95_000, receivedOn: day('2026-11-12') })).rejects.toMatchObject({ code: 'not_found' });
+    expect(await deposit()).toMatchObject({ receivedAmountCents: 90_000, correctedAt: null });
+
+    await correctDeposit(fin(), { depositId: id, amountCents: 95_000, receivedOn: day('2026-11-12'), bankReference: ' NAB 5512 ', note: 'The transfer was for 950.' });
+    expect(await deposit()).toMatchObject({ status: 'CONFIRMED', amountCents: 90_000, receivedAmountCents: 95_000, receivedOn: day('2026-11-12'), bankReference: 'NAB 5512', correctedAt: w.clock.current, correctedById: w.fin.id });
+    expect((await getOperationsView(ops(), orderId))!.deposit).toMatchObject({ id, confirmed: true, recordedCents: 90_000, receivedCents: 95_000, bankReference: 'NAB 5512', correctedAt: w.clock.current });
+    // The customer was asked for the balance as it stood: the amount follows.
+    expect(await job()).toMatchObject({ balanceAskedCents: 805_000 });
+    // The invoice is the one there was, with its file written again. No e-mail was waiting, and none is written.
+    const { live } = (await getOrderInvoices(fin(), orderId))!;
+    expect(live).toMatchObject({ id: first.id, balanceCents: 805_000, payments: [{ kind: 'DEPOSIT', amountCents: 95_000, receivedOn: day('2026-11-12') }] });
+    expect(live!.documentId).not.toBe(before.documentId);
+    expect(await fileOf(live!.documentId!)).toEqual(expect.arrayContaining(['Deposit received, 12 Nov 2026']));
+    expect(await invoiceNotices(orderId)).toEqual([]);
+    expect(await db.activity.findFirstOrThrow({ where: { orderId, summary: 'Deposit corrected: $950.00 received on 12 Nov 2026' } })).toMatchObject({ type: 'DEPOSIT', body: 'It had said $900.00 on 10 Nov 2026.\nThe transfer was for 950.' });
+    expect(await db.auditLog.findFirstOrThrow({ where: { action: 'deposit.correct', orderId } })).toMatchObject({ summary: 'BLV-2026-00001: deposit corrected: $950.00 received on 12 Nov 2026', before: { amountCents: 90_000 }, after: { amountCents: 95_000 } });
+    // Each is told once, where they work. Whoever corrected it is not told of their own step.
+    const whole = 'It had said $900.00 on 10 Nov 2026.\nThe balance to collect is $8,050.00 now. The customer was asked for $8,100.00: tell them the right amount.\nThe file of the invoice INV-2026-00001 is written again with the deposit as corrected.\nThe transfer was for 950.';
+    expect((await told()).sort()).toEqual([[w.ops.id, `/ops/orders/${orderId}`, whole], [w.sam.id, `/orders/${orderId}`, 'It had said $900.00 on 10 Nov 2026.\nThe transfer was for 950.']].sort());
+    expect((await db.notification.findFirstOrThrow({ where: { type: 'deposit.corrected' } })).title).toBe('BLV-2026-00001: the deposit was corrected to $950.00');
+
+    // The same again changes nothing and leaves no trace.
+    const lines = await db.activity.count({ where: { orderId } });
+    await correctDeposit(fin(), { depositId: id, amountCents: 95_000, receivedOn: day('2026-11-12'), bankReference: 'NAB 5512', note: 'Again' });
+    expect(await db.activity.count({ where: { orderId } })).toBe(lines);
+
+    // Operations may as well. Only the bank's reference: the invoice and the amount asked stand as they are, and finance hears of it.
+    await db.notification.deleteMany();
+    await correctDeposit(ops(), { depositId: id, amountCents: 95_000, receivedOn: day('2026-11-12'), bankReference: 'NAB 5513' });
+    expect(await deposit()).toMatchObject({ bankReference: 'NAB 5513', correctedById: w.ops.id });
+    expect((await getOrderInvoices(fin(), orderId))!.live!.documentId).toBe(live!.documentId);
+    expect(await job()).toMatchObject({ balanceAskedCents: 805_000 });
+    expect((await told()).map(([userId, href]) => [userId, href]).sort()).toEqual([[w.fin.id, `/finance/deposits/${id}`], [w.sam.id, `/orders/${orderId}`]].sort());
+  });
+
+  it('sends the invoice of a closed job once the corrected deposit makes it add up', async () => {
+    await company();
+    const { orderId, depositId } = await orderAt(w, 'INSTALLED');
+    await makeInvoice(fin(), input(orderId));
+    w.clock.advanceDays(3);
+    // The customer paid what was really left, and the deposit on record is 50 short: the invoice is held back.
+    await confirmFinalPayment(ops(), { orderId, amountCents: 805_000 });
+    expect(await held(orderId)).toContain('$8,950.00');
+    expect(await invoiceNotices(orderId)).toEqual([]);
+    await db.notification.deleteMany();
+
+    await correctDeposit(ops(), { depositId: depositId!, amountCents: 95_000, receivedOn: day('2026-11-10') });
+    expect(await db.order.findUniqueOrThrow({ where: { id: orderId }, include: { opsJob: true } })).toMatchObject({ stage: 'COMPLETED', opsJob: { invoiceHeld: '', finalAmountCents: 805_000 } });
+    const { live } = (await getOrderInvoices(ops(), orderId))!;
+    expect(live).toMatchObject({ balanceCents: 0, payments: [{ kind: 'DEPOSIT', amountCents: 95_000 }, { kind: 'FINAL', amountCents: 805_000 }] });
+    expect(await invoiceNotices(orderId)).toMatchObject([{ status: 'PENDING', body: expect.stringContaining('It is paid in full.') }]);
+    // The job is closed: operations has no part in it any more, finance reads it on the order's invoice.
+    const told = await db.notification.findMany({ where: { type: 'deposit.corrected' } });
+    expect(told.map((n) => [n.userId, n.href]).sort()).toEqual([[w.fin.id, `/finance/orders/${orderId}`], [w.sam.id, `/orders/${orderId}`]].sort());
+    expect(told.find((n) => n.userId === w.fin.id)!.body).toBe('It had said $900.00 on 10 Nov 2026.\nThe invoice INV-2026-00001 goes to the customer with the deposit as corrected.');
+
+    // It went out, and the day turns out to be wrong as well: the corrected one goes out too.
+    const [mail] = await invoiceNotices(orderId);
+    await db.customerNotice.update({ where: { id: mail!.id }, data: { status: 'SENT', sentAt: w.clock.current, nextAttemptAt: null } });
+    w.clock.advanceMinutes(5);
+    await db.notification.deleteMany();
+    await correctDeposit(fin(), { depositId: depositId!, amountCents: 95_000, receivedOn: day('2026-11-11') });
+    expect((await invoiceNotices(orderId)).map((n) => n.status)).toEqual(['PENDING', 'SENT']);
+    expect((await db.notification.findFirstOrThrow({ where: { type: 'deposit.corrected', userId: w.ops.id } }).catch(() => null))).toBeNull();
+    expect((await db.activity.findFirstOrThrow({ where: { orderId, summary: 'Deposit corrected: $950.00 received on 11 Nov 2026' } })).body).toBe('It had said $950.00 on 10 Nov 2026.');
+  });
+
+  it('corrects only a deposit that is confirmed, and one that was corrected stays confirmed when the acceptance is taken back', async () => {
+    const waiting = await orderAt(w, 'DEPOSIT_PAID');
+    await expect(correctDeposit(fin(), { depositId: waiting.depositId!, amountCents: 95_000, receivedOn: day('2026-11-10') })).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('Nobody has confirmed this deposit yet') });
+
+    const { orderId, depositId } = await orderAt(w, 'ACCEPTED', second);
+    w.clock.advanceMinutes(10);
+    await correctDeposit(ops(), { depositId: depositId!, amountCents: 95_000, receivedOn: day('2026-11-10') });
+    // The order is not installed: nobody was asked for a balance, the notification only names the new one.
+    expect((await db.notification.findFirstOrThrow({ where: { type: 'deposit.corrected', userId: w.fin.id } })).body).toBe('It had said $900.00 on 10 Nov 2026.\nThe balance to collect is $8,050.00 now.');
+    // Somebody has looked at the account since the acceptance: taking that back does not unconfirm the deposit.
+    w.clock.advanceMinutes(1);
+    expect(await undoAcceptance(ops(), { orderId })).toMatchObject({ depositUnconfirmed: false });
+    expect(await db.deposit.findUniqueOrThrow({ where: { id: depositId! } })).toMatchObject({ status: 'CONFIRMED', receivedAmountCents: 95_000 });
+  });
+
   it('can be corrected after the job is closed: the invoice follows the amount and the day', async () => {
     await company();
     const { orderId } = await orderAt(w, 'INSTALLED');
@@ -619,6 +742,11 @@ describe('invoices of an order', () => {
     await db.customerEmail.deleteMany({ where: { customer: { orders: { some: { id: orderId } } } } });
     expect(await sendInvoice(fin(), { invoiceId: next.id })).toBe('no_address');
     expect((await invoiceNotices(orderId))[0]).toMatchObject({ status: 'SKIPPED', note: expect.stringContaining('no e-mail address on record') });
+    // The log says what happened, not what was meant to.
+    expect((await db.auditLog.findMany({ where: { action: 'invoice.send', orderId } })).map((a) => a.summary).sort()).toEqual([
+      'BLV-2026-00001: queued the invoice INV-2026-00001 for the customer',
+      `BLV-2026-00001: the invoice ${next.number} could not be sent to the customer`,
+    ]);
     // That is for finance to put right, and not on the list of operations.
     expect(await listUndeliveredInvoices(fin())).toMatchObject([{ orderId, number: next.number, reason: expect.stringContaining('no e-mail address on record') }]);
     expect(await invoicesToDoCount(db)).toBe(1);

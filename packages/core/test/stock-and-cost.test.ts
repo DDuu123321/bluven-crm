@@ -1083,10 +1083,14 @@ describe('the list of what every job costs', () => {
     expect(await missing()).toEqual([orderId]);
     await confirmFinalPayment(ops(), { orderId, amountCents: 810_000 });
     expect(await missing()).toEqual([orderId]);
+    const closed = async () => (await listJobCosts(fin(), { list: 'CLOSED' })).rows.find((r) => r.orderId === orderId)!;
+    expect(await closed()).toMatchObject({ manualCents: { INSTALLATION: 0 }, entered: { INSTALLATION: false } });
     // Done by our own people: nothing to pay, and that is an answer too.
     await addJobCost(fin(), { orderId, kind: 'INSTALLATION', amountCents: 0 });
     expect(await missing()).toEqual([]);
     expect(await installationCostMissingCount(db)).toBe(0);
+    // The other lists know it from a job nobody has entered anything for: the amount is the same, the answer is not.
+    expect(await closed()).toMatchObject({ manualCents: { INSTALLATION: 0 }, entered: { DELIVERY: false, INSTALLATION: true, OTHER: false } });
   });
 
   it('is for finance, operations and the managers', async () => {

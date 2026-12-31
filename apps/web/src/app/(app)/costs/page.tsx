@@ -121,7 +121,14 @@ export default async function CostsPage({ searchParams }: { searchParams: Promis
                 <Td className="tabular-nums text-slate-700">{amount(r.freightCents)}</Td>
                 {JOB_COST_KINDS.map((kind) => (
                   <Td key={kind} className="tabular-nums text-slate-700">
-                    {kind === 'INSTALLATION' && r.manualCents[kind] === 0 && r.jobDoneAt && list !== 'CANCELLED' ? <span className="text-amber-700">{t('Not entered')}</span> : amount(r.manualCents[kind])}
+                    {kind === 'INSTALLATION' && !r.entered[kind] && r.jobDoneAt && list !== 'CANCELLED' ? (
+                      <span className="text-amber-700">{t('Not entered')}</span>
+                    ) : r.entered[kind] && r.manualCents[kind] === 0 ? (
+                      // Entered as nothing: that is an answer, and reads differently from no entry.
+                      formatCents(0)
+                    ) : (
+                      amount(r.manualCents[kind])
+                    )}
                   </Td>
                 ))}
                 <Td className="max-w-60">

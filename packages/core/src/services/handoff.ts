@@ -661,10 +661,11 @@ export async function undoAcceptance(ctx: Ctx, input: { orderId: string }): Prom
     if (order.stage === 'INSTALLED') throw new ConflictError('The job is marked as done. Take that back first.');
     if (order.stage !== 'IN_PROGRESS') throw new ConflictError('This job is closed.');
     const acceptedAt = pkg.acceptedAt ?? pkg.decidedAt;
-    // A deposit is confirmed by an acceptance and by nothing else. The one this acceptance confirmed: nobody
-    // has vouched for it after all. One confirmed when the order was accepted before stays confirmed.
+    // The deposit this acceptance confirmed: nobody has vouched for it after all. One confirmed when the
+    // order was accepted before stays confirmed, and so does one that was corrected since: whoever
+    // corrected it looked at the account and wrote down what arrived.
     const deposit = await tx.deposit.findFirst({ where: { orderId: order.id, status: 'CONFIRMED' }, orderBy: { submittedAt: 'desc' } });
-    const depositUnconfirmed = !!deposit && !!acceptedAt && !!deposit.decidedAt && deposit.decidedAt >= acceptedAt;
+    const depositUnconfirmed = !!deposit && !deposit.correctedAt && !!acceptedAt && !!deposit.decidedAt && deposit.decidedAt >= acceptedAt;
     // An invoice that counts this deposit as received stands on the acceptance.
     if (depositUnconfirmed && (await tx.invoice.count({ where: { orderId: order.id, status: 'ISSUED' } })) > 0) {
       throw new ConflictError('The invoice of this order counts the deposit as received, which this acceptance confirmed. Finance voids the invoice first.');

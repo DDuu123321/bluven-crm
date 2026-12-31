@@ -176,6 +176,8 @@ export interface JobCostRow {
   freightCents: number;
   /** Entered by hand, per kind. */
   manualCents: Record<JobCostKind, number>;
+  /** Whether anything was entered for the kind. An amount of 0 is an entry: it says there was none. */
+  entered: Record<JobCostKind, boolean>;
   totalCents: number;
   /** Figures that are missing, and so not in the total. */
   warnings: string[];
@@ -241,6 +243,7 @@ export async function listJobCosts(ctx: Ctx, filter: JobCostFilter): Promise<{ r
     rows: shown.map((o) => {
       const cost = costs.get(o.id)!;
       const manualOf = (kind: JobCostKind) => cost.manual.filter((m) => m.kind === kind).reduce((sum, m) => sum + m.amountCents, 0);
+      const enteredOf = (kind: JobCostKind) => cost.manual.some((m) => m.kind === kind);
       return {
         orderId: o.id,
         orderNo: o.orderNo,
@@ -254,6 +257,7 @@ export async function listJobCosts(ctx: Ctx, filter: JobCostFilter): Promise<{ r
         goodsCents: cost.goods.reduce((sum, g) => sum + (g.amountCents ?? 0), 0),
         freightCents: cost.freight.reduce((sum, f) => sum + f.amountCents, 0),
         manualCents: { DELIVERY: manualOf('DELIVERY'), INSTALLATION: manualOf('INSTALLATION'), OTHER: manualOf('OTHER') },
+        entered: { DELIVERY: enteredOf('DELIVERY'), INSTALLATION: enteredOf('INSTALLATION'), OTHER: enteredOf('OTHER') },
         totalCents: cost.totalCents,
         warnings: cost.warnings,
       };

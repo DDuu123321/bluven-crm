@@ -76,5 +76,11 @@ describe('the Chinese texts', () => {
     const { retell } = createTranslator('zh', records);
     expect(written.filter((text) => !/[一-龥]{2}/.test(retell(text).replace('王 伟', '')))).toEqual([]);
     expect(retell(written[4]!)).toBe('登记的付款一共是 $8,900.00，而发票金额是 $9,000.00。请两边都核对一下，再从订单里把发票发出去。');
+    // A line that ends like another one, "… sent to the customer", is told by its own words, not by the shorter one's.
+    expect(retell('BLV-2026-00001: the invoice could not be sent to the customer')).toBe('BLV-2026-00001：发票没能发给客户');
+    expect(retell('BLV-2026-00001: the invoice INV-2026-00002 could not be sent to the customer')).toBe('BLV-2026-00001：发票 INV-2026-00002 没能发给客户');
+    expect(retell('BLV-2026-00003: quote v2 sent to the customer')).toBe('BLV-2026-00003：发给客户：报价第 2 版');
+    // What is told when a deposit is corrected, each line on its own.
+    expect(retell('It had said $900.00 on 10 Nov 2026.\nThe balance to collect is $8,050.00 now. The customer was asked for $8,100.00: tell them the right amount.')).toBe('原来记的是 2026年11月10日到账 $900.00。\n待收尾款现在是 $8,050.00。之前向客户要的是 $8,100.00，请把正确的金额告诉客户。');
   });
 });

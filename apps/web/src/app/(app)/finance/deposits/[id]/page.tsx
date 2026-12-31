@@ -1,12 +1,15 @@
 import type { ReactNode } from 'react';
 import { notFound } from 'next/navigation';
-import { DEPOSIT_METHOD_LABEL, NotFoundError, can, formatAddress, formatCents, formatKw, formatKwh, fullName, getDeposit, getOrderDeal, getOrderDocuments, orderStatuses, type DepositRow } from '@bluven/core';
+import { DEPOSIT_METHOD_LABEL, NotFoundError, REFUND_LABEL, can, dateOnlyString, formatAddress, formatCents, formatKw, formatKwh, fullName, getDeposit, getOrderDeal, getOrderDocuments, orderStatuses, type DepositRow } from '@bluven/core';
 import { t } from '#i18n';
+import { ActionButton } from '@/components/client';
+import { CorrectDepositModal } from '@/components/deposit-correction';
 import { DocTile } from '@/components/doc-tile';
 import { StandingBadge } from '@/components/status';
 import { Alert, Badge, Card, CardBody, CardHeader, Dl, PageHeader } from '@/components/ui';
-import { fmtDateTime, formatDateOnly } from '@/lib/fmt';
+import { fmtDateTime, formatDateOnly, inputDate } from '@/lib/fmt';
 import { pageTitle, requireSession } from '@/lib/session';
+import { refundDueAction } from '../../actions';
 
 export const generateMetadata = pageTitle('Deposit');
 
@@ -43,7 +46,15 @@ export default async function DepositPage({ params }: { params: Promise<{ id: st
       />
       {cancelled && (
         <Alert tone="red">
-          {deposit.status === 'PENDING' ? t('This order has been cancelled. Nobody confirmed that this deposit arrived: check the account before any refund is paid.') : t('This order has been cancelled.')}
+          <p>{deposit.status === 'PENDING' ? t('This order has been cancelled. Nobody confirmed that this deposit arrived: check the account before any refund is paid.') : t('This order has been cancelled.')}</p>
+          <p className="mt-1.5 flex flex-wrap items-center gap-2">
+            {t('Refund:')} <Badge tone={deposit.order.refundStatus === 'PENDING' ? 'amber' : 'slate'}>{t(REFUND_LABEL[deposit.order.refundStatus])}</Badge>
+            {deposit.order.refundStatus === 'NOT_REQUIRED' && (
+              <ActionButton action={refundDueAction.bind(null, deposit.orderId)} variant="link" saysOnPage confirm={t('List {orderNo} under “Refunds to pay”?', { orderNo: deposit.order.orderNo })}>
+                {t('A refund is due after all')}
+              </ActionButton>
+            )}
+          </p>
         </Alert>
       )}
 
@@ -125,6 +136,7 @@ export default async function DepositPage({ params }: { params: Promise<{ id: st
                         [t('Received'), t('{amount} on {date}', { amount: formatCents(deposit.receivedAmountCents ?? deposit.amountCents, deposit.currency), date: formatDateOnly(deposit.receivedOn) })],
                         ...(deposit.bankReference ? [[t('Bank reference'), deposit.bankReference]] : []),
                         [t('Confirmed'), (deposit.decidedBy ? t('{date} by {name}', { date: fmtDateTime(deposit.decidedAt), name: deposit.decidedBy.name }) : `${fmtDateTime(deposit.decidedAt)}`)],
+                        ...(deposit.correctedAt ? [[t('Corrected'), deposit.correctedBy ? t('{date} by {name}', { date: fmtDateTime(deposit.correctedAt), name: deposit.correctedBy.name }) : `${fmtDateTime(deposit.correctedAt)}`]] : []),
                       ] as [string, string][])
                     : []),
                   ...(deposit.status === 'REJECTED' || deposit.status === 'WITHDRAWN'
@@ -135,6 +147,16 @@ export default async function DepositPage({ params }: { params: Promise<{ id: st
                     : []),
                 ]}
               />
+              {deposit.status === 'CONFIRMED' && (
+                <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-3">
+                  <CorrectDepositModal
+                    deposit={{ id: deposit.id, receivedCents: deposit.receivedAmountCents ?? deposit.amountCents, receivedOn: dateOnlyString(deposit.receivedOn) || undefined, bankReference: deposit.bankReference }}
+                    orderNo={deposit.order.orderNo}
+                    today={inputDate(new Date())}
+                  />
+                  <p className="text-xs text-slate-500">{t('For a wrong amount or day. What sales recorded stays beside it.')}</p>
+                </div>
+              )}
             </CardBody>
           </Card>
         </div>

@@ -68,7 +68,11 @@ spending alert.
   the details that are filled in. The list of orders has a tab for each kind of order, its filters
   in one row that apply at once, and rows of two lines that keep to the width of the page. The
   groups of the menu at the side fold away by their title, with the sum of what waits in them on
-  it; the settings are folded until somebody opens them.
+  it; the settings are folded until somebody opens them. A deposit that was confirmed with a
+  wrong amount or day is corrected by operations or finance: what sales recorded stays beside it,
+  and the balance to collect and the invoice follow. Finance is told of money that comes in
+  through Pylon without being a deposit, and of what a cancelled order leaves behind: an invoice
+  that still stands, or a deposit that nobody is asked to pay back.
 - **Deployed on Railway on 20 December:** in a project of its own, on the Hobby plan, in Southeast
   Asia, from the `main` branch. On the temporary address: the four start-up markers, the first
   admin, sign-in and password change, the audit log with the right visitor address, a lead, uploads

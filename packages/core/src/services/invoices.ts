@@ -323,6 +323,8 @@ export async function makeInvoice(ctx: Ctx, input: MakeInvoiceInput): Promise<{ 
         await voidLive(tx, ctx, order, facts.live, reason);
       }
       const invoice = await createInvoice(tx, ctx, order, company, { issuedOn, billToName, billToAddress, description, payableCents: input.payableCents!, rebateCents: input.rebateCents!, automatic: false }, facts, written);
+      // It was held back with the final payment, with a note that said to make it by hand. That is done: what is left is to send it.
+      await tx.opsJob.updateMany({ where: { orderId: order.id, invoiceHeld: { not: '' } }, data: { invoiceHeld: MADE_SINCE } });
       return { id: invoice.id, number: invoice.number };
     }),
   );
@@ -384,7 +386,7 @@ export async function sendInvoice(ctx: Ctx, input: { invoiceId: string }): Promi
       const outcome = await queueInvoice(tx, ctx, invoice, payments, senderId, true);
       // When it cannot go out, the e-mail itself says why from here on.
       await tx.opsJob.updateMany({ where: { orderId: order.id }, data: { invoiceHeld: '' } });
-      await audit(tx, ctx, { action: 'invoice.send', entityType: 'Invoice', entityId: invoice.id, orderId: order.id, customerId: order.customerId, summary: `${order.orderNo}: queued the invoice ${invoice.number} for the customer`, after: { outcome } });
+      await audit(tx, ctx, { action: 'invoice.send', entityType: 'Invoice', entityId: invoice.id, orderId: order.id, customerId: order.customerId, summary: outcome === 'queued' ? `${order.orderNo}: queued the invoice ${invoice.number} for the customer` : `${order.orderNo}: the invoice ${invoice.number} could not be sent to the customer`, after: { outcome } });
       return outcome;
     }),
   );
@@ -458,12 +460,12 @@ export async function holdInvoiceAfterFailure(ctx: Ctx, order: Pick<OrderState, 
  * is confirmed, with the payment as it now stands. `sent` says whether an invoice e-mail went out
  * since `since`, which cannot be recalled; `resent` whether one is on its way again.
  */
-export async function resettleInvoice(tx: Tx, ctx: Ctx, order: OrderState, since: Date, how: 'TAKEN_BACK' | 'CORRECTED', written: StagedFile[]): Promise<{ sent: boolean; resent: boolean; held: string }> {
-  const why = how === 'TAKEN_BACK' ? 'The final payment was taken back before this went out.' : 'The final payment was corrected before this went out.';
+export async function resettleInvoice(tx: Tx, ctx: Ctx, order: OrderState, since: Date, how: 'TAKEN_BACK' | 'CORRECTED' | 'DEPOSIT_CORRECTED', written: StagedFile[]): Promise<{ sent: boolean; resent: boolean; held: string }> {
+  const why = how === 'TAKEN_BACK' ? 'The final payment was taken back before this went out.' : how === 'CORRECTED' ? 'The final payment was corrected before this went out.' : DEPOSIT_CORRECTED;
   await tx.customerNotice.updateMany({ where: { orderId: order.id, kind: 'INVOICE', status: 'PENDING' }, data: { status: 'SKIPPED', nextAttemptAt: null, note: why } });
   const sent = !!(await tx.customerNotice.findFirst({ where: { orderId: order.id, kind: 'INVOICE', status: 'SENT', sentAt: { gte: since } }, select: { id: true } }));
   await tx.opsJob.updateMany({ where: { orderId: order.id }, data: { invoiceHeld: '' } });
-  if (how === 'CORRECTED') {
+  if (how !== 'TAKEN_BACK') {
     await settleInvoice(tx, ctx, order, written);
     const { invoiceHeld } = await tx.opsJob.findUniqueOrThrow({ where: { orderId: order.id }, select: { invoiceHeld: true } });
     const resent = !!(await tx.customerNotice.findFirst({ where: { orderId: order.id, kind: 'INVOICE', status: 'PENDING' }, select: { id: true } }));
@@ -473,6 +475,46 @@ export async function resettleInvoice(tx: Tx, ctx: Ctx, order: OrderState, since
   if (facts.live?.automatic) await voidLive(tx, ctx, order, facts.live, 'The final payment was taken back.');
   else if (facts.live) await writeInvoiceFile(tx, ctx, order, facts.live, paymentsOf(facts.live, facts), written);
   return { sent, resent: false, held: '' };
+}
+
+/** Why an invoice e-mail that was waiting did not go out: it spoke of the deposit as it was. */
+/** What an invoice says that was held back with the final payment and has been made by hand since. */
+const MADE_SINCE = 'It did not go out by itself when the final payment was confirmed. It has been made since: send it to the customer.';
+const DEPOSIT_CORRECTED = 'The deposit was corrected before this went out.';
+
+export interface InvoiceAfterDeposit {
+  /** The invoice the order has now. Null: none. */
+  number: string | null;
+  /** An invoice e-mail went out since the deposit was confirmed. It cannot be recalled. */
+  sent: boolean;
+  /** One is on its way again, with the deposit as it now stands. */
+  resent: boolean;
+  /** One that was waiting was held back, and nothing goes in its place by itself. */
+  stopped: boolean;
+  /** Why the invoice of a closed job does not go out by itself now. Empty: nothing holds it. */
+  held: string;
+}
+
+/**
+ * The invoice's part of a deposit whose amount or day is corrected, inside that transaction. The
+ * deposit as it now stands is on record by now. An invoice e-mail that has not gone out speaks of
+ * the deposit as it was, and is held back. On a closed job the invoice is then dealt with as it is
+ * when the final payment is confirmed, with the payments as they now stand. On any other order the
+ * file of the invoice it has is written again, and finance sends it when it is time.
+ */
+export async function invoiceAfterDepositCorrection(tx: Tx, ctx: Ctx, order: OrderState, since: Date, written: StagedFile[]): Promise<InvoiceAfterDeposit> {
+  const waiting = (await tx.customerNotice.count({ where: { orderId: order.id, kind: 'INVOICE', status: 'PENDING' } })) > 0;
+  if (order.sideState === 'NONE' && order.stage === 'COMPLETED') {
+    const settled = await resettleInvoice(tx, ctx, order, since, 'DEPOSIT_CORRECTED', written);
+    const live = await tx.invoice.findFirst({ where: { orderId: order.id, status: 'ISSUED' }, select: { number: true } });
+    return { number: live?.number ?? null, ...settled, stopped: waiting && !settled.resent };
+  }
+  const facts = (await loadFacts(tx, [order.id])).get(order.id)!;
+  if (!facts.live) return { number: null, sent: false, resent: false, stopped: false, held: '' };
+  await tx.customerNotice.updateMany({ where: { orderId: order.id, kind: 'INVOICE', status: 'PENDING' }, data: { status: 'SKIPPED', nextAttemptAt: null, note: DEPOSIT_CORRECTED } });
+  const sent = !!(await tx.customerNotice.findFirst({ where: { orderId: order.id, kind: 'INVOICE', status: 'SENT', sentAt: { gte: since } }, select: { id: true } }));
+  await writeInvoiceFile(tx, ctx, order, facts.live, paymentsOf(facts.live, facts), written);
+  return { number: facts.live.number, sent, resent: false, stopped: waiting, held: '' };
 }
 
 /** Finance's page of an order: its invoice and what it costs. */

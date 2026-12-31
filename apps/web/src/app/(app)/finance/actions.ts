@@ -1,5 +1,6 @@
 'use server';
 
+import { refresh } from 'next/cache';
 import { ValidationError, addJobCost, makeInvoice, removeJobCost, sendInvoice, setRefundStatus, updateJobCost, voidInvoice } from '@bluven/core';
 import { INVALID_REQUEST, runAction, validArgs } from '@/lib/action';
 import type { ActionResult } from '@/lib/action-types';
@@ -23,6 +24,24 @@ export async function markNotRefundedAction(orderId: string): Promise<ActionResu
   return runAction(async (ctx) => {
     await setRefundStatus(ctx, { orderId, refundStatus: 'PENDING' });
     return { message: 'Set back: the refund is to be paid.' };
+  });
+}
+
+/** A cancelled order was marked as needing no refund, and one is due after all: it joins the refunds to pay. */
+export async function refundDueAction(orderId: string): Promise<ActionResult> {
+  if (!validArgs(orderId)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await setRefundStatus(ctx, { orderId, refundStatus: 'PENDING' });
+    return { message: 'It is listed under “Refunds to pay” now.' };
+  });
+}
+
+/** A refund was listed as to be paid, and none is due: it leaves the list without being marked as paid. */
+export async function noRefundDueAction(orderId: string): Promise<ActionResult> {
+  if (!validArgs(orderId)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await setRefundStatus(ctx, { orderId, refundStatus: 'NOT_REQUIRED' });
+    return { message: 'Taken off the list: no refund is due.' };
   });
 }
 
@@ -58,7 +77,15 @@ export async function sendInvoiceAction(invoiceId: string): Promise<ActionResult
   if (!validArgs(invoiceId)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
     const outcome = await sendInvoice(ctx, { invoiceId });
-    if (outcome !== 'queued') throw new ValidationError('It could not be sent. The reason is on the invoice.');
+    if (outcome !== 'queued') {
+      // The attempt is on record by now, with its reason. The page shows it, though the step did not do what was asked.
+      refresh();
+      throw new ValidationError(
+        outcome === 'no_address'
+          ? 'It could not be sent: the customer has no confirmed e-mail address on record. Add one on the order, then send it again.'
+          : 'It could not be sent: the text of the invoice e-mail needs something that is not on record. The reason is on the invoice.',
+      );
+    }
     return { message: 'On its way.' };
   });
 }

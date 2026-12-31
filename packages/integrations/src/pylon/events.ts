@@ -32,6 +32,7 @@ import {
   requireWorkableOrder,
   stageUpload,
   syncOrderStage,
+  tellOfGatewayPayment,
   upsertPylonQuote,
   withJobLock,
   type Ctx,
@@ -455,9 +456,10 @@ async function handlePayment(ctx: Ctx, api: PylonApi | null, ev: ParsedEvent, ro
       });
       return 'closed' as const;
     }
-    // Only a deposit moves the sale forward. Other payments (a balance, an extra) are noted for whoever looks at the order.
+    // Only a deposit moves the sale forward. Another payment (a balance, an extra) is noted on the order, and whoever sees the account is told of it.
     if (purpose !== 'deposit') {
       await addActivity(tx, ctx, { customerId: order.customerId, orderId, type: 'DEPOSIT', summary: `Pylon gateway payment of ${what} received`, body: 'Not a deposit, so nothing else was changed.', payload: { pylonEventId: row.pylonEventId, receiptUrl: receipt } });
+      await tellOfGatewayPayment(tx, ctx, order, formatCents(amount, currency));
       return 'noted' as const;
     }
     return createGatewayDeposit(tx, ctx, order, { amountCents: amount, currency, receiptUrl: receipt && /^https:\/\//.test(receipt) ? receipt : null, pylonEventId: row.pylonEventId });
@@ -469,9 +471,9 @@ async function handlePayment(ctx: Ctx, api: PylonApi | null, ev: ParsedEvent, ro
       outcome === 'created'
         ? `Gateway payment of ${what} recorded as the deposit.`
         : outcome === 'deposit_exists'
-          ? `Gateway payment of ${what} noted; a deposit was already on record.`
+          ? `Gateway payment of ${what} noted; a deposit was already on record. Finance and the people on the order were told.`
           : outcome === 'noted'
-            ? `Gateway payment of ${what} noted on the timeline (not a deposit).`
+            ? `Gateway payment of ${what} noted on the timeline (not a deposit). Finance and the people on the order were told.`
             : 'Already recorded.',
     orderId,
   };

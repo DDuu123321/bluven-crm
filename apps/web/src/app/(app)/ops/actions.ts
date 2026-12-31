@@ -9,6 +9,7 @@ import {
   applyQuoteDifference,
   askForBalance,
   confirmFinalPayment,
+  correctDeposit,
   correctFinalPayment,
   confirmInstallDate,
   createEquipment,
@@ -299,6 +300,15 @@ export async function correctFinalPaymentAction(orderId: string, formData: FormD
   return runAction(async (ctx) => {
     await correctFinalPayment(ctx, { orderId, amountCents: money(formData, 'amount'), receivedOn: requiredDate(formData, 'receivedOn'), note: str(formData, 'note') });
     return { message: 'The payment is corrected.' };
+  });
+}
+
+/** A wrong amount, day or bank reference on a deposit that was confirmed. Operations and finance can both put it right. */
+export async function correctDepositAction(depositId: string, formData: FormData): Promise<ActionResult> {
+  if (!validArgs(depositId, formData)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await correctDeposit(ctx, { depositId, amountCents: money(formData, 'amount'), receivedOn: requiredDate(formData, 'receivedOn'), bankReference: str(formData, 'bankReference'), note: str(formData, 'note') });
+    return { message: 'The deposit is corrected.' };
   });
 }
 

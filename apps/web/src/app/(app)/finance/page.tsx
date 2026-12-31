@@ -1,15 +1,15 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { DEPOSIT_METHOD_LABEL, can, financeHref, formatAddress, formatCents, fullName, invoiceOutlooks, listDeposits, listFinalPayments, listPaidRefunds, listPendingRefunds, orderStatuses } from '@bluven/core';
+import { DEPOSIT_METHOD_LABEL, REFUND_LABEL, can, financeHref, formatAddress, formatCents, fullName, invoiceOutlooks, listDeposits, listFinalPayments, listPaidRefunds, listPendingRefunds, orderStatuses, type DepositRow } from '@bluven/core';
 import { t } from '#i18n';
 import { ActionButton } from '@/components/client';
 import { CorrectFinalPaymentModal, FinalPaymentModal, ReopenFinalPaymentModal } from '@/components/final-payment';
 import { StatusCell } from '@/components/status';
-import { Card, CardHeader, EmptyState, PageHeader, Table, Tabs, Td } from '@/components/ui';
+import { Badge, Card, CardHeader, EmptyState, PageHeader, Table, Tabs, Td } from '@/components/ui';
 import { fmtDate, fmtDateTime, formatDateOnly, inputDate, relativeTime } from '@/lib/fmt';
 import { one } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
-import { markNotRefundedAction, markRefundedAction } from './actions';
+import { markNotRefundedAction, markRefundedAction, noRefundDueAction } from './actions';
 
 export const generateMetadata = pageTitle('Payments');
 
@@ -61,7 +61,10 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
               <Table head={[t('Order'), t('Customer'), t('Amount'), t('Paid by'), t('Confirmed'), '']}>
                 {received.map((d) => (
                   <tr key={d.id} className="hover:bg-slate-50/60">
-                    <Td className="font-medium text-slate-900">{d.order.orderNo}</Td>
+                    <Td className="font-medium text-slate-900">
+                      {d.order.orderNo}
+                      <OrderEnded order={d.order} />
+                    </Td>
                     <Td>
                       <div className="text-slate-900">{fullName(d.order.customer)}</div>
                       <div className="text-xs text-slate-500">{formatAddress(d.order.property)}</div>
@@ -90,7 +93,10 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
               <Table head={[t('Order'), t('Customer'), t('Amount'), t('Paid by'), t('Recorded'), '']}>
                 {recorded.map((d) => (
                   <tr key={d.id} className="hover:bg-slate-50/60">
-                    <Td className="font-medium text-slate-900">{d.order.orderNo}</Td>
+                    <Td className="font-medium text-slate-900">
+                      {d.order.orderNo}
+                      <OrderEnded order={d.order} />
+                    </Td>
                     <Td>
                       <div className="text-slate-900">{fullName(d.order.customer)}</div>
                       <div className="text-xs text-slate-500">{formatAddress(d.order.property)}</div>
@@ -200,7 +206,10 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
                     </Td>
                     <Td className="text-slate-600">{fmtDate(o.cancelledAt)}</Td>
                     <Td className="max-w-sm whitespace-pre-wrap text-slate-600">{o.cancelNote}</Td>
-                    <Td className="text-right">
+                    <Td className="text-right whitespace-nowrap">
+                      <ActionButton action={noRefundDueAction.bind(null, o.id)} size="sm" variant="ghost" saysOnPage confirm={t('Take {orderNo} off this list? It is recorded that no refund is due.', { orderNo: o.orderNo })}>
+                        {t('No refund is due')}
+                      </ActionButton>
                       <ActionButton action={markRefundedAction.bind(null, o.id)} size="sm" saysOnPage confirm={t('Mark the refund for {orderNo} as paid?', { orderNo: o.orderNo })}>
                         {t('Mark as refunded')}
                       </ActionButton>
@@ -214,6 +223,17 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
       )}
       {tab === 'refunds' && <PaidRefunds refunds={await listPaidRefunds(ctx)} />}
     </>
+  );
+}
+
+/** Under a deposit's order number: that its order was cancelled, and how the refund stands. A deposit of such an order is not simply "received". */
+function OrderEnded({ order }: { order: DepositRow['order'] }) {
+  if (order.sideState !== 'CANCELLED') return null;
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-1 font-normal">
+      <Badge tone="red">{t('Cancelled')}</Badge>
+      <Badge tone={order.refundStatus === 'PENDING' ? 'amber' : 'slate'}>{t(REFUND_LABEL[order.refundStatus])}</Badge>
+    </div>
   );
 }
 

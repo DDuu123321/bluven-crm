@@ -164,8 +164,27 @@ test('operations take "job done" back, and a cancellation, and finance a refund 
 
   // ---- finance marks the refund as paid, on the wrong order
   const fin = await signIn(browser, 'fin');
+  // Among the deposits received, this one is not simply received any more: its row says that the order is cancelled, and how the refund stands.
+  await fin.page.goto('/finance');
+  const received = fin.page.getByRole('row').filter({ hasText: orderNo });
+  await expect(received.getByText('Cancelled', { exact: true })).toBeVisible();
+  await expect(received.getByText('Refund to be paid', { exact: true })).toBeVisible();
   await fin.page.goto('/finance?tab=refunds');
   const toPay = fin.page.getByRole('row').filter({ hasText: orderNo });
+  // Listed as a refund to pay where none is due: finance takes it off the list, and puts it back from the deposit's own page.
+  yes(fin.page);
+  await toPay.getByRole('button', { name: 'No refund is due' }).click();
+  await expectSaid(fin.page, 'Taken off the list: no refund is due.');
+  await expect(toPay).toHaveCount(0);
+  await fin.page.goto('/finance');
+  await received.getByRole('link', { name: 'Open' }).click();
+  await fin.page.waitForURL(/\/finance\/deposits\//);
+  await expect(fin.page.getByText('No refund needed', { exact: true })).toBeVisible();
+  yes(fin.page);
+  await fin.page.getByRole('button', { name: 'A refund is due after all' }).click();
+  await expectSaid(fin.page, 'It is listed under “Refunds to pay” now.');
+  await expect(fin.page.getByText('Refund to be paid', { exact: true })).toBeVisible();
+  await fin.page.goto('/finance?tab=refunds');
   yes(fin.page);
   await toPay.getByRole('button', { name: 'Mark as refunded' }).click();
   await expectSaid(fin.page, 'Marked as refunded. It is listed below, where it can be set back.');
@@ -203,6 +222,53 @@ test('operations take "job done" back, and a cancellation, and finance a refund 
     await expect(page.getByText(entry, { exact: true }).first()).toBeVisible();
   }
   await context.close();
+});
+
+test('finance corrects a deposit that was confirmed with the wrong amount, and operations read it on the job', async ({ browser }) => {
+  const fin = await signIn(browser, 'fin');
+  await fin.page.goto('/finance');
+  const row = fin.page.getByRole('row').filter({ hasText: orderNo });
+  // The order is open again: its deposit is a deposit received like the others.
+  await expect(row.getByText('Cancelled', { exact: true })).toHaveCount(0);
+  await row.getByRole('link', { name: 'Open' }).click();
+  await fin.page.waitForURL(/\/finance\/deposits\//);
+  await fin.page.getByRole('button', { name: 'Correct the deposit' }).click();
+  const correct = fin.page.getByRole('dialog');
+  await expect(correct.getByLabel('Amount received ($)')).toHaveValue('900.00');
+  // An amount that cannot be is refused, and the window stays open with what was typed.
+  await correct.getByLabel('Amount received ($)').fill('0');
+  await correct.getByRole('button', { name: 'Save' }).click();
+  await expect(correct.getByText('Enter the amount that arrived.')).toBeVisible();
+  await correct.getByLabel('Amount received ($)').fill('950');
+  await correct.getByLabel('Bank reference').fill('NAB 5512');
+  await correct.getByLabel('Why it is corrected').fill('The transfer was for 950.');
+  await correct.getByRole('button', { name: 'Save' }).click();
+  await expectSaid(fin.page, 'The deposit is corrected.');
+  const stands = fin.page.locator('section').filter({ has: fin.page.getByRole('heading', { name: 'Where it stands', exact: true }) });
+  await expect(stands.getByText('Corrected', { exact: true })).toBeVisible();
+  await expect(stands.getByText(/by Fay Finance$/)).toBeVisible();
+  await expect(fin.page.getByText('$950.00').first()).toBeVisible();
+  await shot(fin.page, '93-deposit-corrected');
+  await fin.context.close();
+
+  // On the job, what arrived is what counts. What sales recorded stays beside it, and the balance follows.
+  const { context, page } = await signIn(browser, 'ops');
+  await page.goto(`/ops/orders/${orderId}?tab=customer`);
+  const sold = page.locator('section').filter({ has: page.getByRole('heading', { name: 'What was sold', exact: true }) });
+  await expect(sold.getByText('$950.00', { exact: false })).toBeVisible();
+  await expect(sold.getByText('$900.00, corrected since')).toBeVisible();
+  await expect(sold.getByText('$8,050.00')).toBeVisible();
+  // Operations sees the account as well, and may correct it from here.
+  await expect(sold.getByRole('button', { name: 'Correct the deposit' })).toBeVisible();
+  await openTab(page, 'Timeline');
+  await expect(page.getByText('Deposit corrected: $950.00 received on', { exact: false }).first()).toBeVisible();
+  await context.close();
+
+  // The salesperson reads what arrived beside what they recorded.
+  const alex = await signIn(browser, 'alex');
+  await alex.page.goto(`/orders/${orderId}?tab=deal`);
+  await expect(alex.page.getByText('$950.00, as corrected against the account')).toBeVisible();
+  await alex.context.close();
 });
 
 test('the salesperson restores an order they marked as lost', async ({ browser }) => {

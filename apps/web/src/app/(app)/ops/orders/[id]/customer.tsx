@@ -1,9 +1,10 @@
 import type { ReactNode } from 'react';
-import { BEST_TIME_LABEL, DEPOSIT_METHOD_LABEL, formatCents, formatKw, formatKwh, parseDateOnly, type LeadDetails } from '@bluven/core';
+import { BEST_TIME_LABEL, DEPOSIT_METHOD_LABEL, dateOnlyString, formatCents, formatKw, formatKwh, parseDateOnly, type LeadDetails } from '@bluven/core';
 import { assistantConfigured, getAssistantSettings, getOrderBills, getOrderSummary, storedBrief } from '@bluven/integrations';
 import { pageLanguage, retell, t } from '#i18n';
 import { BillsCard, BriefCard, SummaryCard } from '@/components/assistant';
 import { ActionButton } from '@/components/client';
+import { CorrectDepositModal } from '@/components/deposit-correction';
 import { Badge, Card, CardBody, CardHeader, Dl, LinkButton } from '@/components/ui';
 import { fmtDateTime, formatDateOnly } from '@/lib/fmt';
 import { writeBriefAction } from '../../../orders/[id]/actions';
@@ -99,6 +100,9 @@ export function SiteCard({ o }: { o: OpsOrder }) {
 export function SoldCard({ o }: { o: OpsOrder }) {
   const { header, order, snap, view, canAddFiles, arranges } = o;
   const dep = snap.deposit;
+  // What the submission said is how it was when the order was pushed. What was received may have been corrected since.
+  const live = view?.deposit ?? null;
+  const depositCents = live?.receivedCents ?? dep?.amountCents ?? null;
   // Sales says before the push whether the job comes with a rebate. Operations can correct it while the order is with them.
   const hasRebate = order.hasRebate;
   return (
@@ -116,13 +120,24 @@ export function SoldCard({ o }: { o: OpsOrder }) {
               t('Deposit'),
               dep ? (
                 <span key="d" className="flex flex-wrap items-center gap-2">
-                  {formatCents(dep.amountCents, dep.currency)} · {t(DEPOSIT_METHOD_LABEL[dep.method as keyof typeof DEPOSIT_METHOD_LABEL]) ?? dep.method}
+                  {formatCents(depositCents ?? dep.amountCents, dep.currency)} · {t(DEPOSIT_METHOD_LABEL[dep.method as keyof typeof DEPOSIT_METHOD_LABEL]) ?? dep.method}
                   {header.deposit === 'CONFIRMED' ? <Badge tone="green">{t('Confirmed as received')}</Badge> : <Badge tone="amber">{t('To be confirmed when you accept')}</Badge>}
+                  {arranges && live?.confirmed && live.receivedCents !== null && (
+                    <CorrectDepositModal
+                      deposit={{ id: live.id, receivedCents: live.receivedCents, receivedOn: dateOnlyString(live.receivedOn) || undefined, bankReference: live.bankReference }}
+                      orderNo={order.orderNo}
+                      today={o.today}
+                      variant="link"
+                    />
+                  )}
                 </span>
               ) : null,
             ],
+            ...(live && live.receivedCents !== null && live.receivedCents !== live.recordedCents
+              ? ([[t('Recorded by sales'), t('{amount}, corrected since', { amount: formatCents(live.recordedCents, live.currency) })]] as [string, ReactNode][])
+              : []),
             ...(dep?.note ? ([[t('Note on the deposit'), <span key="n" className="whitespace-pre-wrap">{dep.note}</span>]] as [string, ReactNode][]) : []),
-            [t('Balance to collect'), snap.quote?.totalCents != null && dep ? formatCents(Math.max(0, snap.quote.totalCents - dep.amountCents), snap.quote.currency) : null],
+            [t('Balance to collect'), snap.quote?.totalCents != null && depositCents !== null ? formatCents(Math.max(0, snap.quote.totalCents - depositCents), snap.quote.currency) : null],
             [
               t('Rebate'),
               <span key="r" className="flex flex-wrap items-center gap-2">

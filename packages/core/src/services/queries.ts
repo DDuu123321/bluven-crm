@@ -622,6 +622,7 @@ const depositInclude = {
   proofDocument: { select: { id: true, fileName: true, mimeType: true } },
   submittedBy: { select: { name: true } },
   decidedBy: { select: { name: true } },
+  correctedBy: { select: { name: true } },
 } satisfies Prisma.DepositInclude;
 export type DepositRow = Prisma.DepositGetPayload<{ include: typeof depositInclude }>;
 

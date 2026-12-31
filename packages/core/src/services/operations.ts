@@ -50,7 +50,7 @@ import { lockOrder, lockOrderForStaff, loadOrderState, orderHref, readsOpsSide, 
 import { CERTIFICATE_DOC_TYPE, CURRENT_DOCUMENT } from './reference';
 import { fixJobPrices } from './costs';
 import { cleanupStaged, type StagedFile } from './documents';
-import { getCompanyDetails, holdInvoiceAfterFailure, resettleInvoice, settleInvoice } from './invoices';
+import { financeHref, getCompanyDetails, holdInvoiceAfterFailure, invoiceAfterDepositCorrection, resettleInvoice, settleInvoice } from './invoices';
 import { itemsOfJob, settleStockAtJobDone, stepRecord, type StepRecord } from './joblist';
 import { itemsToReclaim, lockForReopening, reclaimGoods } from './reopen';
 import { keepStockForJobs } from './stockkeep';
@@ -852,6 +852,96 @@ export async function correctFinalPayment(ctx: Ctx, input: FinalPaymentInput): P
   });
 }
 
+export interface DepositCorrection {
+  depositId: string;
+  /** What arrived. */
+  amountCents: number | null;
+  /** The day it arrived. */
+  receivedOn: Date | null;
+  /** The bank's reference of the payment, where there is one to note. */
+  bankReference?: string;
+  /** Why it is corrected. */
+  note?: string;
+}
+
+/**
+ * Corrects what is on record as received for a deposit that was confirmed: the amount, the day and
+ * the bank's reference. What sales recorded stays beside it. It is the word of somebody who sees
+ * the account, so the deposit stays confirmed even when the acceptance that confirmed it is taken
+ * back. The balance of the order follows, and so does the amount the customer was asked for where
+ * that was the balance as it stood. The invoice follows as it does when a final payment is
+ * corrected. Finance and the salesperson are told, and operations while the job is theirs.
+ */
+export async function correctDeposit(ctx: Ctx, input: DepositCorrection): Promise<void> {
+  const actor = requireAccountAccess(ctx);
+  const errors = new FieldErrors();
+  const today = todayDateOnly(nowOf(ctx), getConfig().timeZone);
+  if (input.amountCents === null || !Number.isInteger(input.amountCents) || input.amountCents <= 0 || input.amountCents > 100_000_000) errors.add('amount', 'Enter the amount that arrived.');
+  if (!input.receivedOn) errors.add('receivedOn', 'Enter the day it arrived.');
+  else if (input.receivedOn > today) errors.add('receivedOn', 'This date cannot be in the future.');
+  const bankReference = (input.bankReference ?? '').trim();
+  if (bankReference.length > 100) errors.add('bankReference', 'Use at most 100 characters.');
+  errors.throwIfAny();
+  const amountCents = input.amountCents!;
+  const receivedOn = input.receivedOn!;
+  const note = (input.note ?? '').trim().slice(0, 1000);
+  const found = await ctx.db.deposit.findUnique({ where: { id: input.depositId }, select: { orderId: true } });
+  if (!found) throw new NotFoundError('Deposit not found.');
+  const written: StagedFile[] = [];
+  await inTx(ctx.db, async (tx) => {
+    await lockOrder(tx, found.orderId);
+    const order = await loadOrderState(tx, found.orderId);
+    if (!order) throw new NotFoundError('Order not found.');
+    const deposit = await tx.deposit.findUniqueOrThrow({ where: { id: input.depositId } });
+    if (deposit.status === 'PENDING') throw new ConflictError('Nobody has confirmed this deposit yet. Sales can withdraw it and record it again.');
+    if (deposit.status !== 'CONFIRMED') throw new ConflictError('This deposit record was taken back. It cannot be corrected.');
+    await notBeforeTheOrder(tx, order.id, receivedOn);
+    const before = { amountCents: deposit.receivedAmountCents ?? deposit.amountCents, receivedOn: deposit.receivedOn, bankReference: deposit.bankReference };
+    const change = diff(before, { amountCents, receivedOn, bankReference });
+    if (!change) return;
+    const now = nowOf(ctx);
+    const was = await expectedBalance(tx, order.id);
+    await tx.deposit.update({ where: { id: deposit.id }, data: { receivedAmountCents: amountCents, receivedOn, bankReference, correctedAt: now, correctedById: actor.id } });
+    const is = await expectedBalance(tx, order.id);
+    const said: string[] = [`It had said ${formatCents(before.amountCents, deposit.currency)}${before.receivedOn ? ` on ${formatDateOnly(before.receivedOn)}` : ''}.`];
+    // The customer was asked for the balance as it stood with the deposit as it was.
+    const job = order.sideState === 'NONE' && order.stage === 'INSTALLED' ? await tx.opsJob.findUnique({ where: { orderId: order.id }, select: { balanceAskedCents: true } }) : null;
+    const asked = job?.balanceAskedCents ?? null;
+    if (job && asked !== null && is.balanceCents !== null && asked === was.balanceCents && asked !== is.balanceCents) {
+      await tx.opsJob.update({ where: { orderId: order.id }, data: { balanceAskedCents: is.balanceCents, updatedById: actor.id } });
+      said.push(`The balance to collect is ${formatCents(is.balanceCents)} now. The customer was asked for ${formatCents(asked)}: tell them the right amount.`);
+    } else if (is.balanceCents !== null && was.balanceCents !== is.balanceCents && order.sideState === 'NONE' && order.stage !== 'COMPLETED') {
+      said.push(`The balance to collect is ${formatCents(is.balanceCents)} now.`);
+    }
+    // The bank's reference is not on the invoice: where only it changed, the invoice and its e-mail stand as they are.
+    const onInvoice = before.amountCents !== amountCents || before.receivedOn?.getTime() !== receivedOn.getTime();
+    const invoice = onInvoice ? await invoiceAfterDepositCorrection(tx, ctx, order, deposit.decidedAt ?? now, written) : null;
+    if (invoice?.number) {
+      if (invoice.held) said.push(invoice.held);
+      else if (invoice.resent) said.push(invoice.sent ? `The customer had been sent the invoice ${invoice.number} as it was. The corrected one goes to them as well.` : `The invoice ${invoice.number} goes to the customer with the deposit as corrected.`);
+      else if (invoice.sent) said.push(`The customer has been sent the invoice ${invoice.number} as it was. Send them the corrected one from the order.`);
+      else if (invoice.stopped) said.push(`An e-mail with the invoice ${invoice.number} was waiting to go out and has been held back. Send the invoice from the order.`);
+      else said.push(`The file of the invoice ${invoice.number} is written again with the deposit as corrected.`);
+    }
+    const summary = `Deposit corrected: ${formatCents(amountCents, deposit.currency)} received on ${formatDateOnly(receivedOn)}`;
+    await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'DEPOSIT', summary, body: [said[0], note].filter(Boolean).join('\n'), payload: { depositId: deposit.id } });
+    await audit(tx, ctx, { action: 'deposit.correct', entityType: 'Deposit', entityId: deposit.id, orderId: order.id, customerId: order.customerId, summary: `${order.orderNo}: ${summary.charAt(0).toLowerCase()}${summary.slice(1)}`, ...change, meta: note ? { note } : undefined });
+    const title = `${order.orderNo}: the deposit was corrected to ${formatCents(amountCents, deposit.currency)}`;
+    const body = [...said, note].filter(Boolean).join('\n');
+    // Each is told once, where they work: finance at the payments, operations on the job, the salesperson on the order.
+    const finance = await userIdsWithRoles(tx, ['FINANCE']);
+    const theirs = order.sideState === 'NONE' && (order.stage === 'IN_PROGRESS' || order.stage === 'INSTALLED');
+    const ops = theirs ? (await userIdsWithRoles(tx, ['OPS'])).filter((id) => !finance.includes(id)) : [];
+    await notifyUsers(tx, ctx, finance, { type: 'deposit.corrected', title, body, href: invoice?.number ? financeHref(order.id) : `/finance/deposits/${deposit.id}`, orderId: order.id });
+    await notifyUsers(tx, ctx, ops, { type: 'deposit.corrected', title, body, href: `/ops/orders/${order.id}`, orderId: order.id });
+    const others = [order.ownerId].filter((id) => !!id && !finance.includes(id) && !ops.includes(id));
+    await notifyUsers(tx, ctx, others, { type: 'deposit.corrected', title, body: [said[0], note].filter(Boolean).join('\n'), href: orderHref(order.id), orderId: order.id });
+  }).catch(async (e: unknown) => {
+    await cleanupStaged(written);
+    throw e;
+  });
+}
+
 /**
  * Takes back a final payment that was confirmed by mistake. The job is open again as it stood,
  * waiting for its balance: with the salesperson if it was, and their task open again. The prices
@@ -963,6 +1053,20 @@ export interface OperationsView {
     receivedOn: Date | null;
     note: string;
   };
+  /** The deposit as it stands now. Null: none on record. */
+  deposit: {
+    id: string;
+    confirmed: boolean;
+    currency: string;
+    /** What sales recorded. */
+    recordedCents: number;
+    /** What is on record as received, once it is confirmed. */
+    receivedCents: number | null;
+    receivedOn: Date | null;
+    bankReference: string;
+    /** When what was received was corrected last. Null: never. */
+    correctedAt: Date | null;
+  } | null;
   notices: NoticeView[];
   /** The dates e-mail has gone out, or is on its way, with the dates as they stand now. */
   scheduleUpToDate: boolean;
@@ -1043,6 +1147,7 @@ export async function getOperationsView(ctx: Ctx, orderId: string): Promise<Oper
   const balanceLate = !!balanceDue && today >= balanceDue;
   const paidSaidBy = job.balancePaidSaidById ? await ctx.db.user.findUnique({ where: { id: job.balancePaidSaidById }, select: { name: true } }) : null;
   const notices = await listNotices(ctx.db, order.id);
+  const deposit = await ctx.db.deposit.findFirst({ where: { orderId: order.id, status: { in: ['PENDING', 'CONFIRMED'] } }, orderBy: { submittedAt: 'desc' } });
   const notes = await ctx.db.activity.findMany({
     where: { orderId: order.id, type: 'NOTE', payload: { path: ['opsNote'], equals: true } },
     select: { id: true, body: true, occurredAt: true, actor: { select: { name: true } } },
@@ -1086,6 +1191,18 @@ export async function getOperationsView(ctx: Ctx, orderId: string): Promise<Oper
       receivedOn: job.finalReceivedOn,
       note: job.finalNote,
     },
+    deposit: deposit
+      ? {
+          id: deposit.id,
+          confirmed: deposit.status === 'CONFIRMED',
+          currency: deposit.currency,
+          recordedCents: deposit.amountCents,
+          receivedCents: deposit.status === 'CONFIRMED' ? (deposit.receivedAmountCents ?? deposit.amountCents) : null,
+          receivedOn: deposit.receivedOn,
+          bankReference: deposit.bankReference,
+          correctedAt: deposit.correctedAt,
+        }
+      : null,
     notices,
     scheduleUpToDate,
     datesEmail,

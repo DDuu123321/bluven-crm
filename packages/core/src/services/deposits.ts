@@ -3,13 +3,13 @@
 import type { Deposit, DepositMethod, Document, Tx } from '@bluven/db';
 import { inTx, nowOf, type Ctx } from '../context';
 import { getConfig } from '../config';
-import { formatCents, todayDateOnly } from '../domain';
+import { formatCents, isWithOperations, todayDateOnly } from '../domain';
 import { ConflictError, FieldErrors, NotFoundError, ValidationError } from '../errors';
 import { newId } from '../ids';
 import { addActivity } from './activity';
 import { audit } from './audit';
 import { attachStaged, cleanupStaged, finishImage, supersedeDocuments, type StagedFile } from './documents';
-import { notifyRoles, notifyUsers } from './notify';
+import { managerIds, notifyRoles, notifyUsers, userIdsWithRoles } from './notify';
 import { lockOrderForWork, orderHref, syncOrderStage, touchStaffActivity, type OrderState } from './orders';
 import { acceptQuoteInTx } from './quotes';
 import { DOC_TYPE } from './reference';
@@ -108,6 +108,34 @@ export interface GatewayDepositInput {
 }
 
 /**
+ * Money came in through the gateway and nothing was changed by it: it is not marked as a deposit,
+ * or the order has a deposit already (`depositId`). It may well be the balance. Whoever sees the
+ * account is told, each once and where they work, and so is the salesperson: the timeline alone
+ * is read by chance.
+ */
+export async function tellOfGatewayPayment(tx: Tx, ctx: Ctx, order: OrderState, amount: string, depositId: string | null = null): Promise<void> {
+  const open = order.sideState === 'NONE';
+  const awaitsBalance = open && order.stage === 'INSTALLED';
+  const n = {
+    type: 'payment.gateway',
+    title: `${order.orderNo}: a payment of ${amount} arrived through Pylon`,
+    body: awaitsBalance
+      ? 'The job waits for its balance. If this is it, confirm the final payment.'
+      : depositId
+        ? 'The order has a deposit on record already, so nothing was changed by it. Check what it is for.'
+        : 'It is not marked as a deposit, so nothing was changed by it. Check what it is for.',
+    orderId: order.id,
+  };
+  const finance = await userIdsWithRoles(tx, ['FINANCE']);
+  const accounts = finance.length > 0 ? finance : await managerIds(tx);
+  const ops = open && isWithOperations(order.stage) ? (await userIdsWithRoles(tx, ['OPS'])).filter((id) => !accounts.includes(id)) : [];
+  await notifyUsers(tx, ctx, accounts, { ...n, href: awaitsBalance ? `/finance?tab=final#${order.id}` : depositId ? `/finance/deposits/${depositId}` : '/finance' });
+  await notifyUsers(tx, ctx, ops, { ...n, href: `/ops/orders/${order.id}` });
+  const others = [order.ownerId].filter((id): id is string => !!id && !accounts.includes(id) && !ops.includes(id));
+  await notifyUsers(tx, ctx, others, { ...n, href: orderHref(order.id) });
+}
+
+/**
  * Records a deposit paid through the Pylon payment gateway. The gateway's receipt stands in for
  * the payment screenshot. Must run inside a transaction holding the order lock.
  */
@@ -121,6 +149,8 @@ export async function createGatewayDeposit(tx: Tx, ctx: Ctx, order: OrderState, 
       summary: `Pylon reported a gateway payment of ${formatCents(input.amountCents, input.currency)}, but a deposit is already on record`,
       payload: { receiptUrl: input.receiptUrl, pylonEventId: input.pylonEventId },
     });
+    const onRecord = await tx.deposit.findFirst({ where: { orderId: order.id, status: { in: ['PENDING', 'CONFIRMED'] } }, orderBy: { submittedAt: 'desc' }, select: { id: true } });
+    await tellOfGatewayPayment(tx, ctx, order, formatCents(input.amountCents, input.currency), onRecord?.id ?? null);
     return 'deposit_exists';
   }
   const id = newId('dep');
