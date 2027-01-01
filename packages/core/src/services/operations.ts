@@ -19,15 +19,18 @@ import {
   formatCents,
   formatDateOnly,
   fullName,
+  installKinds,
   isWithOperations,
   opsItems,
   opsTodo,
+  overBooked,
   rebateApplies,
   supplyLabel,
   supplyState,
   todayDateOnly,
   workingDaysBetween,
   type OpsItem,
+  type OverBooked,
   type JobOver,
   type OpsJobFacts,
   type DatesEmail,
@@ -164,11 +167,40 @@ export async function updateOpsJob(ctx: Ctx, input: OpsJobInput): Promise<void> 
     deliveryEta: deliveryMode === 'DELIVERY' ? input.deliveryEta : null,
   };
   errors.throwIfAny();
+  await inTx(ctx.db, (tx) => saveJobFields(tx, ctx, actor, input.orderId, () => next));
+}
 
-  await inTx(ctx.db, async (tx) => {
-    const order = await lockForOperations(tx, input.orderId, ['IN_PROGRESS', 'INSTALLED']);
+/**
+ * Books the installation: the day, and the electrician who does it. The same rules as on the job's
+ * own page, and nothing else on the job is touched: the goods come first, and a day that moves has
+ * to be agreed with the customer again.
+ */
+export async function bookInstallation(ctx: Ctx, input: { orderId: string; installDate: Date | null; installerId: string }): Promise<{ over: OverBooked | null }> {
+  const actor = requireOps(ctx);
+  const installDate = input.installDate;
+  if (!installDate) throw new ValidationError('Please correct the highlighted fields.', { installDate: 'Choose the day.' });
+  return inTx(ctx.db, async (tx) => {
+    await saveJobFields(tx, ctx, actor, input.orderId, (before) => ({ ...before, installDate, installerId: input.installerId || null }));
+    return { over: input.installerId ? await overBookedOn(tx, input.installerId, installDate) : null };
+  });
+}
+
+/** Whether an electrician has more on a day than one installer can claim certificates for. It is said, and it stops nothing. */
+async function overBookedOn(db: DbOrTx, installerId: string, day: Date): Promise<OverBooked | null> {
+  const jobs = await db.opsJob.findMany({
+    where: { installerId, installDate: day, order: { sideState: 'NONE', stage: { in: ['IN_PROGRESS', 'INSTALLED', 'COMPLETED'] } } },
+    select: { installer: { select: { name: true } }, order: { select: { equipment: { where: { kind: 'GOODS', equipmentId: { not: null } }, select: { equipment: { select: { category: true } } } } } } },
+  });
+  return overBooked(jobs.map((j) => ({ installerId, installer: j.installer?.name ?? null, ...installKinds(j.order.equipment.map((e) => e.equipment?.category)) })))[0] ?? null;
+}
+
+/** Saves what a job's fields become, worked out from what is on record once the order is locked. */
+async function saveJobFields(tx: Tx, ctx: Ctx, actor: UserActor, orderId: string, become: (before: JobFields) => JobFields): Promise<void> {
+  {
+    const order = await lockForOperations(tx, orderId, ['IN_PROGRESS', 'INSTALLED']);
     const job = await tx.opsJob.findUniqueOrThrow({ where: { orderId: order.id }, include: OPS_JOB_WITH_INSTALLER });
     const before = Object.fromEntries(JOB_FIELDS.map((f) => [f, job[f]])) as JobFields;
+    const next = become(before);
     // Someone who has been switched off stays on the jobs that have them, and cannot be put on another.
     const installer = next.installerId ? await tx.installer.findUnique({ where: { id: next.installerId }, select: { name: true, isActive: true } }) : null;
     if (next.installerId && (!installer || (!installer.isActive && next.installerId !== before.installerId))) {
@@ -202,7 +234,7 @@ export async function updateOpsJob(ctx: Ctx, input: OpsJobInput): Promise<void> 
       opsSide: true,
     });
     await audit(tx, ctx, { action: 'ops.update', entityType: 'OpsJob', entityId: order.id, orderId: order.id, customerId: order.customerId, summary: `${order.orderNo}: operations updated the job`, ...change });
-  });
+  }
 }
 
 /**

@@ -8,6 +8,7 @@ import {
   addPurchaseLine,
   applyQuoteDifference,
   askForBalance,
+  bookInstallation,
   confirmFinalPayment,
   correctDeposit,
   correctFinalPayment,
@@ -19,6 +20,7 @@ import {
   createSupplier,
   createWarehouse,
   deletePurchaseOrder,
+  formatDateOnly,
   keepStockForWaitingJobs,
   linkJobLine,
   linkJobLineToNew,
@@ -124,6 +126,18 @@ export async function updateOpsJobAction(orderId: string, formData: FormData): P
       deliveryEta: dateOnly(formData, 'deliveryEta'),
     });
     return { message: 'Saved.' };
+  });
+}
+
+/** Books an installation from the schedule: the day and the electrician, and nothing else of the job. */
+export async function bookInstallationAction(orderId: string, formData: FormData): Promise<ActionResult> {
+  if (!validArgs(orderId, formData)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    const installDate = dateOnly(formData, 'installDate');
+    const { over } = await bookInstallation(ctx, { orderId, installDate, installerId: str(formData, 'installerId') });
+    const day = formatDateOnly(installDate);
+    // Said, not refused: a business with several installers on site can do more on a day than one of them can sign for.
+    return { message: over ? `Booked for ${day}. ${over.installer} now has ${over.installs} installations on that day: one installer can claim certificates for two a day.` : `Booked for ${day}.` };
   });
 }
 

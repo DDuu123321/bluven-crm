@@ -33,6 +33,7 @@ export * from './services/supply';
 export * from './services/status';
 export * from './services/workbench';
 export * from './services/operations';
+export * from './services/schedule';
 export * from './services/purchasing';
 export * from './services/stock';
 export * from './services/stockkeep';

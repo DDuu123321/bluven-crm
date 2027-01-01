@@ -10,6 +10,7 @@ export * from './invoice';
 export * from './pricing';
 export * from './quotelist';
 export * from './operations';
+export * from './schedule';
 export * from './permissions';
 export * from './support';
 export * from './normalize';

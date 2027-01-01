@@ -74,12 +74,14 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
       ],
     });
   }
+  // The schedule of installations is read by the managers too; the rest is the work of operations.
   if (can(user, 'ops.handoffs')) {
     sections.push({
       key: 'ops',
       title: t('Operations'),
       items: [
         { href: '/ops', label: t('Orders and jobs'), countKey: 'handoffs', urgent: true },
+        { href: '/ops/schedule', label: t('Schedule') },
         { href: '/ops/purchasing', label: t('Purchasing'), countKey: 'purchasing' },
         { href: '/ops/purchasing/stock', label: t('Stock') },
         { href: '/ops/purchasing/equipment', label: t('Equipment') },
@@ -87,6 +89,8 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
         { href: '/ops/installers', label: t('Electricians') },
       ],
     });
+  } else if (isManager(user)) {
+    sections.push({ key: 'ops', title: t('Operations'), items: [{ href: '/ops/schedule', label: t('Schedule') }] });
   }
   // Everybody who deals with customers finds them again here, and what they got in touch about.
   if (can(user, 'customers.view')) {

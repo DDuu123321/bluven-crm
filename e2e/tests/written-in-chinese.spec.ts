@@ -7,7 +7,7 @@ import { shot, signIn, state } from './helpers';
 // as they are. Runs last, on everything the other files left behind.
 const HAN = /\p{Script=Han}/u;
 /** What reads the same in both languages: names, addresses, abbreviations and the switch itself. */
-const SAME = /^(English|Pylon|API token|NMI|ABN|BSB|\{\{\w+\}\}|[A-Z]{2}|[^A-Za-z]*|\S+@\S+|Main warehouse|Mono 440W solar panels|Backup circuit for the fridge|Freight)$/;
+const SAME = /^(English|Pylon|API token|NMI|ABN|BSB|\{\{\w+\}\}|[A-Z]{2}|[^A-Za-z]*|\S+@\S+|Main warehouse|Schedule store|Mono 440W solar panels|Backup circuit for the fridge|Freight)$/;
 
 const useChinese = (page: Page) => page.context().addCookies([{ name: 'language', value: 'zh', url: E2E.baseURL }]);
 
@@ -53,12 +53,12 @@ test('Chinese is chosen on the sign-in page and goes along with the account', as
 
 const PAGES = {
   admin: ['/dashboard', '/settings/users', '/settings/rules', '/settings/assistant', '/settings/email', '/settings/pylon', '/settings/intake-channels', '/settings/lead-sources', '/settings/lost-reasons', '/settings/checklist', '/settings/email-templates', '/settings/operations', '/settings/company', '/audit'],
-  manager: ['/work', '/dashboard', '/orders', '/orders/unassigned', '/orders/new', '/leads/import', '/team', '/tasks', '/costs', '/costs?tab=closed', '/invoices', '/pricing', '/pricing?tab=orders', '/pricing?tab=standard', '/notifications'],
+  manager: ['/work', '/dashboard', '/orders', '/orders/unassigned', '/orders/new', '/leads/import', '/team', '/tasks', '/costs', '/costs?tab=closed', '/invoices', '/pricing', '/pricing?tab=orders', '/pricing?tab=standard', '/ops/schedule', '/notifications'],
   owner: ['/work', '/work?view=board', '/work?side=sales', '/work?side=ops', '/work?side=ops&view=board', '/work?side=finance', '/orders/unassigned', '/orders/unassigned?tab=history'],
   alex: ['/work', '/dashboard', '/orders', '/orders/unassigned', '/orders/unassigned?q=nobody', '/orders/new', '/tasks', '/notifications', '/account/email', '/account/password'],
   fin: ['/work', '/finance', '/finance?tab=final', '/finance?tab=closed', '/finance?tab=refunds', '/costs', '/costs?tab=missing', '/costs?tab=closed', '/costs?tab=cancelled', '/invoices', '/invoices?tab=without', '/pricing', '/pricing?tab=orders', '/pricing?tab=standard', '/notifications'],
   support: ['/work', '/support', '/support?list=passed', '/support?list=closed', '/support?q=Jane', '/customers', '/customers?view=all', '/customers?q=nobody', '/notifications', '/account/email'],
-  ops: ['/work', '/customers', '/support', '/ops', '/ops?tab=jobs', '/ops?tab=closed', '/ops/installers', '/ops/purchasing', '/ops/purchasing?tab=orders', '/ops/purchasing/equipment', '/ops/purchasing/suppliers', '/ops/purchasing/stock', '/notifications', '/account/email'],
+  ops: ['/work', '/customers', '/support', '/ops', '/ops?tab=jobs', '/ops?tab=closed', '/ops/installers', '/ops/schedule', '/ops/purchasing', '/ops/purchasing?tab=orders', '/ops/purchasing/equipment', '/ops/purchasing/suppliers', '/ops/purchasing/stock', '/notifications', '/account/email'],
 } as const;
 
 for (const [who, pages] of Object.entries(PAGES) as [keyof typeof PAGES, readonly string[]][]) {

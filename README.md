@@ -15,7 +15,7 @@ job closed, tax invoice sent. The customer is written to automatically at four p
 handover the salesperson reads how the job stands, not what operations write or what it costs.
 A step taken by mistake is taken back where it was taken.
 
-**Status (31 December 2026):** the flow is built, and it was deployed on Railway on 20 December; the
+**Status (1 January 2027):** the flow is built, and it was deployed on Railway on 20 December; the
 system is not in use yet. Since 21 December it answers at `https://crm.bluven.com.au`. The
 deployment step still lacks the backups of the database and the disk, a restore drill and a
 spending alert.
@@ -76,7 +76,10 @@ spending alert.
   number of a line is corrected where it stands as long as the goods have not arrived; a delivery
   is marked with nothing ticked beforehand when several lines wait, and one box ticks them all;
   the number beside Purchasing counts the jobs something can be ordered for, not those whose list
-  is still to be checked.
+  is still to be checked. Since 1 January 2027 operations have a schedule as well: the booked installations by week,
+  four weeks on a page, each coloured by where it stands, and beside the calendar the jobs whose
+  goods are all here and that wait for a day. A day is given and moved there under the rules of
+  the job's page, and more than two installations for one electrician on a day are pointed out.
 - **Deployed on Railway on 20 December:** in a project of its own, on the Hobby plan, in Southeast
   Asia, from the `main` branch. On the temporary address: the four start-up markers, the first
   admin, sign-in and password change, the audit log with the right visitor address, a lead, uploads
