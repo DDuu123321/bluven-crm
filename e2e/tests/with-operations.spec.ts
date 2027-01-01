@@ -35,6 +35,34 @@ test('an administrator gives one state a welcome text of its own', async ({ brow
   await context.close();
 });
 
+test('an administrator sets how long a wait may last, and the order that waits to be accepted says by when', async ({ browser }) => {
+  const { context, page } = await signIn(browser, 'admin');
+  await page.goto('/settings/operations');
+  const waits = page.locator('#waits');
+  await expect(waits.getByText('How long a wait may last')).toBeVisible();
+  const accept = waits.getByLabel('Operations accepts or refuses a pushed order within');
+  await expect(accept).toHaveValue('2');
+  await expect(waits.getByLabel('A connection approval that is applied for comes within')).toHaveValue('10');
+  // No wait is without an end: a limit is a whole number of working days.
+  await accept.fill('0');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect(waits.getByText('Enter a whole number of working days between 1 and 90.')).toBeVisible();
+  await accept.fill('4');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByText('Saved.')).toBeVisible();
+  await page.reload();
+  await expect(accept).toHaveValue('4');
+  await context.close();
+
+  // The order the assistant read is waiting to be accepted: operations' list says by when.
+  const ops = await signIn(browser, 'ops');
+  await ops.page.goto('/ops');
+  const by = ops.page.getByRole('row').filter({ hasText: 'Ava Assist' }).getByText(/^To be accepted by \d+ \w+ \d{4}$/);
+  await expect(by).toBeVisible();
+  await expect(by).not.toHaveClass(/text-red-700/);
+  await ops.context.close();
+});
+
 test('operations connect a mailbox of their own and write to the customer from the order', async ({ browser }) => {
   // The stand-in for Zoho has one mailbox. The salesperson who had it gives it up first.
   const sam = await signIn(browser, 'sam');

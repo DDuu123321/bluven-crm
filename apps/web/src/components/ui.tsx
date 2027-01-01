@@ -56,17 +56,24 @@ const control = cx(
   '[&[readonly]]:bg-slate-50 [&[readonly]]:text-slate-500 [&[readonly]]:shadow-none',
 );
 
+/**
+ * The classes of a field with the caller's own. A width the caller names takes the place of the
+ * full width: of two widths side by side the stylesheet's order decides, not the order they are
+ * written in, and the full width would win.
+ */
+const controlWith = (className: string | undefined, own: string): string => cx(/(^|\s)w-/.test(className ?? '') ? control.replace(' w-full ', ' ') : control, own, className);
+
 export function Input({ className, ...props }: ComponentProps<'input'>) {
-  return <input {...props} className={cx(control, 'h-9', className)} />;
+  return <input {...props} className={controlWith(className, 'h-9')} />;
 }
 
 export function Textarea({ className, rows = 3, ...props }: ComponentProps<'textarea'>) {
-  return <textarea rows={rows} {...props} className={cx(control, 'py-2 leading-relaxed', className)} />;
+  return <textarea rows={rows} {...props} className={controlWith(className, 'py-2 leading-relaxed')} />;
 }
 
 export function Select({ className, children, ...props }: ComponentProps<'select'>) {
   return (
-    <select {...props} className={cx(control, 'h-9 pr-8', className)}>
+    <select {...props} className={controlWith(className, 'h-9 pr-8')}>
       {children}
     </select>
   );

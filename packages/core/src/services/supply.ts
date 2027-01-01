@@ -131,6 +131,33 @@ export async function jobSupplies(db: DbOrTx, orderIds: readonly string[]): Prom
   return new Map(ids.map((id) => [id, { lines: lines.get(id) ?? [], supply: jobSupplyOf(lines.get(id) ?? [], due.get(id) ?? false) }]));
 }
 
+/** What is known of the deliveries a job still waits for: the days their suppliers named, and the orders that have none. */
+export interface GoodsAwaited {
+  /** The earliest and the latest day a delivery that has not come is expected on. Null: none of them has a day. */
+  firstExpectedOn: Date | null;
+  lastExpectedOn: Date | null;
+  /** The day of the earliest order that has not come and has no day from the supplier. Null: every one has a day. */
+  undatedSince: Date | null;
+}
+
+/** The deliveries each of the given jobs still waits for. A job that waits for none is not in the result. */
+export async function goodsAwaited(db: DbOrTx, orderIds: readonly string[]): Promise<Map<string, GoodsAwaited>> {
+  const ids = [...new Set(orderIds)];
+  const out = new Map<string, GoodsAwaited>();
+  if (ids.length === 0) return out;
+  const lines = await db.purchaseOrderLine.findMany({ where: { orderId: { in: ids }, arrivedOn: null }, select: { orderId: true, purchaseOrder: { select: { orderedOn: true, expectedOn: true } } } });
+  const earlier = (a: Date | null, b: Date): Date => (a && a.getTime() <= b.getTime() ? a : b);
+  const later = (a: Date | null, b: Date): Date => (a && a.getTime() >= b.getTime() ? a : b);
+  for (const l of lines) {
+    if (!l.orderId) continue;
+    const known = out.get(l.orderId) ?? { firstExpectedOn: null, lastExpectedOn: null, undatedSince: null };
+    const { orderedOn, expectedOn } = l.purchaseOrder;
+    if (expectedOn) out.set(l.orderId, { ...known, firstExpectedOn: earlier(known.firstExpectedOn, expectedOn), lastExpectedOn: later(known.lastExpectedOn, expectedOn) });
+    else out.set(l.orderId, { ...known, undatedSince: earlier(known.undatedSince, orderedOn) });
+  }
+  return out;
+}
+
 /**
  * What one job needs, or null for a job that does not follow its list: one accepted before the
  * list was kept here, which goes by what was noted about its stock then.

@@ -832,6 +832,9 @@ model OpsJob {
   /// Connection approval: "TODO", "APPLIED", "APPROVED" or "NOT_REQUIRED".
   caStatus                 String     @default("TODO")
   caReference              String     @default("")
+  /// When the approval was recorded as applied for: the day its wait is counted from. Kept once it is
+  /// approved, and cleared when the job is set back to "not applied for yet".
+  caAppliedAt              DateTime?
   /// Where the job was assigned for the certificates: "formbay", "greendeal", "bridgeselect" or "other". Null: not assigned yet.
   stcPlatform              String?
   stcReference             String     @default("")

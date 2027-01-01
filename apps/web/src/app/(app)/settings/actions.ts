@@ -3,6 +3,7 @@
 import {
   AU_STATES,
   NOTICE_KINDS,
+  WAIT_KEYS,
   createDocumentType,
   createLeadOrigin,
   createLeadSource,
@@ -21,6 +22,7 @@ import {
   updateSettings,
   updateUser,
   type OperationsSettings,
+  type WaitLimits,
 } from '@bluven/core';
 import { createEmailTemplate, deleteEmailTemplate, parseWritesIn, updateAssistantSettings, updateEmailTemplate } from '@bluven/integrations';
 import { INVALID_REQUEST, runAction, validArgs } from '@/lib/action';
@@ -158,6 +160,7 @@ export async function updateOperationsAction(formData: FormData): Promise<Action
       // An empty field is not a number: it reaches the service as one it refuses, with the message on the field.
       rebateReminderDays: int(formData, 'rebateReminderDays') ?? NaN,
       balanceDays: int(formData, 'balanceDays') ?? NaN,
+      waits: Object.fromEntries(WAIT_KEYS.map((key) => [key, int(formData, `waits.${key}`) ?? NaN])) as WaitLimits,
       mailboxUserId: str(formData, 'mailboxUserId') || null,
       notices,
       welcomeByState,

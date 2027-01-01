@@ -5,6 +5,7 @@
 
 import type { SupplyState } from './purchasing';
 import { STAGE_LABEL, type OrderStage, type SideState } from './stages';
+import { waitOver, type Wait } from './waits';
 
 export const ORDER_STATUSES = [
   // with sales
@@ -122,12 +123,21 @@ export interface JobStatusFacts {
   goodsSettled: boolean;
   /** The latest day on which goods that are on order are expected. Null: not known, or nothing is awaited. */
   goodsExpectedOn: Date | null;
+  /** The earliest such day: the first delivery that can be late. */
+  goodsFirstExpectedOn: Date | null;
+  /**
+   * Goods are on order and the supplier has named no day for them: since the day of the order,
+   * and by when the day should be known. Null: every delivery that is awaited has a day.
+   */
+  goodsDay: Wait | null;
   installerChosen: boolean;
   installDate: Date | null;
   /** The customer has agreed to the date as it stands. */
   installDateConfirmed: boolean;
   /** The customer has been sent the date as it stands, and their answer is awaited. */
   dateAsked: boolean;
+  /** Since when they have been asked, and by when they should have answered. Null: not asked, or no limit runs. */
+  dateAnswer: Wait | null;
   /** The day by which the customer is asked to pay the balance. Null before the job is done. */
   balanceDueOn: Date | null;
   /** When the balance went to the salesperson to chase. Null: it has not. */
@@ -144,6 +154,8 @@ export interface StatusFacts {
   /** Somebody has the lead. */
   assigned: boolean;
   onHoldUntil: Date | null;
+  /** The order is pushed and operations has not decided: since when, and by when they should have. Null otherwise. */
+  acceptance: Wait | null;
   /** The job. Null before operations has accepted the order. */
   job: JobStatusFacts | null;
   /** Today where the business is, as a date without a time. */
@@ -160,14 +172,26 @@ export interface OrderStatus {
   leadsTo: Milestone | null;
   /** A day that was set for it has passed. */
   late: boolean;
+  /** Which day that was, in a sentence, for somebody who looks at what is stuck. Empty while it is not late. */
+  overdue: string;
 }
+
+/** Why a status is late, said by what its day was for. */
+const OVERDUE = {
+  acceptance: 'Operations has not accepted the order in time',
+  goods: 'The goods are past the day they were expected',
+  goodsDay: 'No day is known for goods that are on order',
+  dateAnswer: 'The customer has not answered about the installation date',
+  installation: 'The installation day has passed, and the job is not marked as done',
+  balance: 'The balance is past its day',
+} as const;
 
 const dateOnly = (d: Date): string => new Intl.DateTimeFormat('en-AU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(d);
 
 /** The one status of an order. */
 export function orderStatus(facts: StatusFacts): OrderStatus {
   const { stage, sideState, job, today } = facts;
-  const is = (key: OrderStatusKey, holder: StatusHolder, detail = '', late = false): OrderStatus => ({ key, label: STATUS_LABEL[key], detail, holder, leadsTo: LEADS_TO[key], late });
+  const is = (key: OrderStatusKey, holder: StatusHolder, detail = '', overdue: string | false = false): OrderStatus => ({ key, label: STATUS_LABEL[key], detail, holder, leadsTo: LEADS_TO[key], late: !!overdue, overdue: overdue || '' });
   const passed = (day: Date | null): boolean => !!day && today > day;
   const reached = (day: Date | null): boolean => !!day && today >= day;
 
@@ -187,7 +211,7 @@ export function orderStatus(facts: StatusFacts): OrderStatus {
     case 'DEPOSIT_PAID':
       return is('TO_HAND_OVER', 'SALES', 'To push to operations');
     case 'PUSHED':
-      return is('WAITING_FOR_OPERATIONS', 'OPERATIONS', 'Waiting for operations to accept');
+      return is('WAITING_FOR_OPERATIONS', 'OPERATIONS', facts.acceptance ? `To be accepted by ${dateOnly(facts.acceptance.by)}` : 'Waiting for operations to accept', !!waitOver(facts.acceptance, today) && OVERDUE.acceptance);
     case 'RETURNED':
       return is('RETURNED', 'SALES', 'To sort out and push again');
     case 'COMPLETED':
@@ -196,8 +220,8 @@ export function orderStatus(facts: StatusFacts): OrderStatus {
       if (job?.balancePaidSaidAt) return is('BALANCE_TO_CHECK', 'ACCOUNTS', 'The salesperson says it is paid');
       if (job?.balanceNothingDue) return is('BALANCE_TO_CHECK', 'ACCOUNTS', 'Nothing is left to pay');
       const dueOn = job?.balanceDueOn ?? null;
-      if (job?.balanceWithSalesAt) return is('BALANCE_WITH_SALES', 'SALES', `Since ${dateOnly(job.balanceWithSalesAt)}`, reached(dueOn));
-      return is('BALANCE_DUE', 'CUSTOMER', dueOn ? `Due by ${dateOnly(dueOn)}` : '', reached(dueOn));
+      if (job?.balanceWithSalesAt) return is('BALANCE_WITH_SALES', 'SALES', `Since ${dateOnly(job.balanceWithSalesAt)}`, reached(dueOn) && OVERDUE.balance);
+      return is('BALANCE_DUE', 'CUSTOMER', dueOn ? `Due by ${dateOnly(dueOn)}` : '', reached(dueOn) && OVERDUE.balance);
     }
     case 'IN_PROGRESS': {
       if (!job) return is('LIST_TO_CHECK', 'OPERATIONS');
@@ -205,12 +229,25 @@ export function orderStatus(facts: StatusFacts): OrderStatus {
       if (supply === 'UNLISTED') return is('LIST_TO_CHECK', 'OPERATIONS', 'Nothing is listed yet');
       if (supply === 'TO_CHECK') return is('LIST_TO_CHECK', 'OPERATIONS', 'To be checked against the quote');
       if (supply === 'TO_ORDER' || (supply === null && !job.goodsSettled)) return is('TO_ORDER', 'OPERATIONS');
-      if (supply === 'ORDERED') return is('WAITING_FOR_GOODS', 'SUPPLIER', job.goodsExpectedOn ? `Expected ${dateOnly(job.goodsExpectedOn)}` : 'No day known yet', passed(job.goodsExpectedOn));
+      if (supply === 'ORDERED') {
+        // A delivery past its day is said first: it is the one to ask about. Then goods nobody has a day for. Either
+        // way the supplier is asked by operations: the move is theirs again.
+        if (job.goodsFirstExpectedOn && passed(job.goodsFirstExpectedOn)) return is('WAITING_FOR_GOODS', 'OPERATIONS', `Expected ${dateOnly(job.goodsFirstExpectedOn)}`, OVERDUE.goods);
+        const undated = waitOver(job.goodsDay, today);
+        if (undated) return is('WAITING_FOR_GOODS', 'OPERATIONS', `Ordered on ${dateOnly(undated.since)}, no day known yet`, OVERDUE.goodsDay);
+        return is('WAITING_FOR_GOODS', 'SUPPLIER', job.goodsExpectedOn ? `Expected ${dateOnly(job.goodsExpectedOn)}` : 'No day known yet');
+      }
       // The goods are here, or nothing has to come.
       const date = job.installDate;
       if (!date) return is('TO_BOOK', 'OPERATIONS', job.installerChosen ? 'Date to book' : 'Electrician and date to book');
-      if (reached(date)) return is('INSTALLATION_DUE', 'OPERATIONS', `Booked for ${dateOnly(date)}`, passed(date));
-      if (!job.installDateConfirmed) return is('DATE_TO_CONFIRM', job.dateAsked ? 'CUSTOMER' : 'OPERATIONS', job.dateAsked ? `${dateOnly(date)}, asked by e-mail` : `${dateOnly(date)}, not confirmed yet`);
+      if (reached(date)) return is('INSTALLATION_DUE', 'OPERATIONS', `Booked for ${dateOnly(date)}`, passed(date) && OVERDUE.installation);
+      if (!job.installDateConfirmed) {
+        if (!job.dateAsked) return is('DATE_TO_CONFIRM', 'OPERATIONS', `${dateOnly(date)}, not confirmed yet`);
+        // An answer that does not come is operations' to fetch: the move is theirs again.
+        const silent = waitOver(job.dateAnswer, today);
+        if (silent) return is('DATE_TO_CONFIRM', 'OPERATIONS', `${dateOnly(date)}, no answer since ${dateOnly(silent.since)}`, OVERDUE.dateAnswer);
+        return is('DATE_TO_CONFIRM', 'CUSTOMER', `${dateOnly(date)}, asked by e-mail`);
+      }
       return is('BOOKED', 'NOBODY', `On ${dateOnly(date)}`);
     }
   }

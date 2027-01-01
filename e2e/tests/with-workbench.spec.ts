@@ -14,6 +14,8 @@ const person = (n: number, firstName: string, lastName: string) => ({ externalId
 const wanda = person(1, 'Wanda', 'Waiting');
 const olga = person(2, 'Olga', 'Opsdesk');
 let olgaId = '';
+// What a red status says to whoever points at it, and what the managers read, once operations has taken too long.
+const LATE_TO_ACCEPT = 'Operations has not accepted the order in time';
 
 const todo = (page: Page) => page.locator('#todo');
 const waiting = (page: Page) => page.locator('#waiting');
@@ -113,11 +115,11 @@ test('operations start on the workbench: an order to accept, then what its job a
   await alex.page.goto('/work');
   olgaId = (await row(todo(alex.page), 'Olga Opsdesk').getByRole('link').getAttribute('href'))!.split('?')[0]!.split('/').pop()!;
   expect(runScript('push-order.ts', [olgaId, 'alex'])).toMatchObject({ version: 1 });
-  // Pushed: for the salesperson it waits for operations now.
+  // Pushed: for the salesperson it waits for operations now, and it says by when operations is to answer.
   await alex.page.reload();
-  await expect(row(waiting(alex.page), 'Olga Opsdesk').getByText('Waiting for operations to accept')).toBeVisible();
+  await expect(row(waiting(alex.page), 'Olga Opsdesk').getByText(/^To be accepted by \d+ \w+ \d{4}$/)).toBeVisible();
   await expect(row(waiting(alex.page), 'Olga Opsdesk').getByText('Next move: Operations')).toBeVisible();
-  await alex.context.close();
+  await expect(row(waiting(alex.page), 'Olga Opsdesk').getByTitle(LATE_TO_ACCEPT)).toHaveCount(0);
 
   const { context, page } = await signIn(browser, 'ops');
   await page.goto('/');
@@ -126,6 +128,24 @@ test('operations start on the workbench: an order to accept, then what its job a
   await expect(pushed.getByText('Accept or refuse the order')).toBeVisible();
   await expect(pushed.getByText('Check the handover and that the deposit has arrived.')).toBeVisible();
   await expect(pushed.getByText('Sales: Alex Sales')).toBeVisible();
+  await expect(pushed.getByText('Do this first')).toHaveCount(0);
+
+  // No wait is without an end. Operations has a few working days by the rules: ten days on, the order is late for
+  // everybody who looks at it. It is the first thing on operations' list, and the managers have it to look at.
+  expect(runScript('age-push.ts', [olgaId, '10'])).toMatchObject({ ok: true });
+  await alex.page.reload();
+  await expect(row(waiting(alex.page), 'Olga Opsdesk').getByTitle(LATE_TO_ACCEPT)).toBeVisible();
+  await alex.context.close();
+  await page.reload();
+  await expect(pushed.getByText('Do this first')).toBeVisible();
+  await page.goto('/ops');
+  await expect(page.getByRole('row').filter({ hasText: 'Olga Opsdesk' }).getByText(/^To be accepted by \d+ \w+ \d{4}$/)).toHaveClass(/text-red-700/);
+  const manager = await signIn(browser, 'manager');
+  await manager.page.goto('/work');
+  await expect(row(todo(manager.page), 'Olga Opsdesk').getByText(LATE_TO_ACCEPT)).toBeVisible();
+  await expect(row(todo(manager.page), 'Olga Opsdesk').getByText(/^To be accepted by \d+ \w+ \d{4}$/)).toBeVisible();
+  await manager.context.close();
+  await page.goto('/work');
   await pushed.getByRole('link').click();
   await page.waitForURL(new RegExp(`/ops/orders/${olgaId}$`));
   await page.getByRole('button', { name: 'Accept order' }).click();

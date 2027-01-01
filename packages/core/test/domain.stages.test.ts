@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_IDLE_THRESHOLDS,
+  DEFAULT_WAIT_LIMITS,
+  NO_WAITS,
   OPS_TODO_KEYS,
   ORDER_STAGES,
   STAGE_HINT,
@@ -27,7 +29,14 @@ import {
   supplyDetail,
   supplyLabel,
   supplyState,
+  waitFrom,
+  waitOver,
   workingDaysBetween,
+  WAIT_DAYS_MAX,
+  WAIT_DAYS_MIN,
+  WAIT_KEYS,
+  WAIT_LABEL,
+  WAIT_THEN,
   type IdleInput,
   type JobSupply,
   type OpsJobFacts,
@@ -283,6 +292,7 @@ describe('what operations has to do now', () => {
     datesEmail: 'TO_SEND',
     notSent: [],
     rebate: { applies: true, applied: false, received: false, dueOn: null },
+    waits: NO_WAITS,
     balance: { certificateOnFile: false, dueOn: null, withSales: false, paidSaid: false, nothingDue: false },
   };
   const says = (f: Partial<OpsTodoFacts>) => opsTodo({ ...facts, ...f }).map((i) => `${i.state} ${i.key}`);
@@ -293,6 +303,71 @@ describe('what operations has to do now', () => {
     expect(opsTodo({ ...facts, job: { ...job, supply: { ...goods({}), checkDue: true } } })[0]).toMatchObject({ key: 'list', title: 'Check the list against the quote' });
     // What was asked of somebody else, or is on its way, is not for operations to do.
     expect(says({ job: { ...job, caStatus: 'APPLIED', stcPlatform: 'formbay', supply: goods({ ordered: 10 }) } })).toEqual(['NOW delivery', 'WAITING purchase', 'WAITING ca', 'WAITING installer']);
+  });
+
+  it('takes back what has been waited for too long: asking after it is the first thing to do', () => {
+    const wait = (since: string, by: string) => ({ since: day(since), by: day(by) });
+    const todo = (f: Partial<OpsTodoFacts>) => opsTodo({ ...facts, ...f });
+    const first = (f: Partial<OpsTodoFacts>) => todo(f)[0]!;
+    const ordered = { ...settled, installerName: '', installDate: null, installDateConfirmed: false, supply: goods({ ordered: 10 }) };
+    // Goods on order: a delivery past its day, or an order nobody has a day for. On the day itself nothing is late.
+    expect(says({ job: ordered, waits: { ...NO_WAITS, goodsExpectedOn: day('2027-01-04') } })).toEqual(['WAITING purchase', 'WAITING installer']);
+    expect(first({ job: ordered, waits: { ...NO_WAITS, goodsExpectedOn: day('2027-01-01') } })).toEqual({ key: 'purchase', state: 'URGENT', title: 'Ask the supplier where the goods are', detail: 'Expected 1 Jan 2027. Enter the new day on the purchase order.' });
+    expect(says({ job: ordered, waits: { ...NO_WAITS, goodsDay: wait('2026-12-30', '2027-01-04') } })).toEqual(['WAITING purchase', 'WAITING installer']);
+    expect(first({ job: ordered, waits: { ...NO_WAITS, goodsDay: wait('2026-12-29', '2027-01-01') } })).toEqual({ key: 'purchase', state: 'URGENT', title: 'Ask the supplier when the goods come', detail: 'Ordered on 29 Dec 2026, and no day is known. Enter it on the purchase order.' });
+    // Once the goods are here neither is asked after, whatever was known of them.
+    expect(says({ job: settled, waits: { ...NO_WAITS, goodsExpectedOn: day('2027-01-01'), goodsDay: wait('2026-12-29', '2027-01-01') } })).toEqual([]);
+
+    // The approval: waited for with the day it is expected by, then asked after.
+    const applied = { ...settled, caStatus: 'APPLIED' };
+    expect(todo({ job: applied, waits: { ...NO_WAITS, approval: wait('2026-12-21', '2027-01-04') } })).toEqual([{ key: 'ca', state: 'WAITING', title: 'The connection approval', detail: 'Expected by 4 Jan 2027' }]);
+    expect(todo({ job: applied, waits: { ...NO_WAITS, approval: wait('2026-12-18', '2027-01-01') } })).toEqual([{ key: 'ca', state: 'URGENT', title: 'Ask where the connection approval is', detail: 'Applied for on 18 Dec 2026, expected by 1 Jan 2027' }]);
+    // It is asked after just the same once the job is installed, and once it is closed.
+    expect(says({ stage: 'COMPLETED', job: applied, rebate: { applies: false, applied: false, received: false, dueOn: null }, balance: { ...facts.balance, certificateOnFile: true }, waits: { ...NO_WAITS, approval: wait('2026-12-18', '2027-01-01') } })).toEqual(['URGENT ca']);
+    // An approval that is not applied for is not waited for, whatever day is left on record.
+    expect(says({ job: { ...settled, caStatus: 'TODO' }, waits: { ...NO_WAITS, approval: wait('2026-12-18', '2027-01-01') } })).toEqual(['NOW ca']);
+
+    // The customer's answer on the date: the dates e-mail has gone out, and after a few days somebody calls.
+    const asked = { ...settled, installDateConfirmed: false };
+    expect(says({ job: asked, datesEmail: 'SENT', waits: { ...NO_WAITS, dateAnswer: wait('2026-12-30', '2027-01-04') } })).toEqual(['WAITING confirmDate']);
+    expect(todo({ job: asked, datesEmail: 'SENT', waits: { ...NO_WAITS, dateAnswer: wait('2026-12-29', '2027-01-01') } })).toEqual([{ key: 'chaseDate', state: 'URGENT', title: 'Call the customer about the date', detail: 'No answer to the dates e-mail of 29 Dec 2026' }]);
+    // Not while the e-mail they got says another date, and not once they have agreed.
+    expect(says({ job: asked, datesEmail: 'TO_SEND', waits: { ...NO_WAITS, dateAnswer: wait('2026-12-29', '2027-01-01') } })).toEqual(['NOW confirmDate']);
+    expect(says({ job: settled, datesEmail: 'SENT', waits: { ...NO_WAITS, dateAnswer: wait('2026-12-29', '2027-01-01') } })).toEqual([]);
+
+    // The rebate, once it is applied for.
+    const after = { stage: 'INSTALLED' as const, job: settled, balance: { ...facts.balance, certificateOnFile: true } };
+    const rebate = { applies: true, applied: true, received: false, dueOn: null };
+    expect(todo({ ...after, rebate, waits: { ...NO_WAITS, rebate: wait('2026-12-07', '2027-01-04') } })[0]).toEqual({ key: 'rebate', state: 'WAITING', title: 'The rebate', detail: 'Expected by 4 Jan 2027' });
+    expect(todo({ ...after, rebate, waits: { ...NO_WAITS, rebate: wait('2026-12-04', '2027-01-01') } })[0]).toEqual({ key: 'rebate', state: 'URGENT', title: 'Ask where the rebate is', detail: 'It was expected by 1 Jan 2027' });
+    expect(says({ ...after, rebate: { ...rebate, received: true }, waits: { ...NO_WAITS, rebate: wait('2026-12-04', '2027-01-01') } })).toEqual(['WAITING balance']);
+
+    // A line whose wait is over shows the red light, like anything else that is late.
+    const items = opsItems(applied);
+    const tracks = jobTracks({ stage: 'IN_PROGRESS', items, todo: todo({ job: applied, waits: { ...NO_WAITS, approval: wait('2026-12-18', '2027-01-01') } }), rebate: { applies: true, received: false }, certificateOnFile: false });
+    expect(tracks.find((tr) => tr.key === 'ca')).toMatchObject({ light: 'LATE' });
+    // Every new thing to do belongs to a line of the job.
+    expect(TRACK_OF_TODO.chaseDate).toBe('install');
+  });
+
+  it('counts a wait in working days from the day it began', () => {
+    // Monday 4 January 2027: two working days end on Wednesday, and a Friday's two on the Tuesday after.
+    expect(waitFrom(day('2027-01-04'), 2)).toEqual({ since: day('2027-01-04'), by: day('2027-01-06') });
+    expect(waitFrom(day('2027-01-08'), 2)).toEqual({ since: day('2027-01-08'), by: day('2027-01-12') });
+    expect(waitFrom(null, 2)).toBeNull();
+    const w = waitFrom(day('2027-01-04'), 2)!;
+    expect(waitOver(w, day('2027-01-06'))).toBeNull();
+    expect(waitOver(w, day('2027-01-07'))).toBe(w);
+    expect(waitOver(null, day('2027-01-07'))).toBeNull();
+    // Every limit has a default, words for the rules page, and what follows once it has passed.
+    for (const key of WAIT_KEYS) {
+      expect(DEFAULT_WAIT_LIMITS[key]).toBeGreaterThanOrEqual(WAIT_DAYS_MIN);
+      expect(DEFAULT_WAIT_LIMITS[key]).toBeLessThanOrEqual(WAIT_DAYS_MAX);
+      expect(WAIT_LABEL[key]).toMatch(/ within$/);
+      expect(WAIT_THEN[key]).toMatch(/^After that /);
+    }
+    // The message on the rules page names these two bounds.
+    expect([WAIT_DAYS_MIN, WAIT_DAYS_MAX]).toEqual([1, 90]);
   });
 
   it('goes on to the electrician and the date once the goods are here', () => {

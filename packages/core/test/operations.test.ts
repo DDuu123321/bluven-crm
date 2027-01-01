@@ -4,6 +4,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   DEFAULT_OPERATIONS_SETTINGS,
+  DEFAULT_WAIT_LIMITS,
   acceptHandoff,
   addOpsNote,
   askForBalance,
@@ -314,6 +315,18 @@ describe('after a job is done', () => {
     expect(settings).toEqual(DEFAULT_OPERATIONS_SETTINGS);
     await expect(updateOperationsSettings(as(w.manager), settings)).rejects.toMatchObject({ code: 'forbidden' });
     await expect(updateOperationsSettings(as(admin), { ...settings, balanceDays: 0, rebateReminderDays: 1.5 })).rejects.toMatchObject({ fieldErrors: { balanceDays: expect.any(String), rebateReminderDays: expect.any(String) } });
+    // How long a wait may last is a whole number of working days too, each within its bounds.
+    expect(settings.waits).toEqual(DEFAULT_WAIT_LIMITS);
+    await expect(updateOperationsSettings(as(admin), { ...settings, waits: { ...settings.waits, accept: 0, rebate: 91, approval: 2.5 } })).rejects.toMatchObject({
+      fieldErrors: { 'waits.accept': 'Enter a whole number of working days between 1 and 90.', 'waits.rebate': expect.any(String), 'waits.approval': expect.any(String) },
+    });
+    await updateOperationsSettings(as(admin), { ...settings, waits: { ...settings.waits, dateAnswer: 4, rebate: 90 } });
+    expect((await getOperationsSettings(db)).waits).toEqual({ ...DEFAULT_WAIT_LIMITS, dateAnswer: 4, rebate: 90 });
+    // What was stored before there were limits, or is not a number of days, reads as the default.
+    await db.setting.update({ where: { key: 'operations' }, data: { value: { ...settings, waits: { accept: 'soon', rebate: 500, approval: 7 } } as never } });
+    expect((await getOperationsSettings(db)).waits).toEqual({ ...DEFAULT_WAIT_LIMITS, approval: 7 });
+    await db.setting.update({ where: { key: 'operations' }, data: { value: { ...settings, waits: undefined } as never } });
+    expect((await getOperationsSettings(db)).waits).toEqual(DEFAULT_WAIT_LIMITS);
     // The fields of the balance belong to this letter only.
     await expect(updateOperationsSettings(as(admin), { ...settings, notices: { ...settings.notices, WELCOME: { ...settings.notices.WELCOME, body: 'Hi {{first_name}}. {{balance}}' } } })).rejects.toMatchObject({ fieldErrors: { 'WELCOME.body': expect.stringContaining('thank-you e-mail') } });
     const thanks = { ...settings.notices.JOB_DONE, body: 'Hi {{first_name}}, {{balance}} You have {{balance_days}} working days.\n{{payment_details}}' };

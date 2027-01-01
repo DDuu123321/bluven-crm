@@ -2,6 +2,7 @@
 // working-day arithmetic for the reminders after the installation. Pure functions, safe for
 // browser code.
 import { supplyDetail, supplyState, type JobSupply } from './purchasing';
+import { waitOver, type Wait } from './waits';
 
 export const CA_STATUSES = ['TODO', 'APPLIED', 'APPROVED', 'NOT_REQUIRED'] as const;
 export type CaStatus = (typeof CA_STATUSES)[number];
@@ -192,6 +193,11 @@ export interface OpsTodoFacts {
   /** The automatic e-mails to the customer whose last attempt did not go out. */
   notSent: readonly NoticeKind[];
   rebate: { applies: boolean; applied: boolean; received: boolean; dueOn: Date | null };
+  /**
+   * What is waited for, each with the day it should have come by. Once that day has passed the
+   * wait is over: operations has the next move again, and it is the first thing to do.
+   */
+  waits: JobWaits;
   balance: {
     certificateOnFile: boolean;
     /** The day by which the customer was asked to pay. */
@@ -205,7 +211,24 @@ export interface OpsTodoFacts {
   };
 }
 
-export const OPS_TODO_KEYS = ['notice', 'list', 'purchase', 'ca', 'stc', 'delivery', 'installer', 'installDate', 'confirmDate', 'tellDates', 'jobDone', 'rebate', 'certificate', 'balance'] as const;
+/** The waits of a job, as far as they are known. Each is null while nothing of its kind is waited for, or no day runs for it. */
+export interface JobWaits {
+  /** The earliest day a delivery that is still awaited was expected on. */
+  goodsExpectedOn: Date | null;
+  /** Goods are on order without a day from the supplier: since the day of the order. */
+  goodsDay: Wait | null;
+  /** The customer's answer to the dates e-mail: since the day it went out. */
+  dateAnswer: Wait | null;
+  /** The connection approval: since the day it was applied for. */
+  approval: Wait | null;
+  /** The rebate: since the day it was applied for. */
+  rebate: Wait | null;
+}
+
+/** No wait with a day: for a job nothing is known of beyond its own record. */
+export const NO_WAITS: JobWaits = { goodsExpectedOn: null, goodsDay: null, dateAnswer: null, approval: null, rebate: null };
+
+export const OPS_TODO_KEYS = ['notice', 'list', 'purchase', 'ca', 'stc', 'delivery', 'installer', 'installDate', 'confirmDate', 'chaseDate', 'tellDates', 'jobDone', 'rebate', 'certificate', 'balance'] as const;
 export type OpsTodoKey = (typeof OPS_TODO_KEYS)[number];
 
 export interface OpsTodo {
@@ -224,13 +247,18 @@ export interface OpsTodo {
  * compliance and the balance run side by side: neither waits for the other. So a job the balance
  * has closed keeps what is still open on it: the certificate, the rebate, an approval or a
  * platform nobody recorded, and who did the installation.
+ *
+ * Nothing is waited for without an end. The supplier's day for the goods, the customer's answer
+ * on the date, the approval and the rebate each have a day they should have come by; past it,
+ * asking after them is operations' to do, before everything else.
  */
 export function opsTodo(facts: OpsTodoFacts): OpsTodo[] {
-  const { job, stage, today, rebate, balance } = facts;
+  const { job, stage, today, rebate, balance, waits } = facts;
   const items = new Map(opsItems(job).map((i) => [i.key, i]));
   const open = (key: OpsItemKey): boolean => !items.get(key)!.done;
   const record = (key: OpsItemKey): string => items.get(key)!.detail;
   const due = (day: Date | null): boolean => !!day && today >= day;
+  const over = (wait: Wait | null): Wait | null => waitOver(wait, today);
   const out: OpsTodo[] = [];
   type Words = { title: string; detail?: string };
   const add = (state: OpsTodo['state'], key: OpsTodoKey, { title, detail = '' }: Words) => out.push({ key, state, title, detail });
@@ -246,7 +274,12 @@ export function opsTodo(facts: OpsTodoFacts): OpsTodo[] {
     if (supply === 'UNLISTED') now('list', { title: 'List what the job needs', detail: 'Everything on the quote: goods, work and fees.' });
     if (supply === 'TO_CHECK') now('list', { title: 'Check the list against the quote', detail: 'Until then nothing can be ordered and nobody booked.' });
     if (supply === 'TO_ORDER' || (!job.supply && open('purchase'))) now('purchase', { title: 'Order the goods', detail: record('purchase') });
-    if (supply === 'ORDERED') waiting('purchase', { title: 'The goods', detail: record('purchase') });
+    if (supply === 'ORDERED') {
+      const undated = over(waits.goodsDay);
+      if (waits.goodsExpectedOn && today > waits.goodsExpectedOn) now('purchase', { title: 'Ask the supplier where the goods are', detail: `Expected ${dateOnly(waits.goodsExpectedOn)}. Enter the new day on the purchase order.` }, true);
+      else if (undated) now('purchase', { title: 'Ask the supplier when the goods come', detail: `Ordered on ${dateOnly(undated.since)}, and no day is known. Enter it on the purchase order.` }, true);
+      else waiting('purchase', { title: 'The goods', detail: record('purchase') });
+    }
     approvalAndPlatform();
     if (open('delivery')) now('delivery', { title: 'Arrange how the equipment gets there', detail: record('delivery') });
     if (supply === null || supply === 'ARRIVED') {
@@ -256,8 +289,12 @@ export function opsTodo(facts: OpsTodoFacts): OpsTodo[] {
     if (job.installDate && today <= job.installDate) {
       if (!job.installDateConfirmed) {
         // The dates e-mail asks the customer. Once it has gone out their answer is waited for, until the day itself.
-        if (facts.datesEmail === 'SENT' && !due(job.installDate)) waiting('confirmDate', { title: 'The customer’s answer on the date', detail: `${dateOnly(job.installDate)}. The dates e-mail has gone out.` });
-        else now('confirmDate', { title: 'Confirm the date with the customer', detail: dateOnly(job.installDate) }, due(job.installDate));
+        if (facts.datesEmail === 'SENT' && !due(job.installDate)) {
+          // Their silence is waited for, but not for ever: then somebody calls.
+          const silent = over(waits.dateAnswer);
+          if (silent) now('chaseDate', { title: 'Call the customer about the date', detail: `No answer to the dates e-mail of ${dateOnly(silent.since)}` }, true);
+          else waiting('confirmDate', { title: 'The customer’s answer on the date', detail: `${dateOnly(job.installDate)}. The dates e-mail has gone out.` });
+        } else now('confirmDate', { title: 'Confirm the date with the customer', detail: dateOnly(job.installDate) }, due(job.installDate));
       }
       // A customer who has agreed knows the date: nothing more is to be sent, unless they were told of a delivery that has changed.
       else if (!open('delivery') && facts.datesEmail === 'DELIVERY_MOVED') now('tellDates', { title: 'Tell the customer the delivery has changed', detail: 'The dates e-mail they were sent says otherwise.' });
@@ -269,7 +306,11 @@ export function opsTodo(facts: OpsTodoFacts): OpsTodo[] {
     approvalAndPlatform();
     if (open('installer')) now('installer', { title: 'Choose the electrician', detail: 'Who did the installation?' });
     if (rebate.applies && !rebate.applied) now('rebate', { title: 'Apply for the rebate', detail: rebate.dueOn ? `By ${dateOnly(rebate.dueOn)}` : '' }, due(rebate.dueOn));
-    if (rebate.applies && rebate.applied && !rebate.received) waiting('rebate', { title: 'The rebate', detail: 'Applied for' });
+    if (rebate.applies && rebate.applied && !rebate.received) {
+      const late = over(waits.rebate);
+      if (late) now('rebate', { title: 'Ask where the rebate is', detail: `It was expected by ${dateOnly(late.by)}` }, true);
+      else waiting('rebate', { title: 'The rebate', detail: waits.rebate ? `Expected by ${dateOnly(waits.rebate.by)}` : '' });
+    }
     if (!balance.certificateOnFile) now('certificate', { title: 'File the certificate of compliance', detail: 'The salesperson is told, to pass it on to the customer.' });
     if (stage === 'INSTALLED') {
       if (balance.paidSaid) now('balance', { title: 'Check whether the balance has arrived', detail: 'The salesperson says the customer has paid.' }, true);
@@ -283,8 +324,11 @@ export function opsTodo(facts: OpsTodoFacts): OpsTodo[] {
 
   /** The approval and the certificates' platform stand on their own, before the installation and after it. */
   function approvalAndPlatform(): void {
-    if (job.caStatus === 'APPLIED') waiting('ca', { title: 'The connection approval', detail: record('ca') });
-    else if (open('ca')) now('ca', { title: 'Apply for the connection approval', detail: record('ca') });
+    if (job.caStatus === 'APPLIED') {
+      const late = over(waits.approval);
+      if (late) now('ca', { title: 'Ask where the connection approval is', detail: `Applied for on ${dateOnly(late.since)}, expected by ${dateOnly(late.by)}` }, true);
+      else waiting('ca', { title: 'The connection approval', detail: waits.approval ? `Expected by ${dateOnly(waits.approval.by)}` : record('ca') });
+    } else if (open('ca')) now('ca', { title: 'Apply for the connection approval', detail: record('ca') });
     if (open('stc')) now('stc', { title: 'Assign the job for the certificates', detail: 'On Formbay, GreenDeal or Bridge Select.' });
   }
 }
@@ -323,6 +367,7 @@ export const TRACK_OF_TODO: Record<OpsTodoKey, JobTrackKey | null> = {
   installer: 'install',
   installDate: 'install',
   confirmDate: 'install',
+  chaseDate: 'install',
   tellDates: 'install',
   jobDone: 'install',
   certificate: 'certificate',
@@ -401,6 +446,11 @@ export function addWorkingDays(day: Date, workingDays: number): Date {
     if (!isWeekend(out)) left--;
   }
   return out;
+}
+
+/** A wait that began on a day and may take so many working days. Null for a wait that has not begun. */
+export function waitFrom(since: Date | null | undefined, workingDays: number): Wait | null {
+  return since ? { since, by: addWorkingDays(since, workingDays) } : null;
 }
 
 /** How many working days lie after the first day, up to and including the second. Zero when the second is not later. */

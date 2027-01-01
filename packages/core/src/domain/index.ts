@@ -9,6 +9,7 @@ export * from './cost';
 export * from './invoice';
 export * from './pricing';
 export * from './quotelist';
+export * from './waits';
 export * from './operations';
 export * from './schedule';
 export * from './permissions';

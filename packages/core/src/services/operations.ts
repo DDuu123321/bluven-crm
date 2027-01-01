@@ -29,6 +29,7 @@ import {
   supplyLabel,
   supplyState,
   todayDateOnly,
+  waitFrom,
   workingDaysBetween,
   type JobTrack,
   type OpsItem,
@@ -41,7 +42,9 @@ import {
   type RebateMethod,
   type CompanyDetails,
   type JobSupply,
+  type JobWaits,
   type SupplyState,
+  type Wait,
 } from '../domain';
 import { ConflictError, FieldErrors, ForbiddenError, NotFoundError, ValidationError } from '../errors';
 import { newId } from '../ids';
@@ -59,7 +62,7 @@ import { financeHref, getCompanyDetails, holdInvoiceAfterFailure, invoiceAfterDe
 import { itemsOfJob, settleStockAtJobDone, stepRecord, type StepRecord } from './joblist';
 import { itemsToReclaim, lockForReopening, reclaimGoods } from './reopen';
 import { keepStockForJobs } from './stockkeep';
-import { jobSupplies, loadJobSupply, supplyOfJob, type JobSupplyView } from './supply';
+import { goodsAwaited, jobSupplies, loadJobSupply, supplyOfJob, type GoodsAwaited, type JobSupplyView } from './supply';
 import { completeSystemTasks } from './timeline';
 
 function requireOps(ctx: Ctx): UserActor {
@@ -245,7 +248,10 @@ async function saveJobFields(tx: Tx, ctx: Ctx, actor: UserActor, orderId: string
     const change = diff({ ...before, installer: names.before } as Record<string, unknown>, { ...next, installer: names.after } as Record<string, unknown>);
     if (!change) return;
     const confirmed = !!job.installDateConfirmedAt && !dateChanged;
-    await tx.opsJob.update({ where: { orderId: order.id }, data: { ...next, ...(dateChanged ? { installDateConfirmedAt: null, installDateConfirmedById: null } : {}), updatedById: actor.id } });
+    // The approval's wait is counted from the day it was recorded as applied for. That day stays once it
+    // is approved, and through an approval taken back; only "not applied for yet" takes it away.
+    const caAppliedAt = next.caStatus === 'TODO' ? null : next.caStatus === 'APPLIED' ? (job.caAppliedAt ?? nowOf(ctx)) : job.caAppliedAt;
+    await tx.opsJob.update({ where: { orderId: order.id }, data: { ...next, caAppliedAt, ...(dateChanged ? { installDateConfirmedAt: null, installDateConfirmedById: null } : {}), updatedById: actor.id } });
     // The timeline shows the items that read differently now, in the words the page uses.
     const was = new Map(opsItems(opsJobFacts(job, supply)).map((i) => [i.key, i.detail]));
     const changed = opsItems(factsOf(next, names.after, confirmed, supplyFacts)).filter((i) => was.get(i.key) !== i.detail);
@@ -1143,9 +1149,7 @@ export function datesEmailOf(
   enabled: boolean,
 ): { datesEmail: DatesEmail; scheduleUpToDate: boolean } {
   const last = notices.find((n) => n.kind === 'SCHEDULE' && (n.status === 'SENT' || n.status === 'PENDING'));
-  const day = (d: Date | null) => d?.toISOString().slice(0, 10) ?? null;
-  const toldDate = !!last && last.payload.installDate === day(job.installDate);
-  const scheduleUpToDate = toldDate && (last.payload.deliveryMode ?? null) === job.deliveryMode && (last.payload.deliveryEta ?? null) === day(job.deliveryEta);
+  const { date: toldDate, all: scheduleUpToDate } = datesToldStand(last?.payload, job);
   return { datesEmail: !enabled ? 'OFF' : scheduleUpToDate ? 'SENT' : toldDate ? 'DELIVERY_MOVED' : 'TO_SEND', scheduleUpToDate };
 }
 
@@ -1156,8 +1160,68 @@ export interface JobTodoSource {
   /** What the job needs, with what is ordered and arrived. Null: not read, or the job does not follow its list. */
   supply: JobSupply | null;
   /** The automatic e-mails of the order, newest first. */
-  notices: readonly Pick<NoticeView, 'kind' | 'status' | 'payload'>[];
+  notices: readonly JobNotice[];
   certificateOnFile: boolean;
+  /** The deliveries the job still waits for. Null: it waits for none, or they were not read. */
+  awaited: GoodsAwaited | null;
+}
+
+/** What the list of things to do reads of an automatic e-mail. */
+export type JobNotice = Pick<NoticeView, 'kind' | 'status' | 'payload' | 'createdAt' | 'sentAt'>;
+
+/**
+ * What a job waits for, each with the day it should have come by: so many working days after it
+ * began, as the rules page has them. One place for everybody who reads a job, so that a wait ends
+ * on the same day wherever it is shown.
+ */
+export function jobWaits(
+  source: {
+    order: { hasRebate: boolean | null };
+    job: Pick<OpsJob, 'caStatus' | 'caAppliedAt' | 'rebateAppliedAt' | 'rebateReceivedAt' | 'rebateMethod' | 'installDate' | 'deliveryMode' | 'deliveryEta'>;
+    notices: readonly JobNotice[];
+    awaited: GoodsAwaited | null;
+  },
+  settings: OperationsSettings,
+  timeZone: string,
+): JobWaits {
+  const { order, job, awaited } = source;
+  const day = (at: Date | null): Date | null => (at ? todayDateOnly(at, timeZone) : null);
+  const last = lastDatesEmail(source.notices);
+  // Only a dates e-mail that says what stands now asks the customer anything: their answer is waited for from the day it went out.
+  const asked = settings.notices.SCHEDULE.enabled && last && datesToldStand(last.payload, job).all ? last : null;
+  return {
+    goodsExpectedOn: awaited?.firstExpectedOn ?? null,
+    goodsDay: goodsDayWait(awaited, settings),
+    dateAnswer: asked ? dateAnswerWait(asked.sentAt ?? asked.createdAt, settings, timeZone) : null,
+    approval: job.caStatus === 'APPLIED' ? waitFrom(day(job.caAppliedAt), settings.waits.approval) : null,
+    rebate: rebateApplies(order.hasRebate) && !job.rebateReceivedAt ? waitFrom(day(job.rebateAppliedAt), job.rebateMethod === 'NEXT_DAY' ? settings.waits.rebateQuick : settings.waits.rebate) : null,
+  };
+}
+
+/** Goods on order without a day from the supplier: by when the day should be known. */
+export const goodsDayWait = (awaited: GoodsAwaited | null | undefined, settings: Pick<OperationsSettings, 'waits'>): Wait | null => waitFrom(awaited?.undatedSince, settings.waits.goodsDay);
+
+/** The customer's answer to a dates e-mail that went out at a moment: by when it should have come. */
+export const dateAnswerWait = (askedAt: Date | null, settings: Pick<OperationsSettings, 'waits'>, timeZone: string): Wait | null => waitFrom(askedAt ? todayDateOnly(askedAt, timeZone) : null, settings.waits.dateAnswer);
+
+/** An order that is pushed and waits for operations to decide: by when they should have. */
+export const acceptanceWait = (pushedAt: Date | null, settings: Pick<OperationsSettings, 'waits'>, timeZone: string): Wait | null => waitFrom(pushedAt ? todayDateOnly(pushedAt, timeZone) : null, settings.waits.accept);
+
+/** The last dates e-mail that went out, or is on its way. */
+const lastDatesEmail = (notices: readonly JobNotice[]): JobNotice | undefined => notices.find((n) => n.kind === 'SCHEDULE' && (n.status === 'SENT' || n.status === 'PENDING'));
+
+/** What the last dates e-mail that went out, or is on its way, told the customer. */
+export interface DatesTold {
+  installDate?: string | null;
+  deliveryMode?: string | null;
+  deliveryEta?: string | null;
+}
+
+/** Whether the customer has been sent the installation date and the delivery as they stand now. */
+export function datesToldStand(told: DatesTold | null | undefined, job: { installDate: Date | null; deliveryMode: string | null; deliveryEta: Date | null }): { date: boolean; all: boolean } {
+  const dayOf = (d: Date | null): string | null => d?.toISOString().slice(0, 10) ?? null;
+  const date = !!told && told.installDate === dayOf(job.installDate);
+  return { date, all: date && (told.deliveryMode ?? null) === job.deliveryMode && (told.deliveryEta ?? null) === dayOf(job.deliveryEta) };
 }
 
 /**
@@ -1179,6 +1243,7 @@ export function jobTodo(source: JobTodoSource, settings: OperationsSettings, now
     // Newest first: the first of each kind is its last attempt.
     notSent: NOTICE_KINDS.filter((kind) => ['FAILED', 'SKIPPED'].includes(source.notices.find((n) => n.kind === kind)?.status ?? '')),
     rebate: { applies, applied: !!job.rebateAppliedAt, received: !!job.rebateReceivedAt, dueOn: applies && doneOn ? addWorkingDays(doneOn, settings.rebateReminderDays) : null },
+    waits: jobWaits(source, settings, timeZone),
     balance: { certificateOnFile: source.certificateOnFile, dueOn: balanceDueOn(order.jobDoneAt, settings, timeZone), withSales: !!job.balanceChaseAskedAt, paidSaid: !!job.balancePaidSaidAt, nothingDue: job.balanceAskedCents === 0 },
   });
 }
@@ -1241,7 +1306,8 @@ export async function getOperationsView(ctx: Ctx, orderId: string): Promise<Oper
   });
   const { datesEmail, scheduleUpToDate } = datesEmailOf(notices, job, settings.notices.SCHEDULE.enabled);
   const hasCertificate = await certificateOnFile(ctx.db, order.id);
-  const source: JobTodoSource = { order: { stage: order.stage, sideState: order.sideState, jobDoneAt: row.jobDoneAt, hasRebate: row.hasRebate }, job, supply: supply.supply, notices, certificateOnFile: hasCertificate };
+  const awaited = (await goodsAwaited(ctx.db, [order.id])).get(order.id) ?? null;
+  const source: JobTodoSource = { order: { stage: order.stage, sideState: order.sideState, jobDoneAt: row.jobDoneAt, hasRebate: row.hasRebate }, job, supply: supply.supply, notices, certificateOnFile: hasCertificate, awaited };
   const todo = jobTodo(source, settings, nowOf(ctx));
   return {
     stage: order.stage,

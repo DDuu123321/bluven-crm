@@ -100,6 +100,12 @@ spending alert.
   day is waited for; red is kept for a day that has passed and an order operations sent back.
   The lists start alike too: a row about an order begins with the customer's name, which is the
   way to it, over the order number, and the end of a row holds only what changes something.
+  And nothing is waited for without an end any more. Six waits have a number of working days
+  each, set on the page of operations' rules: operations' answer to a pushed order, the
+  supplier's day for goods that are ordered, the customer's answer to the dates e-mail, the
+  connection approval, and the rebate by either way of applying. Past its day a wait turns red
+  where it is shown, asking after it is the first thing on operations' workbench, and the
+  managers find it among what they are to look at, with the reason in words.
 - **Deployed on Railway on 20 December:** in a project of its own, on the Hobby plan, in Southeast
   Asia, from the `main` branch. On the temporary address: the four start-up markers, the first
   admin, sign-in and password change, the audit log with the right visitor address, a lead, uploads
@@ -245,6 +251,12 @@ Things worth knowing before changing the code:
 - **The stage of an order is derived, never set.** `deriveStage` in `packages/core/src/domain/stages.ts`
   computes it from recorded facts (job opened, design started, proposal sent, open deposit, latest
   handoff decision, job done, job closed). Services change a fact and call `syncOrderStage`.
+- **The status of an order is derived as well, and so is what is late.** `orderStatus` in
+  `packages/core/src/domain/status.ts` says where an order stands and whose move it is. A wait has
+  a limit in working days (`packages/core/src/domain/waits.ts`, kept in operations' settings);
+  `jobWaits` in `packages/core/src/services/operations.ts` works out when each wait of a job
+  began and by when it should have ended, for every page that shows it. A new kind of wait gets a
+  limit there, not a date compared somewhere on a page.
 - **A lead is not a job until its salesperson opens it.** Work on an order (calls and notes, files,
   quotes, the deposit, sending e-mail) goes through `lockOrderForWork`, which requires that;
   correcting the customer's details does not.

@@ -13,6 +13,7 @@ export const OPS_PLACE: Record<OpsTodoKey, string | null> = {
   installer: '#job-item-install',
   installDate: '#job-item-install',
   confirmDate: '#job-item-install',
+  chaseDate: '#job-item-install',
   tellDates: '#job-item-install',
   jobDone: null,
   rebate: '#job-item-rebate',

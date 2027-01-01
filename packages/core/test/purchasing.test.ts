@@ -37,6 +37,7 @@ import {
   markPurchasePaid,
   parseDateOnly,
   newId,
+  opsWorkbench,
   orderStatuses,
   purchasingCounts,
   pushOrder,
@@ -294,6 +295,35 @@ describe('a purchase order', () => {
     expect(await db.auditLog.count({ where: { entityType: 'PurchaseOrder', entityId: first.id } })).toBe(2);
   });
 
+  it('does not wait for ever for a day the supplier never named', async () => {
+    const { orderId } = await orderAt(w, 'ACCEPTED');
+    await need(orderId, panel, 12);
+    await markListChecked(ops(), { orderId });
+    // Ordered on Tuesday 10 November without a day: the supplier has three working days to name one.
+    const id = await orderFor([orderId]);
+    const status = async () => (await orderStatuses(db, [orderId], w.clock.now())).get(orderId)!;
+    const goods = async () => (await getOperationsView(ops(), orderId))!.todo.find((i) => i.key === 'purchase');
+    at('2026-11-13T01:00:00Z');
+    expect(await status()).toMatchObject({ key: 'WAITING_FOR_GOODS', detail: 'No day known yet', late: false });
+    expect(await goods()).toMatchObject({ state: 'WAITING', title: 'The goods' });
+    // The weekend does not count against them; on Monday somebody asks.
+    at('2026-11-16T01:00:00Z');
+    expect(await status()).toMatchObject({ key: 'WAITING_FOR_GOODS', holder: 'OPERATIONS', detail: 'Ordered on 10 Nov 2026, no day known yet', late: true, overdue: 'No day is known for goods that are on order' });
+    expect(await goods()).toEqual({ key: 'purchase', state: 'URGENT', title: 'Ask the supplier when the goods come', detail: 'Ordered on 10 Nov 2026, and no day is known. Enter it on the purchase order.' });
+    const bench = await opsWorkbench(ops());
+    expect(bench.todo.map((r) => r.orderId)).toEqual([orderId]);
+    expect(bench.todo[0]!.actions[0]).toMatchObject({ key: 'purchase', urgent: true });
+    // The salesperson reads that the goods are late, and nothing of who supplies them.
+    const progress = await getOrderProgress(as(w.sam, w.clock), orderId);
+    expect(progress.status).toMatchObject({ late: true, detail: 'Ordered on 10 Nov 2026, no day known yet' });
+    expect(progress.job!.tracks.find((tr) => tr.key === 'goods')).toEqual({ key: 'goods', light: 'LATE' });
+    expect(JSON.stringify(progress)).not.toMatch(/Southern Supply|PO-1|SQ-1/);
+    // With the day on the order the job waits again, until that day.
+    await updatePurchaseOrder(ops(), { ...po({ expectedOn: day('2026-11-20') }), purchaseOrderId: id, freightCents: null });
+    expect(await status()).toMatchObject({ detail: 'Expected 20 Nov 2026', late: false });
+    expect(await goods()).toMatchObject({ state: 'WAITING' });
+  });
+
   it('says when its goods are expected, to the job that waits for them and to whoever sold it', async () => {
     const { orderId } = await orderAt(w, 'ACCEPTED');
     await need(orderId, panel, 12);
@@ -321,7 +351,14 @@ describe('a purchase order', () => {
     await updatePurchaseOrder(ops(), { supplierId, poNumber: 'PO-1', quoteNumber: 'SQ-1', orderedOn: day('2026-11-10'), payBy: null, note: 'Rang the supplier.', purchaseOrderId: id, freightCents: null });
     expect((await getPurchaseOrder(ops(), id)).expectedOn).toEqual(day('2026-11-24'));
     at('2026-11-25T01:00:00Z');
-    expect(await status()).toMatchObject({ key: 'WAITING_FOR_GOODS', late: true });
+    expect(await status()).toMatchObject({ key: 'WAITING_FOR_GOODS', late: true, overdue: 'The goods are past the day they were expected' });
+    // Operations is to ask the supplier, before anything else on the job.
+    expect((await getOperationsView(ops(), orderId))!.todo[0]).toEqual({ key: 'purchase', state: 'URGENT', title: 'Ask the supplier where the goods are', detail: 'Expected 24 Nov 2026. Enter the new day on the purchase order.' });
+    // The new day the supplier gives puts the job back among the ones that wait.
+    await updatePurchaseOrder(ops(), { ...po({ expectedOn: day('2026-12-01') }), purchaseOrderId: id, freightCents: null });
+    expect(await status()).toMatchObject({ detail: 'Expected 1 Dec 2026', late: false });
+    expect((await getOperationsView(ops(), orderId))!.todo.find((i) => i.key === 'purchase')).toMatchObject({ state: 'WAITING', title: 'The goods' });
+    await updatePurchaseOrder(ops(), { ...po({ expectedOn: day('2026-11-24') }), purchaseOrderId: id, freightCents: null });
     // Once they are here, nothing is expected any more.
     await arrive(id, undefined, '2026-11-25');
     expect((await getOrderProgress(as(w.sam, w.clock), orderId)).job).toMatchObject({ goodsExpectedOn: null, goods: [{ state: 'HERE' }] });

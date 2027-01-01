@@ -22,10 +22,10 @@ import {
   type TrackLight,
 } from '../domain';
 import { customerAskedForBalance, describeDelivery, getOperationsSettings, listNotices, type OperationsSettings } from './notices';
-import { balanceDueOn, jobTracksAtRest, jobTracksOf } from './operations';
+import { acceptanceWait, balanceDueOn, dateAnswerWait, datesToldStand, goodsDayWait, jobTracksAtRest, jobTracksOf, type DatesTold } from './operations';
 import { requireOrderView } from './orders';
 import { CERTIFICATE_DOC_TYPE, CURRENT_DOCUMENT } from './reference';
-import { jobSupplies, type JobLine } from './supply';
+import { goodsAwaited, jobSupplies, type GoodsAwaited, type JobLine } from './supply';
 
 /** What of an order and its job the status is worked out from. */
 export const STATUS_SELECT = {
@@ -34,6 +34,7 @@ export const STATUS_SELECT = {
   sideState: true,
   ownerId: true,
   onHoldUntil: true,
+  pushedAt: true,
   jobDoneAt: true,
   opsJob: {
     select: {
@@ -52,39 +53,30 @@ export const STATUS_SELECT = {
 } satisfies Prisma.OrderSelect;
 export type StatusSource = Prisma.OrderGetPayload<{ select: typeof STATUS_SELECT }>;
 
-const dayOf = (d: Date | null): string | null => d?.toISOString().slice(0, 10) ?? null;
-
-/** What the last dates e-mail that went out, or is on its way, told the customer. */
-export interface DatesTold {
-  installDate?: string | null;
-  deliveryMode?: string | null;
-  deliveryEta?: string | null;
-}
-
-/** Whether the customer has been sent the installation date and the delivery as they stand now. */
-export function datesToldStand(told: DatesTold | null | undefined, job: { installDate: Date | null; deliveryMode: string | null; deliveryEta: Date | null }): { date: boolean; all: boolean } {
-  const date = !!told && told.installDate === dayOf(job.installDate);
-  return { date, all: date && (told.deliveryMode ?? null) === job.deliveryMode && (told.deliveryEta ?? null) === dayOf(job.deliveryEta) };
-}
-
 interface StatusExtras {
   supply: SupplyState | null;
-  goodsExpectedOn: Date | null;
-  told: DatesTold | null;
+  /** The deliveries the job still waits for. */
+  awaited: GoodsAwaited | null;
+  /** What the last dates e-mail told the customer, and when it went out or was queued. */
+  told: { said: DatesTold; at: Date } | null;
 }
 
 function jobFacts(o: StatusSource, extras: StatusExtras, settings: OperationsSettings, timeZone: string): JobStatusFacts | null {
   const job = o.opsJob;
   if (!job) return null;
   const purchase = (PURCHASE_STATUSES as readonly string[]).includes(job.purchaseStatus) ? job.purchaseStatus : 'UNDECIDED';
+  const dateAsked = settings.notices.SCHEDULE.enabled && datesToldStand(extras.told?.said, job).all;
   return {
     supply: job.supplyTracked ? (extras.supply ?? 'UNLISTED') : null,
     goodsSettled: purchase === 'IN_STOCK' || purchase === 'ORDERED',
-    goodsExpectedOn: extras.goodsExpectedOn,
+    goodsExpectedOn: extras.awaited?.lastExpectedOn ?? null,
+    goodsFirstExpectedOn: extras.awaited?.firstExpectedOn ?? null,
+    goodsDay: goodsDayWait(extras.awaited, settings),
     installerChosen: !!job.installerId,
     installDate: job.installDate,
     installDateConfirmed: !!job.installDateConfirmedAt,
-    dateAsked: settings.notices.SCHEDULE.enabled && datesToldStand(extras.told, job).all,
+    dateAsked,
+    dateAnswer: dateAsked && extras.told ? dateAnswerWait(extras.told.at, settings, timeZone) : null,
     balanceDueOn: balanceDueOn(o.jobDoneAt, settings, timeZone),
     balanceWithSalesAt: job.balanceChaseAskedAt ? todayDateOnly(job.balanceChaseAskedAt, timeZone) : null,
     balancePaidSaidAt: job.balancePaidSaidAt,
@@ -98,31 +90,35 @@ export const arrangingOf = (rows: readonly Pick<StatusSource, 'id' | 'stage' | '
 /**
  * The status of each of the given orders, as they are read here or as the caller already has
  * them. Jobs that are being arranged cost three more reads, however many there are; a caller
- * that has read what those jobs need hands it over as `supplies`, and saves one of the three.
+ * that has read what those jobs need, or the deliveries they wait for, hands that over as
+ * `supplies` and `awaited`, and saves those reads.
  */
-export async function statusesOf(db: DbOrTx, rows: readonly StatusSource[], now: Date, supplies?: ReadonlyMap<string, { supply: Parameters<typeof supplyState>[0] }>): Promise<Map<string, OrderStatus>> {
+export async function statusesOf(
+  db: DbOrTx,
+  rows: readonly StatusSource[],
+  now: Date,
+  supplies?: ReadonlyMap<string, { supply: Parameters<typeof supplyState>[0] }>,
+  awaited?: ReadonlyMap<string, GoodsAwaited>,
+): Promise<Map<string, OrderStatus>> {
   const settings = await getOperationsSettings(db);
   const timeZone = getConfig().timeZone;
   const today = todayDateOnly(now, timeZone);
   const arranging = arrangingOf(rows);
   supplies ??= arranging.length > 0 ? await jobSupplies(db, arranging) : new Map<string, { supply: Parameters<typeof supplyState>[0] }>();
-  const expected = new Map<string, Date>();
-  const told = new Map<string, DatesTold>();
+  awaited ??= await goodsAwaited(db, arranging);
+  const told = new Map<string, { said: DatesTold; at: Date }>();
   if (arranging.length > 0) {
-    const awaited = await db.purchaseOrderLine.findMany({ where: { orderId: { in: arranging }, arrivedOn: null, purchaseOrder: { expectedOn: { not: null } } }, select: { orderId: true, purchaseOrder: { select: { expectedOn: true } } } });
-    for (const l of awaited) {
-      const day = l.purchaseOrder.expectedOn!;
-      if (l.orderId && (expected.get(l.orderId)?.getTime() ?? 0) < day.getTime()) expected.set(l.orderId, day);
-    }
     // Newest first: the first of an order is the last that went out, or is on its way.
-    const notices = await db.customerNotice.findMany({ where: { orderId: { in: arranging }, kind: 'SCHEDULE', status: { in: ['SENT', 'PENDING'] } }, select: { orderId: true, payload: true }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
-    for (const n of notices) if (!told.has(n.orderId)) told.set(n.orderId, (typeof n.payload === 'object' && n.payload !== null ? n.payload : {}) as DatesTold);
+    const notices = await db.customerNotice.findMany({ where: { orderId: { in: arranging }, kind: 'SCHEDULE', status: { in: ['SENT', 'PENDING'] } }, select: { orderId: true, payload: true, createdAt: true, sentAt: true }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
+    for (const n of notices) if (!told.has(n.orderId)) told.set(n.orderId, { said: (typeof n.payload === 'object' && n.payload !== null ? n.payload : {}) as DatesTold, at: n.sentAt ?? n.createdAt });
   }
   return new Map(
     rows.map((o) => {
       const supply = supplies.get(o.id)?.supply;
-      const extras: StatusExtras = { supply: supply ? supplyState(supply) : null, goodsExpectedOn: expected.get(o.id) ?? null, told: told.get(o.id) ?? null };
-      return [o.id, orderStatus({ stage: o.stage, sideState: o.sideState, assigned: !!o.ownerId, onHoldUntil: o.onHoldUntil, job: jobFacts(o, extras, settings, timeZone), today })];
+      const extras: StatusExtras = { supply: supply ? supplyState(supply) : null, awaited: awaited.get(o.id) ?? null, told: told.get(o.id) ?? null };
+      // Only an order that is pushed and on the line waits to be accepted.
+      const acceptance = o.stage === 'PUSHED' && o.sideState === 'NONE' ? acceptanceWait(o.pushedAt, settings, timeZone) : null;
+      return [o.id, orderStatus({ stage: o.stage, sideState: o.sideState, assigned: !!o.ownerId, onHoldUntil: o.onHoldUntil, acceptance, job: jobFacts(o, extras, settings, timeZone), today })];
     }),
   );
 }
@@ -231,10 +227,10 @@ export async function getOrderProgress(ctx: Ctx, orderId: string): Promise<Order
   const settings = await getOperationsSettings(ctx.db);
   const timeZone = getConfig().timeZone;
   const supply = job.supplyTracked ? (await jobSupplies(ctx.db, [row.id])).get(row.id) : undefined;
-  const expected = await ctx.db.purchaseOrderLine.findFirst({ where: { orderId: row.id, arrivedOn: null, purchaseOrder: { expectedOn: { not: null } } }, select: { purchaseOrder: { select: { expectedOn: true } } }, orderBy: { purchaseOrder: { expectedOn: 'desc' } } });
+  const awaited = (await goodsAwaited(ctx.db, [row.id])).get(row.id) ?? null;
   const asked = await customerAskedForBalance(ctx.db, row.id, row.jobDoneAt);
   const certificate = await ctx.db.document.findFirst({ where: { orderId: row.id, type: { key: CERTIFICATE_DOC_TYPE }, ...CURRENT_DOCUMENT }, select: { id: true } });
-  const source = { order: { stage: row.stage, sideState: row.sideState, jobDoneAt: row.jobDoneAt, hasRebate: row.hasRebate }, job, supply: supply?.supply ?? null, notices: await listNotices(ctx.db, row.id), certificateOnFile: !!certificate };
+  const source = { order: { stage: row.stage, sideState: row.sideState, jobDoneAt: row.jobDoneAt, hasRebate: row.hasRebate }, job, supply: supply?.supply ?? null, notices: await listNotices(ctx.db, row.id), certificateOnFile: !!certificate, awaited };
   const working = jobTracksOf(source, settings, now);
   const tracks = working.length > 0 ? working : jobTracksAtRest(source);
   return {
@@ -246,7 +242,7 @@ export async function getOrderProgress(ctx: Ctx, orderId: string): Promise<Order
       withOperations: working.length > 0,
       goods: (supply?.lines ?? []).filter((l) => l.kind === 'GOODS').map((l) => ({ id: l.id, name: l.name, quantity: l.quantity, state: goodsLineState(l) })),
       goodsState: supply ? supplyState(supply.supply) : null,
-      goodsExpectedOn: expected?.purchaseOrder.expectedOn ?? null,
+      goodsExpectedOn: awaited?.lastExpectedOn ?? null,
       connectionApproval: (CA_STATUSES as readonly string[]).includes(job.caStatus) ? (job.caStatus as CaStatus) : 'TODO',
       installer: job.installer?.name.trim() || null,
       installDate: job.installDate,

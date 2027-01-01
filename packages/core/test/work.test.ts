@@ -7,15 +7,18 @@ import { recordsTranslator } from '../src/i18n/records';
 
 const day = (s: string) => new Date(`${s}T00:00:00Z`);
 const today = day('2026-11-10');
-const status = (stage: OrderStage, more: Partial<StatusFacts> = {}) => orderStatus({ stage, sideState: 'NONE', assigned: true, onHoldUntil: null, job: null, today, ...more });
+const status = (stage: OrderStage, more: Partial<StatusFacts> = {}) => orderStatus({ stage, sideState: 'NONE', assigned: true, onHoldUntil: null, acceptance: null, job: null, today, ...more });
 const job = (more: Partial<JobStatusFacts> = {}): JobStatusFacts => ({
   supply: 'ARRIVED',
   goodsSettled: true,
   goodsExpectedOn: null,
+  goodsFirstExpectedOn: null,
+  goodsDay: null,
   installerChosen: true,
   installDate: null,
   installDateConfirmed: false,
   dateAsked: false,
+  dateAnswer: null,
   balanceDueOn: null,
   balanceWithSalesAt: null,
   balancePaidSaidAt: null,
@@ -202,8 +205,8 @@ describe('a workbench', () => {
     n = 0;
     const rows = [
       row('INSTALLED', { facts: { job: job({ balanceDueOn: day('2026-11-20') }) } }),
-      row('IN_PROGRESS', { facts: { job: job({ supply: 'ORDERED', goodsExpectedOn: day('2026-11-05') }) } }),
-      row('IN_PROGRESS', { facts: { job: job({ supply: 'ORDERED', goodsExpectedOn: day('2026-11-25') }) } }),
+      row('IN_PROGRESS', { facts: { job: job({ supply: 'ORDERED', goodsExpectedOn: day('2026-11-05'), goodsFirstExpectedOn: day('2026-11-05') }) } }),
+      row('IN_PROGRESS', { facts: { job: job({ supply: 'ORDERED', goodsExpectedOn: day('2026-11-25'), goodsFirstExpectedOn: day('2026-11-25') }) } }),
       row('PROPOSAL_SENT'),
       row('FOLLOW_UP', { actions: [act()] }),
     ];
@@ -230,7 +233,7 @@ describe('a workbench', () => {
       row('NEW', { actions: [act()] }),
       row('FOLLOW_UP'),
       row('FOLLOW_UP', { actions: [act(true)] }),
-      row('IN_PROGRESS', { facts: { job: job({ supply: 'ORDERED', goodsExpectedOn: day('2026-11-25') }) } }),
+      row('IN_PROGRESS', { facts: { job: job({ supply: 'ORDERED', goodsExpectedOn: day('2026-11-25'), goodsFirstExpectedOn: day('2026-11-25') }) } }),
       row('FOLLOW_UP', { facts: { sideState: 'ON_HOLD', onHoldUntil: day('2026-12-01') } }),
     ];
     const board = boardOf(workbenchOf(rows), ['PROPOSAL', 'DEPOSIT', 'HANDOVER']);
@@ -256,8 +259,8 @@ describe('a workbench', () => {
   it('says in every column how many orders are past a day that was set', () => {
     n = 0;
     const rows = [
-      row('IN_PROGRESS', { facts: { job: job({ supply: 'ORDERED', goodsExpectedOn: day('2026-11-05') }) } }),
-      row('IN_PROGRESS', { facts: { job: job({ supply: 'ORDERED', goodsExpectedOn: day('2026-11-25') }) } }),
+      row('IN_PROGRESS', { facts: { job: job({ supply: 'ORDERED', goodsExpectedOn: day('2026-11-05'), goodsFirstExpectedOn: day('2026-11-05') }) } }),
+      row('IN_PROGRESS', { facts: { job: job({ supply: 'ORDERED', goodsExpectedOn: day('2026-11-25'), goodsFirstExpectedOn: day('2026-11-25') }) } }),
       row('PROPOSAL_SENT'),
     ];
     // A proposal that is sent works towards the deposit. The goods that should have come by now are late.

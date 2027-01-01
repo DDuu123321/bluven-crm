@@ -204,8 +204,8 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
     const accepted = await db.quote.findFirst({ where: { orderId, isAccepted: true }, select: { documentId: true } });
     await db.quoteReading.create({ data: { id: newId('qrd'), orderId, packageId: submission.id, status: 'READ', documentIds: accepted?.documentId ? [accepted.documentId] : [], items, model: 'demo data', createdAt: when } });
   };
-  /** An order placed with a supplier for everything the job still needs. */
-  const purchase = async (orderId: string, when: Date, po: { supplierId: string; poNumber: string; quoteNumber: string }): Promise<string> => {
+  /** An order placed with a supplier for everything the job still needs, with the day the supplier named for it, if any. */
+  const purchase = async (orderId: string, when: Date, po: { supplierId: string; poNumber: string; quoteNumber: string; expectedOn?: Date }): Promise<string> => {
     const lines = (await jobSupplies(db, [orderId])).get(orderId)?.lines ?? [];
     return (await createPurchaseOrder(as('ops', when), { ...po, orderedOn: dateOnly(when), payBy: null, needIds: lines.filter((l) => l.kind === 'GOODS' && l.equipmentId && l.missing > 0).map((l) => l.id) })).id;
   };
@@ -388,8 +388,9 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
   // Operations went through the list. The panels and the bollard were on the shelf, so the CRM kept them for the job by
   // itself; the inverter and the battery are ordered.
   await markListChecked(as('ops', ago(5, 1)), { orderId: william });
-  // The inverter has come in at the warehouse; the battery has not, so nothing is booked yet.
-  const williamPo = await purchase(william, ago(4, 3), { supplierId: harbour, poNumber: 'PO-1058', quoteNumber: 'HEW-77154' });
+  // The inverter has come in at the warehouse; the battery has not, so nothing is booked yet. The supplier has named a
+  // day for it, four days from now.
+  const williamPo = await purchase(william, ago(4, 3), { supplierId: harbour, poNumber: 'PO-1058', quoteNumber: 'HEW-77154', expectedOn: dateOnly(ago(-4)) });
   await updateOpsJob(as('ops', ago(3, 2)), {
     orderId: william,
     caStatus: 'APPLIED',

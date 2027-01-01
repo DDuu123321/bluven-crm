@@ -7,11 +7,14 @@ import {
   businessOverview,
   cancelOrder,
   confirmFinalPayment,
+  confirmInstallDate,
   createInstaller,
   createRequest,
   createTask,
   financeWorkbench,
+  getOperationsSettings,
   getOperationsView,
+  getOrderProgress,
   holdOrder,
   installationCostMissingCount,
   invoicesToDoCount,
@@ -25,11 +28,15 @@ import {
   returnHandoff,
   salesWorkbench,
   sayBalancePaid,
+  sendScheduleNotice,
   setHasRebate,
+  setRebateApplied,
+  setRebateReceived,
   setRefundStatus,
   setRequestState,
   supportWorkbench,
   updateCompanyDetails,
+  updateOperationsSettings,
   updateOpsJob,
   type OpsJobInput,
   type WorkRow,
@@ -102,6 +109,118 @@ describe('the workbench of operations', () => {
     expect(rowOf(bench, overdue)!.actions[0]).toMatchObject({ key: 'jobDone', urgent: true });
     expect(rowOf(bench, overdue)!.status).toMatchObject({ key: 'INSTALLATION_DUE', late: true });
     expect(bench.counts.map((c) => [c.key, c.count, c.late])).toEqual([['LIST_TO_CHECK', 1, 0], ['DATE_TO_CONFIRM', 1, 0], ['INSTALLATION_DUE', 1, 1], ['BALANCE_DUE', 1, 0]]);
+  });
+
+  it('marks an order that has waited too long to be accepted, for operations, its salesperson and the managers', async () => {
+    const pushed = await order('PUSHED', 'Penny');
+    // Pushed on Tuesday 10 November: operations has two working days, until Thursday.
+    const status = async () => rowOf(await opsWorkbench(ops()), pushed)!.status;
+    expect(await status()).toMatchObject({ key: 'WAITING_FOR_OPERATIONS', detail: 'To be accepted by 12 Nov 2026', late: false, overdue: '' });
+    w.clock.advanceDays(2);
+    expect((await status()).late).toBe(false);
+    w.clock.advanceDays(1);
+    const bench = await opsWorkbench(ops());
+    expect(rowOf(bench, pushed)!.status).toMatchObject({ key: 'WAITING_FOR_OPERATIONS', late: true, overdue: 'Operations has not accepted the order in time' });
+    // First on the list now, and it says by when it was to be answered.
+    expect(rowOf(bench, pushed)!.actions).toEqual([{ key: 'accept', urgent: true, title: 'Accept or refuse the order', detail: 'To be accepted by 12 Nov 2026' }]);
+    expect(bench.counts).toEqual([{ key: 'WAITING_FOR_OPERATIONS', label: 'Pushed to Ops', count: 1, late: 1 }]);
+    // The salesperson still waits, and sees that it is late. The managers are to look at it.
+    const mine = await salesWorkbench(sam());
+    expect(inWaiting(mine)).toEqual([pushed]);
+    expect(rowOf(mine, pushed)!.status.late).toBe(true);
+    expect(rowOf((await businessOverview(manager())).bench, pushed)!.actions).toEqual([{ key: 'late', urgent: true, title: 'Operations has not accepted the order in time', detail: 'To be accepted by 12 Nov 2026' }]);
+
+    // The rules page says how long: given a week, the same order is in time again.
+    const admin = await makeUser(['ADMIN']);
+    const settings = await getOperationsSettings(db);
+    await updateOperationsSettings(as(admin, w.clock), { ...settings, waits: { ...settings.waits, accept: 5 } });
+    expect(await status()).toMatchObject({ detail: 'To be accepted by 17 Nov 2026', late: false });
+  });
+
+  it('asks after an approval and an answer on the date that have taken too long, on the job and for whoever reads it', async () => {
+    const orderId = await order('ACCEPTED', 'Wanda');
+    const joe = await createInstaller(ops(), { name: 'Joe Volt' });
+    await goodsFromStock(orderId);
+    const job: OpsJobInput = { ...blank(orderId), caStatus: 'APPLIED', caReference: 'AUS-1', stcPlatform: 'greendeal', installerId: joe.id, installDate: parseDateOnly('2026-12-14'), deliveryMode: 'PICKUP' };
+    // Tuesday 10 November: the approval is applied for, the installation booked, and the customer asked by e-mail.
+    await updateOpsJob(ops(), job);
+    await sendScheduleNotice(ops(), { orderId });
+    const view = async () => (await getOperationsView(ops(), orderId))!;
+    const todo = async () => (await view()).todo.map((i) => `${i.state} ${i.key}`);
+    const appliedAt = async () => (await db.opsJob.findUniqueOrThrow({ where: { orderId } })).caAppliedAt;
+    const applied = w.clock.now();
+    expect(await appliedAt()).toEqual(applied);
+    expect(await todo()).toEqual(['WAITING ca', 'WAITING confirmDate']);
+    expect((await view()).todo[0]).toEqual({ key: 'ca', state: 'WAITING', title: 'The connection approval', detail: 'Expected by 24 Nov 2026' });
+
+    // Three working days for the customer's answer: on Friday they still have, on Saturday somebody is to call.
+    w.clock.advanceDays(3);
+    expect(await todo()).toEqual(['WAITING ca', 'WAITING confirmDate']);
+    w.clock.advanceDays(1);
+    expect(await todo()).toEqual(['URGENT chaseDate', 'WAITING ca']);
+    expect((await view()).todo[0]).toEqual({ key: 'chaseDate', state: 'URGENT', title: 'Call the customer about the date', detail: 'No answer to the dates e-mail of 10 Nov 2026' });
+    let bench = await opsWorkbench(ops());
+    expect(inTodo(bench)).toEqual([orderId]);
+    expect(rowOf(bench, orderId)!.status).toMatchObject({ key: 'DATE_TO_CONFIRM', holder: 'OPERATIONS', detail: '14 Dec 2026, no answer since 10 Nov 2026', late: true });
+    expect(rowOf(bench, orderId)!.actions[0]).toMatchObject({ key: 'chaseDate', urgent: true });
+    expect(rowOf((await businessOverview(manager())).bench, orderId)!.actions).toEqual([{ key: 'late', urgent: true, title: 'The customer has not answered about the installation date', detail: '14 Dec 2026, no answer since 10 Nov 2026' }]);
+    // They agree on the telephone: nothing is waited for on the date any more.
+    await confirmInstallDate(ops(), { orderId, confirmed: true });
+    expect(await todo()).toEqual(['WAITING ca']);
+    expect(inTodo((await businessOverview(manager())).bench)).toEqual([]);
+
+    // Ten working days for the approval: on Tuesday 24 November it may still come, from Wednesday it is asked after.
+    w.clock.advanceDays(10);
+    expect(await todo()).toEqual(['WAITING ca']);
+    w.clock.advanceDays(1);
+    expect((await view()).todo).toEqual([{ key: 'ca', state: 'URGENT', title: 'Ask where the connection approval is', detail: 'Applied for on 10 Nov 2026, expected by 24 Nov 2026' }]);
+    expect((await view()).tracks.find((tr) => tr.key === 'ca')).toMatchObject({ light: 'LATE' });
+    bench = await opsWorkbench(ops());
+    expect(inTodo(bench)).toEqual([orderId]);
+    // The status of the order is not late, the approval runs beside it: the salesperson sees the red light, the managers the reason.
+    expect(rowOf(bench, orderId)!.status).toMatchObject({ key: 'BOOKED', late: false });
+    expect((await getOrderProgress(sam(), orderId)).job!.tracks.find((tr) => tr.key === 'ca')).toEqual({ key: 'ca', light: 'LATE' });
+    const overview = await businessOverview(manager());
+    expect(rowOf(overview.bench, orderId)!.actions).toEqual([{ key: 'approval', urgent: true, title: 'The connection approval has not come in time', detail: 'Applied for on 10 Nov 2026' }]);
+    expect(overview.holders).toEqual([{ holder: 'NOBODY', label: 'Nobody', count: 1, late: 0 }]);
+
+    // The day it was applied for stays through an approval, and through one that is taken back.
+    await updateOpsJob(ops(), { orderId, caStatus: 'APPROVED' });
+    expect(await todo()).toEqual([]);
+    expect(await appliedAt()).toEqual(applied);
+    await updateOpsJob(ops(), { orderId, caStatus: 'APPLIED' });
+    expect(await appliedAt()).toEqual(applied);
+    expect(await todo()).toEqual(['URGENT ca']);
+    // Only "not applied for yet" takes it away: applied for anew, the days run from that day.
+    await updateOpsJob(ops(), { orderId, caStatus: 'TODO' });
+    expect(await appliedAt()).toBeNull();
+    await updateOpsJob(ops(), { orderId, caStatus: 'APPLIED' });
+    expect(await appliedAt()).toEqual(w.clock.now());
+    expect((await view()).todo).toEqual([{ key: 'ca', state: 'WAITING', title: 'The connection approval', detail: 'Expected by 9 Dec 2026' }]);
+  });
+
+  it('asks after a rebate by how it was applied for, on a closed job as well', async () => {
+    const usual = await order('INSTALLED', 'Rita');
+    const quick = await order('INSTALLED', 'Quentin');
+    await setRebateApplied(ops(), { orderId: usual, applied: true, amountCents: 230_000, method: 'STANDARD' });
+    await setRebateApplied(ops(), { orderId: quick, applied: true, amountCents: 230_000, method: 'NEXT_DAY' });
+    const rebate = async (orderId: string) => (await getOperationsView(ops(), orderId))!.todo.find((i) => i.key === 'rebate');
+    // Applied for on Tuesday 10 November: the quicker way is given three working days, the usual one twenty.
+    expect(await rebate(usual)).toEqual({ key: 'rebate', state: 'WAITING', title: 'The rebate', detail: 'Expected by 8 Dec 2026' });
+    expect(await rebate(quick)).toEqual({ key: 'rebate', state: 'WAITING', title: 'The rebate', detail: 'Expected by 13 Nov 2026' });
+    w.clock.advanceDays(4);
+    expect(await rebate(quick)).toEqual({ key: 'rebate', state: 'URGENT', title: 'Ask where the rebate is', detail: 'It was expected by 13 Nov 2026' });
+    expect((await rebate(usual))!.state).toBe('WAITING');
+    expect(rowOf((await businessOverview(manager())).bench, quick)!.actions).toEqual([{ key: 'rebate', urgent: true, title: 'The rebate has not come in in time', detail: 'Applied for on 10 Nov 2026' }]);
+    expect(rowOf((await businessOverview(manager())).bench, usual)!.actions).toEqual([]);
+    // The balance closes the job, and the rebate is still asked after on operations' workbench.
+    await confirmFinalPayment(as(w.fin, w.clock), { orderId: quick, amountCents: 810_000 });
+    const row = rowOf(await opsWorkbench(ops()), quick)!;
+    expect(row.status.key).toBe('COMPLETED');
+    expect(row.actions.find((a) => a.key === 'rebate')).toMatchObject({ urgent: true, title: 'Ask where the rebate is' });
+    // Once it has come in nothing is asked.
+    await setRebateReceived(ops(), { orderId: quick, received: true });
+    expect(await rebate(quick)).toBeUndefined();
   });
 
   it('keeps an order that is back with sales in sight, as something to wait for', async () => {

@@ -1,10 +1,10 @@
 import { notFound } from 'next/navigation';
 import { can, formatAddress, fullName, jobNewsCounts, listHandoffs, listOpsJobs, opsJobCounts, orderNews, orderStatuses, type CustomerNews, type OpsJobRow } from '@bluven/core';
-import { t } from '#i18n';
+import { retell, t } from '#i18n';
 import { NewsBadge } from '@/components/customer-news';
 import { PlaceCell, RecordCell } from '@/components/record-cells';
 import { StatusCell } from '@/components/status';
-import { Badge, Card, EmptyState, LinkButton, PageHeader, Table, Tabs, Td } from '@/components/ui';
+import { Badge, Card, EmptyState, LinkButton, PageHeader, Table, Tabs, Td, cx } from '@/components/ui';
 import { fmtDate, fmtDateTime, relativeTime } from '@/lib/fmt';
 import { one } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
@@ -49,8 +49,9 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
   // Whose customer was heard from since this person last looked: marked on the row, and counted on the tab of each list.
   const news = await orderNews(ctx, [...incoming.map((p) => p.order.id), ...returned.map((p) => p.order.id), ...jobs.map((j) => j.orderId)]);
   const heardFromIn = (pushes: { order: { id: string } }[]) => pushes.filter((p) => news.has(p.order.id)).length;
-  // Where each open job stands, in the words the salesperson and the workbench use for it.
-  const statuses = await orderStatuses(ctx.db, tab === 'jobs' || tab === 'installed' ? jobs.map((j) => j.orderId) : [], now);
+  // Where each open job stands, in the words the salesperson and the workbench use for it. An order that waits to be
+  // accepted says by when, and in red once that day has passed.
+  const statuses = await orderStatuses(ctx.db, tab === 'jobs' || tab === 'installed' ? jobs.map((j) => j.orderId) : tab === 'incoming' ? incoming.map((p) => p.order.id) : [], now);
   const freshTitle = t('Orders with news from the customer');
 
   return (
@@ -91,6 +92,9 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
                   <Td className="text-slate-600">
                     <span title={fmtDateTime(tab === 'incoming' ? p.pushedAt : p.decidedAt)}>{relativeTime((tab === 'incoming' ? p.pushedAt : p.decidedAt) ?? p.pushedAt, now)}</span>
                     {tab === 'returned' && p.decidedBy && <div className="text-xs text-slate-500">{t('by {name}', { name: p.decidedBy.name })}</div>}
+                    {tab === 'incoming' && statuses.get(p.order.id) && (
+                      <div className={cx('text-xs', statuses.get(p.order.id)!.late ? 'font-medium text-red-700' : 'text-slate-500')}>{retell(statuses.get(p.order.id)!.detail)}</div>
+                    )}
                   </Td>
                   {/* What is to be done with an order that arrives is to review it; the others are read by their name. */}
                   {tab === 'incoming' && (

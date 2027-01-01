@@ -5,10 +5,14 @@ import type { DbOrTx, EmailAccount, Prisma, Tx } from '@bluven/db';
 import { actorId, inTx, nowOf, type Ctx } from '../context';
 import {
   AU_STATES,
+  DEFAULT_WAIT_LIMITS,
   DELIVERY_MODE_LABEL,
   NOTICE_FIELDS,
   NOTICE_KINDS,
   NOTICE_KIND_LABEL,
+  WAIT_DAYS_MAX,
+  WAIT_DAYS_MIN,
+  WAIT_KEYS,
   can,
   fillTemplate,
   formatAddress,
@@ -18,6 +22,8 @@ import {
   unknownTemplateFields,
   type NoticeField,
   type NoticeKind,
+  type WaitKey,
+  type WaitLimits,
 } from '../domain';
 
 /** The states and territories an installation address can be in. */
@@ -48,6 +54,8 @@ export interface OperationsSettings {
    * goes to the salesperson to collect.
    */
   balanceDays: number;
+  /** Working days each wait without a day of its own may take, before asking after it is operations' to do. */
+  waits: WaitLimits;
   /** The user whose connected mailbox sends these e-mails. Null: the mailbox of whoever does the step. */
   mailboxUserId: string | null;
   notices: Record<NoticeKind, NoticeText>;
@@ -62,6 +70,7 @@ export interface OperationsSettings {
 export const DEFAULT_OPERATIONS_SETTINGS: OperationsSettings = {
   rebateReminderDays: 2,
   balanceDays: 5,
+  waits: DEFAULT_WAIT_LIMITS,
   mailboxUserId: null,
   notices: {
     WELCOME: {
@@ -157,6 +166,9 @@ const OWN_FIELDS: { kind: NoticeKind; called: string; fields: Partial<Record<Not
 
 const KEY = 'operations';
 
+/** A limit on a wait: a whole number of working days, within what the rules page takes. */
+const waitDays = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= WAIT_DAYS_MIN && n <= WAIT_DAYS_MAX;
+
 function sanitize(value: unknown): OperationsSettings {
   const v = (typeof value === 'object' && value !== null ? value : {}) as Partial<Record<keyof OperationsSettings, unknown>>;
   const days = (n: unknown, fallback: number) => (typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= 60 ? n : fallback);
@@ -179,9 +191,12 @@ function sanitize(value: unknown): OperationsSettings {
     // Half a text is no text: the general one is used.
     if (s && typeof s.subject === 'string' && s.subject.trim() && typeof s.body === 'string' && s.body.trim()) welcomeByState[state] = { subject: s.subject, body: s.body };
   }
+  const storedWaits = (typeof v.waits === 'object' && v.waits !== null ? v.waits : {}) as Partial<Record<WaitKey, unknown>>;
+  const waits = Object.fromEntries(WAIT_KEYS.map((key) => [key, waitDays(storedWaits[key]) ? storedWaits[key] : DEFAULT_WAIT_LIMITS[key]])) as WaitLimits;
   return {
     rebateReminderDays: days(v.rebateReminderDays, DEFAULT_OPERATIONS_SETTINGS.rebateReminderDays),
     balanceDays: days(v.balanceDays, DEFAULT_OPERATIONS_SETTINGS.balanceDays),
+    waits,
     mailboxUserId: typeof v.mailboxUserId === 'string' && v.mailboxUserId ? v.mailboxUserId : null,
     notices,
     welcomeByState,
@@ -205,6 +220,7 @@ export async function updateOperationsSettings(ctx: Ctx, next: OperationsSetting
   const days = (n: number) => Number.isInteger(n) && n >= 1 && n <= 60;
   if (!days(next.rebateReminderDays)) errors.add('rebateReminderDays', 'Enter a whole number of working days between 1 and 60.');
   if (!days(next.balanceDays)) errors.add('balanceDays', 'Enter a whole number of working days between 1 and 60.');
+  for (const key of WAIT_KEYS) if (!waitDays(next.waits?.[key])) errors.add(`waits.${key}`, 'Enter a whole number of working days between 1 and 90.');
   for (const kind of NOTICE_KINDS) {
     const text = next.notices[kind];
     const subject = text.subject.trim();

@@ -1,5 +1,5 @@
 import { notFound } from 'next/navigation';
-import { AU_STATES, NOTICE_FIELDS, NOTICE_KINDS, NOTICE_KIND_LABEL, can, getOperationsSettings, type NoticeKind } from '@bluven/core';
+import { AU_STATES, NOTICE_FIELDS, NOTICE_KINDS, NOTICE_KIND_LABEL, WAIT_KEYS, WAIT_LABEL, WAIT_THEN, can, getOperationsSettings, type NoticeKind } from '@bluven/core';
 import { t } from '#i18n';
 import { ActionForm, FieldError, FormMessage, SubmitButton } from '@/components/client';
 import { Alert, Card, CardBody, CardHeader, Checkbox, Input, Label, PageHeader, Select, Textarea } from '@/components/ui';
@@ -39,7 +39,7 @@ export default async function OperationsSettingsPage() {
                 <Label htmlFor="rebateReminderDays">{t('Remind operations to apply for the rebate after')}</Label>
                 <div className="flex items-center gap-2">
                   <Input id="rebateReminderDays" name="rebateReminderDays" inputMode="numeric" defaultValue={settings.rebateReminderDays} className="w-20" />
-                  <span className="text-sm text-slate-500">{t('working days')}</span>
+                  <span className="text-sm whitespace-nowrap text-slate-500">{t('working days')}</span>
                 </div>
                 <FieldError name="rebateReminderDays" />
               </div>
@@ -47,13 +47,37 @@ export default async function OperationsSettingsPage() {
                 <Label htmlFor="balanceDays">{t('The customer has to pay the balance within')}</Label>
                 <div className="flex items-center gap-2">
                   <Input id="balanceDays" name="balanceDays" inputMode="numeric" defaultValue={settings.balanceDays} className="w-20" />
-                  <span className="text-sm text-slate-500">{t('working days')}</span>
+                  <span className="text-sm whitespace-nowrap text-slate-500">{t('working days')}</span>
                 </div>
                 <p className="mt-1 text-xs text-slate-500">
                   {t('The thank-you e-mail names the day. A working day before it, operations and finance are reminded to look at the account. A balance that is still open on the day goes to the salesperson to collect. The certificate of compliance holds none of this up.')}
                 </p>
                 <FieldError name="balanceDays" />
               </div>
+            </div>
+          </CardBody>
+        </Card>
+
+        <Card id="waits">
+          <CardHeader
+            title={t('How long a wait may last')}
+            description={t(
+              'Nothing is waited for without an end. Each of these is counted in working days from the day the wait began. Once they are up, the order or the line of the job turns red, asking after it is the first thing on operations’ list, and the managers see it among the orders to look at.',
+            )}
+          />
+          <CardBody>
+            <div className="grid gap-x-6 gap-y-4 sm:grid-cols-2">
+              {WAIT_KEYS.map((key) => (
+                <div key={key}>
+                  <Label htmlFor={`waits.${key}`}>{t(WAIT_LABEL[key])}</Label>
+                  <div className="flex items-center gap-2">
+                    <Input id={`waits.${key}`} name={`waits.${key}`} inputMode="numeric" defaultValue={settings.waits[key]} className="w-20" />
+                    <span className="text-sm whitespace-nowrap text-slate-500">{t('working days')}</span>
+                  </div>
+                  <p className="mt-1 text-xs text-slate-500">{t(WAIT_THEN[key])}</p>
+                  <FieldError name={`waits.${key}`} />
+                </div>
+              ))}
             </div>
           </CardBody>
         </Card>

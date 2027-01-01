@@ -174,7 +174,6 @@ export function jobLineWords(view: OperationsView): Record<JobTrackKey, LineWord
     },
     rebate: {
       label: t('Rebate'),
-      plain: (i) => i.state === 'WAITING',
       record: !rebate.applies ? (
         t('No rebate on this job')
       ) : !done ? null : rebate.appliedAt ? (

@@ -82,18 +82,22 @@ function lookOf(status: OrderStatus): Look {
   return isOurMove(status.holder) ? FILLED[hue] : OUTLINE[hue];
 }
 
-function Chip({ look, children }: { look: Look; children: ReactNode }) {
+function Chip({ look, title, children }: { look: Look; title?: string; children: ReactNode }) {
   return (
-    <span className={cx('inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-xs font-medium whitespace-nowrap ring-1 ring-inset', look.chip)}>
+    <span title={title} className={cx('inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-xs font-medium whitespace-nowrap ring-1 ring-inset', look.chip)}>
       {look.mark}
       {children}
     </span>
   );
 }
 
-/** The status in a few words. */
+/** The status in a few words. A red one says why it is red to whoever points at it. */
 export function StatusChip({ status }: { status: OrderStatus }) {
-  return <Chip look={lookOf(status)}>{t(status.label)}</Chip>;
+  return (
+    <Chip look={lookOf(status)} title={status.late ? t(status.overdue) : undefined}>
+      {t(status.label)}
+    </Chip>
+  );
 }
 
 /** The stage as far as it says where on the line the order is: in the colours of the statuses it is told apart into. */

@@ -23,9 +23,9 @@ import {
   plannedTask,
   salesWork,
   todayDateOnly,
+  waitOver,
   workbenchOf,
   type OrderStatus,
-  type OrderStatusKey,
   type RequestLists,
   type StatusHolder,
   type WorkAction,
@@ -38,12 +38,12 @@ import { ordersWithoutInstallationCost } from './costs';
 import { listInvoicesToMake, listUndeliveredInvoices } from './invoices';
 import { orderNews } from './news';
 import { getOperationsSettings, type NoticeView } from './notices';
-import { OPS_JOB_WITH_INSTALLER, jobTodo } from './operations';
+import { OPS_JOB_WITH_INSTALLER, jobTodo, jobWaits, type JobNotice } from './operations';
 import { CERTIFICATE_DOC_TYPE, CURRENT_DOCUMENT } from './reference';
 import { requestsOfSide, type RequestSide } from './requests';
 import { getSettings } from './settings';
 import { STATUS_SELECT, arrangingOf, statusesOf } from './status';
-import { jobSupplies } from './supply';
+import { goodsAwaited, jobSupplies } from './supply';
 
 function user(ctx: Ctx): UserActor {
   if (ctx.actor.kind !== 'user') throw new ForbiddenError();
@@ -58,6 +58,7 @@ const ROW_SELECT = {
   sideState: true,
   ownerId: true,
   onHoldUntil: true,
+  pushedAt: true,
   jobDoneAt: true,
   customer: { select: { firstName: true, lastName: true } },
   property: { select: { suburb: true, state: true } },
@@ -95,7 +96,6 @@ async function requestsFor(ctx: Ctx, side: RequestSide): Promise<RequestLists> {
 
 const OPS_SELECT = {
   ...ROW_SELECT,
-  pushedAt: true,
   returnedAt: true,
   handedOverAt: true,
   hasRebate: true,
@@ -135,20 +135,21 @@ export async function opsWorkbench(ctx: Ctx): Promise<Workbench> {
   const orders = [...open, ...closed];
   const ids = orders.map((o) => o.id);
   const jobs = orders.filter((o) => isWithOperations(o.stage) && o.opsJob).map((o) => o.id);
-  const supplies = await jobSupplies(ctx.db, arrangingOf(orders));
+  const arranging = arrangingOf(orders);
+  const [supplies, awaited] = await Promise.all([jobSupplies(ctx.db, arranging), goodsAwaited(ctx.db, arranging)]);
   const [statuses, settings, news, requests, notices, certificates] = await Promise.all([
-    statusesOf(ctx.db, orders, now, supplies),
+    statusesOf(ctx.db, orders, now, supplies, awaited),
     getOperationsSettings(ctx.db),
     orderNews(ctx, ids),
     requestsFor(ctx, 'OPERATIONS'),
     // Newest first: the first of a kind is its last attempt.
-    ctx.db.customerNotice.findMany({ where: { orderId: { in: jobs } }, select: { orderId: true, kind: true, status: true, payload: true }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] }),
+    ctx.db.customerNotice.findMany({ where: { orderId: { in: jobs } }, select: { orderId: true, kind: true, status: true, payload: true, createdAt: true, sentAt: true }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] }),
     ctx.db.document.findMany({ where: { orderId: { in: jobs }, type: { key: CERTIFICATE_DOC_TYPE }, ...CURRENT_DOCUMENT }, select: { orderId: true }, distinct: ['orderId'] }),
   ]);
-  const noticesOf = new Map<string, Pick<NoticeView, 'kind' | 'status' | 'payload'>[]>();
+  const noticesOf = new Map<string, JobNotice[]>();
   for (const n of notices) {
     const list = noticesOf.get(n.orderId) ?? [];
-    list.push({ kind: n.kind as NoticeView['kind'], status: n.status as NoticeView['status'], payload: (typeof n.payload === 'object' && n.payload !== null ? n.payload : {}) as NoticeView['payload'] });
+    list.push({ kind: n.kind as NoticeView['kind'], status: n.status as NoticeView['status'], payload: (typeof n.payload === 'object' && n.payload !== null ? n.payload : {}) as NoticeView['payload'], createdAt: n.createdAt, sentAt: n.sentAt });
     noticesOf.set(n.orderId, list);
   }
   const withCertificate = new Set(certificates.map((d) => d.orderId));
@@ -158,13 +159,15 @@ export async function opsWorkbench(ctx: Ctx): Promise<Workbench> {
     const heardFrom = news.has(o.id);
     const letter: WorkAction[] = heardFrom ? [{ key: 'answer', urgent: false, title: 'Read what the customer wrote', detail: '' }] : [];
     if (o.stage === 'PUSHED') {
-      const accept: WorkAction = { key: 'accept', urgent: false, title: 'Accept or refuse the order', detail: 'Check the handover and that the deposit has arrived.' };
+      // An order that has waited longer than the rules allow is decided before anything else, and says by when it
+      // was to be answered in place of what accepting asks for.
+      const accept: WorkAction = { key: 'accept', urgent: status.late, title: 'Accept or refuse the order', detail: status.late ? status.detail : 'Check the handover and that the deposit has arrived.' };
       return rowOf(o, status, { actions: [accept, ...letter], waitingFor: [], heardFrom, next: null, since: o.pushedAt ?? o.lastStaffActivityAt });
     }
     // Back with sales: theirs to sort out. A letter from the customer is still read.
     if (o.stage === 'RETURNED' || !o.opsJob) return rowOf(o, status, { actions: letter, waitingFor: [], heardFrom, next: null, since: o.returnedAt ?? o.lastStaffActivityAt });
     const todo = jobTodo(
-      { order: { stage: o.stage, sideState: o.sideState, jobDoneAt: o.jobDoneAt, hasRebate: o.hasRebate }, job: o.opsJob, supply: supplies.get(o.id)?.supply ?? null, notices: noticesOf.get(o.id) ?? [], certificateOnFile: withCertificate.has(o.id) },
+      { order: { stage: o.stage, sideState: o.sideState, jobDoneAt: o.jobDoneAt, hasRebate: o.hasRebate }, job: o.opsJob, supply: supplies.get(o.id)?.supply ?? null, notices: noticesOf.get(o.id) ?? [], certificateOnFile: withCertificate.has(o.id), awaited: awaited.get(o.id) ?? null },
       settings,
       now,
     );
@@ -295,19 +298,21 @@ export interface BusinessOverview {
   open: number;
 }
 
-/** Why a manager looks at an order whose day has passed: said by what the day was for. */
-const PAST: Partial<Record<OrderStatusKey, { title: string }>> = {
-  BALANCE_DUE: { title: 'The balance is past its day' },
-  BALANCE_WITH_SALES: { title: 'The balance is past its day' },
-  WAITING_FOR_GOODS: { title: 'The goods are past the day they were expected' },
-  INSTALLATION_DUE: { title: 'The installation day has passed, and the job is not marked as done' },
-};
-const PAST_ANY = { title: 'A day that was set has passed' };
+/** What the overview reads of a job beyond its status: the waits that run beside it, the approval and the rebate. */
+const OVERVIEW_SELECT = {
+  ...SALES_SELECT,
+  returnedAt: true,
+  hasRebate: true,
+  opsJob: { select: { ...SALES_SELECT.opsJob.select, caStatus: true, caAppliedAt: true, rebateAppliedAt: true, rebateReceivedAt: true, rebateMethod: true } },
+} satisfies Prisma.OrderSelect;
+
+const dateOnly = (d: Date): string => new Intl.DateTimeFormat('en-AU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(d);
 
 /**
  * Where everything stands, for the managers: how many orders are at each status, whose move
  * they wait for, and the ones that are stuck. A manager does none of that work here: every row
- * leads to the order, and says why it is on the list.
+ * leads to the order, and says why it is on the list. A wait that has passed its day is a reason,
+ * whether it is the order's status or runs beside it, as the approval and the rebate do.
  */
 export async function businessOverview(ctx: Ctx): Promise<BusinessOverview> {
   if (!isManager(user(ctx))) throw new ForbiddenError();
@@ -316,12 +321,19 @@ export async function businessOverview(ctx: Ctx): Promise<BusinessOverview> {
   const today = todayDateOnly(now, timeZone);
   // An order nobody has is counted on its own: the pool has a page, and it is for the managers to hand it out.
   const taken: Prisma.OrderWhereInput = { NOT: { ownerId: null, stage: { notIn: OPERATIONS_STAGES } } };
-  const orders = await ctx.db.order.findMany({ where: { AND: [OPEN, taken] }, select: { ...SALES_SELECT, returnedAt: true }, orderBy: [{ id: 'asc' }], take: 5 * MOST });
-  const [statuses, settings, unassigned, requests] = await Promise.all([statusesOf(ctx.db, orders, now), getSettings(ctx.db), ctx.db.order.count({ where: poolWhere() }), requestsFor(ctx, 'MANAGERS')]);
+  const orders = await ctx.db.order.findMany({ where: { AND: [OPEN, taken] }, select: OVERVIEW_SELECT, orderBy: [{ id: 'asc' }], take: 5 * MOST });
+  const [statuses, settings, operations, unassigned, requests] = await Promise.all([statusesOf(ctx.db, orders, now), getSettings(ctx.db), getOperationsSettings(ctx.db), ctx.db.order.count({ where: poolWhere() }), requestsFor(ctx, 'MANAGERS')]);
   const rows = orders.map((o): WorkRow => {
     const status = statuses.get(o.id)!;
     const why: WorkAction[] = [];
-    if (status.late) why.push({ key: 'late', urgent: true, title: (PAST[status.key] ?? PAST_ANY).title, detail: status.detail });
+    if (status.late) why.push({ key: 'late', urgent: true, title: status.overdue, detail: status.detail });
+    if (o.opsJob && o.sideState === 'NONE' && isWithOperations(o.stage)) {
+      const waits = jobWaits({ order: o, job: o.opsJob, notices: [], awaited: null }, operations, timeZone);
+      const approval = waitOver(waits.approval, today);
+      const rebate = waitOver(waits.rebate, today);
+      if (approval) why.push({ key: 'approval', urgent: true, title: 'The connection approval has not come in time', detail: `Applied for on ${dateOnly(approval.since)}` });
+      if (rebate) why.push({ key: 'rebate', urgent: true, title: 'The rebate has not come in in time', detail: `Applied for on ${dateOnly(rebate.since)}` });
+    }
     if (status.key === 'RETURNED') why.push({ key: 'returned', urgent: false, title: 'Sent back by operations', detail: 'With the salesperson, to sort out and push again.' });
     const tier = idleTier(o, now, settings.idle);
     const days = Math.floor(idleDays(o.lastStaffActivityAt, now));
