@@ -379,22 +379,27 @@ The first start builds the application and takes several minutes. Then open
 | `manager@bluven.demo` | Manager | The workbench with the whole business, the reports, every order, the unassigned leads |
 | `sam@bluven.demo`, `alex@bluven.demo` | Sales | The workbench with their own orders: what to do now and what they wait for |
 | `finance@bluven.demo` | Finance | The workbench: the invoices to make and the installation cost to enter; balances, costs, invoices and pricing in the menu |
-| `ops@bluven.demo` | Operations | The workbench: the order to accept, the jobs being arranged and the one waiting for its balance |
+| `ops@bluven.demo` | Operations | The workbench: the order to accept, the jobs being arranged, the ones waiting for their balance and the closed one whose certificate is still to come; the schedule with the booked installations |
 | `support@bluven.demo` | After-sales | The workbench: the requests waiting for an answer and the one passed on to operations; everybody who has bought and their orders |
 | `admin@bluven.demo` | Admin | Users, rules and the integrations |
 
-The sample data is sixteen orders at different points: two unassigned leads, a lead that is
+The sample data is twenty-three orders at different points: two unassigned leads, a lead that is
 assigned and not opened yet, orders being followed up, in design and with a proposal out (one of
 them quiet for six days, so the idle reminder shows), two with a deposit (one ready to push), one
-pushed and waiting for operations (with what the assistant read from its quote), one being
-arranged by operations (its list came from the quote; the bollard is taken from a warehouse, the
-panels and the inverter have come in, the battery is still on order, so no electrician can be
-booked yet), two warehouses with their opening stock, one installed whose balance
-was asked for and is overdue, one completed, and one each lost and on hold. Four times somebody
-got in touch after the sale: one request is to do, one is with operations, one is closed, and one
-caller is on no record. Customer e-mail, the AI assistant,
-Pylon and notification e-mails are not connected in the demo; their pages say so, and the e-mails
-to customers are kept on the orders, marked as not sent. The one exception is the assistant: with
+pushed and waiting for operations (with what the assistant read from its quote), one that
+operations refused and that is back with its salesperson, and one each lost and on hold.
+Operations have a job at every place a job can be in: one waiting for its battery (its list came
+from the quote; the bollard is taken from a warehouse, the panels and the inverter have come in,
+so no electrician can be booked yet), one whose goods are here and that can be booked, one booked
+and waiting for the customer's answer, one booked and agreed, one whose day was yesterday and
+that nobody has marked as done, one installed two days ago, one installed whose balance is
+overdue and with the salesperson, one paid and closed whose certificate is still to come, and one
+closed with nothing open. There are two warehouses with their opening stock and what came in
+since. Four times somebody got in touch after the sale: one request is to do, one is with
+operations, one is closed, and one caller is on no record. Customer e-mail, the AI assistant,
+Pylon and notification e-mails are not connected in the demo; their pages say so. The e-mails to
+customers that were due before today are shown as sent, as real work would have left them, though
+nothing was sent; a new one is kept on its order, marked as not sent. The one exception is the assistant: with
 `GEMINI_API_KEY` or `ANTHROPIC_API_KEY` set in the shell or in the `.env` next to the compose file,
 it is switched on and sends the demo orders' material to that service, at that service's prices.
 

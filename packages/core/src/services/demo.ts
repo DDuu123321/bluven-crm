@@ -1,6 +1,6 @@
-// Sample data for looking around on your own computer: one account per role, sixteen orders at
-// different points, from a lead in the pool to a job that is installed, paid and closed, and what
-// customers asked about after the sale. It goes through the same services the screens use, so what
+// Sample data for looking around on your own computer: one account per role, twenty-three orders
+// at different points, from a lead in the pool to a job that is installed, paid and closed, with a
+// job at every place operations can have one, and what customers asked about after the sale. It goes through the same services the screens use, so what
 // it leaves behind is what real work would have left. Never for the real system: it only fills
 // a database that has no users and no orders yet.
 import { Readable } from 'node:stream';
@@ -13,10 +13,10 @@ import { assignOrders } from './assignment';
 import { hashPassword } from './auth';
 import { submitDeposit } from './deposits';
 import { stageUpload, uploadDocument } from './documents';
-import { acceptHandoff, pushOrder } from './handoff';
+import { acceptHandoff, pushOrder, returnHandoff } from './handoff';
 import { createInstaller } from './installers';
 import { ingestLeads } from './intake';
-import { addOpsNote, confirmFinalPayment, confirmInstallDate, markJobDone, runOperationsReminders, sayBalancePaid, setRebateApplied, setRebateReceived, updateOpsJob } from './operations';
+import { addOpsNote, confirmFinalPayment, confirmInstallDate, markJobDone, runOperationsReminders, sayBalancePaid, sendScheduleNotice, setRebateApplied, setRebateReceived, updateOpsJob } from './operations';
 import { openJob, setIntent } from './pipeline';
 import { addJobCost } from './costs';
 import { addPurchaseLine, arrivalGroup, createEquipment, createPurchaseOrder, createSupplier, markListChecked, markPurchaseArrived, markPurchasePaid, setJobEquipment } from './purchasing';
@@ -219,6 +219,42 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
     await markPurchaseArrived(as('ops', when), { purchaseOrderId, lineIds: lines.map((l) => l.id), arrivedOn: dateOnly(when), freightCents, places });
   };
 
+  /**
+   * The e-mails to customers that were due by then have gone out. Nothing is sent from here: each is
+   * marked as sent at its time, as the worker would have left it, so that a job reads as it would
+   * after real work.
+   */
+  const delivered = async (by: Date): Promise<void> => {
+    for (const n of await db.customerNotice.findMany({ where: { status: 'PENDING', nextAttemptAt: { lte: by } }, select: { id: true, nextAttemptAt: true } })) {
+      await db.customerNotice.update({ where: { id: n.id }, data: { status: 'SENT', sentAt: n.nextAttemptAt, nextAttemptAt: null, attempts: 1 } });
+    }
+  };
+  /**
+   * A job from its enquiry to the order for its goods: sold, pushed, accepted, and everything it
+   * needs bought for it from one supplier. The days count back from today. What happens to the job
+   * after that is written where this is called.
+   */
+  const soldAndOrdered = async (p: {
+    lead: { firstName: string; lastName: string } & Record<string, unknown>;
+    who: Seller;
+    origin?: keyof typeof origins;
+    from?: string;
+    heard: string;
+    sale: { title: string; kw: number; kwh: number | null; total: number };
+    notes: string;
+    days: { in: number; quoted: number; paid: number; files: number; pushed: number; accepted: number };
+    goods: [string, number][];
+    po: { supplierId: string; poNumber: string; quoteNumber: string };
+  }): Promise<{ id: string; po: string }> => {
+    const id = await enquiry(ago(p.days.in, 2), p.lead);
+    await take(id, p.who, ago(p.days.in, 1), p.origin, p.from);
+    await call(id, p.who, ago(p.days.in - 1, 2), p.heard);
+    await sell(id, p.who, `${p.lead.firstName} ${p.lead.lastName}`, p.sale, p.days, p.notes);
+    await acceptHandoff(as('ops', ago(p.days.accepted, 3)), { orderId: id, depositReceived: true });
+    await needs(id, ago(p.days.accepted, 2), p.goods, true);
+    return { id, po: await purchase(id, ago(p.days.accepted, 1), p.po) };
+  };
+
   // In the pool, nobody's yet.
   await enquiry(ago(0, 2), { firstName: 'Olivia', lastName: 'Brown', phone: '0491 570 006', email: 'olivia.brown@example.com', address: '4 Wattle Ave', suburb: 'Blacktown', postcode: '2148', components: ['Solar', 'Battery'], monthlyBill: 420, timeline: 'asap', notes: 'Bills have doubled since we got an EV.' });
   await enquiry(ago(1, 3), { firstName: 'Liam', lastName: 'Nguyen', phone: '0491 570 156', email: 'liam.nguyen@example.com', address: '27 Banksia Rd', suburb: 'Liverpool', postcode: '2170', components: ['Solar'], monthlyBill: 260, timeline: '1-3-months' });
@@ -330,6 +366,7 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
   await sayBalancePaid(as('sam', ago(21, 4)), { orderId: oliver, note: 'Paid by transfer this morning.' });
   await setRebateApplied(as('ops', ago(24, 3)), { orderId: oliver, applied: true, amountCents: 285_000, method: 'NEXT_DAY' });
   await setRebateReceived(as('ops', ago(22, 3)), { orderId: oliver, received: true });
+  await delivered(ago(21, 3));
   await confirmFinalPayment(as('finance', ago(21, 2)), { orderId: oliver, amountCents: 2_061_000, receivedOn: dateOnly(ago(21)), note: 'DEMO' });
 
   // Accepted by operations, who are arranging the installation. Written after the two jobs before it, in the order things
@@ -367,6 +404,127 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
   await arrive(williamPo, ago(1, 3), null, { job: main }, [hybrid15]);
   await addOpsNote(as('ops', ago(1, 2)), { orderId: william, body: 'Battery is on back order with the supplier: confirmed for the delivery date, check again two days before.' });
 
+  // Six more jobs, so that every place operations can have a job has one. Everything each of them needs was bought for it.
+  const inDays = (days: number): Date => dateOnly(new Date(today.getTime() + days * DAY_MS));
+
+  // Paid and closed, with something still open on it: the balance came in, and the certificate has not come from the
+  // electrician yet. The rebate is applied for. Such a job stays on the desk of operations until both are done.
+  const finn = await soldAndOrdered({
+    lead: { firstName: 'Finn', lastName: 'Baker', phone: '0491 576 398', email: 'finn.baker@example.com', address: '3 Callistemon Way', suburb: 'Quakers Hill', postcode: '2763', components: ['Solar'], monthlyBill: 290 },
+    who: 'sam',
+    heard: 'Solar only, as much as the roof takes. Will pay the balance as soon as it is up.',
+    sale: { title: '8 kW solar', kw: 8, kwh: null, total: 9_300 },
+    notes: 'Tile roof, single storey. The switchboard is at the side of the garage.',
+    days: { in: 45, quoted: 42, paid: 38, files: 36, pushed: 35, accepted: 34 },
+    goods: [[panel, 18], [inverter8, 1]],
+    po: { supplierId: southern, poNumber: 'PO-1046', quoteNumber: 'SQ-58377' },
+  });
+  const finnJob = { orderId: finn.id, caStatus: 'NOT_REQUIRED', caReference: '', stcPlatform: 'formbay', stcReference: 'FB-204603', deliveryMode: 'PICKUP', deliveryEta: null };
+  await updateOpsJob(as('ops', ago(32, 2)), { ...finnJob, installerId: '', installDate: null });
+  await arrive(finn.po, ago(24, 4), 9_500, { job: main });
+  await updateOpsJob(as('ops', ago(24, 2)), { ...finnJob, installerId: sunrise, installDate: dateOnly(ago(12)) });
+  await confirmInstallDate(as('ops', ago(23, 2)), { orderId: finn.id, confirmed: true });
+  await markJobDone(as('ops', ago(12, 1)), { orderId: finn.id });
+  await setRebateApplied(as('ops', ago(10, 3)), { orderId: finn.id, applied: true, amountCents: 228_000, method: 'STANDARD' });
+  await delivered(ago(7));
+  await confirmFinalPayment(as('finance', ago(6, 2)), { orderId: finn.id, amountCents: 837_000, receivedOn: dateOnly(ago(6)), note: '' });
+
+  // Installed the day before yesterday. The thank-you letter asked for the balance, which has its days still; the
+  // certificate is to be filed and the rebate to be applied for.
+  const ella = await soldAndOrdered({
+    lead: { firstName: 'Ella', lastName: 'Green', phone: '0491 574 632', email: 'ella.green@example.com', address: '26 Lilli Pilli Rd', suburb: 'Cronulla', postcode: '2230', components: ['Solar', 'Battery'], monthlyBill: 470 },
+    who: 'alex',
+    origin: 'referral',
+    from: 'Oliver King, a customer',
+    heard: 'Wants the system her friend has, with the battery outside under the eaves.',
+    sale: { title: '10 kW solar with 13.5 kWh battery', kw: 10, kwh: 13.5, total: 22_600 },
+    notes: 'Battery outside on the south wall, under the eaves. Two dogs: ring before opening the gate.',
+    days: { in: 30, quoted: 27, paid: 23, files: 21, pushed: 20, accepted: 19 },
+    goods: [[panel, 23], [hybrid10, 1], [battery, 1]],
+    po: { supplierId: harbour, poNumber: 'PO-1049', quoteNumber: 'HEW-76802' },
+  });
+  const ellaJob = { orderId: ella.id, caStatus: 'APPROVED', caReference: 'Ausgrid 2026-554102', stcPlatform: 'greendeal', stcReference: 'GD-88104', deliveryMode: 'DELIVERY', deliveryEta: dateOnly(ago(9)) };
+  await updateOpsJob(as('ops', ago(17, 2)), { ...ellaJob, installerId: '', installDate: null });
+  await arrive(ella.po, ago(9, 4), 21_000, { job: 'SITE' });
+  await updateOpsJob(as('ops', ago(9, 2)), { ...ellaJob, installerId: voltline, installDate: dateOnly(ago(2)) });
+  await confirmInstallDate(as('ops', ago(8, 2)), { orderId: ella.id, confirmed: true });
+  await markJobDone(as('ops', ago(2, 1)), { orderId: ella.id });
+
+  // Booked for yesterday, and nobody has said that it is done: the first thing operations are shown today.
+  const daniel = await soldAndOrdered({
+    lead: { firstName: 'Daniel', lastName: 'Wright', phone: '0491 574 118', email: 'daniel.wright@example.com', address: '19 She-Oak St', suburb: 'Marsden Park', postcode: '2765', components: ['Solar'], monthlyBill: 250 },
+    who: 'sam',
+    heard: 'New house. Wants solar on before the first summer bill.',
+    sale: { title: '6.6 kW solar', kw: 6.6, kwh: null, total: 7_200 },
+    notes: 'New estate: the street is not on every map yet. Colorbond roof.',
+    days: { in: 24, quoted: 21, paid: 18, files: 16, pushed: 15, accepted: 14 },
+    goods: [[panel, 15], [inverter8, 1]],
+    po: { supplierId: southern, poNumber: 'PO-1051', quoteNumber: 'SQ-58611' },
+  });
+  const danielJob = { orderId: daniel.id, caStatus: 'NOT_REQUIRED', caReference: '', stcPlatform: 'bridgeselect', stcReference: '', deliveryMode: 'PICKUP', deliveryEta: null };
+  await updateOpsJob(as('ops', ago(13, 2)), { ...danielJob, installerId: '', installDate: null });
+  await arrive(daniel.po, ago(7, 4), 8_000, { job: main });
+  await updateOpsJob(as('ops', ago(7, 2)), { ...danielJob, installerId: sunrise, installDate: dateOnly(ago(1)) });
+  await confirmInstallDate(as('ops', ago(6, 2)), { orderId: daniel.id, confirmed: true });
+
+  // Everything is settled: approved, the goods here, booked for three days from now, and the customer has agreed.
+  const charlotte = await soldAndOrdered({
+    lead: { firstName: 'Charlotte', lastName: 'Young', phone: '0491 573 770', email: 'charlotte.young@example.com', address: '7 Flame Tree Pl', suburb: 'Cherrybrook', postcode: '2126', components: ['Solar', 'Battery'], monthlyBill: 430 },
+    who: 'alex',
+    origin: 'partner',
+    from: 'Sent by Northside Electrical',
+    heard: 'Wants to run on the battery in the evenings. Asked whether a second battery can be added later.',
+    sale: { title: '8 kW solar with 13.5 kWh battery', kw: 8, kwh: 13.5, total: 19_400 },
+    notes: 'Battery in the garage, next to the switchboard. Room is left beside it for a second one.',
+    days: { in: 21, quoted: 18, paid: 15, files: 13, pushed: 12, accepted: 11 },
+    goods: [[panel, 18], [hybrid10, 1], [battery, 1], [bollard, 1]],
+    po: { supplierId: harbour, poNumber: 'PO-1053', quoteNumber: 'HEW-77010' },
+  });
+  const charlotteJob = { orderId: charlotte.id, caStatus: 'APPROVED', caReference: 'Endeavour Energy 2026-117420', stcPlatform: 'greendeal', stcReference: 'GD-88213', deliveryMode: 'DELIVERY', deliveryEta: inDays(2) };
+  await updateOpsJob(as('ops', ago(10, 2)), { ...charlotteJob, installerId: '', installDate: null });
+  await arrive(charlotte.po, ago(4, 4), 19_500, { job: main });
+  await updateOpsJob(as('ops', ago(4, 2)), { ...charlotteJob, installerId: voltline, installDate: inDays(3) });
+  await confirmInstallDate(as('ops', ago(3, 2)), { orderId: charlotte.id, confirmed: true });
+
+  // Booked for next week. The dates e-mail has gone out, and the customer has not answered yet.
+  const benjamin = await soldAndOrdered({
+    lead: { firstName: 'Benjamin', lastName: 'Hall', phone: '0491 573 087', email: 'benjamin.hall@example.com', address: '33 Melaleuca Dr', suburb: 'Glenmore Park', postcode: '2745', components: ['Solar'], monthlyBill: 340 },
+    who: 'sam',
+    origin: 'advertising',
+    heard: 'Runs the pool pump and the air conditioning all day. Wants the biggest system the roof takes.',
+    sale: { title: '10 kW solar', kw: 10, kwh: null, total: 10_800 },
+    notes: 'Two storeys: the electrician will want a second person. The pool equipment is on the east side.',
+    days: { in: 18, quoted: 15, paid: 12, files: 11, pushed: 10, accepted: 9 },
+    goods: [[panel, 23], [hybrid10, 1]],
+    po: { supplierId: southern, poNumber: 'PO-1055', quoteNumber: 'SQ-58790' },
+  });
+  const benjaminJob = { orderId: benjamin.id, caStatus: 'APPLIED', caReference: 'Endeavour Energy 2026-118290', stcPlatform: 'formbay', stcReference: 'FB-204918', deliveryMode: 'PICKUP', deliveryEta: null };
+  await updateOpsJob(as('ops', ago(8, 2)), { ...benjaminJob, installerId: '', installDate: null });
+  await arrive(benjamin.po, ago(3, 4), 11_000, { job: main });
+  await updateOpsJob(as('ops', ago(2, 3)), { ...benjaminJob, installerId: sunrise, installDate: inDays(6) });
+  await sendScheduleNotice(as('ops', ago(2, 2)), { orderId: benjamin.id });
+
+  // The goods came in two days ago, so the job can be booked: it is in the list beside the schedule.
+  const amelia = await soldAndOrdered({
+    lead: { firstName: 'Amelia', lastName: 'Scott', phone: '0491 572 983', email: 'amelia.scott@example.com', address: '14 Tea Tree Ct', suburb: 'Dural', postcode: '2158', components: ['Solar', 'Battery'], monthlyBill: 390 },
+    who: 'alex',
+    heard: 'Two blackouts this year. Wants backup for the fridge and the lights.',
+    sale: { title: '6.6 kW solar with 13.5 kWh battery', kw: 6.6, kwh: 13.5, total: 16_800 },
+    notes: 'Long driveway: park at the top. The battery goes on the carport wall.',
+    days: { in: 16, quoted: 13, paid: 10, files: 9, pushed: 8, accepted: 7 },
+    goods: [[panel, 15], [hybrid10, 1], [battery, 1]],
+    po: { supplierId: harbour, poNumber: 'PO-1056', quoteNumber: 'HEW-77098' },
+  });
+  await updateOpsJob(as('ops', ago(6, 2)), { orderId: amelia.id, caStatus: 'APPLIED', caReference: 'Endeavour Energy 2026-118605', stcPlatform: '', stcReference: '', installerId: '', installDate: null, deliveryMode: '', deliveryEta: null });
+  await arrive(amelia.po, ago(2, 4), 17_500, { job: main });
+
+  // Refused by operations yesterday: the order is back with the salesperson, who sorts it out and pushes it again.
+  const george = await enquiry(ago(9, 2), { firstName: 'George', lastName: 'Adams', phone: '0491 575 254', email: 'george.adams@example.com', address: '21 Fern St', suburb: 'Randwick', postcode: '2031', components: ['Solar', 'Battery'], monthlyBill: 360 });
+  await take(george, 'alex', ago(9, 1));
+  await call(george, 'alex', ago(8, 2), 'Terrace house with a small roof. Wants the battery more than the panels.');
+  await sell(george, 'alex', 'George Adams', { title: '5 kW solar with 13.5 kWh battery', kw: 5, kwh: 13.5, total: 15_200 }, { quoted: 7, paid: 5, files: 4, pushed: 2 }, 'Terrace house: access is through the lane at the back.');
+  await returnHandoff(as('ops', ago(1, 3)), { orderId: george, reason: 'The photo of the meter box shows a switchboard with no room for the battery’s breaker. Has an upgrade been quoted, or can the customer send a wider photo?' });
+
   // Lost to a competitor after the proposal.
   const grace = await enquiry(ago(11, 5), { firstName: 'Grace', lastName: 'Lee', phone: '0491 572 549', email: 'grace.lee@example.com', address: '2 Paperbark Lane', suburb: 'Bankstown', postcode: '2200', components: ['Solar'], monthlyBill: 240 });
   await take(grace, 'alex', ago(11, 4));
@@ -389,6 +547,9 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
   await createRequest(as('support', ago(0, 3)), { customerId: await customerOf(oliver), channel: 'PHONE', subject: 'The battery shows an error', body: 'A red light since this morning, and E-204 on the display. The backup circuit still works.' });
   // And somebody who is on no record. The address they name is on Oliver's.
   await createRequest(as('support', ago(0, 1)), { channel: 'PHONE', contactName: 'Harper Reid', contactPhone: '0491 575 789', subject: 'Moving the inverter', body: 'Calls about the system at 8 Scribbly Gum Pl. Wants to know whether the inverter can go into the garage.' });
+
+  // What was queued for customers more than an hour ago has gone out.
+  await delivered(ago(0, 1));
 
   return { users: DEMO_USERS.length, orders: received };
 }

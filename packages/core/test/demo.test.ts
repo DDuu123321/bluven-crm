@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { loadStockBalances, suggestCustomers, supplyStates, userCtx, verifyPassword } from '../src';
+import { getOperationsView, loadStockBalances, suggestCustomers, supplyStates, userCtx, verifyPassword } from '../src';
 import { DEMO_PASSWORD, DEMO_USERS, createDemoData, samplePdf } from '../src/services/demo';
 import { makeUser, resetDb } from './helpers';
 
@@ -10,8 +10,9 @@ describe('demo data', () => {
 
   it('fills an empty database with an account per role and orders at every point, from the pool to a closed job', async () => {
     const db = await resetDb();
-    const summary = await createDemoData(db, new Date('2026-11-13T02:00:00Z'));
-    expect(summary).toEqual({ users: DEMO_USERS.length, orders: 16 });
+    const today = new Date('2026-11-13T02:00:00Z');
+    const summary = await createDemoData(db, today);
+    expect(summary).toEqual({ users: DEMO_USERS.length, orders: 23 });
 
     const users = await db.user.findMany();
     expect(users.map((u) => u.email).sort()).toEqual(DEMO_USERS.map((u) => u.email).sort());
@@ -28,22 +29,28 @@ describe('demo data', () => {
     expect(at('PROPOSAL_SENT')).toBe(3);
     expect(at('DEPOSIT_PAID')).toBe(2);
     expect(at('PUSHED')).toBe(1);
-    expect(at('IN_PROGRESS')).toBe(1);
-    expect(at('INSTALLED')).toBe(1);
-    expect(at('COMPLETED')).toBe(1);
+    expect(at('RETURNED')).toBe(1);
+    expect(at('IN_PROGRESS')).toBe(5);
+    expect(at('INSTALLED')).toBe(2);
+    expect(at('COMPLETED')).toBe(2);
     expect(at('PROPOSAL_SENT', 'LOST')).toBe(1);
     expect(at('FOLLOW_UP', 'ON_HOLD')).toBe(1);
     // Every job that was opened says where its customer came from.
-    expect(orders.filter((o) => o.openedAt)).toHaveLength(13);
+    expect(orders.filter((o) => o.openedAt)).toHaveLength(20);
     expect(orders.every((o) => !o.openedAt === !o.leadOriginId)).toBe(true);
 
     // What operations works with is there: the record of each accepted job, and the e-mails queued for its customer.
-    expect(await db.opsJob.count()).toBe(3);
-    expect((await db.customerNotice.groupBy({ by: ['kind'], _count: { _all: true }, orderBy: { kind: 'asc' } })).map((g) => [g.kind, g._count._all])).toEqual([['JOB_DONE', 2], ['WELCOME', 3]]);
-    expect(await db.deposit.count({ where: { status: 'CONFIRMED' } })).toBe(3);
-    expect(await db.deposit.count({ where: { status: 'PENDING' } })).toBe(3);
+    expect(await db.opsJob.count()).toBe(9);
+    // The e-mails that were due have gone out, as the worker would have left them: none waits, and none was held back.
+    expect((await db.customerNotice.groupBy({ by: ['kind', 'status'], _count: { _all: true }, orderBy: { kind: 'asc' } })).map((g) => [g.kind, g.status, g._count._all])).toEqual([
+      ['JOB_DONE', 'SENT', 4],
+      ['SCHEDULE', 'SENT', 1],
+      ['WELCOME', 'SENT', 9],
+    ]);
+    expect(await db.deposit.count({ where: { status: 'CONFIRMED' } })).toBe(9);
+    expect(await db.deposit.count({ where: { status: 'PENDING' } })).toBe(4);
     // The balance follows the rule: asked for with the thank-you, and with the salesperson once its day has passed.
-    const installed = await db.order.findFirstOrThrow({ where: { stage: 'INSTALLED' }, select: { opsJob: { select: { balanceChaseAskedAt: true } } } });
+    const installed = await db.order.findFirstOrThrow({ where: { stage: 'INSTALLED', customer: { lastName: 'Mitchell' } }, select: { opsJob: { select: { balanceChaseAskedAt: true } } } });
     expect(installed.opsJob?.balanceChaseAskedAt).not.toBeNull();
     expect(await db.document.count({ where: { type: { key: 'compliance_certificate' } } })).toBe(2);
     expect(await db.task.count({ where: { kind: 'BALANCE', status: 'OPEN' } })).toBe(1);
@@ -52,28 +59,50 @@ describe('demo data', () => {
     expect(await db.supplier.count()).toBe(2);
     expect(await db.equipment.count()).toBe(6);
     expect(await db.equipment.count({ where: { priceCents: null } })).toBe(0);
-    expect(await db.purchaseOrder.count()).toBe(2);
+    expect(await db.purchaseOrder.count()).toBe(8);
     expect(await db.purchaseOrder.count({ where: { paidOn: { not: null } } })).toBe(1);
-    const jobs = await db.opsJob.findMany({ select: { orderId: true, supplyTracked: true, installerId: true, installDate: true, order: { select: { stage: true } } } });
+    const jobs = await db.opsJob.findMany({ select: { orderId: true, supplyTracked: true, installerId: true, installDate: true, order: { select: { stage: true, customer: { select: { lastName: true } } } } } });
     expect(jobs.every((j) => j.supplyTracked)).toBe(true);
     const states = await supplyStates(db, jobs.map((j) => j.orderId));
-    const byStage = new Map(jobs.map((j) => [j.order.stage, j]));
-    // The job being arranged waits for its battery, so nobody is booked yet; the other two had everything.
-    const arranging = byStage.get('IN_PROGRESS')!;
+    const jobOf = (lastName: string) => jobs.find((j) => j.order.customer.lastName === lastName)!;
+    // One job being arranged waits for its battery, so nobody is booked yet; every other job has everything.
+    const arranging = jobOf('Harris');
     expect(states.get(arranging.orderId)).toBe('ORDERED');
     expect(arranging.installerId).toBeNull();
     expect(arranging.installDate).toBeNull();
-    expect(states.get(byStage.get('INSTALLED')!.orderId)).toBe('ARRIVED');
-    expect(states.get(byStage.get('COMPLETED')!.orderId)).toBe('ARRIVED');
+    expect(jobs.filter((j) => j !== arranging).map((j) => states.get(j.orderId))).toEqual(Array(8).fill('ARRIVED'));
     // Some of what was ordered went to stock rather than to a job.
     expect(await db.purchaseOrderLine.count({ where: { orderId: null } })).toBe(1);
-    // One job's goods were delivered to the site; the panels for stock and the other job's inverter came in at the main
-    // warehouse, and its battery is still to come.
+    // The goods of two jobs were delivered to the site. The panels for stock, one job's inverter and everything for five
+    // other jobs came in at the main warehouse, and one battery is still to come.
     expect((await db.purchaseOrderLine.groupBy({ by: ['arrivedPlace'], _count: { _all: true }, orderBy: { arrivedPlace: 'asc' } })).map((g) => [g.arrivedPlace, g._count._all])).toEqual([
-      ['SITE', 3],
-      ['WAREHOUSE', 2],
+      ['SITE', 6],
+      ['WAREHOUSE', 15],
       [null, 1],
     ]);
+
+    // A job at every place operations can have one: what its list of things to do says, in the order it says it.
+    const ops = userCtx(db, users.find((u) => u.roles.includes('OPS'))!, { now: () => today });
+    const todo = async (lastName: string) => (await getOperationsView(ops, jobOf(lastName).orderId))!.todo.map((i) => `${i.state} ${i.key}`);
+    // Waiting for a battery.
+    expect(await todo('Harris')).toEqual(['WAITING purchase', 'WAITING ca', 'WAITING installer']);
+    // The goods are here: it can be booked.
+    expect(await todo('Scott')).toEqual(['NOW stc', 'NOW delivery', 'NOW installer', 'NOW installDate', 'WAITING ca']);
+    // Booked, and the customer has been asked by e-mail.
+    expect(await todo('Hall')).toEqual(['WAITING ca', 'WAITING confirmDate']);
+    // Booked, agreed, nothing open.
+    expect(await todo('Young')).toEqual([]);
+    // Its day was yesterday.
+    expect(await todo('Wright')).toEqual(['URGENT jobDone']);
+    // Installed two days ago: the rebate is due today, the certificate is to be filed, and the customer has the balance's days still.
+    expect(await todo('Green')).toEqual(['URGENT rebate', 'NOW certificate', 'WAITING balance']);
+    // Installed, and the balance is with the salesperson.
+    expect(await todo('Mitchell')).toEqual(['WAITING rebate', 'WAITING balance']);
+    // Closed with its certificate still to come, and closed with nothing open.
+    expect(await todo('Baker')).toEqual(['NOW certificate', 'WAITING rebate']);
+    expect(await todo('King')).toEqual([]);
+    // And one that operations refused is back with its salesperson.
+    expect(await db.task.count({ where: { kind: 'RETURNED', status: 'OPEN', order: { stage: 'RETURNED', customer: { lastName: 'Adams' } } } })).toBe(1);
 
     // The quote of the order waiting to be accepted has been read, and so had the quote the job being arranged has its list from:
     // goods, the work and the fee. Its thirty panels and its bollard were on the shelf, and the CRM kept them for it by itself.
@@ -87,26 +116,31 @@ describe('demo data', () => {
     const arrangingJob = await db.opsJob.findUniqueOrThrow({ where: { orderId: arranging.orderId }, select: { listCheckDue: true, listCheckedAt: true } });
     expect(arrangingJob).toMatchObject({ listCheckDue: false, listCheckedAt: expect.any(Date) });
 
-    // Two warehouses with their opening stock. What the installed job took from the shelf was used when it was done; the
-    // panels and the bollard kept for the job being arranged, and the inverter that came in for it, are held for it.
+    // Two warehouses with their opening stock. What two jobs had from the main warehouse was used when they were done. The
+    // panels and the bollard kept for the job that waits for its battery, the inverter that came in for it, and everything
+    // that came in for the four jobs that are not installed yet, are held for them: four panels and one inverter are free.
     const warehouses = new Map((await db.warehouse.findMany({ select: { id: true, name: true } })).map((w) => [w.id, w.name]));
     const items = new Map((await db.equipment.findMany({ select: { id: true, name: true } })).map((e) => [e.id, e.name]));
     const stock = [...(await loadStockBalances(db)).values()]
       .map((b) => [warehouses.get(b.warehouseId), items.get(b.equipmentId), b.onShelf, b.held, b.free])
       .sort((a, b) => String(a[0]).localeCompare(String(b[0])) || String(a[1]).localeCompare(String(b[1])));
     expect(stock).toEqual([
+      ['Main warehouse', 'Battery bollard', 1, 1, 0],
+      ['Main warehouse', 'Corona 10 kW hybrid inverter', 3, 3, 0],
       ['Main warehouse', 'Corona 15 kW three-phase hybrid inverter', 1, 1, 0],
-      ['Main warehouse', 'Corona 8 kW inverter', 1, 0, 1],
-      ['Main warehouse', 'Helio 440 W panel', 34, 30, 4],
+      ['Main warehouse', 'Corona 8 kW inverter', 2, 1, 1],
+      ['Main warehouse', 'Helio 440 W panel', 105, 101, 4],
+      ['Main warehouse', 'Stratus 13.5 kWh battery', 2, 2, 0],
       ['North store', 'Battery bollard', 4, 1, 3],
     ]);
+    // The opening counts, and what two jobs had from the warehouse when they were done: panels and an inverter each.
     expect((await db.stockMovement.groupBy({ by: ['reason'], _count: { _all: true }, orderBy: { reason: 'asc' } })).map((g) => [g.reason, g._count._all])).toEqual([
       ['COUNT', 3],
-      ['USED', 2],
+      ['USED', 4],
     ]);
 
-    // The closed job has its prices fixed and the electrician's invoice on record.
-    const closed = byStage.get('COMPLETED')!.orderId;
+    // The job that is closed with nothing open has its prices fixed and the electrician's invoice on record.
+    const closed = jobOf('King').orderId;
     expect(await db.jobCost.count()).toBe(1);
     expect(await db.jobEquipment.count({ where: { orderId: closed, unitPriceCents: null } })).toBe(0);
 
