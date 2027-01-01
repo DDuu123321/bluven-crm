@@ -2,9 +2,9 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { E2E } from '../env';
 import { expectStage, openMore, runScript, shot, signIn, state } from './helpers';
 
-// The workbench: the page everybody starts from. On the left what is theirs to do now, each row
-// leading to the place where it is done; on the right what waits for somebody else or for a day;
-// above them how many orders stand at each status. A salesperson reads their own orders there,
+// The workbench: the page everybody starts from. First what is theirs to do now, each row
+// leading to the place where it is done; under it what waits for somebody else or for a day;
+// above them how many orders stand at each step of the line. A salesperson reads their own orders there,
 // operations every job, finance the money of the jobs, after-sales what customers asked, the
 // managers the whole business. The rules behind the rows are in the unit tests (work.test.ts,
 // workbench.test.ts); here the page is used as a person would use it.
@@ -62,7 +62,7 @@ test('a salesperson starts on the workbench: a lead to open, and an order that w
   await page.getByRole('button', { name: 'Open job' }).click();
   await expectStage(page, 'Following up');
 
-  // Opened, the next move is theirs and no day is set for it: it stays on the left, and says why.
+  // Opened, the next move is theirs and no day is set for it: it stays in the first list, and says why.
   await page.goto('/work');
   await expect(row(todo(page), 'Wanda Waiting').getByText('Follow up with the customer')).toBeVisible();
   await expect(row(todo(page), 'Wanda Waiting').getByText('No next step is planned.')).toBeVisible();
@@ -80,17 +80,30 @@ test('a salesperson starts on the workbench: a lead to open, and an order that w
   await expect(planned.getByText(/Planned: Call back about the roof, /)).toBeVisible();
   await expect(planned.getByText('Next move: Sales')).toBeVisible();
 
-  // The statuses above narrow both lists to one of them.
+  // The numbers above the lists count the orders at each step of the line, every step in its
+  // place whether an order stands at it or not. A number narrows both lists to its step.
+  const steps = page.getByRole('navigation', { name: 'Orders by step' });
+  for (const [i, name] of ['Everything', 'Proposal', 'Deposit', 'Handover', 'Goods', 'Installation', 'Balance'].entries()) await expect(steps.getByRole('link').nth(i)).toHaveAccessibleName(new RegExp(`^${name}: \\d`));
   const strip = page.getByRole('navigation', { name: 'Orders by status' });
+  await expect(strip).toHaveCount(0);
+  await steps.getByRole('link', { name: /^Proposal: / }).click();
+  await expect(page).toHaveURL(/\/work\?at=PROPOSAL$/);
+  await expect(steps.getByRole('link', { name: /^Proposal: / })).toHaveAttribute('aria-current', 'true');
+  await expect(row(waiting(page), 'Wanda Waiting')).toBeVisible();
+  // Under the step stand its statuses, and one of them narrows the lists further.
   await strip.getByRole('link', { name: /^Following up/ }).click();
   await expect(page).toHaveURL(/\/work\?status=FOLLOW_UP$/);
   await expect(strip.getByRole('link', { name: /^Following up/ })).toHaveAttribute('aria-current', 'true');
+  await expect(steps.getByRole('link', { name: /^Proposal: / })).toHaveAttribute('aria-current', 'true');
   await expect(row(waiting(page), 'Wanda Waiting')).toBeVisible();
   const rows = page.locator('#todo li, #waiting li');
   expect(await rows.count()).toBeGreaterThan(0);
   expect(await rows.count()).toBe(await rows.filter({ hasText: 'Following up' }).count());
-  await strip.getByRole('link', { name: /^Everything/ }).click();
+  await strip.getByRole('link', { name: /^Every status/ }).click();
+  await expect(page).toHaveURL(/\/work\?at=PROPOSAL$/);
+  await steps.getByRole('link', { name: /^Everything: / }).click();
   await expect(page).toHaveURL(/\/work$/);
+  await expect(strip).toHaveCount(0);
   await context.close();
 });
 
@@ -147,7 +160,7 @@ test('a manager starts on the overview of the whole business, in English or in C
   await expect(holders.getByText('Next move: Sales')).toBeVisible();
   await expect(holders.getByText('Next move: Operations')).toBeVisible();
   await expect(holders.getByRole('link', { name: /Unassigned leads/ })).toHaveAttribute('href', '/orders/unassigned');
-  // What needs a look on the left, everything else on the right, with whose order it is.
+  // What needs a look in the first list, everything else in the second, with whose order it is.
   await expect(todo(page).getByRole('heading', { name: /^To look at/ })).toBeVisible();
   await expect(waiting(page).getByRole('heading', { name: /^Running as planned/ })).toBeVisible();
   const planned = row(waiting(page), 'Wanda Waiting');
@@ -164,7 +177,9 @@ test('a manager starts on the overview of the whole business, in English or in C
   await expect(waiting(page).getByRole('heading', { name: /^按计划进行/ })).toBeVisible();
   const zh = row(waiting(page), 'Wanda Waiting');
   await expect(zh.getByText('跟进中', { exact: true })).toBeVisible();
-  await expect(zh.getByText(/下一步：销售 · 已安排：Call back about the roof，/)).toBeVisible();
+  // What is planned says most about the wait, so it stands next to the status; whose move it is follows in small.
+  await expect(zh.getByText(/^已安排：Call back about the roof，/)).toBeVisible();
+  await expect(zh.getByText('下一步：销售', { exact: true })).toBeVisible();
   await expect(zh.getByText('销售：Alex Sales')).toBeVisible();
   await context.close();
 });
@@ -290,6 +305,7 @@ test('after-sales starts on the workbench: a request to answer, and whom it is w
   await expect(sue.page.getByRole('heading', { name: 'Workbench', level: 1 })).toBeVisible();
   await expect(sue.page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Workbench' })).toHaveAttribute('aria-current', 'page');
   // Requests are not orders: there is no status to count them by.
+  await expect(sue.page.getByRole('navigation', { name: 'Orders by step' })).toHaveCount(0);
   await expect(sue.page.getByRole('navigation', { name: 'Orders by status' })).toHaveCount(0);
 
   // A call is taken down on the customer's page.
@@ -306,7 +322,7 @@ test('after-sales starts on the workbench: a request to answer, and whom it is w
   await sue.page.waitForURL(/\/support\/srq_/);
   const request = new URL(sue.page.url()).pathname;
 
-  // It is theirs to answer: on the left, in the customer's words, leading to the request.
+  // It is theirs to answer: in the first list, in the customer's words, leading to the request.
   await sue.page.goto('/work');
   const asked = row(todo(sue.page), SUBJECT);
   await expect(asked.getByText('Answer what the customer asked')).toBeVisible();
@@ -317,7 +333,7 @@ test('after-sales starts on the workbench: a request to answer, and whom it is w
   await asked.getByRole('link').click();
   await sue.page.waitForURL((url) => url.pathname === request);
 
-  // Passed on to operations, after-sales follows it on the right.
+  // Passed on to operations, after-sales follows it in the second list.
   await sue.page.getByRole('button', { name: 'Pass on' }).click();
   const pass = sue.page.getByRole('dialog');
   await pass.getByLabel('To', { exact: true }).selectOption({ label: 'Operations' });
@@ -368,6 +384,18 @@ test('finance starts on the workbench: a deposit to pay back, at its row among t
   await expect(refund.getByText('Do this first')).toBeVisible();
   await expect(refund.getByText('Sales: Alex Sales')).toBeVisible();
   await shot(page, '88-workbench-finance');
+
+  // The numbers above count finance's work by its kind, always the four kinds, and narrow the lists to one of them.
+  const money = page.getByRole('navigation', { name: 'Work by kind' });
+  for (const [i, name] of ['Everything', 'Refunds', 'Balances', 'Invoices', 'Costs'].entries()) await expect(money.getByRole('link').nth(i)).toHaveAccessibleName(new RegExp(`^${name}: \\d`));
+  await money.getByRole('link', { name: /^Refunds: / }).click();
+  await expect(page).toHaveURL(/\/work\?at=refund$/);
+  await expect(money.getByRole('link', { name: /^Refunds: / })).toHaveAttribute('aria-current', 'true');
+  await expect(refund.getByText('Pay the deposit back')).toBeVisible();
+  expect(await todo(page).locator('li').count()).toBe(await todo(page).locator('li').filter({ hasText: 'Pay the deposit back' }).count());
+  await expect(waiting(page).locator('li')).toHaveCount(0);
+  await money.getByRole('link', { name: /^Everything: / }).click();
+  await expect(page).toHaveURL(/\/work$/);
 
   // The row leads to where the refund is marked as paid: the order's own row among the refunds.
   await refund.getByRole('link').click();

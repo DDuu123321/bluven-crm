@@ -2105,4 +2105,8 @@ export const records: Catalogue = {
   'This task was closed when the balance was dealt with. It opens again by itself if the balance is open again.': '这条待办是尾款处理完时关掉的。尾款重新待收时，它会自己重新打开。',
   'Task open again: {title}': '待办重新打开：{title}',
   'This task follows the order: it is closed and opened with what happens there, not by hand.': '这条待办跟着订单走：订单上的事办了它就关，事情回来了它再开，不能手动重新打开。',
+  Refunds: '退款',
+  Balances: '尾款',
+  Invoices: '发票',
+  Costs: '成本',
 };

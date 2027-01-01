@@ -1,11 +1,11 @@
 import { cookies } from 'next/headers';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { ORDER_STATUSES, boardOf, businessOverview, can, financeWorkbench, hasRole, isManager, opsWorkbench, salesWorkbench, supportWorkbench, type Milestone, type OrderStatusKey, type WorkAction, type WorkRow, type Workbench } from '@bluven/core';
+import { boardOf, businessOverview, can, financeCounts, financeListsOf, financeWorkbench, hasRole, isManager, opsWorkbench, salesWorkbench, supportWorkbench, type FinanceWorkKey, type Milestone, type OrderStatusKey, type WorkAction, type WorkCount, type WorkRow, type Workbench } from '@bluven/core';
 import { t } from '#i18n';
 import { PageHeader, Tabs, cx } from '@/components/ui';
 import { WorkViewSwitch } from '@/components/work-view-switch';
-import { StatusStrip, WorkBoard, WorkLists } from '@/components/workbench';
+import { StatusStrip, WorkBoard, WorkLists, WorkNumbers } from '@/components/workbench';
 import { one, withParams } from '@/lib/params';
 import { financePlace, opsPlace, salesPlace } from '@/lib/places';
 import { pageTitle, requireSession } from '@/lib/session';
@@ -17,9 +17,10 @@ const SIDES = ['overview', 'sales', 'ops', 'finance', 'support'] as const;
 type Side = (typeof SIDES)[number];
 
 /**
- * The sides whose orders move along the line, and the milestones each of them always shows as a
- * column of its board. Operations get an order at the handover. Finance and after-sales have
- * lists only: what they work on is not at a point of the line.
+ * The sides whose orders move along the line, and the milestones each of them always shows: as
+ * the numbers above its lists, and as the columns of its board. Operations get an order at the
+ * handover. Finance and after-sales have lists only: what they work on is not at a point of the
+ * line, and finance's numbers are the kinds of its work.
  */
 const BOARD_COLUMNS: Partial<Record<Side, readonly Milestone[]>> = {
   overview: ['PROPOSAL', 'DEPOSIT', 'HANDOVER', 'GOODS', 'INSTALLATION', 'BALANCE'],
@@ -27,10 +28,13 @@ const BOARD_COLUMNS: Partial<Record<Side, readonly Milestone[]>> = {
   ops: ['HANDOVER', 'GOODS', 'INSTALLATION', 'BALANCE'],
 };
 
+/** The orders that are off the line, such as the ones put on hold: the last of the numbers, where there are any. */
+const OFF_THE_LINE = 'OTHER';
+
 /**
  * The page everybody starts from: what is theirs to do now, what they wait for, and how many
- * orders stand at each status. One side for each kind of work a person does; somebody with
- * several kinds changes between them at the top.
+ * orders stand at each step of the line. One side for each kind of work a person does; somebody
+ * with several kinds changes between them at the top.
  */
 export default async function WorkPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const { user, ctx } = await requireSession();
@@ -58,11 +62,21 @@ export default async function WorkPage({ searchParams }: { searchParams: Promise
   const view: WorkView = columns ? workViewOf(asked, (await cookies()).get(WORK_VIEW_COOKIE)?.value) : 'list';
   // A view that was asked for in the address stays in it, from one side to the next.
   const kept = asked === 'list' || asked === 'board' ? asked : undefined;
+  // The numbers above the lists: the orders at each step of the line, or finance's work by its kind.
+  const line = columns ? boardOf(bench, columns) : null;
+  const numbers: WorkCount[] = line ? line.map((c) => ({ key: c.milestone ?? OFF_THE_LINE, label: c.label, count: c.count, todo: c.todo, late: c.late })) : side === 'finance' ? financeCounts(bench) : [];
+  // A number narrows the lists to its orders, and a status of that step narrows them further. The board shows everything at once.
   const wanted = one(sp.status) as OrderStatusKey | undefined;
-  // A status narrows the lists. The board shows every status at once.
-  const status = view === 'list' && wanted && ORDER_STATUSES.includes(wanted) && bench.counts.some((c) => c.key === wanted) ? wanted : null;
-  const at = (rows: WorkRow[]) => (status ? rows.filter((r) => r.status.key === status) : rows);
-  const href = (to: Side, key: OrderStatusKey | null = null, show: WorkView | undefined = kept) => withParams('/work', { side: to === first ? undefined : to, status: key, view: show });
+  const stepOf = (key: OrderStatusKey) => line?.find((c) => c.groups.some((g) => g.key === key));
+  const status = view === 'list' && wanted && stepOf(wanted) ? wanted : null;
+  const askedStep = one(sp.at);
+  const step = view !== 'list' ? null : status ? (stepOf(status)!.milestone ?? OFF_THE_LINE) : numbers.some((n) => n.key === askedStep && n.count > 0) ? askedStep! : null;
+  const inStep = (row: WorkRow) => (status ? row.status.key === status : step === null || (row.status.leadsTo ?? OFF_THE_LINE) === step);
+  // Along the line an order stands at one step, in the list it was in. A kind of finance's work has lists of its own: an order with other work waits as far as that kind goes.
+  const lists = step && !line ? financeListsOf(bench, step as FinanceWorkKey) : { todo: bench.todo.filter(inStep), waiting: bench.waiting.filter(inStep) };
+  const href = (to: Side, narrow: { at?: string | null; status?: OrderStatusKey | null } = {}, show: WorkView | undefined = kept) => withParams('/work', { side: to === first ? undefined : to, at: narrow.at, status: narrow.status, view: show });
+  // The statuses of the step that is chosen: the next thing to narrow by.
+  const statuses = line && step ? (line.find((c) => (c.milestone ?? OFF_THE_LINE) === step)?.groups ?? []).map((g) => ({ key: g.key, label: g.label, count: g.rows.length, late: g.rows.filter((r) => r.status.late).length })) : [];
 
   const label: Record<Side, string> = { overview: t('Overview'), sales: t('Sales'), ops: t('Operations'), finance: t('Finance'), support: t('After-sales') };
   // Where a row leads: a manager reads the order, the others go to the place where the thing is done.
@@ -129,7 +143,7 @@ export default async function WorkPage({ searchParams }: { searchParams: Promise
               ? t('What customers asked after the sale: what waits for you, and what is with colleagues.')
               : t('What is yours to do now, what you are waiting for, and where every order stands.')
         }
-        actions={columns ? <WorkViewSwitch current={view} hrefs={{ list: href(side, null, 'list'), board: href(side, null, 'board') }} /> : undefined}
+        actions={columns ? <WorkViewSwitch current={view} hrefs={{ list: href(side, {}, 'list'), board: href(side, {}, 'board') }} /> : undefined}
       />
       {sides.length > 1 && <Tabs current={side} tabs={sides.map((s) => ({ key: s, label: label[s], href: href(s), count: toDo(benches[s]!) }))} />}
 
@@ -156,16 +170,34 @@ export default async function WorkPage({ searchParams }: { searchParams: Promise
           columns={boardOf(bench, columns)}
           requests={bench.requests}
           hrefFor={place}
-          statusHref={(key) => href(side, key, 'list')}
+          statusHref={(key) => href(side, { status: key }, 'list')}
           whose={side === 'sales' ? 'place' : side === 'overview' ? 'salesperson-first' : 'place-first'}
           words={{ todo: words.todo, waiting: words.waiting, todoCount: (n) => (side === 'overview' ? t('{n} to look at', { n }) : t('{n} to do now', { n })) }}
         />
       ) : (
         <>
-          {/* After-sales has requests, not orders: there is no status to count them by. */}
-          {side !== 'support' && <StatusStrip counts={bench.counts} total={bench.todo.length + bench.waiting.length} current={status} hrefFor={(key) => href(side, key)} />}
-          {/* A status narrows the orders. What customers asked has no status of an order, and stays out of a narrowed list. */}
-          <WorkLists todo={at(bench.todo)} waiting={at(bench.waiting)} requests={status ? { todo: [], waiting: [] } : bench.requests} hrefFor={place} showSalesperson={side !== 'sales'} words={words} />
+          {/* After-sales has requests, not orders: there is nothing to count them by. */}
+          {numbers.length > 0 && (
+            <WorkNumbers
+              label={line ? t('Orders by step') : t('Work by kind')}
+              cells={numbers}
+              total={{ count: bench.todo.length + bench.waiting.length, todo: bench.todo.length, late: [...bench.todo, ...bench.waiting].filter((r) => r.status.late).length }}
+              current={step}
+              hrefFor={(key) => href(side, { at: key })}
+              todoWords={(n) => (side === 'overview' ? t('{n} to look at', { n }) : t('{n} to do', { n }))}
+            />
+          )}
+          {statuses.length > 0 && step && <StatusStrip counts={statuses} total={statuses.reduce((sum, c) => sum + c.count, 0)} current={status} hrefFor={(key) => href(side, key ? { status: key } : { at: step })} />}
+          {/* A number narrows the orders. What customers asked is not at a step of an order, and stays out of a narrowed list. */}
+          <WorkLists
+            todo={lists.todo}
+            waiting={lists.waiting}
+            requests={step ? { todo: [], waiting: [] } : bench.requests}
+            hrefFor={place}
+            showSalesperson={side !== 'sales'}
+            // Narrowed, an empty list says that of what is shown: there may well be something to do elsewhere.
+            words={step ? { ...words, todoEmpty: t('Nothing of this is to do right now.'), waitingEmpty: t('Nothing of this is waiting.') } : words}
+          />
         </>
       )}
     </>

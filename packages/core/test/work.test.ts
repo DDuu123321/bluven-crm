@@ -2,7 +2,7 @@
 // job's own list is told there, what finance has to do about the money of an order, and how the
 // rows are put in order and counted.
 import { describe, expect, it } from 'vitest';
-import { boardOf, financeWork, opsWork, orderStatus, plannedTask, salesWork, workbenchOf, type FinanceWorkFacts, type Idle, type JobStatusFacts, type OpsTodo, type OrderStage, type PlannedTask, type SalesWorkFacts, type StatusFacts, type WorkAction, type WorkRow } from '../src/domain';
+import { boardOf, financeCounts, financeKindsOf, financeListsOf, financeWork, opsWork, orderStatus, plannedTask, salesWork, workbenchOf, type FinanceWorkFacts, type Idle, type JobStatusFacts, type OpsTodo, type OrderStage, type PlannedTask, type SalesWorkFacts, type StatusFacts, type WorkAction, type WorkRow } from '../src/domain';
 import { recordsTranslator } from '../src/i18n/records';
 
 const day = (s: string) => new Date(`${s}T00:00:00Z`);
@@ -251,6 +251,55 @@ describe('a workbench', () => {
     expect(board[4]!.groups.map((g) => [g.key, g.rows.map((r) => r.orderId)])).toEqual([['ON_HOLD', ['o7']]]);
     // Every order is on the board once.
     expect(board.flatMap((c) => c.groups.flatMap((g) => g.rows.map((r) => r.orderId))).sort()).toEqual(['o1', 'o2', 'o3', 'o4', 'o5', 'o6', 'o7']);
+  });
+
+  it('says in every column how many orders are past a day that was set', () => {
+    n = 0;
+    const rows = [
+      row('IN_PROGRESS', { facts: { job: job({ supply: 'ORDERED', goodsExpectedOn: day('2026-11-05') }) } }),
+      row('IN_PROGRESS', { facts: { job: job({ supply: 'ORDERED', goodsExpectedOn: day('2026-11-25') }) } }),
+      row('PROPOSAL_SENT'),
+    ];
+    // A proposal that is sent works towards the deposit. The goods that should have come by now are late.
+    expect(boardOf(workbenchOf(rows), ['DEPOSIT', 'GOODS']).map((c) => [c.milestone, c.count, c.late])).toEqual([
+      ['DEPOSIT', 1, 0],
+      ['GOODS', 2, 1],
+    ]);
+  });
+
+  it('counts the orders of finance by the kind of work, and a balance for as long as it is out', () => {
+    n = 0;
+    const money = (keys: string[], urgent = false): WorkAction[] => keys.map((key) => ({ key, urgent, title: 'Something', detail: '' }));
+    const due = (on: string) => ({ job: job({ balanceDueOn: day(on) }) });
+    const rows = [
+      row('INSTALLED', { facts: due('2026-11-05') }),
+      row('INSTALLED', { facts: due('2026-11-20'), actions: money(['balance'], true) }),
+      row('COMPLETED', { actions: money(['invoice', 'cost']) }),
+      row('COMPLETED', { actions: money(['cost']) }),
+      row('INSTALLED', { facts: due('2026-11-20'), actions: money(['invoice']) }),
+    ];
+    const bench = workbenchOf(rows);
+    // A job whose balance is out is counted with the balances, whatever else is to do on it.
+    expect(rows.map((r) => financeKindsOf(r))).toEqual([['balance'], ['balance'], ['invoice', 'cost'], ['cost'], ['balance', 'invoice']]);
+    // The four kinds are always there, in the same order. To do under a kind is what is to do of that kind, and only a balance can be past its day.
+    expect(financeCounts(bench)).toEqual([
+      { key: 'refund', label: 'Refunds', count: 0, todo: 0, late: 0 },
+      { key: 'balance', label: 'Balances', count: 3, todo: 1, late: 1 },
+      { key: 'invoice', label: 'Invoices', count: 2, todo: 2, late: 0 },
+      { key: 'cost', label: 'Costs', count: 2, todo: 2, late: 0 },
+    ]);
+    // Narrowed to a kind, to do is what is to do of that kind, and the row says it first. A job that is only counted
+    // with the balances waits there, the one past its day first, although its invoice is still to be made.
+    const balances = financeListsOf(bench, 'balance');
+    expect(balances.todo.map((r) => r.orderId)).toEqual(['o2']);
+    expect(balances.waiting.map((r) => r.orderId)).toEqual(['o1', 'o5']);
+    const costs = financeListsOf(bench, 'cost');
+    expect(costs.todo.map((r) => [r.orderId, r.actions.map((a) => a.key)])).toEqual([
+      ['o3', ['cost', 'invoice']],
+      ['o4', ['cost']],
+    ]);
+    expect(costs.waiting).toEqual([]);
+    expect(financeListsOf(bench, 'refund')).toEqual({ todo: [], waiting: [] });
   });
 
   it('keeps the columns asked for on an empty board, and adds none', () => {

@@ -130,6 +130,14 @@ export function opsWork(todo: readonly OpsTodo[], heardFrom: boolean): { actions
 export const FINANCE_WORK_KEYS = ['refund', 'balance', 'invoice', 'cost'] as const;
 export type FinanceWorkKey = (typeof FINANCE_WORK_KEYS)[number];
 
+/** The kinds of finance's work, as the numbers above its lists name them. */
+export const FINANCE_WORK_LABEL: Record<FinanceWorkKey, string> = {
+  refund: 'Refunds',
+  balance: 'Balances',
+  invoice: 'Invoices',
+  cost: 'Costs',
+};
+
 export interface FinanceWorkFacts {
   status: OrderStatus;
   /** The order is cancelled and its deposit is still to be paid back: the day it was cancelled. Null: nothing is to be paid back. */
@@ -248,6 +256,8 @@ export interface BoardColumn {
   /** How many orders stand in the column, and how many of them have something for this side to do. */
   count: number;
   todo: number;
+  /** How many of them are past a day that was set. */
+  late: number;
   /** The orders by status, in the order of the line. What is to do comes before what waits. */
   groups: { key: OrderStatusKey; label: string; rows: WorkRow[] }[];
 }
@@ -266,10 +276,56 @@ export function boardOf(bench: Pick<Workbench, 'todo' | 'waiting'>, always: read
     const groups = ORDER_STATUSES.map((key) => ({ key, rows: here.filter((r) => r.status.key === key) }))
       .filter((g) => g.rows.length > 0)
       .map((g) => ({ key: g.key, label: g.rows[0]!.status.label, rows: g.rows }));
-    return { milestone, label, count: here.length, todo: here.filter((r) => r.actions.length > 0).length, groups };
+    return { milestone, label, count: here.length, todo: here.filter((r) => r.actions.length > 0).length, late: here.filter((r) => r.status.late).length, groups };
   };
   const onLine = MILESTONES.map((m) => column(m, MILESTONE_LABEL[m])).filter((c) => c.count > 0 || always.includes(c.milestone!));
   const off = column(null, 'Other');
   return off.count > 0 ? [...onLine, off] : onLine;
 }
 
+/** Some of the orders of a workbench, counted: one of the numbers above its lists. */
+export interface WorkCount {
+  key: string;
+  label: string;
+  /** How many orders there are, and how many of them have something for this side to do. */
+  count: number;
+  todo: number;
+  /** How many of them are past a day that was set. */
+  late: number;
+}
+
+/**
+ * The kinds of finance's work an order is counted under: every kind there is something to do
+ * of, and the balance for as long as it is out, also while finance only waits for it.
+ */
+export function financeKindsOf(row: Pick<WorkRow, 'actions' | 'status'>): FinanceWorkKey[] {
+  return FINANCE_WORK_KEYS.filter((key) => row.actions.some((a) => a.key === key) || (key === 'balance' && row.status.leadsTo === 'BALANCE'));
+}
+
+/**
+ * Finance's orders counted by the kind of work, always the four kinds in the same order. What
+ * finance works on is not at a point of the line, so its numbers are not the milestones: they
+ * are the refunds, the balances, the invoices and the costs. An order with two kinds of work is
+ * counted under both. Only a balance has a day it can be past.
+ */
+export function financeCounts(bench: Pick<Workbench, 'todo' | 'waiting'>): WorkCount[] {
+  const rows = [...bench.todo, ...bench.waiting];
+  return FINANCE_WORK_KEYS.map((key) => {
+    const here = rows.filter((r) => financeKindsOf(r).includes(key));
+    return { key, label: FINANCE_WORK_LABEL[key], count: here.length, todo: here.filter((r) => r.actions.some((a) => a.key === key)).length, late: key === 'balance' ? here.filter((r) => r.status.late).length : 0 };
+  });
+}
+
+/**
+ * Finance's two lists narrowed to one kind of work. To do is what is to do of that kind, and the
+ * row says that thing first. An order that is only counted under the kind waits: a job whose
+ * balance is out while its invoice is still to be made waits as far as the balance goes.
+ */
+export function financeListsOf(bench: Pick<Workbench, 'todo' | 'waiting'>, kind: FinanceWorkKey): Pick<Workbench, 'todo' | 'waiting'> {
+  const rows = [...bench.todo, ...bench.waiting].filter((r) => financeKindsOf(r).includes(kind));
+  const ofKind = (r: WorkRow) => r.actions.some((a) => a.key === kind);
+  return {
+    todo: rows.filter(ofKind).map((r) => ({ ...r, actions: [...r.actions.filter((a) => a.key === kind), ...r.actions.filter((a) => a.key !== kind)] })),
+    waiting: rows.filter((r) => !ofKind(r)).sort((a, b) => Number(b.status.late) - Number(a.status.late)),
+  };
+}

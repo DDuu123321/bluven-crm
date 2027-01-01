@@ -88,7 +88,10 @@ spending alert.
   or takes a step back. The job page of operations shows the job as eight lines side by side
   (goods, approval, platform, delivery, installation, rebate, certificate, balance), each with a
   light for to do first, to do, waited for, settled or not yet, with what is to do on it and a
-  window of its own that saves that line alone.
+  window of its own that saves that line alone. The workbench follows: above its lists a row of
+  numbers that keeps its places, the orders at each step of the line or finance's work by its
+  kind, each of them narrowing the lists; and the two lists one under the other, in rows of three
+  columns that line up (what it is about, whose order, where it stands).
 - **Deployed on Railway on 20 December:** in a project of its own, on the Hobby plan, in Southeast
   Asia, from the `main` branch. On the temporary address: the four start-up markers, the first
   admin, sign-in and password change, the audit log with the right visitor address, a lead, uploads
