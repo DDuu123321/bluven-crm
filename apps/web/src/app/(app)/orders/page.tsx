@@ -6,6 +6,7 @@ import { ORDER_STAGES, ORDER_VIEWS, STAGE_LABEL, addressLines, can, fullName, ge
 import { t } from '#i18n';
 import { NewsBadge } from '@/components/customer-news';
 import { FilterSearch, FilterSelect } from '@/components/list-filters';
+import { RecordCell } from '@/components/record-cells';
 import { StageBadge, StatusCell, stageDot } from '@/components/status';
 import { Badge, Card, EmptyState, LinkButton, PageHeader, Pagination, Table, Tabs, Td, buttonClass, cx } from '@/components/ui';
 import { fmtDate, fmtDateTime, relativeTime, taskWords } from '@/lib/fmt';
@@ -174,13 +175,9 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
                   const channel = o.leadOrigin ? '' : t('via {name}', { name: t(o.source.name) });
                   return (
                     <tr key={o.id}>
-                      <Td>
-                        <Link href={`/orders/${o.id}`} title={fullName(o.customer)} className="block truncate font-medium text-slate-900 hover:text-brand-700">
-                          {fullName(o.customer)}
-                        </Link>
-                        <div className="truncate text-xs text-slate-500">{o.orderNo}</div>
+                      <RecordCell href={`/orders/${o.id}`} name={fullName(o.customer)} code={o.orderNo}>
                         <NewsBadge news={news.get(o.id)} />
-                      </Td>
+                      </RecordCell>
                       <Td>
                         {statuses.get(o.id) ? (
                           <StatusCell status={statuses.get(o.id)!} extra={o.returnCount > 0 && !isWithOperations(o.stage) ? t('Returned {returnCount}×', { returnCount: o.returnCount }) : undefined} />

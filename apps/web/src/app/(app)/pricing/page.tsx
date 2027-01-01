@@ -6,6 +6,7 @@ import { t } from '#i18n';
 import { StandardGaps } from '@/components/order-pricing';
 import { PricingCalculator } from '@/components/pricing';
 import { StandardFigures } from '@/components/pricing-standard';
+import { RecordCell } from '@/components/record-cells';
 import { StandingBadge } from '@/components/status';
 import { Badge, Card, EmptyState, Input, PageHeader, Pagination, Table, Tabs, Td, buttonClass } from '@/components/ui';
 import { fmtDate } from '@/lib/fmt';
@@ -75,7 +76,7 @@ async function EveryOrder({ ctx, result, q, orderHref }: { ctx: Ctx; result: Awa
         {result.rows.length === 0 ? (
           <EmptyState title={q ? t('Nothing found') : t('No order with a price yet')}>{q ? undefined : t('An order appears here as soon as it has a proposal with a price.')}</EmptyState>
         ) : (
-          <Table head={[t('Order'), t('Customer'), t('Job|pricing'), t('Price for the customer'), t('Gross profit, ex GST'), t('Contribution'), t('Lowest advised price'), t('Worked out from')]}>
+          <Table head={[t('Order'), t('Status'), t('Job|pricing'), t('Price for the customer'), t('Gross profit, ex GST'), t('Contribution'), t('Lowest advised price'), t('Worked out from')]}>
             {result.rows.map((row) => (
               <OrderRow key={row.orderId} row={row} status={statuses.get(row.orderId)} href={orderHref(row.orderId)} />
             ))}
@@ -94,15 +95,10 @@ function OrderRow({ row, status, href }: { row: OrderPricingRow; status: OrderSt
   const amount = (value: number | undefined, className?: string) => (value === undefined ? <span className="text-slate-300">—</span> : <span className={className}>{formatDollars(value)}</span>);
   return (
     <tr>
+      <RecordCell href={href} name={row.customerName} code={row.orderNo} />
       <Td>
-        <Link href={href} className="font-medium text-brand-700 hover:underline">
-          {row.orderNo}
-        </Link>
-        <div className="mt-1">
-          <StandingBadge status={status} stage={row.stage} sideState={row.sideState} />
-        </div>
+        <StandingBadge status={status} stage={row.stage} sideState={row.sideState} />
       </Td>
-      <Td className="max-w-52 whitespace-normal text-slate-900">{row.customerName}</Td>
       <Td className="max-w-48">
         <div className="whitespace-normal text-slate-900">{t(JOB_KIND_LABEL[row.inputs.kind])}</div>
         <div className="text-xs text-slate-500">{size || t('Size not known')}</div>

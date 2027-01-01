@@ -1,9 +1,9 @@
-import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { DEPOSIT_METHOD_LABEL, REFUND_LABEL, can, financeHref, formatAddress, formatCents, fullName, invoiceOutlooks, listDeposits, listFinalPayments, listPaidRefunds, listPendingRefunds, orderStatuses, type DepositRow } from '@bluven/core';
 import { t } from '#i18n';
 import { ActionButton } from '@/components/client';
 import { CorrectFinalPaymentModal, FinalPaymentModal, ReopenFinalPaymentModal } from '@/components/final-payment';
+import { PlaceCell, RecordCell } from '@/components/record-cells';
 import { StatusCell } from '@/components/status';
 import { Badge, Card, CardHeader, EmptyState, PageHeader, Table, Tabs, Td } from '@/components/ui';
 import { fmtDate, fmtDateTime, formatDateOnly, inputDate, relativeTime } from '@/lib/fmt';
@@ -58,27 +58,15 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
             {received.length === 0 ? (
               <EmptyState title={t('No deposit has been confirmed yet')} />
             ) : (
-              <Table head={[t('Order'), t('Customer'), t('Amount'), t('Paid by'), t('Confirmed'), '']}>
+              <Table head={[t('Order'), t('Address'), t('Amount'), t('Paid by'), t('Confirmed')]}>
                 {received.map((d) => (
-                  <tr key={d.id} className="hover:bg-slate-50/60">
-                    <Td className="font-medium text-slate-900">
-                      {d.order.orderNo}
-                      <OrderEnded order={d.order} />
-                    </Td>
-                    <Td>
-                      <div className="text-slate-900">{fullName(d.order.customer)}</div>
-                      <div className="text-xs text-slate-500">{formatAddress(d.order.property)}</div>
-                    </Td>
+                  <tr key={d.id}>
+                    <DepositCells deposit={d} />
                     <Td className="font-medium tabular-nums text-slate-900">{formatCents(d.receivedAmountCents ?? d.amountCents, d.currency)}</Td>
                     <Td className="text-slate-600">{t(DEPOSIT_METHOD_LABEL[d.method])}</Td>
                     <Td className="text-slate-600">
                       {fmtDate(d.decidedAt)}
                       <div className="text-xs text-slate-500">{d.decidedBy?.name}</div>
-                    </Td>
-                    <Td className="text-right">
-                      <Link href={`/finance/deposits/${d.id}`} className="text-sm font-medium text-brand-700 hover:underline">
-                        {t('Open')}
-                      </Link>
                     </Td>
                   </tr>
                 ))}
@@ -90,27 +78,15 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
             {recorded.length === 0 ? (
               <EmptyState title={t('Nothing is waiting to be confirmed')} />
             ) : (
-              <Table head={[t('Order'), t('Customer'), t('Amount'), t('Paid by'), t('Recorded'), '']}>
+              <Table head={[t('Order'), t('Address'), t('Amount'), t('Paid by'), t('Recorded')]}>
                 {recorded.map((d) => (
-                  <tr key={d.id} className="hover:bg-slate-50/60">
-                    <Td className="font-medium text-slate-900">
-                      {d.order.orderNo}
-                      <OrderEnded order={d.order} />
-                    </Td>
-                    <Td>
-                      <div className="text-slate-900">{fullName(d.order.customer)}</div>
-                      <div className="text-xs text-slate-500">{formatAddress(d.order.property)}</div>
-                    </Td>
+                  <tr key={d.id}>
+                    <DepositCells deposit={d} />
                     <Td className="font-medium tabular-nums text-slate-900">{formatCents(d.amountCents, d.currency)}</Td>
                     <Td className="text-slate-600">{t(DEPOSIT_METHOD_LABEL[d.method])}</Td>
                     <Td className="text-slate-600">
                       <span title={fmtDateTime(d.submittedAt)}>{relativeTime(d.submittedAt, now)}</span>
                       <div className="text-xs text-slate-500">{d.submittedBy?.name ?? (d.method === 'GATEWAY' ? t('Pylon') : '')}</div>
-                    </Td>
-                    <Td className="text-right">
-                      <Link href={`/finance/deposits/${d.id}`} className="text-sm font-medium text-brand-700 hover:underline">
-                        {t('Open')}
-                      </Link>
                     </Td>
                   </tr>
                 ))}
@@ -125,15 +101,10 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
           {due.length === 0 ? (
             <EmptyState title={t('No balance is due')}>{t('A job appears here when operations marks the installation as done, and leaves when its final payment has arrived. The customer is asked for the balance by the thank-you e-mail; one that is not paid by its day goes to the salesperson.')}</EmptyState>
           ) : (
-            <Table head={[t('Order'), t('Customer'), t('Salesperson'), t('Balance'), t('Job done'), t('Status'), '']}>
+            <Table head={[t('Order'), t('Salesperson'), t('Balance'), t('Job done'), t('Status'), '']}>
               {due.map((p) => (
-                <tr key={p.orderId} id={p.orderId} className={`${ROW} hover:bg-slate-50/60`}>
-                  <Td>
-                    <Link href={financeHref(p.orderId)} className="font-medium text-brand-700 hover:underline">
-                      {p.orderNo}
-                    </Link>
-                  </Td>
-                  <Td className="text-slate-900">{p.customerName}</Td>
+                <tr key={p.orderId} id={p.orderId} className={ROW}>
+                  <RecordCell href={financeHref(p.orderId)} name={p.customerName} code={p.orderNo} />
                   <Td className="text-slate-600">{p.salesperson}</Td>
                   <Td className="tabular-nums text-slate-900">
                     {p.askedCents !== null ? formatCents(p.askedCents) : p.balanceCents !== null ? formatCents(p.balanceCents) : <span className="text-slate-400">{t('Not known')}</span>}
@@ -162,15 +133,10 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
           {closed.length === 0 ? (
             <EmptyState title={t('No final payment has been received yet')} />
           ) : (
-            <Table head={[t('Order'), t('Customer'), t('Salesperson'), t('Received'), t('On'), t('Note'), '']}>
+            <Table head={[t('Order'), t('Salesperson'), t('Received'), t('On'), t('Note'), '']}>
               {closed.map((p) => (
                 <tr key={p.orderId}>
-                  <Td>
-                    <Link href={financeHref(p.orderId)} className="font-medium text-brand-700 hover:underline">
-                      {p.orderNo}
-                    </Link>
-                  </Td>
-                  <Td className="text-slate-900">{p.customerName}</Td>
+                  <RecordCell href={financeHref(p.orderId)} name={p.customerName} code={p.orderNo} />
                   <Td className="text-slate-600">{p.salesperson}</Td>
                   <Td className="tabular-nums text-slate-900">{p.receivedCents !== null ? formatCents(p.receivedCents) : <span className="text-slate-400">{t('Amount not recorded')}</span>}</Td>
                   <Td className="text-slate-600">{formatDateOnly(p.receivedOn)}</Td>
@@ -193,13 +159,12 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
           {refunds.length === 0 ? (
             <EmptyState title={t('No refunds to pay')}>{t('Orders cancelled after a deposit, where the refund was marked as still to be paid, appear here.')}</EmptyState>
           ) : (
-            <Table head={[t('Order'), t('Customer'), t('Deposit'), t('Cancelled'), t('Reason'), '']}>
+            <Table head={[t('Order'), t('Deposit'), t('Cancelled'), t('Reason'), '']}>
               {refunds.map((o) => {
                 const dep = o.deposits[0];
                 return (
                   <tr key={o.id} id={o.id} className={ROW}>
-                    <Td className="font-medium text-slate-900">{o.orderNo}</Td>
-                    <Td className="text-slate-700">{fullName(o.customer)}</Td>
+                    <RefundCell order={o} />
                     <Td className="tabular-nums text-slate-700">
                       {dep ? formatCents(dep.receivedAmountCents ?? dep.amountCents, dep.currency) : <span className="text-slate-300">—</span>}
                       {dep?.status === 'PENDING' && <div className="text-xs text-amber-700">{t('never confirmed as received')}</div>}
@@ -226,11 +191,29 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
   );
 }
 
+/** How a row about a deposit starts: whose it is, as the way to the deposit, and where the job is. */
+function DepositCells({ deposit }: { deposit: DepositRow }) {
+  return (
+    <>
+      <RecordCell href={`/finance/deposits/${deposit.id}`} name={fullName(deposit.order.customer)} code={deposit.order.orderNo}>
+        <OrderEnded order={deposit.order} />
+      </RecordCell>
+      <PlaceCell address={formatAddress(deposit.order.property)} />
+    </>
+  );
+}
+
+/** How a row about a refund starts. It leads to the deposit that is paid back, where its proof and its reference are. */
+function RefundCell({ order }: { order: { orderNo: string; customer: { firstName: string; lastName: string }; deposits: { id: string }[] } }) {
+  const deposit = order.deposits[0];
+  return <RecordCell href={deposit ? `/finance/deposits/${deposit.id}` : null} name={fullName(order.customer)} code={order.orderNo} />;
+}
+
 /** Under a deposit's order number: that its order was cancelled, and how the refund stands. A deposit of such an order is not simply "received". */
 function OrderEnded({ order }: { order: DepositRow['order'] }) {
   if (order.sideState !== 'CANCELLED') return null;
   return (
-    <div className="mt-1 flex flex-wrap items-center gap-1 font-normal">
+    <div className="mt-1 flex flex-wrap items-center gap-1">
       <Badge tone="red">{t('Cancelled')}</Badge>
       <Badge tone={order.refundStatus === 'PENDING' ? 'amber' : 'slate'}>{t(REFUND_LABEL[order.refundStatus])}</Badge>
     </div>
@@ -243,13 +226,12 @@ function PaidRefunds({ refunds }: { refunds: Awaited<ReturnType<typeof listPaidR
   return (
     <Card className="mt-4">
       <CardHeader title={t('Refunded')} description={t('The last refunds that were marked as paid. One that was marked by mistake is set back here.')} />
-      <Table head={[t('Order'), t('Customer'), t('Deposit'), t('Cancelled'), '']}>
+      <Table head={[t('Order'), t('Deposit'), t('Cancelled'), '']}>
         {refunds.map((o) => {
           const dep = o.deposits[0];
           return (
             <tr key={o.id}>
-              <Td className="font-medium text-slate-900">{o.orderNo}</Td>
-              <Td className="text-slate-700">{fullName(o.customer)}</Td>
+              <RefundCell order={o} />
               <Td className="tabular-nums text-slate-700">{dep ? formatCents(dep.receivedAmountCents ?? dep.amountCents, dep.currency) : <span className="text-slate-300">—</span>}</Td>
               <Td className="text-slate-600">{fmtDate(o.cancelledAt)}</Td>
               <Td className="text-right">

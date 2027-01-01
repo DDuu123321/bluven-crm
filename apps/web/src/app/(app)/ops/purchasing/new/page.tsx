@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation';
 import { can, listOpenNeeds, listSuppliers } from '@bluven/core';
 import { rich, t } from '#i18n';
 import { ActionForm, FieldError, FormMessage, SubmitButton } from '@/components/client';
+import { RecordCell } from '@/components/record-cells';
 import { Card, CardBody, CardHeader, EmptyState, Input, Label, LinkButton, PageHeader, Select, Table, Td, Textarea } from '@/components/ui';
 import { inputDate } from '@/lib/fmt';
 import { pageTitle, requireSession } from '@/lib/session';
@@ -104,7 +105,7 @@ export default async function NewPurchaseOrderPage({ searchParams }: { searchPar
             {needs.length === 0 ? (
               <EmptyState title={t('No job is waiting for an order')}>{t('The order can be entered all the same: add its lines, for stock, on the next page.')}</EmptyState>
             ) : (
-              <Table head={['', t('Order'), t('Customer'), t('Goods'), t('To order')]}>
+              <Table head={['', t('Order'), t('Goods'), t('To order')]}>
                 {needs.map((n) => (
                   <tr key={n.needId} className={n.blocked ? 'bg-slate-50/60' : 'hover:bg-slate-50/60'}>
                     <Td className="w-8">
@@ -120,8 +121,8 @@ export default async function NewPurchaseOrderPage({ searchParams }: { searchPar
                       {/* What the line had to order when this page was drawn: the order is entered for that many, or not at all. */}
                       {!n.blocked && <input type="hidden" name={`missing-${n.needId}`} value={n.missing} />}
                     </Td>
-                    <Td className="font-medium text-slate-900">{n.orderNo}</Td>
-                    <Td className="text-slate-700">{n.customerName}</Td>
+                    {/* Not a link: leaving this page would lose what is ticked and typed. */}
+                    <RecordCell name={n.customerName} code={n.orderNo} />
                     <Td>
                       <div className={n.blocked ? 'text-slate-500' : 'text-slate-900'}>{n.equipment}</div>
                       {n.blocked && (

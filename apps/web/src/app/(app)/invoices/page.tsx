@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation';
 import { INVOICE_PAGE, can, companyDetailsComplete, financeHref, formatCents, getCompanyDetails, listInvoices, listInvoicesToMake, listUndeliveredInvoices, orderStatuses, seesInvoiceLists } from '@bluven/core';
 import { retell, t } from '#i18n';
 import { CompanyDetailsMissing, InvoiceBadge, InvoiceBalance, InvoiceFile } from '@/components/invoices';
+import { RecordCell } from '@/components/record-cells';
 import { StandingBadge } from '@/components/status';
 import { Alert, Card, CardHeader, EmptyState, LinkButton, PageHeader, Table, Tabs, Td } from '@/components/ui';
 import { fmtDate, formatDateOnly } from '@/lib/fmt';
@@ -22,12 +23,8 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
   const [made, company] = await Promise.all([tab === 'made' ? listInvoices(ctx) : { rows: [], more: false }, getCompanyDetails(ctx.db)]);
   // How far each job without an invoice is, and which of the invoiced orders have left the line since.
   const statuses = await orderStatuses(ctx.db, tab === 'without' ? missing.rows.map((r) => r.orderId) : made.rows.filter((i) => !i.isVoid && i.sideState !== 'NONE').map((i) => i.orderId), new Date());
-  /** Where this person reads the order. */
-  const orderLink = (id: string, no: string) => (
-    <Link href={makes ? financeHref(id) : can(user, 'ops.handoffs') ? `/ops/orders/${id}?tab=invoice` : `/orders/${id}?tab=operations#invoice`} className="font-medium text-brand-700 hover:underline">
-      {no}
-    </Link>
-  );
+  /** Where this person reads the order and its invoice. */
+  const orderHref = (id: string) => (makes ? financeHref(id) : can(user, 'ops.handoffs') ? `/ops/orders/${id}?tab=invoice` : `/orders/${id}?tab=operations#invoice`);
 
   return (
     <>
@@ -50,7 +47,11 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
             <ul className="mt-1 space-y-1">
               {undelivered.map((u) => (
                 <li key={u.number}>
-                  {u.number} · {orderLink(u.orderId, u.orderNo)} · {retell(u.reason)}
+                  {u.number} ·{' '}
+                  <Link href={orderHref(u.orderId)} className="font-medium underline">
+                    {u.orderNo}
+                  </Link>{' '}
+                  · {retell(u.reason)}
                 </li>
               ))}
             </ul>
@@ -63,24 +64,24 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
           {missing.rows.length === 0 ? (
             <EmptyState title={t('Every finished job has its invoice')} />
           ) : (
-            <Table head={[t('Order'), t('Customer'), t('Installed'), t('Accepted proposal'), t('What is to be done'), ...(makes ? [''] : [])]}>
+            <Table head={[t('Order'), t('Status'), t('Installed'), t('Accepted proposal'), t('What is to be done'), ...(makes ? [''] : [])]}>
               {missing.rows.map((r) => (
                 <tr key={r.orderId}>
+                  <RecordCell href={orderHref(r.orderId)} name={r.customerName} code={r.orderNo} />
                   <Td>
-                    {orderLink(r.orderId, r.orderNo)}
-                    <div className="mt-1">
-                      <StandingBadge status={statuses.get(r.orderId)} stage={r.stage} />
-                    </div>
+                    <StandingBadge status={statuses.get(r.orderId)} stage={r.stage} />
                   </Td>
-                  <Td className="text-slate-900">{r.customerName}</Td>
                   <Td className="text-slate-600">{fmtDate(r.jobDoneAt)}</Td>
                   <Td className="tabular-nums text-slate-900">{r.payableCents !== null ? formatCents(r.payableCents) : <span className="text-slate-400">{t('Not known')}</span>}</Td>
                   <Td className="max-w-sm whitespace-normal text-slate-600">{r.missing ? retell(r.missing) : t('Nothing: the CRM makes and sends it with the final payment.')}</Td>
+                  {/* Only where there is something to do by hand: the others are made by the CRM with the final payment. */}
                   {makes && (
                     <Td className="text-right">
-                      <LinkButton href={financeHref(r.orderId)} size="sm" variant={r.missing ? 'primary' : 'secondary'}>
-                        {r.missing ? t('Make the invoice') : t('Open')}
-                      </LinkButton>
+                      {r.missing && (
+                        <LinkButton href={financeHref(r.orderId)} size="sm" variant="primary">
+                          {t('Make the invoice')}
+                        </LinkButton>
+                      )}
                     </Td>
                   )}
                 </tr>
@@ -95,18 +96,17 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
           {made.rows.length === 0 ? (
             <EmptyState title={t('No invoice has been made yet')} />
           ) : (
-            <Table head={[t('Number'), t('Order'), t('Invoice to'), t('Date of issue'), t('Amount'), t('Still open|money'), t('Customer has it'), '']}>
+            <Table head={[t('Number'), t('Invoice to'), t('Date of issue'), t('Amount'), t('Still open|money'), t('Customer has it'), '']}>
               {made.rows.map((i) => (
                 <tr key={i.id} className={i.isVoid ? 'opacity-60' : ''}>
-                  <Td className="font-medium text-slate-900">{i.number}</Td>
-                  <Td>
-                    {orderLink(i.orderId, i.orderNo)}
+                  {/* An invoice is read on the page of its order, so its number leads there. */}
+                  <RecordCell href={orderHref(i.orderId)} name={i.number} code={i.orderNo}>
                     {!i.isVoid && i.sideState !== 'NONE' && (
                       <div className="mt-1">
                         <StandingBadge status={statuses.get(i.orderId)} stage={i.stage} sideState={i.sideState} />
                       </div>
                     )}
-                  </Td>
+                  </RecordCell>
                   <Td className="text-slate-900">{i.billToName}</Td>
                   <Td className="text-slate-600">{formatDateOnly(i.issuedOn)}</Td>
                   <Td className="tabular-nums text-slate-900">

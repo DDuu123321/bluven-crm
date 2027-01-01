@@ -1,7 +1,8 @@
 import { notFound } from 'next/navigation';
-import { can, formatAddress, fullName, jobNewsCounts, listHandoffs, listOpsJobs, opsJobCounts, orderNews, orderStatuses, type OpsJobRow } from '@bluven/core';
+import { can, formatAddress, fullName, jobNewsCounts, listHandoffs, listOpsJobs, opsJobCounts, orderNews, orderStatuses, type CustomerNews, type OpsJobRow } from '@bluven/core';
 import { t } from '#i18n';
 import { NewsBadge } from '@/components/customer-news';
+import { PlaceCell, RecordCell } from '@/components/record-cells';
 import { StatusCell } from '@/components/status';
 import { Badge, Card, EmptyState, LinkButton, PageHeader, Table, Tabs, Td } from '@/components/ui';
 import { fmtDate, fmtDateTime, relativeTime } from '@/lib/fmt';
@@ -20,6 +21,19 @@ function rebateBadge(j: OpsJobRow, closed = false) {
   if (j.rebateApplied) return <Badge tone="blue">{t('Applied for')}</Badge>;
   if (closed) return <Badge tone="amber">{t('Not applied for')}</Badge>;
   return j.rebateOverdue ? <Badge tone="amber">{t('Apply now')}</Badge> : <Badge>{t('Not yet')}</Badge>;
+}
+
+/** How a row about a job starts in each of its lists: whose it is, as the way to it, where it is, and who sold it. */
+function JobCells({ job, news }: { job: OpsJobRow; news: CustomerNews | undefined }) {
+  return (
+    <>
+      <RecordCell href={`/ops/orders/${job.orderId}`} name={job.customerName} code={job.orderNo}>
+        <NewsBadge news={news} />
+      </RecordCell>
+      <PlaceCell address={job.address} />
+      <Td className="text-slate-600">{job.salesperson}</Td>
+    </>
+  );
 }
 
 export default async function OpsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
@@ -61,32 +75,31 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
           {handoffs.length === 0 ? (
             <EmptyState title={tab === 'incoming' ? t('Nothing is waiting') : t('Nothing is with sales')}>{tab === 'incoming' && t('You are notified as soon as sales pushes an order.')}</EmptyState>
           ) : (
-            <Table head={[t('Order'), t('Customer'), t('Address'), t('Salesperson'), tab === 'incoming' ? t('Pushed|date') : t('Sent back'), '']}>
+            <Table head={[t('Order'), t('Address'), t('Salesperson'), tab === 'incoming' ? t('Pushed|date') : t('Sent back'), ...(tab === 'incoming' ? [''] : [])]}>
               {handoffs.map((p) => (
-                <tr key={p.id} className="hover:bg-slate-50/60">
-                  <Td>
-                    <span className="font-medium text-slate-900">{p.order.orderNo}</span>
+                <tr key={p.id}>
+                  <RecordCell href={`/ops/orders/${p.order.id}`} name={fullName(p.order.customer)} code={p.order.orderNo}>
                     {p.version > 1 && (
-                      <div className="mt-0.5">
+                      <div className="mt-1">
                         <Badge tone="blue">{t('Submission {version}', { version: p.version })}</Badge>
                       </div>
                     )}
-                  </Td>
-                  <Td className="text-slate-900">
-                    {fullName(p.order.customer)}
                     <NewsBadge news={news.get(p.order.id)} />
-                  </Td>
-                  <Td className="max-w-64 text-slate-600">{formatAddress(p.order.property)}</Td>
+                  </RecordCell>
+                  <PlaceCell address={formatAddress(p.order.property)} />
                   <Td className="text-slate-600">{p.order.owner?.name ?? p.pushedBy?.name}</Td>
                   <Td className="text-slate-600">
                     <span title={fmtDateTime(tab === 'incoming' ? p.pushedAt : p.decidedAt)}>{relativeTime((tab === 'incoming' ? p.pushedAt : p.decidedAt) ?? p.pushedAt, now)}</span>
                     {tab === 'returned' && p.decidedBy && <div className="text-xs text-slate-500">{t('by {name}', { name: p.decidedBy.name })}</div>}
                   </Td>
-                  <Td className="text-right">
-                    <LinkButton href={`/ops/orders/${p.order.id}`} size="sm" variant={tab === 'incoming' ? 'primary' : 'secondary'}>
-                      {tab === 'incoming' ? t('Review') : t('Open')}
-                    </LinkButton>
-                  </Td>
+                  {/* What is to be done with an order that arrives is to review it; the others are read by their name. */}
+                  {tab === 'incoming' && (
+                    <Td className="text-right">
+                      <LinkButton href={`/ops/orders/${p.order.id}`} size="sm" variant="primary">
+                        {t('Review')}
+                      </LinkButton>
+                    </Td>
+                  )}
                 </tr>
               ))}
             </Table>
@@ -99,16 +112,10 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
           {jobs.length === 0 ? (
             <EmptyState title={t('No jobs are being arranged')}>{t('Accepted orders stay here until the installation is done.')}</EmptyState>
           ) : (
-            <Table head={[t('Order'), t('Customer'), t('Salesperson'), t('Status'), t('Still open'), '']}>
+            <Table head={[t('Order'), t('Address'), t('Salesperson'), t('Status'), t('Still open')]}>
               {jobs.map((j) => (
-                <tr key={j.orderId} className="hover:bg-slate-50/60">
-                  <Td className="font-medium text-slate-900">{j.orderNo}</Td>
-                  <Td>
-                    <div className="text-slate-900">{j.customerName}</div>
-                    <div className="max-w-64 text-xs text-slate-500">{j.address}</div>
-                    <NewsBadge news={news.get(j.orderId)} />
-                  </Td>
-                  <Td className="text-slate-600">{j.salesperson}</Td>
+                <tr key={j.orderId}>
+                  <JobCells job={j} news={news.get(j.orderId)} />
                   <Td>{statuses.get(j.orderId) && <StatusCell status={statuses.get(j.orderId)!} />}</Td>
                   <Td className="max-w-72 text-slate-600">
                     {j.openItems.length === 0 ? (
@@ -122,11 +129,6 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
                       </>
                     )}
                   </Td>
-                  <Td className="text-right">
-                    <LinkButton href={`/ops/orders/${j.orderId}`} size="sm">
-                      {t('Open')}
-                    </LinkButton>
-                  </Td>
                 </tr>
               ))}
             </Table>
@@ -139,27 +141,16 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
           {jobs.length === 0 ? (
             <EmptyState title={t('No job is waiting for its balance')}>{t('A job comes here when you mark it as done, and leaves when the final payment has arrived. The customer is asked for the balance by the thank-you e-mail; one that is not paid by its day goes to the salesperson.')}</EmptyState>
           ) : (
-            <Table head={[t('Order'), t('Customer'), t('Salesperson'), t('Job done'), t('Status'), t('Rebate'), '']}>
+            <Table head={[t('Order'), t('Address'), t('Salesperson'), t('Job done'), t('Status'), t('Rebate')]}>
               {jobs.map((j) => (
-                <tr key={j.orderId} className="hover:bg-slate-50/60">
-                  <Td className="font-medium text-slate-900">{j.orderNo}</Td>
-                  <Td>
-                    <div className="text-slate-900">{j.customerName}</div>
-                    <div className="max-w-64 text-xs text-slate-500">{j.address}</div>
-                    <NewsBadge news={news.get(j.orderId)} />
-                  </Td>
-                  <Td className="text-slate-600">{j.salesperson}</Td>
+                <tr key={j.orderId}>
+                  <JobCells job={j} news={news.get(j.orderId)} />
                   <Td className="text-slate-700">{fmtDate(j.jobDoneAt)}</Td>
                   <Td className="text-slate-700">
                     {statuses.get(j.orderId) && <StatusCell status={statuses.get(j.orderId)!} />}
                     {!j.certificateOnFile && <div className="mt-0.5 text-xs text-slate-500">{t('Certificate not on file')}</div>}
                   </Td>
                   <Td>{rebateBadge(j)}</Td>
-                  <Td className="text-right">
-                    <LinkButton href={`/ops/orders/${j.orderId}`} size="sm">
-                      {t('Open')}
-                    </LinkButton>
-                  </Td>
                 </tr>
               ))}
             </Table>
@@ -172,24 +163,13 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
           {jobs.length === 0 ? (
             <EmptyState title={t('No closed jobs yet')} />
           ) : (
-            <Table head={[t('Order'), t('Customer'), t('Salesperson'), t('Job done'), t('Closed'), t('Rebate'), '']}>
+            <Table head={[t('Order'), t('Address'), t('Salesperson'), t('Job done'), t('Closed'), t('Rebate')]}>
               {jobs.map((j) => (
-                <tr key={j.orderId} className="hover:bg-slate-50/60">
-                  <Td className="font-medium text-slate-900">{j.orderNo}</Td>
-                  <Td>
-                    <div className="text-slate-900">{j.customerName}</div>
-                    <div className="max-w-64 text-xs text-slate-500">{j.address}</div>
-                    <NewsBadge news={news.get(j.orderId)} />
-                  </Td>
-                  <Td className="text-slate-600">{j.salesperson}</Td>
+                <tr key={j.orderId}>
+                  <JobCells job={j} news={news.get(j.orderId)} />
                   <Td className="text-slate-700">{fmtDate(j.jobDoneAt)}</Td>
                   <Td className="text-slate-700">{fmtDate(j.completedAt)}</Td>
                   <Td>{rebateBadge(j, true)}</Td>
-                  <Td className="text-right">
-                    <LinkButton href={`/ops/orders/${j.orderId}`} size="sm">
-                      {t('Open')}
-                    </LinkButton>
-                  </Td>
                 </tr>
               ))}
             </Table>

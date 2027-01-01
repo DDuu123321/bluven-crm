@@ -98,6 +98,8 @@ spending alert.
   chip says where on the line the order is, a colour for each milestone it can work towards,
   filled when the next move is the company's and an outline while a customer, a supplier or a
   day is waited for; red is kept for a day that has passed and an order operations sent back.
+  The lists start alike too: a row about an order begins with the customer's name, which is the
+  way to it, over the order number, and the end of a row holds only what changes something.
 - **Deployed on Railway on 20 December:** in a project of its own, on the Hobby plan, in Southeast
   Asia, from the `main` branch. On the temporary address: the four start-up markers, the first
   admin, sign-in and password change, the audit log with the right visitor address, a lead, uploads

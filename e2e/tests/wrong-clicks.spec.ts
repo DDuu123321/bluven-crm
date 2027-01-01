@@ -185,7 +185,8 @@ test('operations take "job done" back, and a cancellation, and finance a refund 
   await expectSaid(fin.page, 'Taken off the list: no refund is due.');
   await expect(toPay).toHaveCount(0);
   await fin.page.goto('/finance');
-  await received.getByRole('link', { name: 'Open' }).click();
+  // A row is opened by the name it starts with.
+  await received.getByRole('link', { name: 'Uma Undo' }).click();
   await fin.page.waitForURL(/\/finance\/deposits\//);
   await expect(fin.page.getByText('No refund needed', { exact: true })).toBeVisible();
   yes(fin.page);
@@ -238,7 +239,7 @@ test('finance corrects a deposit that was confirmed with the wrong amount, and o
   const row = fin.page.getByRole('row').filter({ hasText: orderNo });
   // The order is open again: its deposit is a deposit received like the others.
   await expect(row.getByText('Cancelled', { exact: true })).toHaveCount(0);
-  await row.getByRole('link', { name: 'Open' }).click();
+  await row.getByRole('link', { name: 'Uma Undo' }).click();
   await fin.page.waitForURL(/\/finance\/deposits\//);
   await fin.page.getByRole('button', { name: 'Correct the deposit' }).click();
   const correct = fin.page.getByRole('dialog');

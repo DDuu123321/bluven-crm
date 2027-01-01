@@ -100,7 +100,8 @@ test('an order tells its story in Chinese, and leaves the customer’s words and
   const { context, page } = await signIn(browser, 'ops');
   await useChinese(page);
   await page.goto('/ops?tab=jobs');
-  await page.getByRole('row').filter({ hasText: 'Ava Assist' }).getByRole('link', { name: '打开' }).click();
+  // A row is opened by the name it starts with.
+  await page.getByRole('row').filter({ hasText: 'Ava Assist' }).getByRole('link', { name: 'Ava Assist' }).click();
   await expect(page.getByRole('heading', { name: 'Ava Assist' })).toBeVisible();
   expect(await english(page)).toEqual([]);
   // What there is to do on a line comes from the services, in English.

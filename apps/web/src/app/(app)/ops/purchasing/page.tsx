@@ -5,6 +5,7 @@ import { rich, t } from '#i18n';
 import { formatDateOnly } from '@/lib/fmt';
 import { ActionButton } from '@/components/client';
 import { PaymentBadge } from '@/components/operations';
+import { RecordCell } from '@/components/record-cells';
 import { Alert, Badge, Card, EmptyState, LinkButton, PageHeader, Table, Tabs, Td, buttonClass } from '@/components/ui';
 import { one } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
@@ -19,13 +20,10 @@ type Tab = (typeof TABS)[number];
 function Orders({ rows, empty }: { rows: PurchaseOrderRow[]; empty: string }) {
   if (rows.length === 0) return <EmptyState title={empty} />;
   return (
-    <Table head={[t('Purchase order'), t('Supplier'), t('Ordered'), t('For'), t('Goods'), t('Payment'), '']}>
+    <Table head={[t('Purchase order'), t('Supplier'), t('Ordered'), t('For'), t('Goods'), t('Payment')]}>
       {rows.map((po) => (
-        <tr key={po.id} className="hover:bg-slate-50/60">
-          <Td>
-            <div className="font-medium text-slate-900">{po.poNumber}</div>
-            <div className="text-xs text-slate-500">{t('Quote {quoteNumber}', { quoteNumber: po.quoteNumber })}</div>
-          </Td>
+        <tr key={po.id}>
+          <RecordCell href={`/ops/purchasing/${po.id}`} name={po.poNumber} code={t('Quote {quoteNumber}', { quoteNumber: po.quoteNumber })} />
           <Td className="text-slate-700">{po.supplier}</Td>
           <Td className="text-slate-700">{formatDateOnly(po.orderedOn)}</Td>
           <Td className="max-w-56 text-slate-600">{[...po.jobs, ...(po.forStock ? [t('Stock')] : [])].join(', ') || <span className="text-slate-400">{t('No lines yet')}</span>}</Td>
@@ -44,11 +42,6 @@ function Orders({ rows, empty }: { rows: PurchaseOrderRow[]; empty: string }) {
           </Td>
           <Td>
             <PaymentBadge po={po} />
-          </Td>
-          <Td className="text-right">
-            <LinkButton href={`/ops/purchasing/${po.id}`} size="sm">
-              {t('Open')}
-            </LinkButton>
           </Td>
         </tr>
       ))}
@@ -120,7 +113,7 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
             <EmptyState title={t('Nothing is waiting to be ordered')}>{t('Goods appear here when they are on the list of a job that is being arranged, and are neither covered by stock, nor supplied another way, nor on a purchase order.')}</EmptyState>
           ) : (
             <>
-              <Table head={['', t('Order'), t('Customer'), t('Goods'), t('To order')]}>
+              <Table head={['', t('Order'), t('Goods'), t('To order')]}>
                 {needs.map((n) => (
                   <tr key={n.needId} className={n.blocked ? 'bg-slate-50/60' : 'hover:bg-slate-50/60'}>
                     <Td className="w-8">
@@ -134,12 +127,7 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
                         className="size-4 rounded border-slate-300 accent-brand-600 disabled:cursor-not-allowed disabled:opacity-60"
                       />
                     </Td>
-                    <Td>
-                      <Link href={`/ops/orders/${n.orderId}?tab=goods#equipment`} className="font-medium text-brand-700 hover:underline">
-                        {n.orderNo}
-                      </Link>
-                    </Td>
-                    <Td className="text-slate-700">{n.customerName}</Td>
+                    <RecordCell href={`/ops/orders/${n.orderId}?tab=goods#equipment`} name={n.customerName} code={n.orderNo} />
                     <Td>
                       <div className={n.blocked ? 'text-slate-500' : 'text-slate-900'}>{n.equipment}</div>
                       {n.equipmentId && onShelf.has(n.equipmentId) && (

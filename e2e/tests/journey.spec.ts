@@ -223,7 +223,8 @@ test('finance sees the deposit and has nothing to decide', async ({ browser }) =
   await expect(recorded.getByRole('cell', { name: orderNo })).toBeVisible();
   await expect(recorded.getByRole('cell', { name: '$1,850.00' })).toBeVisible();
   await expect(page.getByText('No deposit has been confirmed yet')).toBeVisible();
-  await recorded.getByRole('link', { name: 'Open' }).click();
+  // The row starts with whose deposit it is, and that is the way to it.
+  await recorded.getByRole('link', { name: 'Jane Smith' }).click();
 
   await expect(page.getByText('Paid from J Smith, reference SOLAR12.')).toBeVisible();
   await expect(page.getByText('transfer.png')).toBeVisible();
@@ -500,7 +501,8 @@ test('operations accepts the order, arranges the job and marks it as done', asyn
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Purchasing' }).click();
   await expect(page.getByText('Nothing is waiting to be ordered')).toBeVisible();
   await page.getByRole('link', { name: 'Purchase orders' }).click();
-  await page.getByRole('row').filter({ hasText: 'PO-1001' }).getByRole('link', { name: 'Open' }).click();
+  // A list has no button that only opens a row: the purchase order is opened by its number.
+  await page.getByRole('link', { name: 'PO-1001', exact: true }).click();
 
   // ---- the goods arrive, at the warehouse, with what it cost to bring them in
   await expect(page.getByRole('checkbox', { name: '15 × Helio 440 W panel has arrived' })).toBeChecked();

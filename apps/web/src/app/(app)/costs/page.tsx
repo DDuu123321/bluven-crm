@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { JOB_COST_KINDS, JOB_COST_KIND_SHORT, JOB_COST_LISTS, JOB_COST_PAGE, can, financeHref, formatCents, getConfig, installationCostMissingCount, listJobCosts, localDateString, orderStatuses, parseDateOnly, seesCosts, type JobCostList, type JobCostRow } from '@bluven/core';
 import { retell, t } from '#i18n';
+import { RecordCell } from '@/components/record-cells';
 import { StandingBadge } from '@/components/status';
 import { Badge, Card, CardHeader, EmptyState, Input, PageHeader, Stat, Table, Tabs, Td, buttonClass } from '@/components/ui';
 import { fmtDate, formatDateOnly } from '@/lib/fmt';
@@ -99,21 +100,17 @@ export default async function CostsPage({ searchParams }: { searchParams: Promis
         {rows.length === 0 ? (
           <EmptyState title={list === 'MISSING' ? t('Every finished job has its installation cost') : t('No job here')}>{list === 'OPEN' ? t('A job appears here as soon as operations accepts the order.') : list === 'CLOSED' ? t('No job was closed in this period.') : undefined}</EmptyState>
         ) : (
-          <Table head={[t('Order'), t('Customer'), t('Goods'), t('Freight in'), ...JOB_COST_KINDS.map((kind) => t(JOB_COST_KIND_SHORT[kind])), t('Total'), ...(enters ? [''] : [])]}>
+          <Table head={[t('Order'), t('Status'), t('Goods'), t('Freight in'), ...JOB_COST_KINDS.map((kind) => t(JOB_COST_KIND_SHORT[kind])), t('Total'), ...(enters ? [''] : [])]}>
             {rows.map((r) => (
               <tr key={r.orderId}>
-                <Td>
-                  <Link href={orderLink(r.orderId)} className="font-medium text-brand-700 hover:underline">
-                    {r.orderNo}
-                  </Link>
-                  <div className="mt-1">
-                    <StandingBadge status={statuses.get(r.orderId)} stage={r.stage} sideState={r.sideState} />
+                <RecordCell href={orderLink(r.orderId)} name={r.customerName} code={r.orderNo}>
+                  <div className="max-w-64 truncate text-xs text-slate-500" title={r.address}>
+                    {r.address}
                   </div>
-                </Td>
-                <Td className="max-w-60">
-                  <div className="text-slate-900">{r.customerName}</div>
-                  <div className="text-xs whitespace-normal text-slate-500">{r.address}</div>
-                  <div className="text-xs text-slate-500">
+                </RecordCell>
+                <Td>
+                  <StandingBadge status={statuses.get(r.orderId)} stage={r.stage} sideState={r.sideState} />
+                  <div className="mt-1 text-xs text-slate-500">
                     {r.closedAt ? (list === 'CANCELLED' ? t('Cancelled {date}', { date: fmtDate(r.closedAt) }) : t('Closed {date}', { date: fmtDate(r.closedAt) })) : r.jobDoneAt ? t('Installed {date}', { date: fmtDate(r.jobDoneAt) }) : r.installDate ? t('Installation on {date}', { date: formatDateOnly(r.installDate) }) : ''}
                   </div>
                 </Td>

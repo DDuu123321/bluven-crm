@@ -664,7 +664,7 @@ export async function listPendingRefunds(ctx: Ctx) {
       cancelledAt: true,
       cancelNote: true,
       customer: { select: { firstName: true, lastName: true } },
-      deposits: { where: { status: { in: ['PENDING', 'CONFIRMED'] } }, select: { amountCents: true, receivedAmountCents: true, currency: true, status: true } },
+      deposits: { where: { status: { in: ['PENDING', 'CONFIRMED'] } }, select: { id: true, amountCents: true, receivedAmountCents: true, currency: true, status: true } },
     },
     orderBy: { cancelledAt: 'asc' },
   });
@@ -683,7 +683,7 @@ export async function listPaidRefunds(ctx: Ctx, take = 10) {
       orderNo: true,
       cancelledAt: true,
       customer: { select: { firstName: true, lastName: true } },
-      deposits: { where: { status: { in: ['PENDING', 'CONFIRMED'] } }, select: { amountCents: true, receivedAmountCents: true, currency: true, status: true } },
+      deposits: { where: { status: { in: ['PENDING', 'CONFIRMED'] } }, select: { id: true, amountCents: true, receivedAmountCents: true, currency: true, status: true } },
     },
     orderBy: [{ cancelledAt: 'desc' }, { id: 'desc' }],
     take,
