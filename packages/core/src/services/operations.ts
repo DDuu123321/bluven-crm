@@ -26,6 +26,7 @@ import {
   opsTodo,
   overBooked,
   rebateApplies,
+  seesDeliveryReport,
   supplyLabel,
   supplyState,
   todayDateOnly,
@@ -1511,7 +1512,8 @@ export interface FinalPaymentRow {
  * first), or the ones whose balance has come in (latest first).
  */
 export async function listFinalPayments(ctx: Ctx, which: 'DUE' | 'RECEIVED'): Promise<FinalPaymentRow[]> {
-  requireAccountAccess(ctx);
+  // Read by whoever sees the account, and by whoever reads the report on what is owed. Confirming a payment stays with the first.
+  if (ctx.actor.kind !== 'user' || !(can(ctx.actor, 'ops.handoffs') || can(ctx.actor, 'finance.deposits') || seesDeliveryReport(ctx.actor))) throw new ForbiddenError('Only operations, finance or a manager can read this.');
   const rows = await ctx.db.order.findMany({
     where: { stage: which === 'DUE' ? 'INSTALLED' : 'COMPLETED', sideState: 'NONE', opsJob: { isNot: null } },
     select: {

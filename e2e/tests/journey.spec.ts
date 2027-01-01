@@ -878,6 +878,21 @@ test('finance confirms the final payment and the job is closed', async ({ browse
   const due = fin.page.getByRole('row').filter({ hasText: orderNo });
   await expect(due.getByText('Balance with sales', { exact: true })).toBeVisible();
   await expect(fin.page.getByText('$16,650.00').first()).toBeVisible();
+  // What is still owed stands in one place as well: the report finance and the managers read.
+  await fin.page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Delivery and collections' }).click();
+  await expect(fin.page.getByRole('heading', { name: 'Delivery and collections' })).toBeVisible();
+  const owed = fin.page.locator('section').filter({ has: fin.page.getByRole('heading', { name: 'Balances customers still owe' }) });
+  await expect(owed.getByRole('row').filter({ hasText: orderNo })).toContainText('$16,650.00');
+  await expect(owed.getByRole('row').filter({ hasText: orderNo })).toContainText('Sales: Sam Sales');
+  // The rebate came in on the day it was applied for: none is open, and its wait is timed with the other parts.
+  await expect(fin.page.getByText('No rebate is open')).toBeVisible();
+  const timed = fin.page.locator('section').filter({ has: fin.page.getByRole('heading', { name: 'How long each part takes' }) });
+  await expect(timed.getByRole('row').filter({ hasText: 'From applying for the rebate until it arrives' }).getByRole('cell')).toHaveText(['From applying for the rebate until it arrives', '1', '0', '', '0']);
+  await expect(timed.getByRole('row').filter({ hasText: 'From the installation to the final payment' }).getByRole('cell').nth(1)).toHaveText('0');
+  await shot(fin.page, '100-delivery-and-collections');
+  // The customer's name leads to the row where the payment is confirmed.
+  await owed.getByRole('link', { name: 'Jane Smith' }).click();
+  await expect(fin.page).toHaveURL(/\/finance\?tab=final#ord_\w+$/);
   // The order's own page says the same, with the milestones that are behind it.
   await fin.page.goto(orderUrl.replace('/orders/', '/finance/orders/'));
   await expectStage(fin.page, 'Balance with sales');
@@ -1001,6 +1016,12 @@ test('the manager sees the whole story in the dashboard and the audit log', asyn
   const bySource = page.locator('section').filter({ has: page.getByRole('heading', { name: 'By lead source' }) });
   await expect(bySource.getByRole('row').filter({ hasText: 'Partner' }).getByRole('cell')).toHaveText(['Partner', '1', '1', '$18,500.00', '1']);
   await shot(page, '13-dashboard');
+
+  // The other report: the job is paid, so no balance is owed, and the time from the installation to the payment is counted.
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Delivery and collections' }).click();
+  await expect(page.getByText('No balance is open')).toBeVisible();
+  const timed = page.locator('section').filter({ has: page.getByRole('heading', { name: 'How long each part takes' }) });
+  await expect(timed.getByRole('row').filter({ hasText: 'From the installation to the final payment' }).getByRole('cell').nth(1)).toHaveText('1');
 
   // Fetching a file in pieces is still an access that gets logged, and a HEAD request gets headers only.
   await page.goto(`${orderUrl}?tab=documents`);

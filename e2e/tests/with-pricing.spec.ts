@@ -150,6 +150,9 @@ test('finance has it next to the invoice and the cost of an order; sales and ope
     const { context, page } = await signIn(browser, who);
     await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Pricing' })).toHaveCount(0);
     expect((await page.goto('/pricing'))?.status(), who).toBe(404);
+    // The report on how long jobs take and on what is owed is for the same two groups.
+    await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Delivery and collections' })).toHaveCount(0);
+    expect((await page.goto('/reports/delivery'))?.status(), who).toBe(404);
     await context.close();
   }
 });

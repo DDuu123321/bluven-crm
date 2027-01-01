@@ -61,7 +61,8 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
     });
   }
   // Finance keeps the costs and the invoices; the managers read them. Operations reads them on the
-  // order. The pricing is for both, and for nobody else.
+  // order. The pricing is for both, and for nobody else, and so is the report on how long jobs
+  // take and on what is still owed.
   if (can(user, 'finance.deposits') || isManager(user)) {
     sections.push({
       key: 'finance',
@@ -71,6 +72,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
         { href: '/costs', label: t('Costs'), countKey: 'costs' },
         { href: '/invoices', label: t('Invoices'), countKey: 'invoices' },
         { href: '/pricing', label: t('Pricing') },
+        { href: '/reports/delivery', label: t('Delivery and collections') },
       ],
     });
   }

@@ -174,6 +174,14 @@ export function seesInvoiceLists(u: Principal): boolean {
 }
 
 /**
+ * Who reads how long the parts of a job take and what is still owed to the company: the managers
+ * and finance. It lists every open balance and rebate with its amount.
+ */
+export function seesDeliveryReport(u: Principal): boolean {
+  return isManager(u) || hasRole(u, 'FINANCE');
+}
+
+/**
  * Who works with the pricing calculator: the managers and finance. It shows purchase prices, the
  * commission and what is left of a job, which neither sales nor operations see.
  */

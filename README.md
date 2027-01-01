@@ -110,6 +110,10 @@ spending alert.
   how it stands: the purchase orders with its goods (for operations), what the customer asked
   after-sales about it, the customer's other orders, and the pages the other teams have of the
   same order. Only what there is, and only what the reader may open.
+  The managers and finance have a second report, on delivery and on what is owed: how many days
+  each part of a job takes (the median and the longest, for the parts that ended in the chosen
+  period), the balances customers still owe with how long each is over, and the rebates that
+  have not come in, the closed jobs included. It reads what the orders already record.
 - **Deployed on Railway on 20 December:** in a project of its own, on the Hobby plan, in Southeast
   Asia, from the `main` branch. On the temporary address: the four start-up markers, the first
   admin, sign-in and password change, the audit log with the right visitor address, a lead, uploads
