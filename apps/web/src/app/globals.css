@@ -198,6 +198,40 @@
   --color-yellow-800: oklch(90% 0.11 104);
   --color-yellow-900: oklch(93% 0.07 104);
 
+  /* And one more for each status a job goes through on its way to the installation. */
+  --color-orange-50: oklch(26% 0.051 52);
+  --color-orange-100: oklch(30% 0.068 52);
+  --color-orange-200: oklch(38% 0.088 52);
+  --color-orange-300: oklch(50% 0.122 52);
+  --color-orange-400: oklch(65% 0.158 52);
+  --color-orange-500: oklch(71% 0.170 52);
+  --color-orange-600: oklch(62% 0.156 52);
+  --color-orange-700: oklch(82% 0.112 52);
+  --color-orange-800: oklch(88% 0.078 52);
+  --color-orange-900: oklch(92% 0.048 52);
+
+  --color-teal-50: oklch(26% 0.037 184);
+  --color-teal-100: oklch(30% 0.050 184);
+  --color-teal-200: oklch(38% 0.065 184);
+  --color-teal-300: oklch(50% 0.090 184);
+  --color-teal-400: oklch(65% 0.116 184);
+  --color-teal-500: oklch(71% 0.125 184);
+  --color-teal-600: oklch(62% 0.115 184);
+  --color-teal-700: oklch(82% 0.083 184);
+  --color-teal-800: oklch(88% 0.058 184);
+  --color-teal-900: oklch(92% 0.035 184);
+
+  --color-indigo-50: oklch(26% 0.051 277);
+  --color-indigo-100: oklch(30% 0.068 277);
+  --color-indigo-200: oklch(38% 0.088 277);
+  --color-indigo-300: oklch(50% 0.122 277);
+  --color-indigo-400: oklch(65% 0.158 277);
+  --color-indigo-500: oklch(71% 0.170 277);
+  --color-indigo-600: oklch(62% 0.156 277);
+  --color-indigo-700: oklch(82% 0.112 277);
+  --color-indigo-800: oklch(88% 0.078 277);
+  --color-indigo-900: oklch(92% 0.048 277);
+
   --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.3);
   --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.3), 0 1px 3px 0 rgb(0 0 0 / 0.25);
   --shadow-md: 0 2px 4px -1px rgb(0 0 0 / 0.35), 0 4px 8px -2px rgb(0 0 0 / 0.35);

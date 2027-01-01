@@ -8,10 +8,12 @@ import {
   archiveContract,
   cancelOrder,
   createEquipment,
+  createQuote,
   createWarehouse,
   getOperationsView,
   listOpsJobs,
   listStock,
+  loadOrderState,
   markJobDone,
   markJobNotDone,
   markListChecked,
@@ -19,6 +21,8 @@ import {
   markQuoteNotAccepted,
   markQuoteNotSent,
   markQuoteSent,
+  markQuoteSentInTx,
+  orderStatuses,
   parseDateOnly,
   recordHeldGoodsOut,
   recordStockCount,
@@ -71,31 +75,31 @@ beforeEach(async () => {
 });
 
 describe('a list marked as checked by mistake', () => {
-  it('is to be checked again for the reason it had, and nothing more is kept for the job until it is', async () => {
+  it('is to be checked again for the reason it had, and what was kept for the job stays kept', async () => {
     await count(store, { [panel]: 10, [inverter]: 2 });
     const a = await accepted();
     await db.opsJob.update({ where: { orderId: a }, data: { listCheckDue: true, listCheckReason: 'DIFFERS' } });
     await list(a, panel, 4);
-    expect(await taken(a, panel)).toEqual([0, null, 4]);
-    await markListChecked(ops(), { orderId: a });
+    // What is in stock for it is kept while the list is still to be checked.
     expect(await taken(a, panel)).toEqual([4, store, 0]);
-    expect(await view(a)).toMatchObject({ checkDue: false, checked: { by: 'Olly Ops' } });
+    await markListChecked(ops(), { orderId: a });
+    expect(await view(a)).toMatchObject({ checkDue: false, checked: { by: 'Olly Ops' }, state: 'ARRIVED' });
 
     w.clock.advanceMinutes(5);
     await markListNotChecked(ops(), { orderId: a });
     // It stands as it did before the click: to be checked, for the same reason, and not checked by anybody.
     expect(await view(a)).toMatchObject({ checkDue: true, checkReason: 'DIFFERS', checked: null, state: 'TO_CHECK' });
-    // What was kept since stays the job's. Nothing more is kept until the list is checked.
+    // What was kept stays the job's, and what is listed meanwhile is kept for it as well.
     expect(await taken(a, panel)).toEqual([4, store, 0]);
     await list(a, inverter, 1);
-    expect(await taken(a, inverter)).toEqual([0, null, 1]);
+    expect(await taken(a, inverter)).toEqual([1, store, 0]);
     expect((await notes(a, 'List not checked after all'))[0]).toContain('The list is to be checked against the quote again.');
     expect(await db.auditLog.findFirstOrThrow({ where: { action: 'ops.list_unchecked' } })).toMatchObject({ orderId: a, summary: 'BLV-2026-00001: the list is to be checked against the quote after all' });
 
     // There is nothing to take back twice, and the check can be made again.
     await expect(markListNotChecked(ops(), { orderId: a })).rejects.toMatchObject({ code: 'conflict', message: 'This list is not marked as checked.' });
     await markListChecked(ops(), { orderId: a });
-    expect(await taken(a, inverter)).toEqual([1, store, 0]);
+    expect(await view(a)).toMatchObject({ checkDue: false, state: 'ARRIVED' });
   });
 
   it('says again when it was checked before that', async () => {
@@ -128,7 +132,7 @@ describe('a list marked as checked by mistake', () => {
 });
 
 describe('goods that had not left the warehouse after all', () => {
-  it('sent to the site by mistake: they are on the shelf again, held for the job', async () => {
+  it('brought to the customer by mistake: they are on the shelf again, held for the job', async () => {
     await count(store, { [panel]: 10 });
     const a = await accepted();
     await list(a, panel, 10);
@@ -141,8 +145,8 @@ describe('goods that had not left the warehouse after all', () => {
     expect(await stockAt(store, panel)).toEqual({ onShelf: 10, held: 10, free: 0 });
     expect((await view(a)).goneOut).toEqual([]);
     expect(await taken(a, panel)).toEqual([10, store, 0]);
-    expect(await notes(a, 'Goods not sent to the site after all')).toEqual(['Back on the shelf at Main warehouse, held for the job: 6 × Helio 440 W panel']);
-    expect(await db.auditLog.findFirstOrThrow({ where: { action: 'stock.sent_undone' } })).toMatchObject({ orderId: a, summary: 'BLV-2026-00001: not sent to the site after all, back at Main warehouse: 6 × Helio 440 W panel' });
+    expect(await notes(a, 'Goods not brought to the customer after all')).toEqual(['Back on the shelf at Main warehouse, held for the job: 6 × Helio 440 W panel']);
+    expect(await db.auditLog.findFirstOrThrow({ where: { action: 'stock.sent_undone' } })).toMatchObject({ orderId: a, summary: 'BLV-2026-00001: not brought to the customer after all, back at Main warehouse: 6 × Helio 440 W panel' });
     // The entry is gone: it is not taken back twice.
     await expect(takeBackGoodsOut(ops(), { orderId: a, movementId: entry.id })).rejects.toMatchObject({ code: 'not_found', message: 'This entry is no longer there.' });
   });
@@ -199,7 +203,7 @@ describe('goods that had not left the warehouse after all', () => {
     expect(await takeBackGoodsOut(ops(), { orderId: a, movementId: (await view(a)).goneOut[0]!.id })).toEqual({ warehouse: 'Main warehouse', countAgain: true });
     // The count is not rewritten: the record now has the six twice, and says so.
     expect(await stockAt(store, panel)).toEqual({ onShelf: 16, held: 10, free: 6 });
-    expect((await notes(a, 'Goods not sent to the site after all'))[0]).toBe(
+    expect((await notes(a, 'Goods not brought to the customer after all'))[0]).toBe(
       'Back on the shelf at Main warehouse, held for the job: 6 × Helio 440 W panel\nMain warehouse was counted since they were said to have left: count them there again.',
     );
   });
@@ -347,6 +351,57 @@ describe('a quote marked as accepted by mistake', () => {
   });
 });
 
+describe('a version that was accepted although nobody had marked it as sent', () => {
+  const draft = (orderId: string, title: string) => createQuote(sam(), { orderId, title, dcWatts: 6600, storageWh: null, totalCents: 900_000, depositCents: 90_000, notes: '' });
+  const quote = (id: string) => db.quote.findUniqueOrThrow({ where: { id } });
+  const order = (id: string) => db.order.findUniqueOrThrow({ where: { id } });
+
+  it('counts as sent from then on, and is a draft again when the acceptance is taken back', async () => {
+    const { orderId } = await orderAt(w, 'OPENED');
+    const v1 = await draft(orderId, '6.6 kW');
+    await acceptQuote(sam(), { quoteId: v1.id });
+    // The customer has what they accept. How it reached them nobody said.
+    expect(await quote(v1.id)).toMatchObject({ isAccepted: true, sentAt: w.clock.now(), sentVia: null });
+    expect(await order(orderId)).toMatchObject({ stage: 'PROPOSAL_SENT', quotedAt: w.clock.now() });
+    expect((await orderStatuses(db, [orderId], w.clock.now())).get(orderId)).toMatchObject({ key: 'DEPOSIT_DUE' });
+    // One press, one line on the timeline.
+    expect((await db.activity.findMany({ where: { orderId, type: 'QUOTE' }, orderBy: { createdAt: 'asc' } })).map((a) => a.summary)).toEqual([expect.stringMatching(/^Quote v1/), expect.stringMatching(/marked as the version the customer accepted$/)]);
+    await expect(markQuoteNotSent(sam(), { quoteId: v1.id })).rejects.toMatchObject({ code: 'conflict' });
+
+    await markQuoteNotAccepted(sam(), { quoteId: v1.id });
+    expect(await quote(v1.id)).toMatchObject({ isAccepted: false, acceptedAt: null, sentAt: null, sentVia: null });
+    expect(await order(orderId)).toMatchObject({ stage: 'DESIGN', quotedAt: null });
+  });
+
+  it('is a draft again when another version is the accepted one after all, and the order stays quoted by the first that went out', async () => {
+    const { orderId, quoteId } = await orderAt(w, 'QUOTED');
+    const { quotedAt } = await order(orderId);
+    w.clock.advanceMinutes(1);
+    const v2 = await draft(orderId, '8.8 kW');
+    await acceptQuote(sam(), { quoteId: v2.id });
+    expect(await order(orderId)).toMatchObject({ stage: 'PROPOSAL_SENT', quotedAt });
+    await acceptQuote(sam(), { quoteId: quoteId! });
+    expect(await quote(v2.id)).toMatchObject({ isAccepted: false, sentAt: null });
+    // The first one was sent by a person's word, and stays that.
+    await markQuoteNotAccepted(sam(), { quoteId: quoteId! });
+    expect(await quote(quoteId!)).toMatchObject({ isAccepted: false, sentAt: quotedAt, sentVia: 'MANUAL' });
+    expect(await order(orderId)).toMatchObject({ quotedAt });
+  });
+
+  it('stays sent once it did go out, and when the customer signed it', async () => {
+    const { orderId } = await orderAt(w, 'OPENED');
+    const v1 = await draft(orderId, '6.6 kW');
+    await acceptQuote(sam(), { quoteId: v1.id });
+    const at = w.clock.now();
+    w.clock.advanceMinutes(1);
+    await db.$transaction(async (tx) => markQuoteSentInTx(tx, sam(), (await loadOrderState(tx, orderId))!, v1.id, { via: 'PYLON' }));
+    expect(await quote(v1.id)).toMatchObject({ sentAt: at, sentVia: 'PYLON' });
+    await markQuoteNotAccepted(sam(), { quoteId: v1.id });
+    expect(await quote(v1.id)).toMatchObject({ isAccepted: false, sentAt: at, sentVia: 'PYLON' });
+    expect(await order(orderId)).toMatchObject({ stage: 'PROPOSAL_SENT', quotedAt: at });
+  });
+});
+
 describe('what the CRM writes about these steps', () => {
   it('reads in Chinese', () => {
     const { retell } = recordsTranslator('zh');
@@ -355,16 +410,17 @@ describe('what the CRM writes about these steps', () => {
     );
     expect(retell('No longer taken from stock to replace them: 2 × Helio 440 W panel')).toBe('不再从库存里取来补的：2 × Helio 440 W panel');
     expect(retell('BLV-2026-00001: not sent to the site after all, back at Main warehouse: 6 × Helio 440 W panel')).toBe('BLV-2026-00001：其实没送去现场，回到 Main warehouse：6 × Helio 440 W panel');
+    expect(retell('BLV-2026-00001: not brought to the customer after all, back at Main warehouse: 6 × Helio 440 W panel')).toBe('BLV-2026-00001：其实没送到客户家，回到 Main warehouse：6 × Helio 440 W panel');
     expect(retell('BLV-2026-00001: not damaged or lost after all, back at Main warehouse: 2 × Helio 440 W panel')).toBe('BLV-2026-00001：其实没有损坏或丢失，回到 Main warehouse：2 × Helio 440 W panel');
     // The messages the page says, built from whole sentences, with a warehouse named in Chinese.
     expect(retell('They are held for the job at 悉尼仓 again. Count them there again: the warehouse was counted since they were said to have left.')).toBe('这批货重新在悉尼仓留给工单。请在那里重新盘点：这批货记为出库之后，仓库盘点过。');
     expect(retell('The job is open again. The customer has already received the thank-you e-mail that asks for the balance: let them know. A warehouse was counted while its goods were booked as used: the timeline says what to count again.')).toBe(
       '工单重新打开了。客户已经收到请付尾款的感谢信：请告知客户。这张工单的货记为已用期间，有仓库盘点过：要重新盘点哪些，时间线上写着。',
     );
-    expect(retell('Counted since the job was marked done, to be counted again: 10 × Helio 440 W panel at Main warehouse')).toBe('完工之后盘点过，要重新盘点：10 × Helio 440 W panel（Main warehouse）');
-    expect(retell('The list is to be checked against the quote again.\nGoods: Still to order')).toBe('清单要重新对照报价单核对。\n货：还要订');
+    expect(retell('Counted since the job was marked done, to be counted again: 10 × Helio 440 W panel at Main warehouse')).toBe('安装完成之后盘点过，要重新盘点：10 × Helio 440 W panel（Main warehouse）');
+    expect(retell('The list is to be checked against the quote again.\nGoods: Still missing')).toBe('清单要重新对照报价单核对。\n货：还缺货');
     expect(retell('BLV-2026-00001: the list is to be checked against the quote after all')).toBe('BLV-2026-00001：清单要重新对照报价单核对');
-    expect(retell('Settled when the job was marked done')).toBe('完工时已结清');
+    expect(retell('Settled when the job was marked done')).toBe('安装完成时已结清');
     expect(retell('Released when the order was cancelled')).toBe('订单取消时已放回');
     expect(retell('BLV-2026-00001: quote v2 marked as not sent after all')).toBe('BLV-2026-00001：报价第 2 版其实没发');
     // On the timeline the version comes with its figures, in the audit log by its number alone.

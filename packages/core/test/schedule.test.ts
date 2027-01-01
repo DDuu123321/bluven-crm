@@ -89,8 +89,9 @@ describe('the schedule of installations', () => {
     const view = await getSchedule(ops());
     // The one that was accepted first is first.
     expect(view.toBook.map((r) => r.orderId)).toEqual([first, second]);
-    expect(view.toBook[0]).toMatchObject({ customer: 'Ann Customer', place: 'Ryde NSW', installerId: null, status: { key: 'TO_BOOK' } });
-    expect(view.coming.map((r) => [r.orderId, r.status.key])).toEqual([[waiting, 'WAITING_FOR_GOODS']]);
+    // Its goods are at a warehouse: a day can be set while the delivery to the customer is still to be arranged.
+    expect(view.toBook[0]).toMatchObject({ customer: 'Ann Customer', place: 'Ryde NSW', installerId: null, status: { key: 'TO_CUSTOMER', detail: 'In the warehouse, delivery not arranged yet' } });
+    expect(view.coming.map((r) => [r.orderId, r.status.key])).toEqual([[waiting, 'TO_WAREHOUSE']]);
     expect(view.installers.map((i) => i.name)).toEqual(['Joe Volt', 'Sue Spark']);
     expect(days(view).flatMap((d) => d.entries)).toEqual([]);
   });

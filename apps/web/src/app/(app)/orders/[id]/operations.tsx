@@ -1,9 +1,10 @@
-import { STAGE_HINT, getJobCost, getOperationsView, getOrderInvoices, seesCosts, supplyLabel, type Ctx, type SessionUser } from '@bluven/core';
+import { STAGE_HINT, getJobCost, getOperationsView, getOrderInvoices, seesCosts, type Ctx, type SessionUser } from '@bluven/core';
 import { getMailPause } from '@bluven/integrations';
 import { t } from '#i18n';
 import { InvoiceCard } from '@/components/invoices';
 import { JobLinesCard } from '@/components/job-lines';
-import { JobCostCard, NoticeList, OpsNotes, SupplyBadge, SupplyLines } from '@/components/operations';
+import { SupplyBadge, SupplyLines } from '@/components/job-goods';
+import { JobCostCard, NoticeList, OpsNotes } from '@/components/operations';
 import { Alert, Card, CardBody, CardHeader, EmptyState } from '@/components/ui';
 import { fmtDateTime } from '@/lib/fmt';
 
@@ -43,7 +44,7 @@ export async function OperationsTab({ ctx, user, orderId }: { ctx: Ctx; user: Se
               <CardHeader
                 title={t('What the customer bought')}
                 description={t('Everything on the quote, and how the goods come: ordered, from stock or another way. The electrician and the date are booked once all of them are here.')}
-                actions={view.supply.closed ? undefined : <SupplyBadge state={view.supply.state} label={supplyLabel(view.supply.supply)} />}
+                actions={view.supply.closed ? undefined : <SupplyBadge supply={view.supply} />}
               />
               <SupplyLines supply={view.supply} />
             </Card>

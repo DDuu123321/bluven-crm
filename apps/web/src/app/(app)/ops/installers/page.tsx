@@ -59,7 +59,7 @@ export default async function InstallersPage() {
                 <Td className="tabular-nums text-slate-600">{i.jobs}</Td>
                 <Td>{i.isActive ? <Badge tone="green">{t('Can be chosen')}</Badge> : <Badge>{t('Switched off')}</Badge>}</Td>
                 <Td className="text-right">
-                  <Modal trigger={t('Edit')} title={t('Edit electrician')} size="md">
+                  <Modal trigger={t('Edit')} title={t('Edit electrician')} size="sm">
                     <ActionForm action={updateInstallerAction.bind(null, i.id)} keepValues className="space-y-4">
                       <div>
                         <Label htmlFor={`installer-name-${i.id}`}>{t('Name')}</Label>

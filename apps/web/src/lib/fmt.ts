@@ -18,6 +18,11 @@ export const fmtDateTime = (d: Date | null | undefined) => inPageLanguage(core.f
 export const formatDateOnly = (d: Date | null | undefined) => inPageLanguage(core.formatDateOnly(d));
 /** The same without its year, for a day that is near: "9 Nov". */
 export const formatDayMonth = (d: Date) => formatDateOnly(d).replace(/ \d{4}$|^\d{4}年/, '');
+/** When something happened, as short as it can be said: the time if it was today, else the day, with its year once that is over. */
+export const shortWhen = (d: Date, now: Date): string => {
+  if (inputDate(d) === inputDate(now)) return fmtDateTime(d).replace(/^.*\d{4}(年\d+月\d+日 |, )/, '');
+  return inputDate(d).slice(0, 4) === inputDate(now).slice(0, 4) ? fmtDate(d).replace(/ \d{4}$|^\d{4}年/, '') : fmtDate(d);
+};
 /** "3 hours ago" */
 export const relativeTime = (d: Date, now?: Date) => retell(core.relativeTime(d, now));
 /** What stands between two sentences: a space, and nothing in Chinese. */

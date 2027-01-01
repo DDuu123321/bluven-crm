@@ -235,10 +235,10 @@ export async function cancelOrder(ctx: Ctx, input: { orderId: string; note: stri
     if (waiting.length > 0) await tx.customerNotice.updateMany({ where: { id: { in: waiting }, status: 'PENDING' }, data: { status: 'SKIPPED', nextAttemptAt: null, note: HELD_BY_CANCELLATION } });
     // Whatever stage it is in now: what operations took from stock or ordered for it is not for this
     // job any more. What goes to stock does so at the moment written as the cancellation.
-    const { said: stock, released, stock: taken } = await releaseStockOfCancelledJob(tx, ctx, order.id, now);
+    const { said: stock, released, transfers, stock: taken } = await releaseStockOfCancelledJob(tx, ctx, order.id, now);
     const tasks = await cancelOpenTasks(tx, order.id);
     // What the step moved elsewhere is kept with it, for taking it back.
-    const record: StepRecord = { step: 'CANCELLED', poLines: released, stock: taken, tasks, handoffId: pending?.id ?? null, notices: waiting };
+    const record: StepRecord = { step: 'CANCELLED', poLines: released, transfers, stock: taken, tasks, handoffId: pending?.id ?? null, notices: waiting };
     await tx.order.update({
       where: { id: order.id },
       data: { sideState: 'CANCELLED', cancelledAt: now, cancelNote: note, refundStatus: refundStatus!, onHoldUntil: null, undo: record as unknown as Prisma.InputJsonValue },

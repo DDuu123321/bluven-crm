@@ -1,10 +1,11 @@
 import { notFound } from 'next/navigation';
 import { EQUIPMENT_CATEGORIES, EQUIPMENT_CATEGORY_LABEL, can, formatCents, formatKwh, listEquipment, unitsToKiloInput, type EquipmentRow } from '@bluven/core';
 import { t } from '#i18n';
-import { ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
+import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
 import { Badge, Card, Checkbox, EmptyState, Input, Label, PageHeader, Select, Table, Td } from '@/components/ui';
+import { pylonApi } from '@/lib/pylon';
 import { pageTitle, requireSession } from '@/lib/session';
-import { createEquipmentAction, updateEquipmentAction } from '../../actions';
+import { createEquipmentAction, takeInEquipmentAction, updateEquipmentAction } from '../../actions';
 import { NewEntryFields, PriceAndWeight } from '../../catalogue';
 import { EntrySizes } from '../../entry-sizes';
 
@@ -14,23 +15,35 @@ export default async function EquipmentPage() {
   const { user, ctx } = await requireSession();
   if (!can(user, 'ops.handoffs')) notFound();
   const equipment = await listEquipment(ctx.db, { all: true });
+  const pylon = pylonApi() !== null;
 
   return (
     <>
       <PageHeader
         title={t('Equipment')}
-        description={t('The goods you order and install, each by its exact make and model, with what one costs without GST and what it weighs. What a job needs, and what goes on a purchase order, is chosen from this catalogue. The price goes into what a job costs; the weight shares out the freight of a purchase order.')}
+        description={
+          pylon
+            ? t('The goods you order and install. What is in the designs in Pylon comes in by itself; add anything else here. Enter the price without GST, which goes into what a job costs, and the weight, which shares out the freight of a purchase order.')
+            : t('The goods you order and install. Enter the price without GST, which goes into what a job costs, and the weight, which shares out the freight of a purchase order.')
+        }
         actions={
-          <Modal trigger={t('Add equipment')} title={t('Add equipment')} variant="primary" size="md">
-            <ActionForm action={createEquipmentAction} className="space-y-4">
-              <NewEntryFields id="new-equipment" />
-              <FormMessage />
-              <div className="flex justify-end gap-2">
-                <CancelButton />
-                <SubmitButton>{t('Add')}</SubmitButton>
-              </div>
-            </ActionForm>
-          </Modal>
+          <>
+            {pylon && (
+              <ActionButton action={takeInEquipmentAction} saysOnPage>
+                {t('Read from Pylon now')}
+              </ActionButton>
+            )}
+            <Modal trigger={t('Add equipment')} title={t('Add equipment')} variant="primary" size="md">
+              <ActionForm action={createEquipmentAction} className="space-y-4">
+                <NewEntryFields id="new-equipment" />
+                <FormMessage />
+                <div className="flex justify-end gap-2">
+                  <CancelButton />
+                  <SubmitButton>{t('Add')}</SubmitButton>
+                </div>
+              </ActionForm>
+            </Modal>
+          </>
         }
       />
       <Card>
@@ -40,7 +53,18 @@ export default async function EquipmentPage() {
           <Table head={[t('Make and model'), t('Kind'), t('Size|equipment'), t('Price, without GST'), t('Weight'), t('Jobs'), t('Status'), '']}>
             {equipment.map((e) => (
               <tr key={e.id} className={e.isActive ? '' : 'opacity-60'}>
-                <Td className="font-medium text-slate-900">{e.name}</Td>
+                <Td className="font-medium text-slate-900">
+                  {e.name}
+                  {e.fromPylon && (
+                    <span className="block text-xs font-normal text-slate-500">
+                      {[e.brand, e.model].filter(Boolean).join(' · ')}
+                      <span className="text-violet-700">
+                        {e.brand || e.model ? ' · ' : ''}
+                        {t('from Pylon')}
+                      </span>
+                    </span>
+                  )}
+                </Td>
                 <Td className="text-slate-600">{t(EQUIPMENT_CATEGORY_LABEL[e.category])}</Td>
                 <Td className="tabular-nums text-slate-700">
                   <Size entry={e} />
@@ -50,7 +74,7 @@ export default async function EquipmentPage() {
                 <Td className="tabular-nums text-slate-600">{e.jobs}</Td>
                 <Td>{e.isActive ? <Badge tone="green">{t('Can be chosen')}</Badge> : <Badge>{t('Switched off')}</Badge>}</Td>
                 <Td className="text-right">
-                  <Modal trigger={t('Edit')} title={t('Edit equipment')} size="md">
+                  <Modal trigger={t('Edit')} title={t('Edit equipment')} size="sm">
                     <ActionForm action={updateEquipmentAction.bind(null, e.id)} keepValues className="space-y-4">
                       <div>
                         <Label htmlFor={`equipment-category-${e.id}`}>{t('Kind')}</Label>

@@ -48,6 +48,8 @@ import {
   applySummaryHint,
   archiveContractFromAttachment,
   assignEmailToOrder,
+  compareBillsAgain,
+  confirmAddress,
   dismissSummaryHint,
   draftReply,
   fileEmailAttachment,
@@ -60,7 +62,7 @@ import {
   takeBillValue,
   writeHandoffBrief,
 } from '@bluven/integrations';
-import { INVALID_REQUEST, runAction, validArgs } from '@/lib/action';
+import { INVALID_REQUEST, runAction, validArgs, validWords } from '@/lib/action';
 import { requireAssistant } from '@/lib/assistant';
 import type { ActionResult } from '@/lib/action-types';
 import { chosenTime, dateOnly, kilo, list, money, str } from '@/lib/form';
@@ -99,7 +101,7 @@ export async function followUpAction(orderId: string, result: string): Promise<A
   if (!validArgs(orderId, result)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
     await recordFollowUp(ctx, { orderId, result });
-    if (result === 'AGREED') return { redirectTo: `/orders/${orderId}?tab=deal` };
+    if (result === 'AGREED') return { redirectTo: `/orders/${orderId}?tab=deal#deposit` };
   });
 }
 
@@ -208,6 +210,15 @@ export async function updatePropertyAction(orderId: string, formData: FormData):
   if (!validArgs(orderId, formData)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
     await updateProperty(ctx, { orderId, ...propertyFields(formData), original: propertyAsShown(formData) });
+    await compareBillsAgain(ctx, orderId);
+  });
+}
+
+/** The address that was read in Pylon or on the electricity bill is the one of this job. */
+export async function confirmAddressAction(orderId: string, text: string): Promise<ActionResult> {
+  if (!validArgs(orderId) || !validWords(text)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await confirmAddress(ctx, { orderId, text });
   });
 }
 
@@ -215,6 +226,7 @@ export async function movePropertyAction(orderId: string, formData: FormData): P
   if (!validArgs(orderId, formData)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
     await moveOrderToNewProperty(ctx, { orderId, ...propertyFields(formData) });
+    await compareBillsAgain(ctx, orderId);
   });
 }
 

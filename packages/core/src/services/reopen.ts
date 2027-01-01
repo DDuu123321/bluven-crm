@@ -12,7 +12,7 @@
 import type { DbOrTx, Tx } from '@bluven/db';
 import { nowOf, type Ctx } from '../context';
 import { stockKey } from '../domain';
-import { lockItems, lockJobs, movePurchaseLinesToStock, times, type StepRecord } from './joblist';
+import { lockItems, lockJobs, movePurchaseLinesToStock, times, transferWords, type StepRecord } from './joblist';
 import { giveBackKeptStock, jobsKeptFor } from './stockkeep';
 import { countedSince, loadStockBalances } from './supply';
 
@@ -21,7 +21,8 @@ export async function itemsToReclaim(db: DbOrTx, orderId: string, record: StepRe
   const listed = await db.jobEquipment.findMany({ where: { orderId, equipmentId: { not: null } }, select: { equipmentId: true } });
   const ordered = await db.purchaseOrderLine.findMany({ where: { OR: [{ orderId }, { id: { in: record?.poLines ?? [] } }] }, select: { equipmentId: true }, distinct: ['equipmentId'] });
   const moved = await db.stockMovement.findMany({ where: { orderId }, select: { equipmentId: true }, distinct: ['equipmentId'] });
-  return [...new Set([...listed.flatMap((l) => (l.equipmentId ? [l.equipmentId] : [])), ...ordered.map((l) => l.equipmentId), ...moved.map((m) => m.equipmentId)])].sort();
+  const transferred = await db.stockTransfer.findMany({ where: { OR: [{ orderId }, { id: { in: (record?.transfers ?? []).map((t) => t.id) } }] }, select: { equipmentId: true }, distinct: ['equipmentId'] });
+  return [...new Set([...listed.flatMap((l) => (l.equipmentId ? [l.equipmentId] : [])), ...[...ordered, ...moved, ...transferred].map((r) => r.equipmentId)])].sort();
 }
 
 /**
@@ -86,6 +87,32 @@ export async function reclaimGoods(tx: Tx, ctx: Ctx, orderId: string, record: St
     said.push(`On order for the job again: ${coming.map(onOrder).join(', ')}`);
   }
 
+  // So are the goods that were on their way to it from another warehouse. What the step took as
+  // arrived at the customer's is on its way again, and what it turned round goes to the customer
+  // again, unless it is back on the shelf it left by now.
+  const sentElsewhere = await tx.stockTransfer.findMany({ where: { id: { in: (record?.transfers ?? []).map((t) => t.id) } }, include: { equipment: { select: { name: true } }, fromWarehouse: { select: { name: true } }, toWarehouse: { select: { name: true } } }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
+  const wasGoingTo = new Map((record?.transfers ?? []).map((t) => [t.id, t.toWarehouseId]));
+  const onTheWay: string[] = [];
+  const atAWarehouse: (typeof sentElsewhere)[number][] = [];
+  const backThere: string[] = [];
+  for (const t of sentElsewhere) {
+    const to = wasGoingTo.get(t.id) ?? null;
+    if (t.orderId === orderId && !to) {
+      await tx.stockTransfer.update({ where: { id: t.id }, data: { arrivedOn: null, arrivedMarkedById: null } });
+      onTheWay.push(transferWords({ ...t, toWarehouse: null }));
+    } else if (t.orderId) {
+      continue;
+    } else if (!t.arrivedOn) {
+      await tx.stockTransfer.update({ where: { id: t.id }, data: { orderId, toWarehouseId: to } });
+      onTheWay.push(transferWords(to ? t : { ...t, toWarehouse: null }));
+    } else if (to) {
+      atAWarehouse.push(t);
+    } else {
+      backThere.push(`${what(t.quantity, t.equipmentId)} at ${t.toWarehouse?.name ?? t.fromWarehouse.name}`);
+    }
+  }
+  if (onTheWay.length > 0) said.push(`On its way for the job again: ${onTheWay.join(', ')}`);
+
   // Where a shelf now holds fewer than its jobs claim, the claims give way in the order said above.
   const short = [...(await loadStockBalances(tx, { equipmentIds: items })).values()].filter((b) => b.free < 0 && b.heldBy.has(orderId));
   const givesWay: string[] = [];
@@ -111,21 +138,41 @@ export async function reclaimGoods(tx: Tx, ctx: Ctx, orderId: string, record: St
       givesWay.push(`${what(line.quantity, b.equipmentId)} at ${where(b.warehouseId)}`);
     }
     if (letGo.length > 0) await movePurchaseLinesToStock(tx, ctx, orderId, { lineIds: letGo }, nowOf(ctx));
+    const broughtOver = await tx.stockTransfer.findMany({ where: { orderId, equipmentId: b.equipmentId, toWarehouseId: b.warehouseId, arrivedOn: { not: null } }, select: { id: true, quantity: true }, orderBy: [{ arrivedOn: 'desc' }, { id: 'desc' }] });
+    for (const t of broughtOver) {
+      if (missing <= 0) break;
+      await tx.stockTransfer.update({ where: { id: t.id }, data: { orderId: null } });
+      missing -= t.quantity;
+      givesWay.push(`${what(t.quantity, b.equipmentId)} at ${where(b.warehouseId)}`);
+    }
   }
   if (givesWay.length > 0) said.push(`Taken for other jobs since, and no longer held for this one: ${givesWay.join(', ')}`);
 
   // The lines that had come in at a warehouse, or came in there since: the job's again while the shelf has them.
-  const stays: string[] = [];
+  const stays: string[] = [...backThere];
   const again: string[] = [];
+  /** Whether the shelf has that many free for the job, with what the CRM kept of them for other jobs. */
+  const freeAt = async (equipmentId: string, warehouseId: string, quantity: number): Promise<boolean> => {
+    let free = (await balanceAt(equipmentId, warehouseId))?.free ?? 0;
+    if (free < quantity) free += await giveBackKeptStock(tx, ctx, { equipmentId, warehouseId, short: quantity - free, why, notFrom: orderId }, locked);
+    return free >= quantity;
+  };
   for (const l of released.filter((r) => r.arrivedOn && r.arrivedPlace === 'WAREHOUSE' && r.arrivedWarehouseId)) {
-    const warehouseId = l.arrivedWarehouseId!;
-    let free = (await balanceAt(l.equipmentId, warehouseId))?.free ?? 0;
-    if (free < l.quantity) free += await giveBackKeptStock(tx, ctx, { equipmentId: l.equipmentId, warehouseId, short: l.quantity - free, why, notFrom: orderId }, locked);
-    if (free >= l.quantity) {
+    const words = `${onOrder(l)} at ${where(l.arrivedWarehouseId!)}`;
+    if (await freeAt(l.equipmentId, l.arrivedWarehouseId!, l.quantity)) {
       await tx.purchaseOrderLine.updateMany({ where: { id: l.id, orderId: null }, data: { orderId, stockSince: null } });
-      again.push(`${onOrder(l)} at ${where(warehouseId)}`);
+      again.push(words);
     } else {
-      stays.push(`${onOrder(l)} at ${where(warehouseId)}`);
+      stays.push(words);
+    }
+  }
+  for (const t of atAWarehouse) {
+    const words = `${what(t.quantity, t.equipmentId)} at ${where(t.toWarehouseId!)}`;
+    if (await freeAt(t.equipmentId, t.toWarehouseId!, t.quantity)) {
+      await tx.stockTransfer.update({ where: { id: t.id }, data: { orderId } });
+      again.push(words);
+    } else {
+      stays.push(words);
     }
   }
   if (again.length > 0) said.push(`Held for the job again: ${again.join(', ')}`);

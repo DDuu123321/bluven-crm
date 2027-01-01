@@ -104,6 +104,8 @@ test('a bill sent by e-mail is recognised, filed with one click and read', async
   await expect(message).toContainText('AI: Looks like: Electricity bill · AGL electricity bill for August to October 2026');
   const choice = message.getByLabel('Folder for scan0001.pdf');
   await expect(choice.locator('option:checked')).toHaveText('Electricity bill');
+  // What else came in during this run may lie over the corner the button is in: closed first, as a person would.
+  await page.addLocatorHandler(page.getByRole('region', { name: 'New notifications' }), (notices) => notices.getByRole('button', { name: /^Close (them all|this notice)$/ }).last().click());
   await message.getByRole('button', { name: 'File', exact: true }).click();
   await expect(message.getByText('Filed as Electricity bill')).toBeVisible();
 
@@ -201,10 +203,10 @@ test('operations get a brief with the order', async ({ browser }) => {
   await expect(brief).toContainText('To check before booking');
   await expect(brief).toContainText('Supply phase is not recorded');
   await shot(ops.page, '19-brief');
-  // Operations also read the summary and what the bill says, and change neither.
+  // Operations also read the summary, and can have it written again. What the bill says they only read.
   await ops.page.goto(`/ops/orders/${orderId}?tab=customer`);
   await expect(ops.page.locator('#summary')).toContainText('automatically, after the customer wrote');
-  await expect(ops.page.locator('#summary').getByRole('button')).toHaveCount(0);
+  await expect(ops.page.locator('#summary').getByRole('button')).toHaveText(['Write again']);
   await expect(ops.page.locator('#bills')).toContainText('41031234567');
   await expect(ops.page.locator('#bills').getByRole('button')).toHaveCount(0);
   await ops.page.goto(`/ops/orders/${orderId}`);
@@ -237,7 +239,7 @@ test('while the assistant writes, the rest of the order can be opened, and the s
 
     // Meanwhile the e-mail with the customer can be read …
     await openTab(page, 'Email');
-    await expect(page.getByText('My electricity bill').first()).toBeVisible();
+    await expect(page.getByText('My electricity bill').filter({ visible: true }).first()).toBeVisible();
     // … and back on the overview it is still being written, so nobody asks for it a second time.
     await openTab(page, 'Overview');
     await expect(writing).toBeDisabled();
@@ -270,7 +272,7 @@ test('the administrator decides what it does by itself, and managers see what it
   }
   await expect(usage.locator('tr').filter({ hasText: 'All together' })).toContainText('about US$');
   // A manager reads; only an administrator changes.
-  await expect(manager.page.getByLabel('Rewrite an order’s summary when the customer writes')).toBeDisabled();
+  await expect(manager.page.getByLabel(/^Keep each order’s summary up to date/)).toBeDisabled();
   await expect(manager.page.getByRole('button', { name: 'Save' })).toHaveCount(0);
   await manager.context.close();
 
@@ -280,12 +282,12 @@ test('the administrator decides what it does by itself, and managers see what it
   await admin.page.getByRole('button', { name: 'Save' }).click();
   await expect(admin.page.getByText('Enter a whole number.')).toBeVisible();
   await admin.page.getByLabel('Automatic requests in 24 hours, at most').fill('150');
-  await admin.page.getByLabel('Rewrite an order’s summary when the customer writes').uncheck();
+  await admin.page.getByLabel(/^Keep each order’s summary up to date/).uncheck();
   await admin.page.getByLabel('Summaries, briefs and notes are written in').selectOption({ label: 'Chinese only' });
   await admin.page.getByRole('button', { name: 'Save' }).click();
   await expect(admin.page.getByText('Saved.')).toBeVisible();
   await admin.page.reload();
-  await expect(admin.page.getByLabel('Rewrite an order’s summary when the customer writes')).not.toBeChecked();
+  await expect(admin.page.getByLabel(/^Keep each order’s summary up to date/)).not.toBeChecked();
   await expect(admin.page.getByLabel('Automatic requests in 24 hours, at most')).toHaveValue('150');
   await expect(admin.page.getByLabel('Summaries, briefs and notes are written in')).toHaveValue('zh');
   await expect(admin.page.getByText('of at most 150')).toBeVisible();

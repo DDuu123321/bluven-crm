@@ -2,8 +2,6 @@ import Link from 'next/link';
 import {
   CA_STATUSES,
   CA_STATUS_LABEL,
-  DELIVERY_MODES,
-  DELIVERY_MODE_LABEL,
   REBATE_METHODS,
   REBATE_METHOD_LABEL,
   STC_PLATFORMS,
@@ -33,6 +31,7 @@ import {
   takeBalanceBackAction,
   updateOpsJobAction,
 } from '../../actions';
+import { DeliverySteps } from './delivery';
 import type { OpsOrder } from './order';
 
 /** The foot of a window that saves one line of the job. */
@@ -110,7 +109,7 @@ export async function TracksCard({ o, view, base, description }: { o: OpsOrder; 
         <Line id="job-item-goods" track={track('goods')} {...words.goods}>
           {view.supply.tracked && (
             <LinkButton href={`${base}?tab=goods#equipment`} size="sm" variant={look('goods')}>
-              {t('Goods & cost')}
+              {t('See the goods')}
             </LinkButton>
           )}
         </Line>
@@ -169,34 +168,8 @@ export async function TracksCard({ o, view, base, description }: { o: OpsOrder; 
         </Line>
 
         <Line id="job-item-delivery" track={track('delivery')} {...words.delivery}>
-          {/* A closed job keeps its delivery as it is on record. */}
-          {!closed && (
-            <Modal trigger={opens('delivery', t('Arrange the delivery'))} title={t('How the equipment gets to the site')} size="sm" variant={look('delivery')}>
-              <ActionForm action={save} className="space-y-4">
-                <div>
-                  <Label htmlFor="job-delivery">{t('Delivery')}</Label>
-                  <Select id="job-delivery" name="deliveryMode" defaultValue={job.deliveryMode ?? ''}>
-                    <option value="">{t('Not arranged yet')}</option>
-                    {DELIVERY_MODES.map((v) => (
-                      <option key={v} value={v}>
-                        {t(DELIVERY_MODE_LABEL[v])}
-                      </option>
-                    ))}
-                  </Select>
-                  <FieldError name="deliveryMode" />
-                </div>
-                <div>
-                  <Label htmlFor="job-eta" optional>
-                    {t('Expected on site')}
-                  </Label>
-                  <Input id="job-eta" name="deliveryEta" type="date" defaultValue={dateOnlyString(job.deliveryEta)} />
-                  <p className="mt-1 text-xs text-slate-500">{t('For a delivery. Not kept when the installer picks the equipment up.')}</p>
-                  <FieldError name="deliveryEta" />
-                </div>
-                <SaveRow />
-              </ActionForm>
-            </Modal>
-          )}
+          {/* Once the installation is done the goods are in the customer's house: nothing is left to say about their way there. */}
+          {arranging && <DeliverySteps orderId={order.id} view={view} look={look('delivery')} />}
         </Line>
 
         <Line

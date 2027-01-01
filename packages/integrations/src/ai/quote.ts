@@ -15,6 +15,7 @@ import {
   applyQuoteReading,
   can,
   inTx,
+  keepStockForJobs,
   listEquipment,
   lockOrder,
   newId,
@@ -260,7 +261,8 @@ async function earlierReading(db: Db, pkg: Submission, documentIds: string[]): P
  */
 async function saveReading(ctx: Ctx, pkg: Submission, outcome: Outcome, replace: boolean): Promise<QuoteReading> {
   const assistant = systemCtx(ctx.db, 'Assistant', ctx.now);
-  return inTx(ctx.db, async (tx) => {
+  const listed: (string | null)[] = [];
+  const saved = await inTx(ctx.db, async (tx) => {
     await lockOrder(tx, pkg.orderId);
     const existing = await tx.quoteReading.findUnique({ where: { packageId: pkg.id } });
     if (existing && !replace) return existing;
@@ -277,10 +279,16 @@ async function saveReading(ctx: Ctx, pkg: Submission, outcome: Outcome, replace:
     const row = await tx.quoteReading.upsert({ where: { packageId: pkg.id }, create: { id: newId('qrd'), orderId: pkg.orderId, packageId: pkg.id, ...data }, update: data });
     if (row.status === 'READ') {
       const latest = await tx.handoffPackage.findFirst({ where: { orderId: pkg.orderId }, orderBy: { version: 'desc' }, select: { id: true, decision: true } });
-      if (latest?.id === pkg.id && latest.decision === 'ACCEPTED') await applyQuoteReading(tx, assistant, pkg.orderId, { before: existing });
+      if (latest?.id === pkg.id && latest.decision === 'ACCEPTED') {
+        await applyQuoteReading(tx, assistant, pkg.orderId, { before: existing });
+        listed.push(...(await tx.jobEquipment.findMany({ where: { orderId: pkg.orderId, equipmentId: { not: null } }, select: { equipmentId: true } })).map((l) => l.equipmentId));
+      }
     }
     return row;
   });
+  // What the list names that is free in stock is the job's from now on.
+  await keepStockForJobs(ctx, listed);
+  return saved;
 }
 
 /**

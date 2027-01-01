@@ -1,34 +1,38 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { can, listStock } from '@bluven/core';
+import { can, listStock, listTransfers } from '@bluven/core';
 import { t } from '#i18n';
 import { ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
 import { Badge, Card, CardHeader, EmptyState, Input, Label, LinkButton, PageHeader, Table, Td } from '@/components/ui';
 import { pageTitle, requireSession } from '@/lib/session';
 import { createWarehouseAction } from '../../actions';
-import { ServesField } from './serves';
+import { TransferList } from './on-the-way';
+import { ServesField, servesWords } from './serves';
 
 export const generateMetadata = pageTitle('Stock');
+
+/** One warehouse is under the other, so their columns stand under each other too. */
+const STOCK_COLUMNS = ['55%', '15%', '15%', '15%'];
 
 export default async function StockPage() {
   const { user, ctx } = await requireSession();
   if (!can(user, 'ops.handoffs')) notFound();
-  const stock = await listStock(ctx);
+  const [stock, onTheWay] = await Promise.all([listStock(ctx), listTransfers(ctx)]);
 
   return (
     <>
       <PageHeader
         title={t('Stock')}
-        description={t('What is on the shelves of each warehouse, worked out from the counts, the goods that came in and the goods that went out for jobs. Part of it is held for jobs: what they take from stock there, and what came in for them. The rest is free to take.')}
+        description={t('What is on the shelves of each warehouse. Free stock is kept by itself for the jobs that wait for it.')}
         actions={
-          <Modal trigger={t('Add a warehouse')} title={t('Add a warehouse')} variant="primary" size="md" description={t('A place where goods are kept. Once it is on the list, goods come in there, and what is free there is kept for the jobs that wait for it.')}>
+          <Modal trigger={t('Add a warehouse')} title={t('Add a warehouse')} variant="primary" size="md" description={t('A place where goods are kept.')}>
             <ActionForm action={createWarehouseAction} className="space-y-4">
               <div>
                 <Label htmlFor="new-warehouse-name">{t('Name')}</Label>
                 <Input id="new-warehouse-name" name="name" required maxLength={80} placeholder={t('For example: Main warehouse')} />
                 <FieldError name="name" />
               </div>
-              <ServesField id="new-warehouse-state" state="" />
+              <ServesField states={[]} />
               <FormMessage />
               <div className="flex justify-end gap-2">
                 <CancelButton />
@@ -44,6 +48,12 @@ export default async function StockPage() {
         </Card>
       ) : (
         <div className="space-y-4">
+          {onTheWay.length > 0 && (
+            <Card>
+              <CardHeader title={t('Brought over, on the way')} />
+              <TransferList rows={onTheWay} />
+            </Card>
+          )}
           {stock.map(({ warehouse, items }) => (
             <Card key={warehouse.id}>
               <CardHeader
@@ -52,7 +62,7 @@ export default async function StockPage() {
                     <Link href={`/ops/purchasing/stock/${warehouse.id}`} className="hover:underline">
                       {warehouse.name}
                     </Link>
-                    {warehouse.state && <Badge tone="blue">{t('Serves jobs in {state}', { state: warehouse.state })}</Badge>}
+                    {warehouse.states.length > 0 && <Badge tone="blue">{servesWords(warehouse.states)}</Badge>}
                     {!warehouse.isActive && <Badge>{t('Switched off')}</Badge>}
                   </span>
                 }
@@ -65,7 +75,7 @@ export default async function StockPage() {
               {items.length === 0 ? (
                 <p className="px-5 py-3 text-sm text-slate-500">{t('Nothing is on record here. Count what is on the shelves to start.')}</p>
               ) : (
-                <Table head={[t('Goods'), t('On the shelf'), t('Held for jobs'), t('Free')]}>
+                <Table head={[t('Goods'), t('On the shelf'), t('Held for jobs'), t('Free')]} widths={STOCK_COLUMNS} minWidth="28rem">
                   {items.map((i) => (
                     <tr key={i.equipmentId}>
                       <Td className={i.isActive ? 'text-slate-900' : 'text-slate-500'}>{i.equipment}</Td>

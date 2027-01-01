@@ -1,6 +1,6 @@
 // What the assistant does without being asked: briefs for orders just pushed, reading the quote
-// the customer accepted for them, a look at new attachments, reading new bills, and fresh
-// summaries after a customer has written.
+// the customer accepted for them, a look at new attachments, reading new bills, and summaries
+// that are brought up to date with what was recorded since.
 import { Prisma, type Db } from '@bluven/db';
 import { nowOf, withJobLock, type Ctx } from '@bluven/core';
 import { pendingAttachments, readAttachment } from './attachments';
@@ -28,13 +28,25 @@ export interface AssistantWork {
 
 /** A customer's e-mail has to be this old before the summary is rewritten, so three e-mails in a row make one summary. */
 const SETTLE_MS = 2 * 60_000;
+/** Anything else, such as calls and notes: a person at work on an order records one thing after another. */
+const QUIET_MS = 10 * 60_000;
+/** How far back something recorded still has the summary rewritten. */
+const SUMMARY_WITHIN_MS = 3 * 86_400_000;
+/** From here on operations read the summary: an order that has none gets one. */
+const WITH_OPERATIONS: readonly string[] = ['PUSHED', 'RETURNED', 'IN_PROGRESS', 'INSTALLED'];
+
+/** When the summary of an open order is written by itself after something was recorded: at once while operations are to accept it, soon after a customer has written, otherwise when nothing more has come for a while. */
+export const SUMMARY_FOLLOWS = { settleMs: SETTLE_MS, quietMs: QUIET_MS, withinMs: SUMMARY_WITHIN_MS } as const;
 /** No new request is started once a round has taken this long; the rest waits for the next round. */
 const ROUND_BUDGET_MS = 4 * 60_000;
 
 /**
- * Open orders on which a customer's e-mail arrived after the summary was last written, the one
- * that has waited longest first. Mail to operations is not part of the summary and does not count. The choice and the limit are both the database's, so that with
- * many such orders it is always the same ones that come first and none is passed over for good.
+ * Open orders on which something was recorded after the summary was last written: those that wait
+ * to be accepted by operations first, then the one that has waited longest. An order without a
+ * summary gets its first when the customer writes, or when it goes to operations. What belongs to
+ * operations' side is not part of the summary and does not count. The choice and the limit are
+ * both the database's, so that with many such orders it is always the same ones that come first
+ * and none is passed over for good.
  */
 export async function ordersNeedingSummary(db: Db, now: Date, limit: number): Promise<string[]> {
   const rows = await db.$queryRaw<{ id: string }[]>(Prisma.sql`
@@ -42,11 +54,14 @@ export async function ordersNeedingSummary(db: Db, now: Date, limit: number): Pr
     FROM "Activity" a
     JOIN "Order" o ON o."id" = a."orderId"
     LEFT JOIN "OrderSummary" s ON s."orderId" = o."id"
-    WHERE a."type" = 'EMAIL_IN' AND NOT a."opsSide" AND a."createdAt" >= ${new Date(now.getTime() - 3 * 86_400_000)}
+    WHERE NOT a."opsSide" AND a."createdAt" >= ${new Date(now.getTime() - SUMMARY_WITHIN_MS)}
       AND o."sideState" IN ('NONE', 'ON_HOLD') AND o."stage" <> 'COMPLETED'
-    GROUP BY a."orderId", s."coversUntil"
-    HAVING MAX(a."createdAt") <= ${new Date(now.getTime() - SETTLE_MS)} AND (s."coversUntil" IS NULL OR MAX(a."createdAt") > s."coversUntil")
-    ORDER BY MAX(a."createdAt") ASC, a."orderId" ASC
+    GROUP BY a."orderId", o."stage", s."coversUntil"
+    HAVING CASE WHEN s."coversUntil" IS NULL THEN BOOL_OR(a."type" = 'EMAIL_IN') OR o."stage"::text IN (${Prisma.join([...WITH_OPERATIONS])}) ELSE MAX(a."createdAt") > s."coversUntil" END
+      AND (o."stage" = 'PUSHED'
+        OR MAX(a."createdAt") <= ${new Date(now.getTime() - QUIET_MS)}
+        OR (MAX(a."createdAt") <= ${new Date(now.getTime() - SETTLE_MS)} AND MAX(a."createdAt") = MAX(a."createdAt") FILTER (WHERE a."type" = 'EMAIL_IN')))
+    ORDER BY (o."stage" = 'PUSHED') DESC, MAX(a."createdAt") ASC, a."orderId" ASC
     LIMIT ${limit}`);
   return rows.map((r) => r.id);
 }
@@ -61,7 +76,7 @@ const CANDIDATES_PER_SLOT = 10;
  * one order cannot use up the allowance of all, and the whole round stops at the day's allowance
  * or when the service itself is in trouble. Returns null when another process is already at it.
  */
-export async function runAssistantWork(ctx: Ctx, model: AiModel, limits = { briefs: 2, quotes: 2, attachments: 4, bills: 2, summaries: 2 }): Promise<AssistantWork | null> {
+export async function runAssistantWork(ctx: Ctx, model: AiModel, limits = { briefs: 2, quotes: 2, attachments: 4, bills: 2, summaries: 4 }): Promise<AssistantWork | null> {
   return withJobLock(ctx.db, LOCK_KEY, async () => {
     const settings = await getAssistantSettings(ctx.db);
     const result: AssistantWork = { briefs: 0, quotes: 0, attachments: 0, bills: 0, summaries: 0, failed: 0, allowanceUsedUp: false, setupProblem: null, serviceDown: null };

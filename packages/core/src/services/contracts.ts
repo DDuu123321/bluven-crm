@@ -11,7 +11,7 @@ import { addActivity } from './activity';
 import { audit } from './audit';
 import { attachStaged, cleanupStaged, finishImage, supersedeDocuments, type StagedFile } from './documents';
 import { lockOrderForWork, syncOrderStage, touchStaffActivity, type OrderState } from './orders';
-import { markQuoteSentInTx } from './quotes';
+import { clearAcceptedInTx, markQuoteSentInTx } from './quotes';
 import { DOC_TYPE } from './reference';
 import { completeSystemTasks } from './timeline';
 
@@ -72,8 +72,9 @@ export async function archiveContractInTx(tx: Tx, ctx: Ctx, order: OrderState, i
       createdAt: now,
     },
   });
-  await tx.quote.updateMany({ where: { orderId: order.id, isAccepted: true, id: { not: quote.id } }, data: { isAccepted: false } });
-  await tx.quote.update({ where: { id: quote.id }, data: { isAccepted: true, changesWantedAt: null } });
+  await clearAcceptedInTx(tx, order.id, quote.id);
+  // Also when the version was accepted before: the letter that brought the signed copy is settled by filing it.
+  await tx.quote.update({ where: { id: quote.id }, data: { isAccepted: true, acceptedAt: now, changesWantedAt: null } });
   await tx.order.update({ where: { id: order.id }, data: { signedAt: input.signedOn! } });
 
   const summary = `Signed contract ${live ? 'replaced' : 'archived'} (signed ${formatDateOnly(input.signedOn)}, quote v${quote.version})`;
@@ -134,7 +135,7 @@ export async function voidContract(ctx: Ctx, input: { contractId: string; reason
     });
     await supersedeDocuments(tx, ctx, order.id, DOC_TYPE.signedContract);
     // The signed copy said which version the customer accepted. A deposit on record says so too, and stands.
-    if (order.deposit === 'NONE') await tx.quote.updateMany({ where: { orderId: order.id, isAccepted: true }, data: { isAccepted: false } });
+    if (order.deposit === 'NONE') await clearAcceptedInTx(tx, order.id);
     await tx.order.update({ where: { id: order.id }, data: { signedAt: null } });
     await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'CONTRACT', summary: 'Signed contract removed', body: reason });
     await touchStaffActivity(tx, ctx, order);

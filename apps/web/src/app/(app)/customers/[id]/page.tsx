@@ -8,7 +8,7 @@ import { ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton 
 import { EmailList, requestLink } from '@/components/email-list';
 import { NewRequest, RequestsCard } from '@/components/requests';
 import { StandingBadge } from '@/components/status';
-import { Timeline } from '@/components/timeline';
+import { CustomerStory } from '@/components/timeline';
 import { Badge, Card, CardBody, CardHeader, Dl, EmptyState, Input, Label, RecordHeader, Tabs } from '@/components/ui';
 import { fmtDate } from '@/lib/fmt';
 import { one } from '@/lib/params';
@@ -115,7 +115,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
       {tab === 'history' && (
         <Card>
           <CardHeader title={t('Timeline')} description={t('What happened on all their orders and requests, newest first, as far as you may read it.')} />
-          <Timeline entries={await getCustomerTimeline(ctx, customer.id)} />
+          <CustomerStory entries={await getCustomerTimeline(ctx, customer.id)} />
         </Card>
       )}
     </>

@@ -1,7 +1,7 @@
 // What operations keeps track of between accepting an order and closing the job, and the
 // working-day arithmetic for the reminders after the installation. Pure functions, safe for
 // browser code.
-import { supplyDetail, supplyState, type JobSupply } from './purchasing';
+import { goodsPlace, supplyDetail, supplyState, type JobSupply } from './purchasing';
 import { waitOver, type Wait } from './waits';
 
 export const CA_STATUSES = ['TODO', 'APPLIED', 'APPROVED', 'NOT_REQUIRED'] as const;
@@ -26,8 +26,8 @@ export const STC_PLATFORM_LABEL: Record<StcPlatform, string> = {
 export const DELIVERY_MODES = ['DELIVERY', 'PICKUP'] as const;
 export type DeliveryMode = (typeof DELIVERY_MODES)[number];
 export const DELIVERY_MODE_LABEL: Record<DeliveryMode, string> = {
-  DELIVERY: 'Delivered to the site',
-  PICKUP: 'The installer picks it up',
+  DELIVERY: 'We bring it to the customer',
+  PICKUP: 'The electrician picks it up',
 };
 
 /** What was noted about the stock before equipment was listed on the job. Only read for jobs from that time. */
@@ -53,6 +53,8 @@ export interface OpsJobFacts {
   installDateConfirmed: boolean;
   deliveryMode: string | null;
   deliveryEta: Date | null;
+  /** The day operations said that the equipment was delivered to the customer. Null: nobody has said so. */
+  deliveredOn: Date | null;
   /**
    * The job's list, with what is ordered and what has arrived. Null for a job from before the
    * list was kept here: that one goes by `purchaseStatus`.
@@ -86,13 +88,60 @@ const dateOnly = (d: Date): string =>
   new Intl.DateTimeFormat('en-AU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(d);
 
 /**
+ * How the equipment of a job gets to the customer. Goods at a warehouse are not delivered, and a
+ * day that is set for the delivery is not the delivery itself.
+ * - NOTHING: nothing has to be brought there.
+ * - DELIVERED: it is there.
+ * - PICKUP: the electrician fetches it, so nothing is delivered.
+ * - PLANNED: it is to be delivered on a day.
+ * - NO_DAY: it is to be delivered, and the day is not known.
+ * - OPEN: nobody has arranged it.
+ */
+export const DELIVERY_STATES = ['NOTHING', 'DELIVERED', 'PICKUP', 'PLANNED', 'NO_DAY', 'OPEN'] as const;
+export type DeliveryState = (typeof DELIVERY_STATES)[number];
+
+export function deliveryState(job: Pick<OpsJobFacts, 'supply' | 'deliveryMode' | 'deliveryEta' | 'deliveredOn'>): DeliveryState {
+  // A job that follows its list goes by where its goods are; one from before the list by what was said of it.
+  const place = job.supply && job.supply.lines > 0 ? goodsPlace(job.supply) : null;
+  if (place === 'NONE') return 'NOTHING';
+  if (place === 'SITE' || (place === null && job.deliveredOn)) return 'DELIVERED';
+  if (job.deliveryMode === 'PICKUP') return 'PICKUP';
+  if (job.deliveryMode === 'DELIVERY') return job.deliveryEta ? 'PLANNED' : 'NO_DAY';
+  return 'OPEN';
+}
+
+/** Nothing is left to do for the delivery: the goods are with the customer, or nobody has to bring them. */
+export const deliveryDone = (state: DeliveryState): boolean => state === 'NOTHING' || state === 'DELIVERED' || state === 'PICKUP';
+
+/** How the equipment gets there is settled, so the customer can be told: done, or on a day that is set. */
+export const deliveryArranged = (state: DeliveryState): boolean => deliveryDone(state) || state === 'PLANNED';
+
+/** The delivery in a few words. */
+export function deliveryWords(state: DeliveryState, job: Pick<OpsJobFacts, 'deliveryEta' | 'deliveredOn'>): string {
+  switch (state) {
+    case 'NOTHING':
+      return 'Nothing to deliver';
+    case 'DELIVERED':
+      return job.deliveredOn ? `Delivered on ${dateOnly(job.deliveredOn)}` : 'Delivered to the customer';
+    case 'PICKUP':
+      return DELIVERY_MODE_LABEL.PICKUP;
+    case 'PLANNED':
+      return `To be delivered on ${dateOnly(job.deliveryEta!)}`;
+    case 'NO_DAY':
+      return 'To be delivered, day not known yet';
+    case 'OPEN':
+      return 'Not arranged yet';
+  }
+}
+
+/**
  * The things operations arranges for a job, each with whether it is settled. They are worked on
  * side by side: none of them waits for another.
  */
 export function opsItems(job: OpsJobFacts): OpsItem[] {
   const ca = isOneOf(CA_STATUSES, job.caStatus) ? job.caStatus : 'TODO';
   const platform = isOneOf(STC_PLATFORMS, job.stcPlatform) ? job.stcPlatform : null;
-  const delivery = isOneOf(DELIVERY_MODES, job.deliveryMode) ? job.deliveryMode : null;
+  const delivery = deliveryState(job);
   const purchase = isOneOf(PURCHASE_STATUSES, job.purchaseStatus) ? job.purchaseStatus : 'UNDECIDED';
   const installer = job.installerName.trim();
   return [
@@ -122,24 +171,18 @@ export function opsItems(job: OpsJobFacts): OpsItem[] {
       detail: job.installDate ? `${dateOnly(job.installDate)}, ${job.installDateConfirmed ? 'confirmed with the customer' : 'not confirmed with the customer yet'}` : 'Not booked yet',
     },
     {
+      // A day that is set is an intention. The delivery is settled once the goods are with the customer.
       key: 'delivery',
       label: 'Delivery',
-      done: delivery === 'PICKUP' || (delivery === 'DELIVERY' && !!job.deliveryEta),
-      detail:
-        delivery === 'PICKUP'
-          ? DELIVERY_MODE_LABEL.PICKUP
-          : delivery === 'DELIVERY'
-            ? job.deliveryEta
-              ? `Expected on site ${dateOnly(job.deliveryEta)}`
-              : 'To be delivered, day not known yet'
-            : 'Not arranged yet',
+      done: deliveryDone(delivery) || job.closed === 'DONE',
+      detail: deliveryWords(delivery, job),
     },
     job.supply
       ? job.closed
         ? // What a closed job would still have to order is nothing anybody orders.
           { key: 'purchase', label: 'Goods', done: true, detail: job.closed === 'DONE' ? 'Settled when the job was marked done' : 'Released when the order was cancelled' }
         : {
-            // Settled once everything the job needs is here: that is what the electrician and the customer wait for.
+            // Settled once everything the job needs is here, at a warehouse or with the customer: that is what the booking waits for.
             key: 'purchase',
             label: 'Goods',
             done: supplyState(job.supply) === 'ARRIVED',
@@ -243,7 +286,7 @@ export interface OpsTodo {
 /**
  * What operations has to do for a job now, in the order it is best done, what is urgent first; then
  * what is being waited for. Things that cannot be done yet are left out or shown as waiting: the
- * electrician and the date until the goods are here. After the installation the certificate of
+ * electrician and the date until the goods are here, and the delivery to the customer as well. After the installation the certificate of
  * compliance and the balance run side by side: neither waits for the other. So a job the balance
  * has closed keeps what is still open on it: the certificate, the rebate, an approval or a
  * platform nobody recorded, and who did the installation.
@@ -271,9 +314,12 @@ export function opsTodo(facts: OpsTodoFacts): OpsTodo[] {
 
   if (stage === 'IN_PROGRESS') {
     const supply = job.supply ? supplyState(job.supply) : null;
+    // Once the day is over, saying that it is done is the first thing: it settles the delivery with it.
+    const overSince = job.installDate && today > job.installDate ? job.installDate : null;
+    if (overSince) now('jobDone', installed(overSince), true);
     if (supply === 'UNLISTED') now('list', { title: 'List what the job needs', detail: 'Everything on the quote: goods, work and fees.' });
     if (supply === 'TO_CHECK') now('list', { title: 'Check the list against the quote', detail: 'Until then nothing can be ordered and nobody booked.' });
-    if (supply === 'TO_ORDER' || (!job.supply && open('purchase'))) now('purchase', { title: 'Order the goods', detail: record('purchase') });
+    if (supply === 'TO_ORDER' || (!job.supply && open('purchase'))) now('purchase', { title: job.supply ? 'Order the goods or bring them over' : 'Order the goods', detail: record('purchase') });
     if (supply === 'ORDERED') {
       const undated = over(waits.goodsDay);
       if (waits.goodsExpectedOn && today > waits.goodsExpectedOn) now('purchase', { title: 'Ask the supplier where the goods are', detail: `Expected ${dateOnly(waits.goodsExpectedOn)}. Enter the new day on the purchase order.` }, true);
@@ -281,7 +327,8 @@ export function opsTodo(facts: OpsTodoFacts): OpsTodo[] {
       else waiting('purchase', { title: 'The goods', detail: record('purchase') });
     }
     approvalAndPlatform();
-    if (open('delivery')) now('delivery', { title: 'Arrange how the equipment gets there', detail: record('delivery') });
+    // While the goods are still to come there is nothing to bring to the customer.
+    if (supply === null || supply === 'ARRIVED') delivery();
     if (supply === null || supply === 'ARRIVED') {
       if (open('installer')) now('installer', { title: 'Choose the electrician' });
       if (!job.installDate) now('installDate', { title: 'Book the installation date' });
@@ -297,10 +344,10 @@ export function opsTodo(facts: OpsTodoFacts): OpsTodo[] {
         } else now('confirmDate', { title: 'Confirm the date with the customer', detail: dateOnly(job.installDate) }, due(job.installDate));
       }
       // A customer who has agreed knows the date: nothing more is to be sent, unless they were told of a delivery that has changed.
-      else if (!open('delivery') && facts.datesEmail === 'DELIVERY_MOVED') now('tellDates', { title: 'Tell the customer the delivery has changed', detail: 'The dates e-mail they were sent says otherwise.' });
+      else if (deliveryArranged(deliveryState(job)) && facts.datesEmail === 'DELIVERY_MOVED') now('tellDates', { title: 'Tell the customer the delivery has changed', detail: 'The dates e-mail they were sent says otherwise.' });
     }
-    // On the day itself the job is being done. From the day after, saying so is overdue.
-    if (job.installDate && due(job.installDate)) now('jobDone', { title: 'Mark the job as done', detail: `Booked for ${dateOnly(job.installDate)}. Press “Job done” at the top once it is finished.` }, today > job.installDate);
+    // On the day itself the job is being done.
+    if (job.installDate && !overSince && due(job.installDate)) now('jobDone', installed(job.installDate));
   } else {
     // After the installation. The balance closes the job, and closes nothing else: what is still open then stays on the list.
     approvalAndPlatform();
@@ -321,6 +368,20 @@ export function opsTodo(facts: OpsTodoFacts): OpsTodo[] {
   }
   const rank = { URGENT: 0, NOW: 1, WAITING: 2 };
   return out.sort((a, b) => rank[a.state] - rank[b.state]);
+
+  function installed(day: Date): Words {
+    return { title: 'Mark the installation as done', detail: `Booked for ${dateOnly(day)}. Press “Installation done” at the top once it is finished.` };
+  }
+
+  /** The goods are at a warehouse: they are brought to the customer, on a day, and somebody says that they are there. */
+  function delivery(): void {
+    const state = deliveryState(job);
+    if (deliveryDone(state)) return;
+    if (state !== 'PLANNED') return void now('delivery', { title: state === 'OPEN' ? 'Arrange the delivery to the customer' : 'Set the day of the delivery', detail: job.supply ? supplyDetail(job.supply) : '' });
+    const day = job.deliveryEta!;
+    if (today < day) waiting('delivery', { title: 'The delivery to the customer', detail: `On ${dateOnly(day)}` });
+    else now('delivery', { title: 'Say that the equipment was delivered', detail: today > day ? `It was to be there on ${dateOnly(day)}. Mark it as delivered, or enter the new day.` : 'It is to be there today.' }, today > day);
+  }
 
   /** The approval and the certificates' platform stand on their own, before the installation and after it. */
   function approvalAndPlatform(): void {

@@ -182,7 +182,7 @@ export async function opsWorkbench(ctx: Ctx): Promise<Workbench> {
 const SALES_SELECT = {
   ...ROW_SELECT,
   ...NEXT_SELECT,
-  opsJob: { select: { supplyTracked: true, purchaseStatus: true, installerId: true, installDate: true, installDateConfirmedAt: true, deliveryMode: true, deliveryEta: true, balanceAskedCents: true, balanceChaseAskedAt: true, balancePaidSaidAt: true } },
+  opsJob: { select: STATUS_SELECT.opsJob.select },
 } satisfies Prisma.OrderSelect;
 
 /** What an order that waits has planned for a later day: a reminder, or the next follow-up. */
@@ -328,7 +328,7 @@ export async function businessOverview(ctx: Ctx): Promise<BusinessOverview> {
     const why: WorkAction[] = [];
     if (status.late) why.push({ key: 'late', urgent: true, title: status.overdue, detail: status.detail });
     if (o.opsJob && o.sideState === 'NONE' && isWithOperations(o.stage)) {
-      const waits = jobWaits({ order: o, job: o.opsJob, notices: [], awaited: null }, operations, timeZone);
+      const waits = jobWaits({ order: o, job: o.opsJob, supply: null, notices: [], awaited: null }, operations, timeZone);
       const approval = waitOver(waits.approval, today);
       const rebate = waitOver(waits.rebate, today);
       if (approval) why.push({ key: 'approval', urgent: true, title: 'The connection approval has not come in time', detail: `Applied for on ${dateOnly(approval.since)}` });

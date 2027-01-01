@@ -5,9 +5,10 @@ import { pageLanguage, retell, t } from '#i18n';
 import { BillsCard, BriefCard, SummaryCard } from '@/components/assistant';
 import { ActionButton } from '@/components/client';
 import { CorrectDepositModal } from '@/components/deposit-correction';
+import { RefreshSoon } from '@/components/refresh-soon';
 import { Badge, Card, CardBody, CardHeader, Dl, LinkButton } from '@/components/ui';
 import { fmtDateTime, formatDateOnly } from '@/lib/fmt';
-import { writeBriefAction } from '../../../orders/[id]/actions';
+import { summariseAction, writeBriefAction } from '../../../orders/[id]/actions';
 import { hasRebateAction } from '../../actions';
 import type { OpsOrder } from './order';
 
@@ -52,7 +53,9 @@ export async function CustomerTab({ o }: { o: OpsOrder }) {
             <OpsBrief o={o} />
           </>
         )}
-        <SummaryCard summary={summary} available={false} />
+        {/* Operations read it to decide, so it is there as soon as it is written. */}
+        {summary?.onItsWay && <RefreshSoon />}
+        <SummaryCard summary={summary} available={assistantConfigured()} write={o.arranges ? summariseAction.bind(null, order.id) : undefined} orderId={order.id} />
         <Card>
           <CardHeader title={t('Checklist at the time of the push')} description={t('Submission {version}, pushed {date}', { version: latest.version, date: fmtDateTime(latest.pushedAt) })} />
           <ul className="divide-y divide-slate-100">

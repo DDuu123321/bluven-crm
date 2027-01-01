@@ -8,7 +8,7 @@ const MOVED: [name: string, tab: string][] = [
   ['mail', 'email'],
   ['notices', 'email'],
   ['equipment', 'goods'],
-  ['cost', 'goods'],
+  ['cost', 'cost'],
   ['documents', 'documents'],
   ['folder-', 'documents'],
 ];

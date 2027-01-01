@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { can, listOpenNeeds, listSuppliers } from '@bluven/core';
+import { can, listOpenNeeds, listSuppliers, listWarehouses, warehouseFor } from '@bluven/core';
 import { rich, t } from '#i18n';
 import { ActionForm, FieldError, FormMessage, SubmitButton } from '@/components/client';
 import { RecordCell } from '@/components/record-cells';
@@ -8,6 +8,7 @@ import { Card, CardBody, CardHeader, EmptyState, Input, Label, LinkButton, PageH
 import { inputDate } from '@/lib/fmt';
 import { pageTitle, requireSession } from '@/lib/session';
 import { createPurchaseOrderAction } from '../../actions';
+import { ShipToField } from '../ship-to';
 
 export const generateMetadata = pageTitle('Enter a purchase order');
 
@@ -20,7 +21,11 @@ export default async function NewPurchaseOrderPage({ searchParams }: { searchPar
   // Ticked on the list of what is to order, or everything one job still needs.
   const tickedNeeds = new Set(many(sp.need));
   const tickedJobs = new Set(many(sp.order));
-  const [suppliers, needs] = await Promise.all([listSuppliers(ctx.db), listOpenNeeds(ctx)]);
+  const [suppliers, needs, warehouses] = await Promise.all([listSuppliers(ctx.db), listOpenNeeds(ctx), listWarehouses(ctx.db)]);
+  const ticked = needs.filter((n) => !n.blocked && (tickedNeeds.has(n.needId) || tickedJobs.has(n.orderId)));
+  // Where the goods go, to begin with: the warehouse of the jobs that are ticked, where that is one and the same, or the only one there is.
+  const places = new Set(ticked.map((n) => warehouseFor(warehouses, n.state)?.id ?? ''));
+  const shipTo = places.size === 1 ? [...places][0]! : places.size === 0 && warehouses.length === 1 ? warehouses[0]!.id : '';
 
   return (
     <>
@@ -90,6 +95,7 @@ export default async function NewPurchaseOrderPage({ searchParams }: { searchPar
                   <p className="mt-1 text-xs text-slate-500">{t('The day the supplier gives. The jobs that wait for these goods show it, and so does the salesperson’s view of them.')}</p>
                   <FieldError name="expectedOn" />
                 </div>
+                <ShipToField id="po-ship-to" warehouses={warehouses} value={shipTo} />
                 <div>
                   <Label htmlFor="po-note" optional>
                     {t('Note')}
@@ -114,7 +120,7 @@ export default async function NewPurchaseOrderPage({ searchParams }: { searchPar
                         name="needIds"
                         value={n.needId}
                         disabled={n.blocked !== null}
-                        defaultChecked={!n.blocked && (tickedNeeds.has(n.needId) || tickedJobs.has(n.orderId))}
+                        defaultChecked={ticked.includes(n)}
                         aria-label={`${n.orderNo}: ${n.missing} × ${n.equipment}`}
                         className="size-4 rounded border-slate-300 accent-brand-600 disabled:cursor-not-allowed disabled:opacity-60"
                       />

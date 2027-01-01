@@ -6,17 +6,20 @@ import {
   ValidationError,
   addActivity,
   acceptQuoteInTx,
+  applyQuoteReading,
   archiveContractInTx,
   attachStaged,
   audit,
   cleanupStaged,
   createGatewayDeposit,
+  designPartsOf,
   editBlockReason,
   finishImage,
   formatCents,
   getConfig,
   inTx,
   isManager,
+  keepDesignEquipment,
   loadOrderState,
   localDateString,
   lockOrder,
@@ -30,15 +33,19 @@ import {
   orderHref,
   parseDateOnly,
   requireWorkableOrder,
+  setSourcedPropertyFields,
   stageUpload,
   syncOrderStage,
+  takeInComponents,
   tellOfGatewayPayment,
   upsertPylonQuote,
   withJobLock,
   type Ctx,
   type OrderState,
+  type PylonComponent,
   type StagedFile,
 } from '@bluven/core';
+import { compareBillsAgain } from '../ai/bills';
 import { PylonApiError, parsePylonProjectRef, pylonProjectUrl, type PylonApi, type PylonDesign, type PylonProject } from './client';
 
 type Json = Record<string, unknown>;
@@ -199,7 +206,7 @@ async function writeProjectLink(ctx: Ctx, orderId: string, projectId: string, ur
     if (!order.pylonProjectUrl && safeUrl) await ctx.db.order.update({ where: { id: orderId }, data: { pylonProjectUrl: safeUrl } });
     return false;
   }
-  await ctx.db.order.update({ where: { id: orderId }, data: { pylonProjectId: projectId, pylonProjectUrl: safeUrl ?? pylonProjectUrl(projectId), pylonSyncedAt: null } });
+  await ctx.db.order.update({ where: { id: orderId }, data: { pylonProjectId: projectId, pylonProjectUrl: safeUrl ?? pylonProjectUrl(projectId), pylonSyncedAt: null, siteAddress: Prisma.DbNull } });
   // A project in Pylon means that the design has started, whoever started it.
   await inTx(ctx.db, async (tx) => {
     await lockOrder(tx, orderId);
@@ -239,6 +246,9 @@ async function linkProject(ctx: Ctx, api: PylonApi | null, orderId: string, ev: 
   if (order.pylonProjectId === ev.projectId && !order.pylonSyncedAt) await syncPylonProject(ctx, api, orderId);
 }
 
+/** The address of the site as the project has it, kept on the order to be confirmed for the property. Empty when Pylon has none: it was looked at. */
+const addressOnOrder = (project: PylonProject) => ({ siteAddress: (project.address ?? {}) as Prisma.InputJsonObject });
+
 function needApi(api: PylonApi | null): PylonApi {
   if (!api) throw new PylonApiError('The Pylon API token is not configured.', null, true);
   return api;
@@ -258,6 +268,7 @@ function quoteData(design: PylonDesign) {
     depositCents: design.depositCents,
     currency: design.currency,
     webProposalUrl: design.webProposalUrl && /^https:\/\//.test(design.webProposalUrl) ? design.webProposalUrl : null,
+    equipment: design.equipment ?? null,
   };
 }
 
@@ -278,6 +289,7 @@ async function handleProject(ctx: Ctx, api: PylonApi | null, ev: ParsedEvent): P
   if (ev.name !== 'solar_projects.updated' || !api || !ev.projectId) return { status: 'PROCESSED', note: 'Project linked.', orderId };
 
   const project = await api.getSolarProject(ev.projectId);
+  await ctx.db.order.updateMany({ where: { id: orderId, pylonProjectId: project.id }, data: addressOnOrder(project) });
   // Signed on the web: the signed copy is archived. That normally happens through its own event;
   // doing it here as well covers the case where that event was missed.
   if (project.hasEsignature) {
@@ -643,8 +655,11 @@ export async function syncPylonProject(ctx: Ctx, api: PylonApi, orderId: string)
     result.designs++;
     const outcome = await inTx(ctx.db, async (tx) => {
       const order = await lockedOrder(tx, orderId);
-      // A closed order, or one that operations has, keeps the quotes it had.
-      if (editBlockReason(order)) return null;
+      // A closed order, or one that operations has, keeps the quotes it had. What the design says of their equipment is what operations need.
+      if (editBlockReason(order)) {
+        if ((await keepDesignEquipment(tx, orderId, quoteData(design))) && (await tx.jobEquipment.count({ where: { orderId } })) === 0) await applyQuoteReading(tx, ctx, orderId);
+        return null;
+      }
       return (await upsertPylonQuote(tx, ctx, order, quoteData(design))).outcome;
     });
     if (outcome && outcome !== 'unchanged') result.quotesChanged++;
@@ -652,34 +667,71 @@ export async function syncPylonProject(ctx: Ctx, api: PylonApi, orderId: string)
 
   result.signature = await archiveSignatureIfMissing(ctx, api, orderId, project);
 
+  const { site } = project;
   result.filled = await inTx(ctx.db, async (tx) => {
     const order = await lockedOrder(tx, orderId);
     if (editBlockReason(order)) return [];
-    const property = await tx.property.findUniqueOrThrow({ where: { id: order.propertyId } });
-    const nmi = (project.site.nmi ?? '').replace(/\s+/g, '').toUpperCase();
-    const fill: { nmi?: string; retailer?: string; phase?: string } = {};
-    if (!property.nmi && /^[A-Z0-9]{10,11}$/.test(nmi)) fill.nmi = nmi;
-    if (!property.retailer && project.site.retailer) fill.retailer = project.site.retailer.trim().slice(0, 100);
-    if (!property.phase && project.site.phases) fill.phase = project.site.phases === 'one' ? 'Single phase' : 'Three phase';
-    const fields = Object.keys(fill);
-    if (!fields.length) return [];
-    await tx.property.update({ where: { id: property.id }, data: fill });
-    await audit(tx, ctx, {
-      action: 'property.update',
-      entityType: 'Property',
-      entityId: property.id,
-      orderId,
-      customerId: order.customerId,
-      summary: `${order.orderNo}: property details filled in from Pylon (${fields.join(', ')})`,
-      before: Object.fromEntries(fields.map((f) => [f, ''])),
-      after: fill,
-      meta: { source: 'pylon', pylonProjectId: project.id },
-    });
-    return fields;
+    const phase = site.phases && { one: 'Single phase', two: 'Two phase', three: 'Three phase' }[site.phases];
+    const values = { nmi: site.nmi, retailer: site.retailer, phase, roofType: site.roofType, storeys: site.storeys, propertyType: site.commercial ? 'Commercial' : null };
+    const known = Object.fromEntries(Object.entries(values).filter((v): v is [string, string] => !!v[1]));
+    return setSourcedPropertyFields(tx, ctx, order, known, { source: 'pylon' }, { onlyEmpty: true });
   });
 
-  await ctx.db.order.update({ where: { id: orderId }, data: { pylonSyncedAt: nowOf(ctx) } });
+  await ctx.db.order.update({ where: { id: orderId }, data: { pylonSyncedAt: nowOf(ctx), ...addressOnOrder(project) } });
+  // The address of the site says more now, and with it whether the bills are for this house.
+  await compareBillsAgain(ctx, orderId);
   return result;
+}
+
+/**
+ * Reads the projects of running orders that nobody has read in full since they were linked, or
+ * since the CRM learned to take the address and the equipment from them. The latest orders first,
+ * a few at a time. A project that cannot be read is not asked for again until an event of it comes
+ * in; while Pylon cannot be reached, all of them wait.
+ */
+export async function readUnreadProjects(ctx: Ctx, api: PylonApi, limit = 3): Promise<{ read: number }> {
+  const waiting = await ctx.db.order.findMany({
+    where: { pylonProjectId: { not: null }, siteAddress: { equals: Prisma.DbNull }, sideState: { in: ['NONE', 'ON_HOLD'] }, stage: { not: 'COMPLETED' } },
+    orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
+    take: limit,
+    select: { id: true },
+  });
+  let read = 0;
+  for (const { id } of waiting) {
+    try {
+      await syncPylonProject(ctx, api, id);
+      read++;
+    } catch (e) {
+      if (e instanceof PylonApiError && e.retryable) break;
+      await ctx.db.order.updateMany({ where: { id, siteAddress: { equals: Prisma.DbNull } }, data: { siteAddress: {} } });
+      console.error(`[pylon] the project of order ${id} could not be read`, e);
+    }
+  }
+  return { read };
+}
+
+/**
+ * Takes the equipment of the designs the CRM has read into the catalogue, where it is not there
+ * yet: each component with the name, the maker and the model Pylon has for it, or as the design
+ * calls it where Pylon has no more. What cannot be asked for just now waits for the next time.
+ */
+export async function takeInDesignEquipment(ctx: Ctx, api: PylonApi | null, limit = 20): Promise<{ added: string[]; recognised: string[] }> {
+  const rows = await ctx.db.$queryRaw<{ part: unknown }[]>(Prisma.sql`
+    SELECT DISTINCT ON (p."part"->>'sku') p."part"
+    FROM "Quote" q CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(q."equipment") = 'array' THEN q."equipment" ELSE '[]'::jsonb END) AS p("part")
+    WHERE NOT EXISTS (SELECT 1 FROM "Equipment" e WHERE e."pylonSku" = p."part"->>'sku')
+    ORDER BY p."part"->>'sku', q."createdAt" DESC
+    LIMIT ${limit}`);
+  const found: PylonComponent[] = [];
+  for (const part of designPartsOf(rows.map((r) => r.part)) ?? []) {
+    try {
+      found.push((await api?.getComponent(part)) ?? { sku: part.sku, kind: part.kind, name: part.description, brand: '', model: '' });
+    } catch (e) {
+      if (!(e instanceof PylonApiError)) throw e;
+      break;
+    }
+  }
+  return takeInComponents(ctx, found);
 }
 
 export interface PylonProjectPreview {

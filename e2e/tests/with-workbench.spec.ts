@@ -92,18 +92,19 @@ test('a salesperson starts on the workbench: a lead to open, and an order that w
   await expect(planned.getByText(/Planned: Call back about the roof, /)).toBeVisible();
 
   // The numbers above the lists count the orders at each step of the line, every step in its
-  // place whether an order stands at it or not. A number narrows both lists to its step.
+  // place whether an order stands at it or not. Under them stand the statuses of the orders. A
+  // number narrows both lists, and the statuses, to its step.
   const steps = page.getByRole('navigation', { name: 'Orders by step' });
   for (const [i, name] of ['Everything', 'Proposal', 'Deposit', 'Handover', 'Goods', 'Installation', 'Balance'].entries()) await expect(steps.getByRole('link').nth(i)).toHaveAccessibleName(new RegExp(`^${name}: \\d`));
   const strip = page.getByRole('navigation', { name: 'Orders by status' });
-  await expect(strip).toHaveCount(0);
+  await expect(strip.getByRole('link', { name: /^Qualifying/ })).toBeVisible();
   await steps.getByRole('link', { name: /^Proposal: / }).click();
   await expect(page).toHaveURL(/\/work\?at=PROPOSAL$/);
   await expect(steps.getByRole('link', { name: /^Proposal: / })).toHaveAttribute('aria-current', 'true');
   await expect(row(waiting(page), 'Wanda Waiting')).toBeVisible();
-  // Under the step stand its statuses, and one of them narrows the lists further.
+  // One of its statuses narrows the lists further.
   await strip.getByRole('link', { name: /^Qualifying/ }).click();
-  await expect(page).toHaveURL(/\/work\?status=FOLLOW_UP$/);
+  await expect(page).toHaveURL(/\/work\?at=PROPOSAL&status=FOLLOW_UP$/);
   await expect(strip.getByRole('link', { name: /^Qualifying/ })).toHaveAttribute('aria-current', 'true');
   await expect(steps.getByRole('link', { name: /^Proposal: / })).toHaveAttribute('aria-current', 'true');
   await expect(row(waiting(page), 'Wanda Waiting')).toBeVisible();
@@ -114,7 +115,10 @@ test('a salesperson starts on the workbench: a lead to open, and an order that w
   await expect(page).toHaveURL(/\/work\?at=PROPOSAL$/);
   await steps.getByRole('link', { name: /^Everything: / }).click();
   await expect(page).toHaveURL(/\/work$/);
-  await expect(strip).toHaveCount(0);
+  // A status narrows by itself too, without a step.
+  await strip.getByRole('link', { name: /^Qualifying/ }).click();
+  await expect(page).toHaveURL(/\/work\?status=FOLLOW_UP$/);
+  await expect(row(waiting(page), 'Wanda Waiting')).toBeVisible();
   await context.close();
 });
 
@@ -161,7 +165,7 @@ test('operations start on the workbench: an order to accept, then what its job a
   const accept = page.getByRole('dialog');
   await accept.getByLabel(/The deposit of .+ has arrived in the account/).check();
   await accept.getByRole('button', { name: 'Accept order' }).click();
-  await expectStage(page, 'List to check');
+  await expectStage(page, 'Not ordered yet');
 
   // The job's own page says on its lines what there is to do. The workbench says the same, the first thing first.
   const asked = (await page.locator('#job [data-todo="NOW"]').allInnerTexts()).map((text) => text.trim());
@@ -264,7 +268,7 @@ test('the workbench is a board too: a column for each milestone, the orders in i
   await expect(wandas.getByRole('link')).toHaveAttribute('href', /^\/orders\/ord_\w+$/);
   // An order that is with operations stays on the salesperson's board, further along the line.
   const goods = column(board(alex.page), 'Goods');
-  await expect(goods.getByRole('link', { name: /^List to check/ })).toBeVisible();
+  await expect(goods.getByRole('link', { name: /^Not ordered yet/ })).toBeVisible();
   await expect(card(goods, 'Olga Opsdesk').getByRole('link')).toHaveAttribute('href', new RegExp(`^/orders/${olgaId}`));
   await shot(alex.page, '90-workbench-board');
 
@@ -322,7 +326,7 @@ test('the workbench is a board too: a column for each milestone, the orders in i
   expect((await columnNames(zh)).slice(0, 6)).toEqual(['方案', '定金', '交接', '货', '安装', '尾款']);
   await expect(column(zh, '方案').getByRole('link', { name: /^了解需求/ })).toBeVisible();
   await expect(card(column(zh, '方案'), 'Wanda Waiting').getByText(/已安排：Call back about the roof，/)).toBeVisible();
-  await expect(column(zh, '货').getByRole('link', { name: /^清单待核对/ })).toBeVisible();
+  await expect(column(zh, '货').getByRole('link', { name: /^未订货/ })).toBeVisible();
   await context.close();
 });
 

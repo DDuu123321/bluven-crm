@@ -6,7 +6,6 @@ import { actorId, inTx, nowOf, type Ctx } from '../context';
 import {
   AU_STATES,
   DEFAULT_WAIT_LIMITS,
-  DELIVERY_MODE_LABEL,
   NOTICE_FIELDS,
   NOTICE_KINDS,
   NOTICE_KIND_LABEL,
@@ -14,6 +13,7 @@ import {
   WAIT_DAYS_MIN,
   WAIT_KEYS,
   can,
+  deliveryState,
   fillTemplate,
   formatAddress,
   formatDateOnly,
@@ -22,6 +22,7 @@ import {
   unknownTemplateFields,
   type NoticeField,
   type NoticeKind,
+  type OpsJobFacts,
   type WaitKey,
   type WaitLimits,
 } from '../domain';
@@ -37,6 +38,7 @@ export interface StateText {
 import { ConflictError, FieldErrors, ForbiddenError, NotFoundError } from '../errors';
 import { newId } from '../ids';
 import { audit } from './audit';
+import { supplyOfJob } from './supply';
 
 export interface NoticeText {
   /** Off: nothing of this kind is sent. */
@@ -369,12 +371,7 @@ export async function queueNotice(tx: Tx, ctx: Ctx, orderId: string, kind: Notic
   // The welcome can differ from state to state; the others read the same everywhere.
   const text = kind === 'WELCOME' ? welcomeTextFor(settings, order.property.state) : settings.notices[kind];
   const job = order.opsJob;
-  const delivery =
-    job?.deliveryMode === 'PICKUP'
-      ? 'Your installer brings the equipment on the day.'
-      : job?.deliveryMode === 'DELIVERY' && job.deliveryEta
-        ? `Your equipment is expected to arrive on ${formatDateOnly(job.deliveryEta)}.`
-        : '';
+  const delivery = job ? deliverySentence({ supply: await supplyOfJob(tx, job), deliveryMode: job.deliveryMode, deliveryEta: job.deliveryEta, deliveredOn: job.deliveredOn }) : '';
   const values: Partial<Record<NoticeField, string>> = {
     first_name: order.customer.firstName,
     full_name: fullName(order.customer),
@@ -550,9 +547,18 @@ export async function retryNotice(ctx: Ctx, input: { noticeId: string }): Promis
   });
 }
 
-/** What the dates e-mail would say about the equipment, for showing before it is sent. */
-export function describeDelivery(job: { deliveryMode: string | null; deliveryEta: Date | null }): string {
-  if (job.deliveryMode === 'PICKUP') return DELIVERY_MODE_LABEL.PICKUP;
-  if (job.deliveryMode === 'DELIVERY') return job.deliveryEta ? `Delivered to the site, expected ${formatDateOnly(job.deliveryEta)}` : 'Delivered to the site, day not known yet';
-  return 'Not arranged yet';
+/** What the dates e-mail says about the equipment. Empty while nobody has arranged how it gets there. */
+export function deliverySentence(job: Pick<OpsJobFacts, 'supply' | 'deliveryMode' | 'deliveryEta' | 'deliveredOn'>): string {
+  switch (deliveryState(job)) {
+    // Whatever is still needed comes with the installer: there is nothing for the customer to take in.
+    case 'NOTHING':
+    case 'PICKUP':
+      return 'Your installer brings the equipment on the day.';
+    case 'DELIVERED':
+      return 'Your equipment has been delivered.';
+    case 'PLANNED':
+      return `Your equipment is expected to arrive on ${formatDateOnly(job.deliveryEta!)}.`;
+    default:
+      return '';
+  }
 }

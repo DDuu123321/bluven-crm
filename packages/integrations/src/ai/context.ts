@@ -287,7 +287,7 @@ export async function buildOrderContext(db: Db, orderId: string): Promise<OrderC
     block('After the hand-over', [
       o.handedOverAt ? `Operations accepted the order on ${formatDate(o.handedOverAt, tz)}.` : null,
       o.handedOverAt && !rebateApplies(o.hasRebate) ? 'This job comes without a rebate.' : null,
-      o.jobDoneAt ? `Job done on ${formatDate(o.jobDoneAt, tz)}.` : null,
+      o.jobDoneAt ? `Installation done on ${formatDate(o.jobDoneAt, tz)}.` : null,
       o.completedAt ? `Final payment received${o.opsJob && o.opsJob.finalAmountCents !== null ? ` (${formatCents(o.opsJob.finalAmountCents)})` : ''}: job closed on ${formatDate(o.completedAt, tz)}.` : null,
     ]),
     block(

@@ -2,9 +2,9 @@
 // shelf, or makes a job want some, ends by calling keepStockForJobs for the items it touched: the
 // goods lines of jobs being arranged that still have units to order take what is free, the job
 // accepted first before the others. So nobody has to look at the shelves before ordering, and
-// what the purchasing page lists as still to order is what has to be bought. A line a person has
-// taken into their own hands (`stockByHand`) is left alone, and so is a job whose list is still
-// to be checked against the quote.
+// what the purchasing page lists as still to order is what has to be bought. That begins as soon as
+// a job has a list: what is in stock for it is seen while the list is still to be checked against
+// the quote. A line a person has taken into their own hands (`stockByHand`) is left alone.
 //
 // The other way round: when a shelf holds fewer than were kept (an arrival marked by mistake, or
 // a count whose taker says the goods are not on a site either), giveBackKeptStock takes kept
@@ -18,8 +18,8 @@ import { lockItems, lockJobs, noteOnJobs, times, type JobNote } from './joblist'
 import { notifyRoles } from './notify';
 import { OPEN_JOB, jobLines, jobSupplies, loadStockBalances, supplyStates } from './supply';
 
-/** The jobs the CRM keeps stock for: being arranged, following their list, and the list checked. */
-const SERVED = { stage: 'IN_PROGRESS', sideState: 'NONE', opsJob: { is: { supplyTracked: true, listCheckDue: false } } } as const;
+/** The jobs the CRM keeps stock for: being arranged, and following their list. */
+const SERVED = { stage: 'IN_PROGRESS', sideState: 'NONE', opsJob: { is: { supplyTracked: true } } } as const;
 
 export interface KeptForJobs {
   /** How many jobs got something. */
@@ -35,11 +35,11 @@ const idsOf = (ids: Iterable<string | null | undefined>): string[] => [...new Se
 async function freeUnitsOf(db: DbOrTx, items: readonly string[]): Promise<(FreeUnits & { warehouse: string })[]> {
   const balances = await loadStockBalances(db, { equipmentIds: items });
   if (![...balances.values()].some((b) => b.free > 0)) return [];
-  const warehouses = await db.warehouse.findMany({ where: { isActive: true }, select: { id: true, name: true, state: true }, orderBy: [{ name: 'asc' }, { id: 'asc' }] });
+  const warehouses = await db.warehouse.findMany({ where: { isActive: true }, select: { id: true, name: true, states: true }, orderBy: [{ name: 'asc' }, { id: 'asc' }] });
   return warehouses.flatMap((w) =>
     items.flatMap((equipmentId) => {
       const free = balances.get(stockKey(equipmentId, w.id))?.free ?? 0;
-      return free > 0 ? [{ equipmentId, warehouseId: w.id, warehouse: w.name, state: w.state, free }] : [];
+      return free > 0 ? [{ equipmentId, warehouseId: w.id, warehouse: w.name, states: w.states, free }] : [];
     }),
   );
 }
@@ -70,7 +70,7 @@ async function waitingLines(db: DbOrTx, items: readonly string[], among?: readon
  * taken in. Each job is told on its timeline, by the system; one that can be booked from this
  * moment says so, and operations is told. Nothing here is passed on to the caller as an error: the
  * step that led here is done, and the jobs are served the next time something moves these items,
- * or from the purchasing page.
+ * or a few minutes later by the background process.
  */
 export async function keepStockForJobs(ctx: Ctx, equipmentIds: Iterable<string | null | undefined>): Promise<KeptForJobs> {
   const items = idsOf(equipmentIds);
@@ -112,25 +112,10 @@ export async function keepStockForJobs(ctx: Ctx, equipmentIds: Iterable<string |
   }
 }
 
-/** Every item some job waits for. For the step on the purchasing page that serves all of them at once. */
+/** Every item some job waits for, for the background process, which serves all of them at once. */
 export async function itemsWaitedFor(db: DbOrTx): Promise<string[]> {
   const rows = await db.jobEquipment.findMany({ where: { kind: 'GOODS', stockByHand: false, equipmentId: { not: null }, order: SERVED }, select: { equipmentId: true }, distinct: ['equipmentId'] });
   return idsOf(rows.map((r) => r.equipmentId));
-}
-
-/**
- * What keepStockForJobs would keep today, over every item some job waits for. The purchasing page
- * offers the step while this is not nothing: free stock stands beside jobs that wait for it only
- * for stock and jobs from before the CRM kept stock by itself, or after a step that did not get
- * that far.
- */
-export async function stockToKeep(db: DbOrTx): Promise<KeptForJobs> {
-  const items = await itemsWaitedFor(db);
-  if (items.length === 0) return NOTHING;
-  const free = await freeUnitsOf(db, items);
-  if (free.length === 0) return NOTHING;
-  const kept = keepFreeStock(await waitingLines(db, items), free);
-  return { jobs: new Set(kept.map((k) => k.orderId)).size, units: kept.reduce((sum, k) => sum + k.quantity, 0) };
 }
 
 /**

@@ -18,7 +18,11 @@ const job = (more: Partial<JobStatusFacts> = {}): JobStatusFacts => ({
   goodsSettled: true,
   goodsExpectedOn: null,
   goodsFirstExpectedOn: null,
+  goodsToCustomer: false,
+  goodsFromOurs: false,
   goodsDay: null,
+  delivery: 'DELIVERED',
+  deliveryOn: null,
   installerChosen: true,
   installDate: null,
   installDateConfirmed: false,
@@ -203,7 +207,7 @@ describe('what comes next on an order, in the list of orders', () => {
 
 describe('what operations has to do for a job, on the workbench', () => {
   const todo: OpsTodo[] = [
-    { key: 'jobDone', state: 'URGENT', title: 'Mark the job as done', detail: 'The installation day has passed.' },
+    { key: 'jobDone', state: 'URGENT', title: 'Mark the installation as done', detail: 'The installation day has passed.' },
     { key: 'ca', state: 'NOW', title: 'Apply for the connection', detail: '' },
     { key: 'purchase', state: 'WAITING', title: 'Goods on order', detail: 'Expected 20 Nov 2026' },
   ];
@@ -211,7 +215,7 @@ describe('what operations has to do for a job, on the workbench', () => {
   it('is the list of its own page: what is theirs as things to do, the rest as what is waited for', () => {
     expect(opsWork(todo, false)).toEqual({
       actions: [
-        { key: 'jobDone', urgent: true, title: 'Mark the job as done', detail: 'The installation day has passed.' },
+        { key: 'jobDone', urgent: true, title: 'Mark the installation as done', detail: 'The installation day has passed.' },
         { key: 'ca', urgent: false, title: 'Apply for the connection', detail: '' },
       ],
       waitingFor: ['Goods on order'],
@@ -300,7 +304,7 @@ describe('a workbench', () => {
     expect(bench.counts).toEqual([
       { key: 'FOLLOW_UP', label: 'Qualifying', count: 1, late: 0 },
       { key: 'PROPOSAL_SENT', label: 'Proposal sent', count: 1, late: 0 },
-      { key: 'WAITING_FOR_GOODS', label: 'Waiting for goods', count: 2, late: 1 },
+      { key: 'TO_WAREHOUSE', label: 'On the way to the warehouse', count: 2, late: 1 },
       { key: 'BALANCE_DUE', label: 'Installed, balance due', count: 1, late: 0 },
     ]);
   });

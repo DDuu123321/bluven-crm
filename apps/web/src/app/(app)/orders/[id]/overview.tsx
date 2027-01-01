@@ -1,17 +1,11 @@
 import type { ReactNode } from 'react';
 import Link from 'next/link';
 import {
-  AU_STATES,
   BEST_TIME_LABEL,
   MAX_CONTACT_POINTS,
-  PHASES,
-  PROPERTY_FIELD_NAMES,
-  PROPERTY_TYPES,
   TIMELINE_LABEL,
-  formatAddress,
   getOrderTimeline,
   orderStatuses,
-  readFieldSources,
   requestsOf,
   taskOpensAgainByHand,
   type Ctx,
@@ -19,19 +13,21 @@ import {
   type OrderHeader,
   type getOrderTasks,
 } from '@bluven/core';
-import { assistantConfigured, getOrderBills, getOrderSummary } from '@bluven/integrations';
+import { assistantConfigured, foundAddresses, getOrderBills, getOrderSummary } from '@bluven/integrations';
 import { pageLanguage, t } from '#i18n';
 import { BillsCard, SummaryCard } from '@/components/assistant';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
+import { OpenStory } from '@/components/open-story';
 import { RequestsCard } from '@/components/requests';
 import { StandingBadge } from '@/components/status';
 import { Timeline } from '@/components/timeline';
-import { Card, CardBody, CardHeader, FilledDl, Input, Label, Select, Textarea, cx } from '@/components/ui';
+import { Card, CardBody, CardHeader, FilledDl, Input, Label, Textarea } from '@/components/ui';
 import { fmtDateTime, inputDateTime, taskWords } from '@/lib/fmt';
 import { ReminderDay } from './reminders';
 import { completeTaskAction, createTaskAction, reopenTaskAction } from '../../tasks/actions';
-import { balancePaidTaskAction, confirmEmailAction, logActivityAction, movePropertyAction, readBillAction, summariseAction, summaryHintAction, updateCustomerAction, updatePropertyAction, billValueAction } from './actions';
+import { balancePaidTaskAction, billValueAction, confirmEmailAction, logActivityAction, readBillAction, summariseAction, summaryHintAction, updateCustomerAction } from './actions';
 import { ActivityFields } from './activity-fields';
+import { PropertyCard } from './property';
 
 /**
  * The fields of a customer's phone numbers or e-mail addresses: every one on record, then empty
@@ -46,28 +42,16 @@ function contactFields(values: string[]): string[] {
 
 export async function OverviewTab({ ctx, header, tasks, editable, staff, opened }: { ctx: Ctx; header: OrderHeader; tasks: Awaited<ReturnType<typeof getOrderTasks>>; editable: boolean; staff: boolean; opened: boolean }) {
   const { order } = header;
-  const [timeline, summary, bills, requests, siblingStatuses] = await Promise.all([
+  const [timeline, summary, bills, requests, siblingStatuses, found] = await Promise.all([
     getOrderTimeline(ctx, order.id),
     getOrderSummary(ctx, order.id, pageLanguage()),
     getOrderBills(ctx, order.id, pageLanguage()),
     requestsOf(ctx, { orderId: order.id }),
     // The customer's other orders are ones this person may open: how far each is.
     orderStatuses(ctx.db, header.siblings.map((s) => s.id), new Date()),
+    editable ? foundAddresses(ctx, order.id) : [],
   ]);
   const assistant = assistantConfigured();
-  const sources = readFieldSources(order.property.fieldSources);
-  /** A property value with a mark saying it was not typed by a person, when that is the case. */
-  const sourced = (field: string, value: string) =>
-    value && sources[field] ? (
-      <span key={field}>
-        {value}{' '}
-        <span className="text-xs text-violet-700" title={sources[field].source === 'bill' ? t('Read from the electricity bill by the assistant') : t('Suggested by the assistant from the correspondence and taken over by a colleague')}>
-          · {sources[field].source === 'bill' ? t('from the bill') : t('from the summary')}
-        </span>
-      </span>
-    ) : (
-      value
-    );
   const now = new Date();
   const details = order.leadDetails as LeadDetails;
   const attribution = order.attribution as Record<string, string>;
@@ -82,20 +66,27 @@ export async function OverviewTab({ ctx, header, tasks, editable, staff, opened 
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
       <div className="space-y-4">
         <SummaryCard summary={summary} available={assistant} write={staff ? summariseAction.bind(null, order.id) : undefined} hintAction={editable ? summaryHintAction.bind(null, order.id) : undefined} orderId={order.id} />
-        {staff && opened && (
-          <Card>
-            <CardHeader title={t('Log activity')} description={t('Calls and messages are not captured automatically. Record them here so the timeline tells the whole story.')} />
-            <CardBody>
-              <ActionForm action={logActivityAction.bind(null, order.id)} className="space-y-3">
-                <ActivityFields nowLocal={inputDateTime(now)} />
-                <FormMessage />
-                <SubmitButton pendingLabel={t('Saving…')}>{t('Add to timeline')}</SubmitButton>
-              </ActionForm>
-            </CardBody>
-          </Card>
-        )}
         <Card>
-          <CardHeader title={t('Timeline')} />
+          <CardHeader
+            title={t('Timeline')}
+            actions={
+              <>
+                <OpenStory />
+                {staff && opened && (
+                  <Modal trigger={t('Log activity')} title={t('Log activity')} size="sm" variant="secondary" description={t('Calls and messages are not captured automatically. Record them here so the timeline tells the whole story.')}>
+                    <ActionForm action={logActivityAction.bind(null, order.id)} className="space-y-4">
+                      <ActivityFields nowLocal={inputDateTime(now)} />
+                      <FormMessage />
+                      <div className="flex justify-end gap-2">
+                        <CancelButton />
+                        <SubmitButton pendingLabel={t('Saving…')}>{t('Add to timeline')}</SubmitButton>
+                      </div>
+                    </ActionForm>
+                  </Modal>
+                )}
+              </>
+            }
+          />
           <Timeline entries={timeline} />
         </Card>
       </div>
@@ -265,64 +256,7 @@ export async function OverviewTab({ ctx, header, tasks, editable, staff, opened 
           </CardBody>
         </Card>
 
-        <Card>
-          <CardHeader
-            title={t('Property')}
-            description={t('Shared by every order at this address.')}
-            actions={
-              editable && (
-                <Modal trigger={t('Edit')} title={t('Edit property')} size="sm">
-                  <ActionForm action={updatePropertyAction.bind(null, order.id)} keepValues className="space-y-4">
-                    {/* What the form shows now goes back with it, so that a field left as it is is not written over something filled in meanwhile. */}
-                    {PROPERTY_FIELD_NAMES.map((field) => (
-                      <input key={field} type="hidden" name={`shown.${field}`} value={p[field]} />
-                    ))}
-                    <PropertyFields p={p} full />
-                    <FormMessage />
-                    <div className="flex justify-end gap-2">
-                      <CancelButton />
-                      <SubmitButton>{t('Save')}</SubmitButton>
-                    </div>
-                  </ActionForm>
-                </Modal>
-              )
-            }
-          />
-          <CardBody>
-            <FilledDl
-              rows={[
-                [t('Address'), formatAddress(p)],
-                [t('Type'), sourced('propertyType', p.propertyType && t(p.propertyType))],
-                ['NMI', sourced('nmi', p.nmi)],
-                [t('Retailer'), sourced('retailer', p.retailer)],
-                [t('Supply'), sourced('phase', p.phase && t(p.phase))],
-                [t('Roof'), sourced('roofType', p.roofType && t(p.roofType))],
-                [t('Storeys'), sourced('storeys', p.storeys)],
-                [t('Notes'), p.notes ? <span className="whitespace-pre-wrap">{p.notes}</span> : null],
-              ]}
-            />
-            {editable && (
-              <div className="mt-3 border-t border-slate-100 pt-3">
-                <Modal
-                  trigger={t('This order is for a different address')}
-                  title={t('Move this order to another address')}
-                  description={t("Use this when the enquiry was attached to an address the customer already had on file but is really for another property. The existing address stays with the customer's other orders.")}
-                  variant="link"
-                  triggerClassName="text-xs font-medium text-brand-700 hover:underline"
-                >
-                  <ActionForm action={movePropertyAction.bind(null, order.id)} keepValues className="space-y-4">
-                    <PropertyFields p={null} />
-                    <FormMessage />
-                    <div className="flex justify-end gap-2">
-                      <CancelButton />
-                      <SubmitButton>{t('Move order')}</SubmitButton>
-                    </div>
-                  </ActionForm>
-                </Modal>
-              </div>
-            )}
-          </CardBody>
-        </Card>
+        <PropertyCard orderId={order.id} p={p} found={found} editable={editable} />
 
         <BillsCard
           bills={bills}
@@ -388,111 +322,5 @@ function ContactList({ items }: { items: { key: string; text: string; href: stri
         </li>
       ))}
     </ul>
-  );
-}
-
-type PropertyValues = { addressLine1: string; addressLine2: string; suburb: string; state: string; postcode: string; propertyType: string; nmi: string; retailer: string; phase: string; roofType: string; storeys: string; notes: string };
-
-function PropertyFields({ p, full }: { p: PropertyValues | null; full?: boolean }) {
-  return (
-    <>
-      <div>
-        <Label htmlFor={`p-line1-${full}`}>{t('Street address')}</Label>
-        <Input id={`p-line1-${full}`} name="addressLine1" defaultValue={p?.addressLine1} />
-        <FieldError name="addressLine1" />
-      </div>
-      <div>
-        <Label htmlFor={`p-line2-${full}`} optional>
-          {t('Unit, building or lot')}
-        </Label>
-        <Input id={`p-line2-${full}`} name="addressLine2" defaultValue={p?.addressLine2} />
-      </div>
-      <div className="grid grid-cols-6 gap-3">
-        <div className="col-span-3">
-          <Label htmlFor={`p-suburb-${full}`}>{t('Suburb')}</Label>
-          <Input id={`p-suburb-${full}`} name="suburb" defaultValue={p?.suburb} />
-        </div>
-        <div className="col-span-1">
-          <Label htmlFor={`p-state-${full}`}>{t('State')}</Label>
-          <Select id={`p-state-${full}`} name="state" defaultValue={p?.state ?? ''} className="px-1.5">
-            <option value=""></option>
-            {AU_STATES.map((s) => (
-              <option key={s}>{s}</option>
-            ))}
-          </Select>
-          <FieldError name="state" />
-        </div>
-        <div className="col-span-2">
-          <Label htmlFor={`p-postcode-${full}`}>{t('Postcode')}</Label>
-          <Input id={`p-postcode-${full}`} name="postcode" defaultValue={p?.postcode} inputMode="numeric" maxLength={4} />
-          <FieldError name="postcode" />
-        </div>
-      </div>
-      <div>
-        <Label htmlFor={`p-type-${full}`} optional>
-          {t('Property type')}
-        </Label>
-        <Select id={`p-type-${full}`} name="propertyType" defaultValue={p?.propertyType ?? ''}>
-          <option value=""></option>
-          {PROPERTY_TYPES.map((task) => (
-            <option key={task} value={task}>
-              {t(task)}
-            </option>
-          ))}
-        </Select>
-        <FieldError name="propertyType" />
-      </div>
-      {full && (
-        <>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div>
-              <Label htmlFor="p-nmi" optional>
-                {t('NMI (meter number)')}
-              </Label>
-              <Input id="p-nmi" name="nmi" defaultValue={p?.nmi} />
-              <FieldError name="nmi" />
-            </div>
-            <div>
-              <Label htmlFor="p-retailer" optional>
-                {t('Electricity retailer')}
-              </Label>
-              <Input id="p-retailer" name="retailer" defaultValue={p?.retailer} />
-            </div>
-            <div>
-              <Label htmlFor="p-phase" optional>
-                {t('Supply')}
-              </Label>
-              <Select id="p-phase" name="phase" defaultValue={p?.phase ?? ''}>
-                <option value=""></option>
-                {PHASES.map((ph) => (
-                  <option key={ph} value={ph}>
-                    {t(ph)}
-                  </option>
-                ))}
-              </Select>
-              <FieldError name="phase" />
-            </div>
-            <div>
-              <Label htmlFor="p-storeys" optional>
-                {t('Storeys')}
-              </Label>
-              <Input id="p-storeys" name="storeys" defaultValue={p?.storeys} placeholder={t('Single, double…')} />
-            </div>
-          </div>
-          <div>
-            <Label htmlFor="p-roof" optional>
-              {t('Roof')}
-            </Label>
-            <Input id="p-roof" name="roofType" defaultValue={p?.roofType} placeholder={t('Tile, tin, flat…')} />
-          </div>
-          <div>
-            <Label htmlFor="p-notes" optional>
-              {t('Site notes')}
-            </Label>
-            <Textarea id="p-notes" name="notes" rows={3} defaultValue={p?.notes} placeholder={t('Access, pets, shading, anything the installers should know')} />
-          </div>
-        </>
-      )}
-    </>
   );
 }

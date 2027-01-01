@@ -26,7 +26,7 @@ export interface AssistantSettings {
   readAttachments: boolean;
   /** Read electricity bills as they are filed. */
   readBills: boolean;
-  /** Rewrite an order's summary when the customer writes. */
+  /** Keep the summaries up to date: soon after something was recorded, and at once when an order goes to operations. */
   autoSummary: boolean;
   /** Write the brief for operations when an order is pushed. */
   autoBrief: boolean;

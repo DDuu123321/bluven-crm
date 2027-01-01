@@ -29,22 +29,17 @@ export const BOOKING_STATE_LABEL: Record<BookingState, string> = {
 };
 
 /**
- * How a booked installation stands, from the status of its order. A job that is done is done
- * whatever else is open on it. A job whose status is none of the booked ones has a day on record
- * and something in its way all the same, such as goods whose arrival was taken back.
+ * How a booked installation stands. A job that is done is done whatever else is open on it. Goods
+ * that are not all here are in its way, such as goods whose arrival was taken back; goods at a
+ * warehouse that are still to be brought to the customer are not: the day stands, and the status
+ * of the order says what comes before it.
  */
-export function bookingState(status: Pick<OrderStatus, 'key' | 'holder'>, done: boolean): BookingState {
-  if (done) return 'DONE';
-  switch (status.key) {
-    case 'INSTALLATION_DUE':
-      return 'DUE';
-    case 'BOOKED':
-      return 'CONFIRMED';
-    case 'DATE_TO_CONFIRM':
-      return status.holder === 'CUSTOMER' ? 'ASKED' : 'TO_CONFIRM';
-    default:
-      return 'HELD_UP';
-  }
+export function bookingState(job: { done: boolean; goodsHere: boolean; confirmed: boolean; asked: boolean; day: Date; today: Date }): BookingState {
+  if (job.done) return 'DONE';
+  if (!job.goodsHere) return 'HELD_UP';
+  if (job.today >= job.day) return 'DUE';
+  if (job.confirmed) return 'CONFIRMED';
+  return job.asked ? 'ASKED' : 'TO_CONFIRM';
 }
 
 /** One installation on the calendar. */

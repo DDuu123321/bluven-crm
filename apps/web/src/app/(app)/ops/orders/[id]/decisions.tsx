@@ -15,16 +15,18 @@ import type { OpsOrder } from './order';
  */
 export function Decisions({ o }: { o: OpsOrder }) {
   const { order, view, pending, arranging, installed, today } = o;
-  // "Job done" is the next step from the day of the installation on. Before that it is there, and quiet.
+  // "Installation done" is the next step from the day of the installation on. Before that it is in the
+  // menu: at the top, next to a job whose goods are still to come, it would read as how the job stands.
   const dayHasCome = !!view?.todo.some((i) => i.key === 'jobDone');
   return (
     <>
       {pending && <ReturnModal o={o} />}
       {pending && <AcceptModal o={o} />}
-      {arranging && view && <JobDoneModal o={o} view={view} variant={dayHasCome ? 'primary' : 'secondary'} />}
+      {arranging && view && dayHasCome && <JobDoneModal o={o} view={view} />}
       {installed && view && <FinalPaymentModal orderId={order.id} orderNo={order.orderNo} today={today} outlook={o.invoices?.outlook} expectedCents={view.balance.askedCents ?? view.balance.expected.balanceCents} size="md" />}
       {(arranging || installed) && (
         <MoreMenu label={t('More')}>
+          {arranging && view && !dayHasCome && <JobDoneModal o={o} view={view} inMenu />}
           {arranging && <ReturnModal o={o} inMenu />}
           {arranging && (
             <ActionButton
@@ -200,7 +202,7 @@ function AcceptModal({ o }: { o: OpsOrder }) {
 }
 
 /** The installation is done: what the customer is asked to pay is settled here, as the thank-you e-mail asks for it. */
-function JobDoneModal({ o, view, variant }: { o: OpsOrder; view: OperationsView; variant: 'primary' | 'secondary' }) {
+function JobDoneModal({ o, view, inMenu }: { o: OpsOrder; view: OperationsView; inMenu?: boolean }) {
   const { order, settings } = o;
   const openItems = view.items.filter((i) => !i.done);
   // What is still on order for the job becomes stock when it is marked done. Said before, in case it went to the site unmarked.
@@ -208,9 +210,10 @@ function JobDoneModal({ o, view, variant }: { o: OpsOrder; view: OperationsView;
   const { totalCents, depositCents, balanceCents } = view.balance.expected;
   return (
     <Modal
-      trigger={t('Job done')}
+      trigger={t('Installation done')}
       title={t('The installation for {orderNo} is done', { orderNo: order.orderNo })}
-      variant={variant}
+      variant="primary"
+      triggerClassName={inMenu ? MENU_ITEM : undefined}
       description={
         settings.notices.JOB_DONE.enabled
           ? t('The customer is thanked by e-mail and asked for the balance in the same letter, to be paid within {days} working days. It goes out in {minutes} minutes.', { days: settings.balanceDays, minutes: NOTICE_DELAY_MINUTES })
@@ -243,7 +246,7 @@ function JobDoneModal({ o, view, variant }: { o: OpsOrder; view: OperationsView;
         <FormMessage />
         <div className="flex justify-end gap-2">
           <CancelButton />
-          <SubmitButton>{t('Job done')}</SubmitButton>
+          <SubmitButton>{t('Installation done')}</SubmitButton>
         </div>
       </ActionForm>
     </Modal>

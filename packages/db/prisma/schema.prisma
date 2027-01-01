@@ -207,6 +207,7 @@ model User {
   openedOrders      Order[]          @relation("OrderOpener")
   savedPricings     OrderPricing[]
   requests          ServiceRequest[] @relation("RequestAssignee")
+  emailTemplates    EmailTemplate[]
 
   /// The language the person reads the CRM in: "en" or "zh". Null until they choose, which reads as English.
   language String?
@@ -486,6 +487,9 @@ model Order {
   pylonProjectUrl String?
   /// When the linked Pylon project was last read in full. Null after linking until that has succeeded.
   pylonSyncedAt   DateTime?
+  /// The address of the site as the linked project has it, in its parts: `{ line1, line2, suburb,
+  /// state, postcode }`. Offered for the property, and never written on it by itself.
+  siteAddress     Json?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -507,6 +511,7 @@ model Order {
   equipment      JobEquipment[]
   purchaseLines  PurchaseOrderLine[]
   stockMovements StockMovement[]
+  stockTransfers StockTransfer[]
   jobCosts       JobCost[]
   quoteReadings  QuoteReading[]
   invoices       Invoice[]
@@ -556,10 +561,16 @@ model Quote {
   document        Document?     @relation(fields: [documentId], references: [id], onDelete: SetNull)
   webProposalUrl  String?
   sentAt          DateTime?
+  /// How it went out. Null for a version that was sent: nobody recorded that, it follows from the customer having accepted it.
   sentVia         QuoteSentVia?
   /// When the customer, who has this version, asked for changes to it. Null: they did not.
   changesWantedAt DateTime?
   isAccepted      Boolean       @default(false)
+  /// The moment the customer's acceptance of this version was recorded. Null while it is not accepted.
+  acceptedAt      DateTime?
+  /// The equipment the design lists, as `[{ sku, kind, description, quantity }]`. Null: not read from
+  /// a design, or the design tool did not say.
+  equipment       Json?
   notes           String        @default("")
   createdById     String?
   createdBy       User?         @relation(fields: [createdById], references: [id])
@@ -852,6 +863,13 @@ model OpsJob {
   /// "DELIVERY" (with the expected day in deliveryEta) or "PICKUP" by the installer. Null: not arranged yet.
   deliveryMode             String?
   deliveryEta              DateTime?  @db.Date
+  /// The day the equipment was delivered to the customer, as operations said it. What of it was held
+  /// for the job at warehouses left them at the moment in `deliveredAt`: taking the step back finds
+  /// those movements by it. Null: nobody has said so. Goods a supplier brought straight to the
+  /// customer are there by their purchase order, without this.
+  deliveredOn              DateTime?  @db.Date
+  deliveredAt              DateTime?
+  deliveredById            String?
   /// Whether the job follows its list of equipment: what is listed, ordered and arrived. False for a
   /// job accepted before equipment was listed here, until its first piece of equipment is listed.
   supplyTracked            Boolean    @default(true)
@@ -973,6 +991,12 @@ model Equipment {
   /// What a battery can give, and what stands on its label, in watt-hours. Null: not entered, or not a battery.
   usableWh    Int?
   nominalWh   Int?
+  /// The component of the design tool this is, by its number there. Null: entered by hand, and not
+  /// met in a design yet.
+  pylonSku    String?  @unique
+  /// Who makes it and the model number, as the design tool has them. Empty: not known.
+  brand       String   @default("")
+  model       String   @default("")
   isActive    Boolean  @default(true)
   createdAt   DateTime @default(now())
   createdById String?
@@ -980,6 +1004,7 @@ model Equipment {
   needs     JobEquipment[]
   lines     PurchaseOrderLine[]
   movements StockMovement[]
+  transfers StockTransfer[]
 }
 
 /// A line of what the customer bought, as the job's list has it: goods, work done on site, or a fee
@@ -995,6 +1020,9 @@ model JobEquipment {
   /// The catalogue entry of a goods line. Null: work, a fee, or goods not in the catalogue yet.
   equipmentId      String?
   equipment        Equipment? @relation(fields: [equipmentId], references: [id], onDelete: Restrict)
+  /// A person said that the line is not the entry it was matched to: the CRM does not match it by
+  /// itself again.
+  matchByHand      Boolean    @default(false)
   /// The wording on the quote for a line read from it, or what operations wrote.
   text             String     @default("")
   /// "QUOTE": written from the reading of the quote. "MANUAL": put on by operations.
@@ -1023,16 +1051,52 @@ model JobEquipment {
 model Warehouse {
   id          String   @id
   name        String
-  /// The state whose jobs the CRM keeps this warehouse's stock for by itself, such as "NSW".
-  /// Empty: jobs anywhere. A person can take from any warehouse for any job.
+  /// The one state it served before it could serve several. `states` is read instead.
   state       String   @default("")
+  /// The states whose jobs the CRM keeps this warehouse's stock for by itself, such as "NSW" and
+  /// "ACT". None: jobs anywhere. A person can take from any warehouse for any job.
+  states      String[] @default([])
   isActive    Boolean  @default(true)
   createdAt   DateTime @default(now())
   createdById String?
 
-  stockLines JobEquipment[]
-  arrivals   PurchaseOrderLine[]
-  movements  StockMovement[]
+  stockLines     JobEquipment[]
+  arrivals       PurchaseOrderLine[]
+  movements      StockMovement[]
+  purchaseOrders PurchaseOrder[]
+  transfersOut   StockTransfer[]     @relation("TransferFrom")
+  transfersIn    StockTransfer[]     @relation("TransferTo")
+}
+
+/// Goods brought over from one warehouse to another, or straight to a job's site. They are off the
+/// sending warehouse's shelf from the moment this is entered, and on the other one's from the day
+/// they are marked as arrived. For the job they are like goods on order.
+model StockTransfer {
+  id                String     @id
+  equipmentId       String
+  equipment         Equipment  @relation(fields: [equipmentId], references: [id], onDelete: Restrict)
+  quantity          Int
+  /// The job they are brought over for. Null: for stock, once the job has let go of them.
+  orderId           String?
+  order             Order?     @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  fromWarehouseId   String
+  fromWarehouse     Warehouse  @relation("TransferFrom", fields: [fromWarehouseId], references: [id], onDelete: Restrict)
+  /// Null: straight to the job's site.
+  toWarehouseId     String?
+  toWarehouse       Warehouse? @relation("TransferTo", fields: [toWarehouseId], references: [id], onDelete: Restrict)
+  sentOn            DateTime   @db.Date
+  /// The day they should be there. Null: not known.
+  expectedOn        DateTime?  @db.Date
+  arrivedOn         DateTime?  @db.Date
+  arrivedMarkedById String?
+  note              String     @default("")
+  createdAt         DateTime   @default(now())
+  createdById       String?
+
+  @@index([orderId])
+  @@index([equipmentId])
+  @@index([fromWarehouseId])
+  @@index([toWarehouseId])
 }
 
 /// What the stock records besides the arrivals and the units jobs take from it, which are read from
@@ -1123,34 +1187,40 @@ model QuoteReading {
 /// An order placed with a supplier. It is entered once it has been placed: our number, the number
 /// of the supplier's quote and the day of the order are all known by then.
 model PurchaseOrder {
-  id             String    @id
-  supplierId     String
-  supplier       Supplier  @relation(fields: [supplierId], references: [id])
+  id                String     @id
+  supplierId        String
+  supplier          Supplier   @relation(fields: [supplierId], references: [id])
   /// Our number for the order.
-  poNumber       String    @unique
+  poNumber          String     @unique
   /// The number of the supplier's quote.
-  quoteNumber    String
-  orderedOn      DateTime  @db.Date
+  quoteNumber       String
+  orderedOn         DateTime   @db.Date
   /// The day by which the supplier is to be paid: the day of the order plus the supplier's days, unless set by hand.
-  payBy          DateTime  @db.Date
-  paidOn         DateTime? @db.Date
-  paidMarkedById String?
+  payBy             DateTime   @db.Date
+  paidOn            DateTime?  @db.Date
+  paidMarkedById    String?
   /// When operations was reminded that the payment falls due. Cleared when the day moves.
-  payRemindedAt  DateTime?
+  payRemindedAt     DateTime?
   /// The day the supplier says the goods come in. Null: not known.
-  expectedOn     DateTime? @db.Date
+  expectedOn        DateTime?  @db.Date
+  /// Where the goods are to go: "WAREHOUSE" (to `shipToWarehouseId`) or "SITE", straight to the
+  /// customer. Null: not said, which reads as a warehouse. Where they did arrive is on each line.
+  shipTo            String?
+  shipToWarehouseId String?
+  shipToWarehouse   Warehouse? @relation(fields: [shipToWarehouseId], references: [id], onDelete: Restrict)
   /// What it cost to bring the goods in, without GST, entered when they arrive. Shared out over the
   /// lines by weight.
-  freightCents   Int?
-  note           String    @default("")
-  createdAt      DateTime  @default(now())
-  createdById    String?
-  updatedAt      DateTime  @updatedAt
+  freightCents      Int?
+  note              String     @default("")
+  createdAt         DateTime   @default(now())
+  createdById       String?
+  updatedAt         DateTime   @updatedAt
 
   lines PurchaseOrderLine[]
 
   @@index([payBy])
   @@index([supplierId])
+  @@index([shipToWarehouseId])
 }
 
 /// So many of one piece of equipment on a purchase order, for one job or for stock.
@@ -1573,11 +1643,15 @@ model EmailTemplate {
   body        String   @default("")
   isActive    Boolean  @default(true)
   sortOrder   Int      @default(0)
+  /// Whose own template it is. Null: everybody's, kept by the managers.
+  ownerId     String?
+  owner       User?    @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   createdById String?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
   @@index([isActive, sortOrder])
+  @@index([ownerId])
 }
 
 // ---------------------------------------------------------------------------

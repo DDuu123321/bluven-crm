@@ -2,7 +2,7 @@
 
 // Interactive pieces: forms that call Server Actions or form endpoints, dialogs and one-click actions.
 import { useRouter } from 'next/navigation';
-import { createContext, useContext, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useId, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react';
 import { t } from '#i18n';
 import type { ActionFn, ActionResult } from '@/lib/action-types';
 import { buttonClass, cx, type ButtonSize, type ButtonVariant } from './ui';
@@ -391,33 +391,10 @@ function refusalWords(result: Extract<ActionResult, { ok: false }>): string {
 export const MENU_ITEM = 'flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm whitespace-nowrap text-slate-700 hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50';
 export const MENU_ITEM_DANGER = 'flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm whitespace-nowrap text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50';
 
-/**
- * The steps that are rarely taken, behind one button: what takes a step back, what gives the
- * record away, what ends it. The entries are rendered by the server and passed in: buttons, links,
- * and the buttons of windows. They stay on the page while the menu is closed, only out of sight, so
- * that a window opened from the menu stays open when the menu closes behind it.
- */
-export function MoreMenu({
-  label,
-  children,
-  words,
-  align = 'right',
-  size,
-}: {
-  /** What the button and what it opens are called. It is what the button says, unless `words` says it shorter. */
-  label: string;
-  children: ReactNode;
-  /** Shorter words on the button, where the page around it says what the menu is about: "More" on a line of its own subject. The label has to begin with them. */
-  words?: string;
-  align?: 'left' | 'right';
-  size?: ButtonSize;
-}) {
-  const [open, setOpen] = useState(false);
-  const panel = useId();
-  const ref = useRef<HTMLDivElement>(null);
+/** A click anywhere else closes a menu that is open, and so does Escape. A window opened from it belongs to it. */
+export function useCloseAway(ref: RefObject<HTMLElement | null>, open: boolean, setOpen: (open: boolean) => void): void {
   useEffect(() => {
     if (!open) return;
-    // A click anywhere else closes the menu. A window opened from it belongs to it.
     const away = (e: PointerEvent) => {
       if (!ref.current?.contains(e.target as Node)) setOpen(false);
     };
@@ -430,14 +407,62 @@ export function MoreMenu({
       document.removeEventListener('pointerdown', away);
       document.removeEventListener('keydown', key);
     };
-  }, [open]);
+  }, [ref, open, setOpen]);
+}
+
+/**
+ * The steps that are rarely taken, behind one button: what takes a step back, what gives the
+ * record away, what ends it. The entries are rendered by the server and passed in: buttons, links,
+ * and the buttons of windows. They stay on the page while the menu is closed, only out of sight, so
+ * that a window opened from the menu stays open when the menu closes behind it.
+ */
+export function MoreMenu({
+  label,
+  children,
+  words,
+  align = 'right',
+  size,
+  quiet,
+}: {
+  /** What the button and what it opens are called. It is what the button says, unless `words` says it shorter. */
+  label: string;
+  children: ReactNode;
+  /** Shorter words on the button, where the page around it says what the menu is about: "More" on a line of its own subject. The label has to begin with them. */
+  words?: string;
+  align?: 'left' | 'right';
+  size?: ButtonSize;
+  /** Three dots in place of words, for a menu that stands on every row of a list. */
+  quiet?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const panel = useId();
+  const ref = useRef<HTMLDivElement>(null);
+  useCloseAway(ref, open, setOpen);
   return (
     <div ref={ref} className="relative inline-block">
-      <button type="button" aria-expanded={open} aria-controls={panel} aria-label={words ? label : undefined} className={buttonClass('secondary', size)} onClick={() => setOpen((was) => !was)}>
-        {words ?? label}
-        <svg aria-hidden viewBox="0 0 20 20" className={cx('text-slate-400 transition-transform', size === 'sm' ? '-mr-0.5 size-3.5' : 'size-4', open && 'rotate-180')} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M5.5 7.5 10 12l4.5-4.5" />
-        </svg>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={panel}
+        aria-label={words || quiet ? label : undefined}
+        title={quiet ? label : undefined}
+        className={quiet ? cx('inline-flex size-7 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700', open && 'bg-slate-100 text-slate-700') : buttonClass('secondary', size)}
+        onClick={() => setOpen((was) => !was)}
+      >
+        {quiet ? (
+          <svg aria-hidden viewBox="0 0 20 20" className="size-4" fill="currentColor">
+            <circle cx="4" cy="10" r="1.6" />
+            <circle cx="10" cy="10" r="1.6" />
+            <circle cx="16" cy="10" r="1.6" />
+          </svg>
+        ) : (
+          <>
+            {words ?? label}
+            <svg aria-hidden viewBox="0 0 20 20" className={cx('text-slate-400 transition-transform', size === 'sm' ? '-mr-0.5 size-3.5' : 'size-4', open && 'rotate-180')} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M5.5 7.5 10 12l4.5-4.5" />
+            </svg>
+          </>
+        )}
       </button>
       {/* A group of buttons that opens and closes: it is walked with Tab like the rest of the page, so it is not called a menu. */}
       <div

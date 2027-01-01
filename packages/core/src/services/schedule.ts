@@ -8,7 +8,7 @@ import { nowOf, type Ctx } from '../context';
 import { addDays, bookingState, can, fullName, installKinds, installerLoads, isManager, mondayOf, scheduleWeeks, todayDateOnly, type OrderStatus, type ScheduleDay, type ScheduleEntry } from '../domain';
 import { ForbiddenError } from '../errors';
 import { listInstallers } from './installers';
-import { STATUS_SELECT, statusesOf } from './status';
+import { STATUS_SELECT, standingsOf } from './status';
 
 const SCHEDULE_SELECT = {
   ...STATUS_SELECT,
@@ -45,7 +45,7 @@ export interface ScheduleView {
   loads: ReturnType<typeof installerLoads>;
   /** The electrician the calendar is narrowed down to. */
   only: string | null;
-  /** Everything it needs is here: a day can be set. */
+  /** Everything it needs is here, at a warehouse or with the customer: a day can be set. */
   toBook: ScheduleWaiting[];
   /** Not ready for a day yet: the list, the order or the goods come first. */
   coming: ScheduleWaiting[];
@@ -75,9 +75,14 @@ export async function getSchedule(ctx: Ctx, input: { from?: Date | null; install
     ctx.db.order.findMany({ where: { sideState: 'NONE', stage: 'IN_PROGRESS', opsJob: { installDate: null } }, select: SCHEDULE_SELECT, orderBy: [{ handedOverAt: 'asc' }, { orderNo: 'asc' }], take: 500 }),
     listInstallers(ctx.db),
   ]);
-  const statuses = await statusesOf(ctx.db, [...booked, ...waiting], now);
+  const standings = await standingsOf(ctx.db, [...booked, ...waiting], now);
+  // What a day waits for is the goods. That they are still to be brought to the customer is said by the status, and holds no day up.
+  const goodsHere = (orderId: string): boolean => {
+    const job = standings.get(orderId)!.job;
+    return !!job && (job.supply === 'ARRIVED' || (job.supply === null && job.goodsSettled));
+  };
   const entries: ScheduleEntry[] = booked.map((o) => {
-    const status = statuses.get(o.id)!;
+    const { status, job } = standings.get(o.id)!;
     return {
       orderId: o.id,
       orderNo: o.orderNo,
@@ -86,7 +91,7 @@ export async function getSchedule(ctx: Ctx, input: { from?: Date | null; install
       day: o.opsJob!.installDate!,
       installerId: o.opsJob!.installerId,
       installer: o.opsJob!.installer?.name ?? null,
-      state: bookingState(status, o.stage !== 'IN_PROGRESS'),
+      state: bookingState({ done: o.stage !== 'IN_PROGRESS', goodsHere: goodsHere(o.id), confirmed: !!o.opsJob!.installDateConfirmedAt, asked: !!job?.dateAsked, day: o.opsJob!.installDate!, today }),
       status: { key: status.key, label: status.label, detail: status.detail, late: status.late },
       ...installKinds(o.equipment.map((e) => e.equipment?.category)),
     };
@@ -96,7 +101,7 @@ export async function getSchedule(ctx: Ctx, input: { from?: Date | null; install
     orderNo: o.orderNo,
     customer: fullName(o.customer),
     place: placeOf(o),
-    status: statuses.get(o.id)!,
+    status: standings.get(o.id)!.status,
     installerId: o.opsJob!.installerId,
     installer: o.opsJob!.installer?.name ?? null,
     acceptedAt: o.handedOverAt,
@@ -109,8 +114,8 @@ export async function getSchedule(ctx: Ctx, input: { from?: Date | null; install
     weeks: scheduleWeeks(entries, from, SCHEDULE_WEEKS, today, only),
     loads: installerLoads(entries),
     only,
-    toBook: rows.filter((r) => r.status.key === 'TO_BOOK'),
-    coming: rows.filter((r) => r.status.key !== 'TO_BOOK'),
+    toBook: rows.filter((r) => goodsHere(r.orderId)),
+    coming: rows.filter((r) => !goodsHere(r.orderId)),
     installers: installers.map((i) => ({ id: i.id, name: i.name })),
     canBook: can(ctx.actor, 'ops.handoffs'),
   };

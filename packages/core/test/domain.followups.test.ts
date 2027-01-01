@@ -139,12 +139,12 @@ describe('following up a proposal', () => {
   });
 
   it('asks about the deposit once the customer has said yes', () => {
-    expect(said(sent([e('NO_ANSWER', '2027-01-06'), e('AGREED', '2027-01-07')], '2027-01-08'))).toEqual(['CONTACT', '2027-01-12', 'Ask about the deposit', 'Said yes, waiting for the deposit']);
-    expect(followUpWords(sent([e('AGREED', '2027-01-07'), e('NO_ANSWER', '2027-01-12')], '2027-01-12'))).toBe('Said yes, waiting for the deposit · followed up once');
+    expect(said(sent([e('NO_ANSWER', '2027-01-06'), e('AGREED', '2027-01-07')], '2027-01-08'))).toEqual(['CONTACT', '2027-01-12', 'Ask about the deposit', 'Said yes on 7 Jan 2027']);
+    expect(followUpWords(sent([e('AGREED', '2027-01-07'), e('NO_ANSWER', '2027-01-12')], '2027-01-12'))).toBe('Said yes on 7 Jan 2027 · followed up once');
     expect(followUpWords(sent([e('AGREED', '2027-01-07'), e('THINKING', '2027-01-12')], '2027-01-12'))).toBe('Still thinking · followed up once');
     // The version is marked as accepted: the same is known without a press, whatever was said before it was marked, and until the mark is taken off.
     expect(followUpTitle(sent([], '2027-01-05', { accepted: true }))).toBe('Ask about the deposit');
-    expect(said(sent([e('THINKING', '2027-01-06')], '2027-01-06', { accepted: true })).slice(2)).toEqual(['Ask about the deposit', 'Said yes, waiting for the deposit · followed up once']);
+    expect(said(sent([e('THINKING', '2027-01-06')], '2027-01-06', { accepted: true })).slice(2)).toEqual(['Ask about the deposit', 'Said yes · followed up once']);
   });
 
   it('begins again after a hold or a loss: the customer is contacted at once', () => {

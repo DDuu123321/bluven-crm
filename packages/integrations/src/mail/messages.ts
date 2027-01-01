@@ -14,6 +14,7 @@ import {
   addContactPoints,
   archiveContract,
   audit,
+  baseSubject,
   can,
   documentsVisibleTo,
   editBlockReason,
@@ -76,7 +77,7 @@ export interface MessageInput {
   bodyHtml?: string | null;
   /** Documents of the order to attach. */
   documentIds?: string[];
-  /** The message this one answers. */
+  /** The message this one answers or goes on from: the customer's, or an earlier one of our own. */
   replyToEmailId?: string | null;
 }
 
@@ -176,17 +177,39 @@ interface Outgoing {
  */
 const answersHere = ({ answered, mailbox }: Outgoing): boolean => !!answered && answered.accountId === mailbox.id && !answered.viaWebsite;
 
-type Sent = { messageId: string | null; messageIdHeader?: string | null };
+interface Sent {
+  messageId: string | null;
+  messageIdHeader?: string | null;
+  /** It went out as an answer, so the provider files it with the message it answers. */
+  asAnswer: boolean;
+}
+
+/**
+ * The service has looked at the answer and will not have it, now or later: the message it answers is no
+ * longer in the mailbox, or is one that cannot be answered. Nothing was sent, and nothing is wrong
+ * with the letter itself.
+ */
+const answerRefused = (e: unknown): boolean => e instanceof MailApiError && e.status !== null && e.status >= 400 && e.status < 500 && !e.retryable && !e.authFailed && !e.throttled && !e.setupFailed;
 
 async function deliver(ctx: Ctx, out: Outgoing, deps: MailDeps): Promise<Sent> {
   const { mailbox, from, draft, documents } = out;
   const api = deps.apiFor ? deps.apiFor(mailbox) : mailApiFor(ctx.db, mailbox, deps);
+  // Answering in the mailbox the original is in lets the provider thread it properly.
+  const replyToMessageId = answersHere(out) ? out.answered!.providerMessageId : null;
   try {
     const attachments: UploadedAttachment[] = [];
     for (const doc of documents) attachments.push(await api.uploadAttachment(mailbox.providerAccountId, doc.fileName, getStorage().createReadStream(doc.storageKey)));
-    // Answering in the mailbox the original is in lets the provider thread it properly.
-    const replyToMessageId = answersHere(out) ? out.answered!.providerMessageId : null;
-    return await api.send(mailbox.providerAccountId, { from, to: draft.to, cc: draft.cc, subject: draft.subject, html: draft.html, attachments, replyToMessageId });
+    const mail = { from, to: draft.to, cc: draft.cc, subject: draft.subject, html: draft.html, attachments };
+    if (replyToMessageId) {
+      try {
+        return { ...(await api.send(mailbox.providerAccountId, { ...mail, replyToMessageId })), asAnswer: true };
+      } catch (e) {
+        // The customer gets the letter all the same, under the same subject.
+        if (!answerRefused(e)) throw e;
+        console.warn('[mail] the mail service did not take a letter as an answer; it goes out by itself', (e as Error).message);
+      }
+    }
+    return { ...(await api.send(mailbox.providerAccountId, { ...mail, replyToMessageId: null })), asAnswer: false };
   } catch (e) {
     if (!(e instanceof MailApiError)) throw e;
     if (e.authFailed) {
@@ -197,7 +220,12 @@ async function deliver(ctx: Ctx, out: Outgoing, deps: MailDeps): Promise<Sent> {
           : `Zoho no longer accepts the CRM’s access to ${mailbox.address}. Whoever connected it has to connect it again under their account.`,
       );
     }
-    throw new ValidationError(`The message was not sent: ${e.retryable ? 'the mail service could not be reached. Try again in a moment.' : e.message}`);
+    if (!e.retryable) throw new ValidationError(`The message was not sent: ${e.message}`);
+    throw new ValidationError(
+      replyToMessageId
+        ? 'The message was not sent: the mail service could not be reached. Try again in a moment, or send it as a new e-mail.'
+        : 'The message was not sent: the mail service could not be reached. Try again in a moment.',
+    );
   }
 }
 
@@ -211,7 +239,7 @@ async function recordSent(tx: Tx, ctx: Ctx, out: Outgoing, sent: Sent, on: { cus
   const emailId = newId('eml');
   // The provider's conversation: the one being answered, when it is in this mailbox; otherwise this
   // message starts one, and the provider gives a conversation the id of its first message.
-  const answeredHere = answersHere(out) ? (answered!.providerThreadId ?? answered!.providerMessageId) : null;
+  const answeredHere = sent.asAnswer ? (answered!.providerThreadId ?? answered!.providerMessageId) : null;
   // Its Message-ID lets the customer's answer, and the copy in the sent folder, be matched to it.
   const header = sent.messageIdHeader && !(await tx.emailMessage.findUnique({ where: { messageIdHeader: sent.messageIdHeader }, select: { id: true } })) ? sent.messageIdHeader : null;
   const activityId = await addActivity(tx, ctx, {
@@ -412,6 +440,74 @@ export async function sendRequestEmail(ctx: Ctx, input: SendRequestEmailInput, d
       return emailId;
     }),
   );
+}
+
+// ---------------------------------------------------------------------------
+// Going on with what was written before
+// ---------------------------------------------------------------------------
+
+/** An exchange with the customer that the next letter can go on with, so that they find it under the ones before. */
+export interface MailExchange {
+  /** The message the letter answers. */
+  replyTo: string;
+  subject: string;
+  /** When its last message was written. */
+  at: Date;
+  /** Who the letter goes to. Null where the one who wrote is not known to be the customer: whoever writes decides. */
+  to: string | null;
+  /** The customer wrote last. */
+  awaitsAnswer: boolean;
+}
+
+const MAX_EXCHANGES = 10;
+
+/**
+ * The exchanges among some messages that can be gone on with from a mailbox, the latest first. The
+ * provider keeps a conversation together by its id; what the customer's own mail program shows
+ * under one subject is one exchange too. The letter answers the customer's last message where
+ * there is one, and our own last one where they have not written yet.
+ */
+async function exchangesIn(db: Db, mailboxId: string, where: Prisma.EmailMessageWhereInput): Promise<MailExchange[]> {
+  const messages = await db.emailMessage.findMany({
+    where: { AND: [where, { accountId: mailboxId, viaWebsite: false, providerMessageId: { not: null } }] },
+    orderBy: [{ sentAt: 'desc' }, { id: 'desc' }],
+    take: 200,
+    select: { id: true, direction: true, subject: true, sentAt: true, providerMessageId: true, providerThreadId: true, fromAddress: true, toAddresses: true, unknownSender: true },
+  });
+  const all: (MailExchange & { theirs: boolean })[] = [];
+  const known = new Map<string, MailExchange & { theirs: boolean }>();
+  for (const m of messages) {
+    const theirs = m.direction === 'IN';
+    const to = theirs ? (m.unknownSender ? null : m.fromAddress || null) : m.toAddresses.join(', ') || null;
+    const base = baseSubject(m.subject).toLowerCase();
+    const keys = [`id:${m.providerThreadId ?? m.providerMessageId}`, ...(base ? [`subject:${base}`] : [])];
+    let exchange = keys.map((key) => known.get(key)).find((found) => found !== undefined);
+    if (!exchange) {
+      exchange = { replyTo: m.id, subject: replySubject(m.subject), at: m.sentAt, to, awaitsAnswer: theirs, theirs };
+      all.push(exchange);
+    } else if (theirs && !exchange.theirs) Object.assign(exchange, { replyTo: m.id, to, theirs });
+    for (const key of keys) known.set(key, exchange);
+  }
+  return all.slice(0, MAX_EXCHANGES).map(({ replyTo, subject, at, to, awaitsAnswer }) => ({ replyTo, subject, at, to, awaitsAnswer }));
+}
+
+/** The exchanges on an order that the person asking can go on with from their own mailbox. */
+export async function orderExchanges(ctx: Ctx, orderId: string): Promise<MailExchange[]> {
+  const actor = requireUser(ctx);
+  await requireMailView(ctx, orderId);
+  const mailbox = await ctx.db.emailAccount.findUnique({ where: { userId: actor.id }, select: { id: true } });
+  return mailbox ? exchangesIn(ctx.db, mailbox.id, { orderId, ...mailVisibleTo(ctx) }) : [];
+}
+
+/** The same in a request, from the mailbox it is answered from. */
+export async function requestExchanges(ctx: Ctx, requestId: string): Promise<MailExchange[]> {
+  const { request } = await requireRequest(ctx.db, ctx, requestId);
+  try {
+    return await exchangesIn(ctx.db, (await senderFor(ctx, request.id)).mailbox.id, { requestId: request.id });
+  } catch (e) {
+    if (e instanceof ValidationError) return [];
+    throw e;
+  }
 }
 
 // ---------------------------------------------------------------------------

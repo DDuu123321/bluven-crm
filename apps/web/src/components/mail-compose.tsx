@@ -1,24 +1,29 @@
-import type { FilledTemplate } from '@bluven/integrations';
+import type { FilledTemplate, MailExchange } from '@bluven/integrations';
 import { t } from '#i18n';
+import { letterAsTemplateAction, saveOwnTemplateAction } from '@/app/(app)/account/templates/actions';
 import type { ActionFn } from '@/lib/action-types';
-import { AiDraft } from './ai-draft';
+import { fmtDate } from '@/lib/fmt';
 import { ActionForm, CancelButton, FieldError, FormMessage, SubmitButton } from './client';
 import { ComposeAttachments, type AttachableDocument, type AttachmentUpload } from './compose-attachments';
+import { KeepTemplate } from './keep-template';
+import { LetterHead } from './letter-head';
 import { MessageEditor } from './message-editor';
-import { TemplatePicker } from './template-picker';
-import { Input, Label } from './ui';
 
 export interface ComposeData {
+  /** What the letter is about: an order, or a request of after-sales. */
+  about: { kind: 'order' | 'request'; id: string };
   /** Sends the message from the writer's own mailbox. */
   send: ActionFn;
   /** Asks the assistant for a draft. Left out where none can be asked for. */
   draft?: ActionFn;
   to: string;
+  /** What was exchanged before and can be gone on with from the mailbox the letter leaves from, the latest first. */
+  exchanges: MailExchange[];
   /** Files of the order that can go with the message. */
   documents: AttachableDocument[];
   /** Where a file from the computer is put into the order before it goes with the message. Left out where nobody may add files. */
   upload?: AttachmentUpload | null;
-  /** Ready-made texts, with this order's details filled in. */
+  /** Ready-made texts, the writer's own first, with this customer's details filled in. */
   templates: FilledTemplate[];
   /** Said under the list of files, where attaching one means more than sending it. */
   attachNote?: string;
@@ -39,32 +44,23 @@ export function composeUpload(orderId: string, types: { id: string; key: string;
   return { url: `/api/orders/${orderId}/documents`, types: open.map((type) => ({ id: type.id, label: t(type.label) })), defaultTypeId: first.id };
 }
 
-/** The form for writing to the customer. Used for a new message and, with a subject and a message to answer, for a reply. */
+/**
+ * The form for writing to the customer. Opened by itself, the letter goes on with what was
+ * exchanged last unless the person starts a new e-mail. Opened from one message, it answers that
+ * one, and takes a subject for it.
+ */
 export function Compose({ data, idPrefix, subject = '', replyTo }: { data: ComposeData; idPrefix: string; subject?: string; replyTo?: string }) {
   return (
     <ActionForm action={data.send} className="space-y-4">
-      {replyTo && <input type="hidden" name="replyTo" value={replyTo} />}
-      <div className="grid gap-4 sm:grid-cols-2">
-        <div>
-          <Label htmlFor={`${idPrefix}-to`}>{t('To|letter')}</Label>
-          <Input id={`${idPrefix}-to`} name="to" defaultValue={data.to} autoComplete="off" />
-          <FieldError name="to" />
-        </div>
-        <div>
-          <Label htmlFor={`${idPrefix}-cc`} optional>
-            {t('Copy to')}
-          </Label>
-          <Input id={`${idPrefix}-cc`} name="cc" autoComplete="off" />
-          <FieldError name="cc" />
-        </div>
-      </div>
-      <div>
-        <Label htmlFor={`${idPrefix}-subject`}>{t('Subject')}</Label>
-        <Input id={`${idPrefix}-subject`} name="subject" defaultValue={subject} maxLength={300} />
-        <FieldError name="subject" />
-      </div>
-      <TemplatePicker templates={data.templates.map((template) => ({ ...template, name: t(template.name) }))} subjectId={`${idPrefix}-subject`} bodyId={`${idPrefix}-body`} keepSubject={!!replyTo} />
-      {data.draft && <AiDraft action={data.draft} replyTo={replyTo} subjectId={`${idPrefix}-subject`} bodyId={`${idPrefix}-body`} needsWords={!replyTo} />}
+      <LetterHead
+        idPrefix={idPrefix}
+        to={data.to}
+        subject={subject}
+        replyTo={replyTo}
+        exchanges={data.exchanges.map((e) => ({ replyTo: e.replyTo, subject: e.subject, to: e.to, awaitsAnswer: e.awaitsAnswer, label: `${e.subject} · ${fmtDate(e.at)}` }))}
+        templates={data.templates.map((template) => ({ ...template, name: template.own ? template.name : t(template.name) }))}
+        draft={data.draft}
+      />
       <div>
         <MessageEditor id={`${idPrefix}-body`} signature={data.signature} />
         <FieldError name="body" />
@@ -74,10 +70,10 @@ export function Compose({ data, idPrefix, subject = '', replyTo }: { data: Compo
         <FieldError name="documentIds" />
       </div>
       <FormMessage />
-      <div className="flex justify-end gap-2">
+      <KeepTemplate idPrefix={idPrefix} draft={letterAsTemplateAction.bind(null, data.about.kind, data.about.id)} save={saveOwnTemplateAction.bind(null, 'new')}>
         <CancelButton />
         <SubmitButton pendingLabel={t('Sending…')}>{t('Send')}</SubmitButton>
-      </div>
+      </KeepTemplate>
     </ActionForm>
   );
 }

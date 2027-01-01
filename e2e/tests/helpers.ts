@@ -141,6 +141,30 @@ export async function openMore(page: Page, name = 'More'): Promise<Locator> {
   return entries;
 }
 
+/** The card with the story of an order or a customer: a line for each step, and a line for each thing that happened. */
+export const timeline = (page: Page): Locator => page.locator('section').filter({ has: page.getByRole('heading', { name: 'Timeline', exact: true }) });
+
+/** Opens every step of the story, so that all of its lines can be read. On its own it shows the last few of the step the order is at. */
+export async function wholeStory(page: Page): Promise<Locator> {
+  const card = timeline(page);
+  await card.getByRole('button', { name: 'Show all', exact: true }).click();
+  await expect(card.getByRole('button', { name: 'Fold', exact: true })).toBeVisible();
+  return card;
+}
+
+/** The line of something that happened, by its words: the newest one with them. It is in sight once its step is open. */
+export const storyLine = (page: Page, words: string | RegExp): Locator => timeline(page).locator('summary').filter({ hasText: words }).first();
+
+/** Writes down a call, a message or a note in the window the timeline has for it. */
+export async function logActivity(page: Page, kind: string, words: string): Promise<void> {
+  await page.getByRole('button', { name: 'Log activity', exact: true }).click();
+  const window = page.getByRole('dialog');
+  await window.getByRole('radio', { name: kind, exact: true }).click();
+  await window.getByRole('textbox', { name: kind === 'Note' ? 'Note' : 'What happened', exact: true }).fill(words);
+  await window.getByRole('button', { name: 'Add to timeline' }).click();
+  await expect(window).toBeHidden();
+}
+
 /** The lines of a job on operations' page. Each has a light, what is on record, what is to do on it, and its own window. */
 export type JobLine = 'goods' | 'ca' | 'stc' | 'delivery' | 'install' | 'certificate' | 'rebate' | 'balance';
 export const jobLine = (page: Page, line: JobLine): Locator => page.locator(`#job-item-${line}`);

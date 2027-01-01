@@ -1,10 +1,11 @@
 // Stock per warehouse, worked out from what is on record. Pure functions, safe for browser code.
 //
-// Three things put goods on a warehouse's shelf or take them off: purchase order lines that
-// arrived there, counts, and goods that left for a job (sent to the site, used when the job was
-// marked done, or found damaged or lost). Of what is on the shelf, part is held for jobs: what a
-// job takes from stock there, and what arrived there for it, less what has left for it. A job
-// holds goods only while it is open: once it is done or cancelled, what it still had there is free.
+// Four things put goods on a warehouse's shelf or take them off: purchase order lines that
+// arrived there, goods brought over from one warehouse to another, counts, and goods that left
+// for a job (sent to the site, used when the job was marked done, or found damaged or lost). Of
+// what is on the shelf, part is held for jobs: what a job takes from stock there, and what arrived
+// there for it, less what has left for it. A job holds goods only while it is open: once it is
+// done or cancelled, what it still had there is free.
 //
 // What is free is kept for the jobs that wait for it by the CRM itself: the rules for that are at
 // the end of this file.
@@ -14,7 +15,7 @@ export const STOCK_REASONS = ['COUNT', 'SENT', 'USED', 'LOST'] as const;
 export type StockReason = (typeof STOCK_REASONS)[number];
 export const STOCK_REASON_LABEL: Record<StockReason, string> = {
   COUNT: 'Counted',
-  SENT: 'Sent to the site',
+  SENT: 'Delivered to the customer',
   USED: 'Used by the job',
   LOST: 'Damaged or lost',
 };
@@ -29,11 +30,11 @@ export interface StockFact {
 }
 
 export interface StockFacts {
-  /** Purchase order lines that arrived at a warehouse. */
+  /** Purchase order lines that arrived at a warehouse, and goods that were brought over to it. */
   arrivals: readonly StockFact[];
   /** Units jobs take from stock, as their lists say. */
   taken: readonly StockFact[];
-  /** Counts (any sign) and goods that left for a job (negative). */
+  /** Counts (any sign), goods that left for a job, and goods that were brought over to another warehouse (negative). */
   movements: readonly StockFact[];
   /** The jobs that hold goods: accepted, not done and not cancelled. */
   openJobs: ReadonlySet<string>;
@@ -134,9 +135,20 @@ export interface WaitingLine {
 export interface FreeUnits {
   equipmentId: string;
   warehouseId: string;
-  /** The state the warehouse serves. Empty: jobs anywhere. */
-  state: string;
+  /** The states the warehouse serves. None: jobs anywhere. */
+  states: readonly string[];
   free: number;
+}
+
+/** Whether a warehouse serves the jobs of a state: it is on its list, or the list is empty, which is jobs anywhere. */
+export const servesState = (states: readonly string[], state: string): boolean => states.length === 0 || states.includes(state);
+
+/**
+ * The warehouse the goods of a job are brought to unless somebody says otherwise: one that names
+ * the job's state before one that serves jobs anywhere. Null: none of them serves the job.
+ */
+export function warehouseFor<W extends { states: readonly string[] }>(warehouses: readonly W[], state: string): W | null {
+  return warehouses.find((w) => state !== '' && w.states.includes(state)) ?? warehouses.find((w) => w.states.length === 0) ?? null;
 }
 
 /** Units of a warehouse that go to a line. */
@@ -162,12 +174,12 @@ export function keepFreeStock(waiting: readonly WaitingLine[], free: readonly Fr
   for (const line of waiting) {
     const want = Math.floor(line.missing);
     if (!(want > 0)) continue;
-    const places = left.filter((f) => f.equipmentId === line.equipmentId && f.free > 0 && (line.warehouseId !== null ? f.warehouseId === line.warehouseId : f.state === '' || f.state === line.state));
+    const places = left.filter((f) => f.equipmentId === line.equipmentId && f.free > 0 && (line.warehouseId !== null ? f.warehouseId === line.warehouseId : servesState(f.states, line.state)));
     let from: (typeof left)[number] | undefined;
     for (const place of places) {
       if (!from) from = place;
       else if (place.free >= want !== from.free >= want) from = place.free >= want ? place : from;
-      else if (place.free >= want && (place.state !== '') !== (from.state !== '')) from = place.state !== '' ? place : from;
+      else if (place.free >= want && place.states.length > 0 !== from.states.length > 0) from = place.states.length > 0 ? place : from;
       else if (place.free > from.free) from = place;
     }
     if (!from) continue;

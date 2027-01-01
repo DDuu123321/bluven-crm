@@ -20,7 +20,7 @@ import {
 } from '../domain';
 import { ForbiddenError, NotFoundError } from '../errors';
 import { timelineVisibleTo } from './orders';
-import { customerOrdersWhere, searchWhere, type Paged, type TimelineEntry } from './queries';
+import { TIMELINE_LIMIT, customerOrdersWhere, searchWhere, type Paged, type TimelineEntry } from './queries';
 import { requestsVisibleWhere } from './requests';
 import { STATUS_SELECT, statusesOf } from './status';
 
@@ -231,7 +231,7 @@ export async function knowsCustomer(ctx: Ctx, customerId: string): Promise<boole
 }
 
 /** What happened with a customer, over all their orders and requests that whoever is asking may read, newest first. */
-export async function getCustomerTimeline(ctx: Ctx, customerId: string, limit = 200): Promise<(TimelineEntry & { order: { orderNo: string } | null })[]> {
+export async function getCustomerTimeline(ctx: Ctx, customerId: string, limit = TIMELINE_LIMIT): Promise<(TimelineEntry & { order: { orderNo: string } | null })[]> {
   const actor = viewer(ctx);
   const card = await getCustomerCard(ctx, customerId);
   const opened = card.orders.filter((o) => o.opens).map((o) => o.id);

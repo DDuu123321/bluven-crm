@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { E2E } from '../env';
-import { expectNothingCutOff, expectStage, openTab, runScript, shot, signIn, state } from './helpers';
+import { expectNothingCutOff, expectStage, openMore, openTab, runScript, shot, signIn, state, storyLine } from './helpers';
 
 // Following a customer up, from the open job to the deposit. What is next with them, and on which
 // day, stands on the order, in the list and on the workbench; one press says how it went, and the
@@ -68,7 +68,7 @@ test('a customer to contact: one press says how it went, and the day of the next
   await next(page).getByRole('button', { name: 'Take it back' }).click();
   await expect(next(page).getByText('Contact the customer today.')).toBeVisible();
   await expect(next(page).getByRole('button', { name: 'Take it back' })).toHaveCount(0);
-  await expect(page.getByText('Followed up: no answer · taken back')).toBeVisible();
+  await expect(storyLine(page, 'Followed up: no answer · taken back')).toBeVisible();
 
   // She was reached and wants to be rung on a certain day.
   await result(page, 'Spoke, will talk again').click();
@@ -79,7 +79,7 @@ test('a customer to contact: one press says how it went, and the day of the next
   await dialog.getByRole('button', { name: 'Save' }).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByText('Contacted once', { exact: true })).toBeVisible();
-  await expect(page.getByText('Has to ask her brother about the roof.')).toBeVisible();
+  await expect(storyLine(page, 'Has to ask her brother about the roof.')).toBeVisible();
   await shot(page, '103-following-up-qualifying');
   await page.goto('/work');
   await expect(onWorkbench(page, 'todo', 'Faye Followed')).toHaveCount(0);
@@ -207,15 +207,37 @@ test('a customer who wants changes sends the order back to the design, and one w
   await openTab(page, 'Proposal & deposit');
   await expect(page.getByRole('row').filter({ hasText: 'v2' }).getByText(/^Sent /)).toBeVisible();
 
-  // And then a yes: the same press leads to where the deposit is recorded, and until it is paid the order says what it waits for.
+  // And then a yes: the same press leads to where the deposit is recorded.
   await openTab(page, 'Overview');
   await result(page, 'Said yes').click();
-  await expect(page).toHaveURL(/\?tab=deal$/);
+  await expect(page).toHaveURL(/\?tab=deal#deposit$/);
   await expect(page.getByLabel('Amount paid ($)')).toHaveValue('900.00');
-  await expect(page.getByText('Said yes, waiting for the deposit', { exact: true })).toBeVisible();
-  await expect(next(page).getByText(new RegExp(`^Ask about the deposit on ${DAY}\\.$`))).toBeVisible();
-  await expect(next(page).getByRole('link', { name: /^Record the deposit/ })).toHaveAttribute('href', /\?tab=deal$/);
+
+  // Until it is paid the order waits for that and for nothing else: nobody asks any more how the customer likes the proposal.
+  await expectStage(page, 'Accepted, deposit due');
+  await expect(page.getByText(new RegExp(`^Said yes on ${DAY}$`))).toBeVisible();
+  await expect(next(page).getByText(new RegExp(`^The customer said yes on ${DAY}\\.$`))).toBeVisible();
+  await expect(next(page).getByText(new RegExp(`^Ask about it on ${DAY} if it has not come\\.$`))).toBeVisible();
+  await expect(next(page).getByRole('link', { name: 'Record the deposit' })).toHaveAttribute('href', /\?tab=deal#deposit$/);
+  await expect(results(page)).toHaveCount(0);
   await shot(page, '109-following-up-said-yes');
+
+  // What else can happen is in a small menu. They were asked and have not paid: the day moves on, and it can be taken back.
+  const other = await openMore(page, 'Something else happened');
+  await other.getByRole('button', { name: /^Asked, not paid yet: again on \d+ \w+$/ }).click();
+  await expect(page.getByText(new RegExp(`^Said yes on ${DAY} · followed up once$`))).toBeVisible();
+  await next(page).getByRole('button', { name: 'Take it back' }).click();
+  await expect(page.getByText(new RegExp(`^Said yes on ${DAY}$`))).toBeVisible();
+  // They want changes after all: back to the design, where a changed proposal takes its place.
+  await (await openMore(page, 'Something else happened')).getByRole('button', { name: 'They want changes after all' }).click();
+  await dialog.getByLabel('What is to be changed').fill('Without the second battery after all.');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expectStage(page, 'Design');
+  await expect(page.getByText('The customer wants changes: version 3', { exact: true })).toBeVisible();
+  await next(page).getByRole('button', { name: 'The changed proposal is sent' }).click();
+  await expectStage(page, 'Proposal sent');
+  await result(page, 'Said yes').click();
+  await expectStage(page, 'Accepted, deposit due');
   await context.close();
 });
 

@@ -89,7 +89,7 @@ export default async function AssistantSettingsPage() {
                 <Checkbox name="readQuotes" defaultChecked={settings.readQuotes} label={t('Read the quote the customer accepted when an order is pushed, for the job’s list')} />
                 <Checkbox name="readAttachments" defaultChecked={settings.readAttachments} label={t('Look at what customers attach to their e-mails and suggest the folder')} />
                 <Checkbox name="readBills" defaultChecked={settings.readBills} label={t('Read electricity bills as they are filed, and fill in an empty NMI and retailer')} />
-                <Checkbox name="autoSummary" defaultChecked={settings.autoSummary} label={t('Rewrite an order’s summary when the customer writes')} />
+                <Checkbox name="autoSummary" defaultChecked={settings.autoSummary} label={t('Keep each order’s summary up to date: a few minutes after something was recorded, and at once when the order goes to operations')} />
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div>
                     <Label htmlFor="writesIn">{t('Summaries, briefs and notes are written in')}</Label>

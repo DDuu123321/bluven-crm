@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { CalendarDays, PenLine, Truck } from 'lucide-react';
-import { EQUIPMENT_CATEGORIES, EQUIPMENT_CATEGORY_LABEL, NotFoundError, arrivalGroup, can, dateOnlyString, formatCents, getPurchaseOrder, listEquipment, listJobsBeingArranged, listSuppliers, listWarehouses, type PurchaseOrderView } from '@bluven/core';
+import { EQUIPMENT_CATEGORIES, EQUIPMENT_CATEGORY_LABEL, NotFoundError, arrivalGroup, can, dateOnlyString, formatCents, getPurchaseOrder, listEquipment, listJobsBeingArranged, listSuppliers, listWarehouses, warehouseFor, type PurchaseOrderView } from '@bluven/core';
 import { rich, t } from '#i18n';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, MoreMenu, SubmitButton } from '@/components/client';
 import { PaymentBadge } from '@/components/operations';
@@ -10,6 +10,7 @@ import { TickAll } from '@/components/tick-all';
 import { Badge, Card, CardBody, CardHeader, Dl, EmptyState, Input, Label, RecordHeader, Select, Table, Td, Textarea } from '@/components/ui';
 import { formatDateOnly, inputDate } from '@/lib/fmt';
 import { pageTitle, requireSession } from '@/lib/session';
+import { ShipToField } from '../ship-to';
 import {
   addPurchaseLineAction,
   deletePurchaseOrderAction,
@@ -51,6 +52,13 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
     if (!groups.some((g) => g.key === key)) groups.push({ key, label: l.job ? `${l.job.orderNo}, ${l.job.customerName}` : t('Stock'), job: l.job });
   }
   const stockWaits = groups.some((g) => !g.job);
+  // Where they came in, to begin with: where the order said they go, else the warehouse the job's goods are brought to.
+  const shipTo = !po.shipTo ? '' : po.shipTo.site ? 'SITE' : po.shipTo.id;
+  const placeOf = (job: (typeof groups)[number]['job']): string => {
+    if (shipTo === 'SITE' && job) return 'SITE';
+    const place = warehouses.find((w) => w.id === shipTo) ?? (job ? warehouseFor(warehouses, job.state) : null) ?? warehouses[0];
+    return place?.id ?? 'SITE';
+  };
   const today = inputDate(new Date());
   const units = po.lines.reduce((sum, l) => sum + l.quantity, 0);
   const unitsHere = po.lines.reduce((sum, l) => sum + (l.arrivedOn ? l.quantity : 0), 0);
@@ -91,7 +99,7 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
             }
             actions={
               <>
-                <Modal trigger={t('Add a line')} title={t('Add a line')} size="md" description={t('For a job, the equipment has to be on that job’s list. Anything else is ordered for stock.')}>
+                <Modal trigger={t('Add a line')} title={t('Add a line')} size="sm" description={t('For a job, the equipment has to be on that job’s list. Anything else is ordered for stock.')}>
                   <ActionForm action={addPurchaseLineAction.bind(null, po.id)} className="space-y-4">
                     <div>
                       <Label htmlFor="line-equipment">{t('Equipment')}</Label>
@@ -190,7 +198,7 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
                       {l.arrivedOn ? (
                         <>
                           <Badge tone="green">{formatDateOnly(l.arrivedOn)}</Badge>
-                          <div className="mt-0.5 text-xs text-slate-500">{l.arrivedPlace === 'SITE' ? t('On site') : (l.warehouse ?? '')}</div>
+                          <div className="mt-0.5 text-xs text-slate-500">{l.arrivedPlace === 'SITE' ? t('At the customer’s') : (l.warehouse ?? '')}</div>
                         </>
                       ) : (
                         <span className="text-slate-400">{t('Not yet')}</span>
@@ -254,8 +262,8 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
             })}
                             </p>
                           ) : (
-                            <Select id={`place-${g.key}`} name={`place-${g.key}`} defaultValue={g.job?.deliveryMode === 'DELIVERY' || warehouses.length === 0 ? 'SITE' : (warehouses[0]?.id ?? '')} required>
-                              {g.job && <option value="SITE">{t('On the customer’s site')}</option>}
+                            <Select id={`place-${g.key}`} name={`place-${g.key}`} defaultValue={placeOf(g.job)} required>
+                              {g.job && <option value="SITE">{t('At the customer’s')}</option>}
                               {warehouses.map((w) => (
                                 <option key={w.id} value={w.id}>
                                   {w.name}
@@ -268,7 +276,7 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
                       ))}
                     </div>
                     <p className="mt-1.5 text-xs text-slate-500">
-                      {t('What comes in at a warehouse is held there for its job until it is sent to the site. When the job is marked done, what it still holds counts as used, up to what it needs; anything beyond that goes back to free stock.')}
+                      {t('What comes in at a warehouse is held there for its job until it is delivered to the customer. When the job is marked done, what it still holds counts as used, up to what it needs; anything beyond that goes back to free stock.')}
                     </p>
                   </fieldset>
                   <div className="flex flex-wrap items-end gap-3">
@@ -333,7 +341,7 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
             <CardHeader
               title={t('The order')}
               actions={
-                <Modal trigger={t('Edit')} title={t('Edit the purchase order')} size="md">
+                <Modal trigger={t('Edit')} title={t('Edit the purchase order')} size="sm">
                   <ActionForm action={updatePurchaseOrderAction.bind(null, po.id)} keepValues className="space-y-4">
                     <div>
                       <Label htmlFor="edit-supplier">{t('Supplier')}</Label>
@@ -376,6 +384,8 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
                         <Input id="edit-expected" name="expectedOn" type="date" defaultValue={po.expectedOn ? dateOnlyString(po.expectedOn) : ''} />
                         <FieldError name="expectedOn" />
                       </div>
+                      {/* A warehouse that was switched off since stays a choice on the order that goes there. */}
+                      <ShipToField id="edit-ship-to" warehouses={po.shipTo && !po.shipTo.site && !warehouses.some((w) => w.id === shipTo) ? [...warehouses, { id: po.shipTo.id, name: po.shipTo.name }] : warehouses} value={shipTo} />
                       <div>
                         <Label htmlFor="edit-freight" optional>
                           {t('Freight, without GST ($)')}
@@ -409,6 +419,7 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
                   [t('Ordered on'), formatDateOnly(po.orderedOn)],
                   [t('Pay by'), formatDateOnly(po.payBy)],
                   [t('Goods expected on'), po.expectedOn ? formatDateOnly(po.expectedOn) : <span className="text-slate-400">{t('Not known')}</span>],
+                  [t('The goods go to'), !po.shipTo ? <span className="text-slate-400">{t('Not known')}</span> : po.shipTo.site ? t('Straight to the customer') : po.shipTo.name],
                   [t('Freight, without GST'), po.freightCents === null ? <span className="text-slate-400">{t('Not noted')}</span> : formatCents(po.freightCents)],
                   ...(po.note ? ([[t('Note'), <span key="note" className="whitespace-pre-wrap">{po.note}</span>]] as [string, ReactNode][]) : []),
                 ]}

@@ -33,7 +33,7 @@ const HEADER = [
   'Accepted by operations',
   'Installation date',
   'Installer',
-  'Job done',
+  'Installation done',
   'Job closed',
   'Lost',
   'Lost reason',

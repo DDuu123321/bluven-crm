@@ -224,7 +224,7 @@ export function Card({ children, className, id }: { children: ReactNode; classNa
 
 export function CardHeader({ title, description, actions }: { title: ReactNode; description?: ReactNode; actions?: ReactNode }) {
   return (
-    <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 px-5 py-3.5">
+    <div className={cx('flex flex-wrap justify-between gap-2 border-b border-slate-100 px-5 py-3.5', description ? 'items-start' : 'items-center')}>
       <div className="min-w-0">
         <h2 className="text-[13px] font-semibold tracking-[-0.005em] text-slate-900">{title}</h2>
         {description && <p className="mt-0.5 text-xs leading-relaxed text-slate-500">{description}</p>}
@@ -402,10 +402,10 @@ export function Pagination({ page, pageCount, total, hrefFor }: { page: number; 
  * width of the page and what is too long for its column is cut short there, where otherwise every
  * column is as wide as its longest text and the table runs off the page.
  */
-export function Table({ head, children, className, dense, widths }: { head: ReactNode[]; children: ReactNode; className?: string; dense?: boolean; widths?: string[] }) {
+export function Table({ head, children, className, dense, widths, minWidth = '62rem' }: { head: ReactNode[]; children: ReactNode; className?: string; dense?: boolean; /** The share of each column. */ widths?: string[]; /** How narrow a table with set shares can get before it is scrolled. */ minWidth?: string }) {
   return (
     <div className={cx('overflow-x-auto', className)}>
-      <table className={cx('w-full border-collapse text-left text-sm', widths ? 'min-w-[62rem] table-fixed' : 'min-w-max')}>
+      <table className={cx('w-full border-collapse text-left text-sm', widths ? 'table-fixed' : 'min-w-max')} style={widths && { minWidth }}>
         {widths && (
           <colgroup>
             {widths.map((width, i) => (

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { E2E } from '../env';
-import { openTab, readMailboxes, shot, signIn, state } from './helpers';
+import { openTab, readMailboxes, shot, signIn, state, storyLine, wholeStory } from './helpers';
 
 // Leads nobody has yet: salespeople take them by themselves, managers still hand them out, and
 // whoever does both can do either.
@@ -149,7 +149,9 @@ test('whoever left the website’s chat only an e-mail address comes in by e-mai
   await page.getByRole('dialog').getByRole('button', { name: 'Open job' }).click();
   await page.waitForURL(/\/orders\/ord_/);
   await expect(page.getByRole('link', { name: 'nora@home.example' }).filter({ visible: true }).first()).toBeVisible();
-  await page.getByText('What they submitted').first().click();
+  // What they asked for is behind the line of the enquiry, from before the job was opened.
+  await wholeStory(page);
+  await storyLine(page, 'Lead received via').click();
   await expect(page.getByText('Wants a battery added to a 6.6 kW system from 2021 & backup for the fridge.', { exact: false }).filter({ visible: true }).first()).toBeVisible();
   await shot(page, '53-job-without-a-number');
 

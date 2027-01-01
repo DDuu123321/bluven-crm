@@ -86,9 +86,9 @@ describe('the workbench of operations', () => {
     const overdue = await order('ACCEPTED');
     const installed = await order('INSTALLED');
     const joe = await createInstaller(ops(), { name: 'Joe Volt' });
-    for (const [orderId, date] of [[booked, '2026-12-12'], [overdue, '2026-11-12']] as const) {
+    for (const [orderId, date, delivery] of [[booked, '2026-12-12', '2026-12-10'], [overdue, '2026-11-12', '2026-11-11']] as const) {
       await goodsFromStock(orderId);
-      await updateOpsJob(ops(), { ...blank(orderId), caStatus: 'APPROVED', stcPlatform: 'greendeal', installerId: joe.id, installDate: parseDateOnly(date), deliveryMode: 'DELIVERY', deliveryEta: parseDateOnly('2026-11-11') });
+      await updateOpsJob(ops(), { ...blank(orderId), caStatus: 'APPROVED', stcPlatform: 'greendeal', installerId: joe.id, installDate: parseDateOnly(date), deliveryMode: 'DELIVERY', deliveryEta: parseDateOnly(delivery) });
     }
     w.clock.advanceDays(4);
 
@@ -109,8 +109,10 @@ describe('the workbench of operations', () => {
     // The job whose day has passed is pressing, and comes first.
     expect(inTodo(bench)[0]).toBe(overdue);
     expect(rowOf(bench, overdue)!.actions[0]).toMatchObject({ key: 'jobDone', urgent: true });
-    expect(rowOf(bench, overdue)!.status).toMatchObject({ key: 'INSTALLATION_DUE', late: true });
-    expect(bench.counts.map((c) => [c.key, c.count, c.late])).toEqual([['LIST_TO_CHECK', 1, 0], ['DATE_TO_CONFIRM', 1, 0], ['INSTALLATION_DUE', 1, 1], ['BALANCE_DUE', 1, 0]]);
+    expect(rowOf(bench, overdue)!.status).toMatchObject({ key: 'INSTALLING', late: true });
+    // One that is booked still has its goods at a warehouse: they are on their way to the customer until somebody says they are there.
+    expect(rowOf(bench, booked)!.status).toMatchObject({ key: 'TO_CUSTOMER', detail: 'To be delivered on 10 Dec 2026', late: false });
+    expect(bench.counts.map((c) => [c.key, c.count, c.late])).toEqual([['TO_ORDER', 1, 0], ['TO_CUSTOMER', 1, 0], ['INSTALLING', 1, 1], ['BALANCE_DUE', 1, 0]]);
   });
 
   it('marks an order that has waited too long to be accepted, for operations, its salesperson and the managers', async () => {
@@ -163,7 +165,7 @@ describe('the workbench of operations', () => {
     expect((await view()).todo[0]).toEqual({ key: 'chaseDate', state: 'URGENT', title: 'Call the customer about the date', detail: 'No answer to the dates e-mail of 10 Nov 2026' });
     let bench = await opsWorkbench(ops());
     expect(inTodo(bench)).toEqual([orderId]);
-    expect(rowOf(bench, orderId)!.status).toMatchObject({ key: 'DATE_TO_CONFIRM', holder: 'OPERATIONS', detail: '14 Dec 2026, no answer since 10 Nov 2026', late: true });
+    expect(rowOf(bench, orderId)!.status).toMatchObject({ key: 'BOOKED', holder: 'OPERATIONS', detail: '14 Dec 2026, no answer since 10 Nov 2026', late: true });
     expect(rowOf(bench, orderId)!.actions[0]).toMatchObject({ key: 'chaseDate', urgent: true });
     expect(rowOf((await businessOverview(manager())).bench, orderId)!.actions).toEqual([{ key: 'late', urgent: true, title: 'The customer has not answered about the installation date', detail: '14 Dec 2026, no answer since 10 Nov 2026' }]);
     // They agree on the telephone: nothing is waited for on the date any more.
@@ -267,8 +269,8 @@ describe('the workbench of a salesperson', () => {
     // The customer has the proposal, operations has the two others.
     expect(inWaiting(bench)).toEqual([quoted, pushed, accepted]);
     expect(rowOf(bench, quoted)!.status).toMatchObject({ key: 'PROPOSAL_SENT', holder: 'CUSTOMER' });
-    expect(rowOf(bench, accepted)!.status).toMatchObject({ key: 'LIST_TO_CHECK', holder: 'OPERATIONS' });
-    expect(bench.counts.map((c) => [c.key, c.count])).toEqual([['NEW_LEAD', 1], ['FOLLOW_UP', 1], ['PROPOSAL_SENT', 1], ['TO_HAND_OVER', 1], ['WAITING_FOR_OPERATIONS', 1], ['LIST_TO_CHECK', 1]]);
+    expect(rowOf(bench, accepted)!.status).toMatchObject({ key: 'TO_ORDER', holder: 'OPERATIONS' });
+    expect(bench.counts.map((c) => [c.key, c.count])).toEqual([['NEW_LEAD', 1], ['FOLLOW_UP', 1], ['PROPOSAL_SENT', 1], ['TO_HAND_OVER', 1], ['WAITING_FOR_OPERATIONS', 1], ['TO_ORDER', 1]]);
   });
 
   it('lets an order wait until the day of its next step, and brings it back then with what was planned', async () => {
@@ -396,7 +398,7 @@ describe('the overview of the managers', () => {
       { holder: 'OPERATIONS', label: 'Operations', count: 1, late: 0 },
       { holder: 'CUSTOMER', label: 'The customer', count: 1, late: 0 },
     ]);
-    expect(view.bench.counts.map((c) => [c.key, c.count])).toEqual([['FOLLOW_UP', 1], ['PROPOSAL_SENT', 1], ['RETURNED', 1], ['LIST_TO_CHECK', 1]]);
+    expect(view.bench.counts.map((c) => [c.key, c.count])).toEqual([['FOLLOW_UP', 1], ['PROPOSAL_SENT', 1], ['RETURNED', 1], ['TO_ORDER', 1]]);
     // Only the order operations sent back needs a look. The others run as planned.
     expect(inTodo(view.bench)).toEqual([back]);
     expect(rowOf(view.bench, back)!.actions).toEqual([{ key: 'returned', urgent: false, title: 'Sent back by operations', detail: 'With the salesperson, to sort out and push again.' }]);

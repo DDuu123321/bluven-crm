@@ -258,8 +258,8 @@ export function JobLinesCard({ view, title, description, id = 'job' }: { view: O
   );
 }
 
-const GOODS_WORDS = { TO_ORDER: 'To order', ON_ORDER: 'On order', HERE: 'Here' } as const;
-const GOODS_TONE = { TO_ORDER: 'amber', ON_ORDER: 'blue', HERE: 'green' } as const;
+const GOODS_WORDS = { TO_ORDER: 'To order', ON_ORDER: 'On the way', HERE: 'In the warehouse', DELIVERED: 'At the customer’s' } as const;
+const GOODS_TONE = { TO_ORDER: 'amber', ON_ORDER: 'blue', HERE: 'violet', DELIVERED: 'green' } as const;
 
 /** What a light is called for the salesperson, who reads the job and does not work on it. */
 const READING: Record<TrackLight, string> = { LATE: 'Overdue with operations', NOW: 'With operations to do', WAITING: 'Waiting', DONE: 'Settled', LATER: 'Not yet' };
@@ -274,7 +274,10 @@ export function ProgressLinesCard({ job, yours }: { job: NonNullable<OrderProgre
   const done = !!job.jobDoneAt;
   const working = job.withOperations;
   const lightOf = (key: ProgressLineKey): TrackLight => (key === 'balance' && yours ? 'NOW' : job.tracks.find((tr) => tr.key === key)!.light);
-  const here = job.goods.filter((g) => g.state === 'HERE').length;
+  const delivered = job.goods.filter((g) => g.state === 'DELIVERED').length;
+  const here = delivered + job.goods.filter((g) => g.state === 'HERE').length;
+  const goodsWords =
+    delivered === job.goods.length ? t('All with the customer') : here < job.goods.length ? t('{here} of {total} here', { here, total: job.goods.length }) : delivered > 0 ? t('All here, and part of them with the customer') : t('All in our warehouse');
   const count = (...lights: TrackLight[]): number => job.tracks.filter((tr) => lights.includes(lightOf(tr.key))).length;
   // What somebody has to do now: the salesperson's own is the balance once it has come to them, the rest is with operations.
   const mine = yours ? 1 : 0;
@@ -311,8 +314,8 @@ export function ProgressLinesCard({ job, yours }: { job: NonNullable<OrderProgre
             <span className="text-slate-500">{t('Operations has not listed the goods yet.')}</span>
           ) : (
             <>
-              {here === job.goods.length ? t('All {total} here', { total: here }) : t('{here} of {total} here', { here, total: job.goods.length })}
-              {job.goodsExpectedOn && <span className="ml-2 text-slate-500">{t('What is on order is expected by {date}.', { date: formatDateOnly(job.goodsExpectedOn) })}</span>}
+              {goodsWords}
+              {job.goodsExpectedOn && <span className="ml-2 text-slate-500">{t('What is on the way is expected by {date}.', { date: formatDateOnly(job.goodsExpectedOn) })}</span>}
             </>
           ),
           {

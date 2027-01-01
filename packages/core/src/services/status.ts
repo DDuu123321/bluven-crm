@@ -7,12 +7,15 @@ import {
   CA_STATUSES,
   FOLLOWING_UP_STAGES,
   PURCHASE_STATUSES,
+  deliveryState,
+  deliveryWords,
   idleDays,
   idleTier,
   isIdleTrackedStage,
   milestoneSteps,
   needAwaited,
   needMissing,
+  needOnSite,
   nextStep,
   orderStatus,
   rebateApplies,
@@ -21,6 +24,7 @@ import {
   type CaStatus,
   type IdleThresholds,
   type JobStatusFacts,
+  type JobSupply,
   type JobTrackKey,
   type MilestoneStep,
   type OrderStatus,
@@ -29,7 +33,7 @@ import {
   type TrackLight,
 } from '../domain';
 import { salesStepsOf } from './followups';
-import { customerAskedForBalance, describeDelivery, getOperationsSettings, listNotices, type OperationsSettings } from './notices';
+import { customerAskedForBalance, getOperationsSettings, listNotices, type OperationsSettings } from './notices';
 import { acceptanceWait, balanceDueOn, dateAnswerWait, datesToldStand, goodsDayWait, jobTracksAtRest, jobTracksOf, type DatesTold } from './operations';
 import { requireOrderView } from './orders';
 import { CERTIFICATE_DOC_TYPE, CURRENT_DOCUMENT } from './reference';
@@ -54,6 +58,7 @@ export const STATUS_SELECT = {
       installDateConfirmedAt: true,
       deliveryMode: true,
       deliveryEta: true,
+      deliveredOn: true,
       balanceAskedCents: true,
       balanceChaseAskedAt: true,
       balancePaidSaidAt: true,
@@ -63,8 +68,9 @@ export const STATUS_SELECT = {
 export type StatusSource = Prisma.OrderGetPayload<{ select: typeof STATUS_SELECT }>;
 
 interface StatusExtras {
-  supply: SupplyState | null;
-  /** The deliveries the job still waits for. */
+  /** What the job needs, with what is ordered and here. Null: nothing is known of it. */
+  supply: JobSupply | null;
+  /** The goods the job still waits for. */
   awaited: GoodsAwaited | null;
   /** What the last dates e-mail told the customer, and when it went out or was queued. */
   told: { said: DatesTold; at: Date } | null;
@@ -74,9 +80,15 @@ function jobFacts(o: StatusSource, extras: StatusExtras, settings: OperationsSet
   const job = o.opsJob;
   if (!job) return null;
   const purchase = (PURCHASE_STATUSES as readonly string[]).includes(job.purchaseStatus) ? job.purchaseStatus : 'UNDECIDED';
-  const dateAsked = settings.notices.SCHEDULE.enabled && datesToldStand(extras.told?.said, job).all;
+  const supply = job.supplyTracked ? extras.supply : null;
+  const delivery = deliveryState({ supply, deliveryMode: job.deliveryMode, deliveryEta: job.deliveryEta, deliveredOn: job.deliveredOn });
+  const dateAsked = settings.notices.SCHEDULE.enabled && datesToldStand(extras.told?.said, job, delivery).all;
   return {
-    supply: job.supplyTracked ? (extras.supply ?? 'UNLISTED') : null,
+    supply: job.supplyTracked ? (supply ? supplyState(supply) : 'UNLISTED') : null,
+    goodsToCustomer: extras.awaited?.toCustomer ?? false,
+    goodsFromOurs: extras.awaited?.fromOurs ?? false,
+    delivery,
+    deliveryOn: job.deliveryEta,
     goodsSettled: purchase === 'IN_STOCK' || purchase === 'ORDERED',
     goodsExpectedOn: extras.awaited?.lastExpectedOn ?? null,
     goodsFirstExpectedOn: extras.awaited?.firstExpectedOn ?? null,
@@ -102,18 +114,23 @@ export const arrangingOf = (rows: readonly Pick<StatusSource, 'id' | 'stage' | '
  * orders whose customer is followed up; a caller that has read what those jobs need, or the
  * deliveries they wait for, hands that over as `supplies` and `awaited`, and saves those reads.
  */
-export async function statusesOf(
+export async function statusesOf(db: DbOrTx, rows: readonly StatusSource[], now: Date, supplies?: ReadonlyMap<string, { supply: JobSupply }>, awaited?: ReadonlyMap<string, GoodsAwaited>): Promise<Map<string, OrderStatus>> {
+  return new Map([...(await standingsOf(db, rows, now, supplies, awaited))].map(([id, standing]) => [id, standing.status]));
+}
+
+/** The same with the facts of the job the status was said from, for a page that says more about the job than its status. */
+export async function standingsOf(
   db: DbOrTx,
   rows: readonly StatusSource[],
   now: Date,
-  supplies?: ReadonlyMap<string, { supply: Parameters<typeof supplyState>[0] }>,
+  supplies?: ReadonlyMap<string, { supply: JobSupply }>,
   awaited?: ReadonlyMap<string, GoodsAwaited>,
-): Promise<Map<string, OrderStatus>> {
+): Promise<Map<string, { status: OrderStatus; job: JobStatusFacts | null }>> {
   const settings = await getOperationsSettings(db);
   const timeZone = getConfig().timeZone;
   const today = todayDateOnly(now, timeZone);
   const arranging = arrangingOf(rows);
-  supplies ??= arranging.length > 0 ? await jobSupplies(db, arranging) : new Map<string, { supply: Parameters<typeof supplyState>[0] }>();
+  supplies ??= arranging.length > 0 ? await jobSupplies(db, arranging) : new Map<string, { supply: JobSupply }>();
   awaited ??= await goodsAwaited(db, arranging);
   const steps = await salesStepsOf(db, rows, now);
   const told = new Map<string, { said: DatesTold; at: Date }>();
@@ -124,11 +141,11 @@ export async function statusesOf(
   }
   return new Map(
     rows.map((o) => {
-      const supply = supplies.get(o.id)?.supply;
-      const extras: StatusExtras = { supply: supply ? supplyState(supply) : null, awaited: awaited.get(o.id) ?? null, told: told.get(o.id) ?? null };
+      const extras: StatusExtras = { supply: supplies.get(o.id)?.supply ?? null, awaited: awaited.get(o.id) ?? null, told: told.get(o.id) ?? null };
       // Only an order that is pushed and on the line waits to be accepted.
       const acceptance = o.stage === 'PUSHED' && o.sideState === 'NONE' ? acceptanceWait(o.pushedAt, settings, timeZone) : null;
-      return [o.id, orderStatus({ stage: o.stage, sideState: o.sideState, assigned: !!o.ownerId, onHoldUntil: o.onHoldUntil, followUp: steps.get(o.id)?.followUp ?? null, design: steps.get(o.id)?.design ?? null, acceptance, job: jobFacts(o, extras, settings, timeZone), today })];
+      const job = jobFacts(o, extras, settings, timeZone);
+      return [o.id, { status: orderStatus({ stage: o.stage, sideState: o.sideState, assigned: !!o.ownerId, onHoldUntil: o.onHoldUntil, followUp: steps.get(o.id)?.followUp ?? null, design: steps.get(o.id)?.design ?? null, acceptance, job, today }), job }];
     }),
   );
 }
@@ -198,8 +215,8 @@ export async function getOrderStanding(ctx: Ctx, orderId: string): Promise<Order
   return standingOf(row, (await statusesOf(ctx.db, [row], nowOf(ctx))).get(row.id)!);
 }
 
-/** How one line of goods stands, for somebody who only wants to know whether it is here. */
-export type GoodsLineState = 'TO_ORDER' | 'ON_ORDER' | 'HERE';
+/** How one line of goods stands, for somebody who only wants to know where it is: not ordered, on its way, at our warehouse, or with the customer. */
+export type GoodsLineState = 'TO_ORDER' | 'ON_ORDER' | 'HERE' | 'DELIVERED';
 
 /** The lines of a job that somebody outside operations reads: all of them but the platform for the certificates, which is operations' own. */
 export type ProgressLineKey = Exclude<JobTrackKey, 'stc'>;
@@ -226,7 +243,7 @@ export interface OrderProgress extends OrderStanding {
     installer: string | null;
     installDate: Date | null;
     installDateConfirmed: boolean;
-    /** How and when the equipment gets to the site, in words. */
+    /** How and when the equipment gets to the customer, in words. Goods at a warehouse are not delivered. */
     delivery: string;
     jobDoneAt: Date | null;
     certificateOnFile: boolean;
@@ -246,7 +263,8 @@ export interface OrderProgress extends OrderStanding {
   } | null;
 }
 
-const goodsLineState = (line: JobLine): GoodsLineState => (needMissing(line) > 0 ? 'TO_ORDER' : needAwaited(line) > 0 ? 'ON_ORDER' : 'HERE');
+/** What comes another way is no goods of ours on a shelf, and with the customer as far as anybody is concerned. */
+const goodsLineState = (line: JobLine): GoodsLineState => (needMissing(line) > 0 ? 'TO_ORDER' : needAwaited(line) > 0 ? 'ON_ORDER' : line.onSite >= needOnSite(line) ? 'DELIVERED' : 'HERE');
 
 /**
  * Where an order stands, for everybody who may see the order at all: the salesperson reads here
@@ -291,7 +309,7 @@ export async function getOrderProgress(ctx: Ctx, orderId: string): Promise<Order
       installer: job.installer?.name.trim() || null,
       installDate: job.installDate,
       installDateConfirmed: !!job.installDateConfirmedAt,
-      delivery: describeDelivery(job),
+      delivery: deliveryWords(deliveryState({ supply: supply?.supply ?? null, deliveryMode: job.deliveryMode, deliveryEta: job.deliveryEta, deliveredOn: job.deliveredOn }), job),
       jobDoneAt: row.jobDoneAt,
       certificateOnFile: !!certificate,
       rebate: { applies: rebateApplies(row.hasRebate), appliedAt: job.rebateAppliedAt, receivedAt: job.rebateReceivedAt },

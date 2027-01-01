@@ -1,6 +1,6 @@
 // Reading electricity bills: the meter number, the retailer, the usage. What is read is kept
 // next to the file it came from, and empty details of the property are filled in from it.
-import type { BillReading, Db } from '@bluven/db';
+import type { BillReading, Db, DbOrTx } from '@bluven/db';
 import {
   BILL_DOC_TYPE,
   CURRENT_DOCUMENT,
@@ -8,7 +8,10 @@ import {
   NotFoundError,
   ValidationError,
   addActivity,
+  addressOfProperty,
+  addressStanding,
   cleanSourcedValue,
+  completedFrom,
   editBlockReason,
   formatCents,
   formatDateOnly,
@@ -21,9 +24,11 @@ import {
   notifyUsers,
   nowOf,
   orderHref,
+  propertyAddress,
   readsOpsSide,
   requireOrderView,
   setSourcedPropertyFields,
+  siteAddressOf,
   systemCtx,
   type Ctx,
 } from '@bluven/core';
@@ -188,6 +193,43 @@ export function compareAddresses(billAddress: string, property: { addressLine1: 
 }
 
 /**
+ * The address a bill is compared with: the property's, or, while that has no street, the one the
+ * order's project in Pylon has for the site, when it agrees with what the property does have.
+ */
+async function addressOfOrder(db: DbOrTx, orderId: string): Promise<{ addressLine1: string; suburb: string; postcode: string }> {
+  const { property, siteAddress } = await db.order.findUniqueOrThrow({ where: { id: orderId }, select: { siteAddress: true, property: { select: { addressLine1: true, addressLine2: true, suburb: true, state: true, postcode: true } } } });
+  const site = siteAddressOf(siteAddress);
+  const has = addressOfProperty(property);
+  return !has.line1.trim() && site && addressStanding(site, has) === 'FILLS' ? propertyAddress(completedFrom(site, has)) : property;
+}
+
+/**
+ * Compares the order's bills with its address once more, now that the address says more or is
+ * another one. A bill that turns out to be for this address beyond doubt fills the meter number
+ * and the retailer that are still empty, as it would have when it was read.
+ */
+export async function compareBillsAgain(ctx: Ctx, orderId: string): Promise<void> {
+  const readings = await ctx.db.billReading.findMany({ where: { orderId, isBill: true, supplyAddress: { not: '' }, document: { is: CURRENT_DOCUMENT } }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], select: { id: true } });
+  if (readings.length === 0) return;
+  const assistant = systemCtx(ctx.db, 'Assistant', ctx.now);
+  await inTx(ctx.db, async (tx) => {
+    await lockOrder(tx, orderId);
+    const order = (await loadOrderState(tx, orderId))!;
+    const address = await addressOfOrder(tx, orderId);
+    for (const { id } of readings) {
+      const r = await tx.billReading.findUnique({ where: { id } });
+      if (!r) continue;
+      const addressMatch = compareAddresses(r.supplyAddress, address);
+      const filled =
+        addressMatch === 'yes' && r.addressMatch !== 'yes' && !editBlockReason(order)
+          ? await setSourcedPropertyFields(tx, assistant, order, { nmi: r.nmi || undefined, retailer: r.retailer || undefined }, { source: 'bill', documentId: r.documentId }, { onlyEmpty: true })
+          : [];
+      if (addressMatch !== r.addressMatch || filled.length > 0) await tx.billReading.update({ where: { id }, data: { addressMatch, filled: [...new Set([...r.filled, ...filled])] } });
+    }
+  });
+}
+
+/**
  * Bills in the folder that have not been read yet. Oldest first. A file of a kind that cannot
  * be read is not among them: nothing is ever stored for it, so it would come up again every
  * time. The order's page says of such a file that it cannot be read.
@@ -242,8 +284,7 @@ export async function readBill(ctx: Ctx, input: { documentId: string; again?: bo
     const reading = await inTx(ctx.db, async (tx) => {
       await lockOrder(tx, order.id);
       const current = (await loadOrderState(tx, order.id))!;
-      const property = await tx.property.findUniqueOrThrow({ where: { id: current.propertyId } });
-      const addressMatch = fields.isBill && fields.supplyAddress ? compareAddresses(fields.supplyAddress, property) : 'unknown';
+      const addressMatch = fields.isBill && fields.supplyAddress ? compareAddresses(fields.supplyAddress, await addressOfOrder(tx, current.id)) : 'unknown';
       // This is the one place where something the model read is written down without a person
       // looking at it first. So the bill has to be for this address beyond doubt: one for another
       // address fills nothing, and neither does one whose address could not be compared. Nothing

@@ -23,6 +23,7 @@ export * from './ai/summary';
 export * from './ai/reply';
 export * from './ai/attachments';
 export * from './ai/bills';
+export * from './address';
 export * from './ai/brief';
 export * from './ai/quote';
 export * from './ai/jobs';

@@ -96,7 +96,7 @@ describe('after a job is done', () => {
     // The salesperson is told as well: the customer may ring them about it.
     expect(await count(w.manager.id, 'ops.job_done')).toBe(1);
     expect(await count(w.sam.id, 'ops.job_done')).toBe(1);
-    expect((await db.activity.findFirstOrThrow({ where: { orderId, summary: 'Job done' } })).body).toBe('The customer is asked by e-mail to pay the balance of $8,100.00 by 26 Nov 2026.');
+    expect((await db.activity.findFirstOrThrow({ where: { orderId, summary: 'Installation done' } })).body).toBe('The customer is asked by e-mail to pay the balance of $8,100.00 by 26 Nov 2026.');
     expect(await db.task.count({ where: { orderId, kind: 'BALANCE' } })).toBe(0);
 
     // Friday is one working day, and the weekend adds none.
@@ -187,7 +187,7 @@ describe('after a job is done', () => {
     await markJobDone(as(w.ops, w.clock), { orderId });
     expect((await listNotices(db, orderId))[0]).toMatchObject({ kind: 'JOB_DONE', status: 'SKIPPED' });
     expect(await db.task.findFirstOrThrow({ where: { orderId, kind: 'BALANCE' } })).toMatchObject({ assigneeId: w.sam.id, status: 'OPEN', notes: 'The e-mail that asks the customer for the balance could not go out.' });
-    expect((await db.activity.findFirstOrThrow({ where: { orderId, summary: 'Job done' } })).body).toContain('could not go out');
+    expect((await db.activity.findFirstOrThrow({ where: { orderId, summary: 'Installation done' } })).body).toContain('could not go out');
     const view = (await getOperationsView(as(w.ops, w.clock), orderId))!;
     expect(view.balance).toMatchObject({ withSalesAt: w.clock.current, canTakeBack: false });
     await expect(takeBalanceBack(as(w.ops, w.clock), { orderId })).rejects.toMatchObject({ code: 'conflict', message: 'Nobody has asked the customer for the balance by e-mail, so it stays with the salesperson.' });
@@ -210,7 +210,7 @@ describe('after a job is done', () => {
     await markJobDone(as(w.ops, w.clock), { orderId: plain });
     expect((await listNotices(db, plain))[0]).toMatchObject({ kind: 'JOB_DONE', status: 'PENDING' });
     expect(await tasks(plain)).toEqual([{ status: 'OPEN', notes: 'The thank-you e-mail does not ask for the balance.' }]);
-    expect((await db.activity.findFirstOrThrow({ where: { orderId: plain, summary: 'Job done' } })).body).toBe('The thank-you e-mail does not ask for the balance, so the salesperson is to ask for it.');
+    expect((await db.activity.findFirstOrThrow({ where: { orderId: plain, summary: 'Installation done' } })).body).toBe('The thank-you e-mail does not ask for the balance, so the salesperson is to ask for it.');
     expect((await getOrderProgress(as(w.sam, w.clock), plain)).job!.balance.customerAsked).toBe(false);
     expect((await getOperationsView(as(w.ops, w.clock), plain))!.balance.canTakeBack).toBe(false);
 
@@ -464,7 +464,8 @@ describe('the record of a job', () => {
     await updateOpsJob(ops, { orderId, installerId: joe });
     await updateOpsJob(ops, { orderId, installDate: parseDateOnly('2026-12-12') });
     expect((await view()).job).toMatchObject({ caStatus: 'APPLIED', caReference: 'AUS-1', stcPlatform: 'formbay', stcReference: 'FB-9', deliveryMode: 'DELIVERY', deliveryEta: parseDateOnly('2026-12-10'), installerId: joe, installDate: parseDateOnly('2026-12-12') });
-    expect(await lights()).toEqual(['goods DONE', 'ca WAITING', 'stc DONE', 'delivery DONE', 'install NOW', 'rebate LATER', 'certificate LATER', 'balance LATER']);
+    // The day of the delivery is set and still to come.
+    expect(await lights()).toEqual(['goods DONE', 'ca WAITING', 'stc DONE', 'delivery WAITING', 'install NOW', 'rebate LATER', 'certificate LATER', 'balance LATER']);
     expect(await written()).toBe(5);
     // The timeline names the line that changed, and no other.
     await updateOpsJob(ops, { orderId, caStatus: 'APPROVED' });
@@ -713,7 +714,7 @@ describe('what the salesperson sees once operations has the order', () => {
     // Nothing of what it costs, and none of operations' notes.
     await expect(getOrderProgress(as(w.alex, w.clock), orderId)).rejects.toMatchObject({ code: 'not_found' });
     const progress = await getOrderProgress(sam, orderId);
-    expect(progress.status).toMatchObject({ key: 'BOOKED', label: 'Installation booked', detail: 'On 12 Dec 2026', holder: 'NOBODY' });
+    expect(progress.status).toMatchObject({ key: 'BOOKED', label: 'To install, electrician booked', detail: 'On 12 Dec 2026', holder: 'NOBODY' });
     expect(progress.milestones.map((m) => `${m.key} ${m.state}`)).toEqual(['LEAD DONE', 'PROPOSAL DONE', 'DEPOSIT DONE', 'HANDOVER DONE', 'GOODS DONE', 'INSTALLATION NEXT', 'BALANCE AHEAD']);
     expect(progress.job).toMatchObject({ goods: [{ name: 'Shelf panel 400 W', quantity: 12, state: 'HERE' }], goodsState: 'ARRIVED', installer: 'Joe Volt', installDate: parseDateOnly('2026-12-12'), installDateConfirmed: true, connectionApproval: 'APPROVED', jobDoneAt: null, certificateOnFile: false });
     expect(JSON.stringify(progress)).not.toMatch(/Cents":[1-9]|Two installers booked/);
@@ -734,7 +735,7 @@ describe('what the salesperson sees once operations has the order', () => {
 
     const after = await lines(sam);
     // What the salesperson acts on is there: the job is done and what was said about the balance, and the certificate to pass on.
-    expect(after).toEqual(expect.arrayContaining(['Job done', 'Uploaded Certificate of compliance: certificate.pdf']));
+    expect(after).toEqual(expect.arrayContaining(['Installation done', 'Uploaded Certificate of compliance: certificate.pdf']));
     expect((await getOrderProgress(sam, orderId)).job).toMatchObject({ certificateOnFile: true, rebate: { applies: true, appliedAt: expect.any(Date) }, balance: { askedCents: 810_000 } });
     expect((await getOrderProgress(sam, orderId)).job!.tracks).toEqual(await lights());
     expect((await getOrderProgress(sam, orderId)).job!.tracks.map((tr) => `${tr.key} ${tr.light}`).join(', ')).toBe('goods DONE, ca DONE, delivery DONE, install DONE, rebate WAITING, certificate DONE, balance WAITING');

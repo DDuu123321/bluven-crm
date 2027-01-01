@@ -4,6 +4,7 @@
 // back from the job accepted last. Lines a person decides are in stock-and-cost.test.ts.
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  addJobLine,
   addPurchaseLine,
   arrivalGroup,
   cancelOrder,
@@ -14,7 +15,6 @@ import {
   createWarehouse,
   getOperationsView,
   getPurchaseOrder,
-  keepStockForWaitingJobs,
   listOpenNeeds,
   listStock,
   listWarehouses,
@@ -25,8 +25,8 @@ import {
   recordHeldGoodsOut,
   recordStockCount,
   removeJobLine,
+  serveWaitingJobs,
   setJobEquipment,
-  stockToKeep,
   takeJobLineFromStock,
   undoPurchaseArrival,
   updatePurchaseLine,
@@ -104,7 +104,7 @@ describe('free stock is kept for the jobs that wait for it', () => {
     expect(await state(a)).toBe('TO_ORDER');
     // The job says so on its own timeline, on operations' side, and it is the CRM that did it.
     const said = await db.activity.findFirstOrThrow({ where: { orderId: a, summary: 'Stock kept for the job' } });
-    expect(said).toMatchObject({ opsSide: true, actorId: null, actorLabel: 'System', body: 'Kept at Main warehouse: 12 × Helio 440 W panel\nGoods: Still to order' });
+    expect(said).toMatchObject({ opsSide: true, actorId: null, actorLabel: 'System', body: 'Kept at Main warehouse: 12 × Helio 440 W panel\nGoods: Still missing' });
     expect(await db.auditLog.findFirstOrThrow({ where: { action: 'ops.stock_kept' } })).toMatchObject({ orderId: a, actorId: null, actorLabel: 'System', summary: expect.stringContaining('stock kept for the job') });
 
     // A line stock covers in full is never to order: the job that needs nothing else can be booked.
@@ -162,16 +162,16 @@ describe('free stock is kept for the jobs that wait for it', () => {
     await expect(takeJobLineFromStock(ops(), { orderId: b, lineId: (await lineOf(b, panel)).id, warehouseId: north, count: 2 })).rejects.toMatchObject({ code: 'conflict' });
   });
 
-  it('once the list is checked, and never for a line a person decides', async () => {
+  it('before the list is checked too, and never for a line a person decides', async () => {
     await count(store, { [panel]: 10, [inverter]: 2 });
     const a = await accepted();
-    // A list written from the quote is checked before anything is ordered or kept for it.
+    // A list written from the quote is checked before anything is ordered. What is in stock for it is kept, so whoever checks it sees that.
     await db.opsJob.update({ where: { orderId: a }, data: { listCheckDue: true } });
     await list(a, panel, 4);
-    expect(await taken(a, panel)).toEqual([0, null, 4]);
-    expect(await stockToKeep(db)).toEqual({ jobs: 0, units: 0 });
-    await markListChecked(ops(), { orderId: a });
     expect(await taken(a, panel)).toEqual([4, store, 0]);
+    expect(await state(a)).toBe('TO_CHECK');
+    await markListChecked(ops(), { orderId: a });
+    expect(await state(a)).toBe('ARRIVED');
 
     // A person takes a line into their own hands: the CRM leaves it as they set it.
     await setJobEquipment(ops(), { orderId: a, equipmentId: inverter, quantity: 2, stockByHand: true, fromStock: 0, stockWarehouseId: null });
@@ -187,15 +187,15 @@ describe('free stock is kept for the jobs that wait for it', () => {
   });
 
   it('from a warehouse that serves the job’s state, or jobs anywhere', async () => {
-    await expect(createWarehouse(ops(), { name: 'Perth store', state: 'Western Australia' })).rejects.toMatchObject({ fieldErrors: { state: expect.any(String) } });
-    const perth = (await createWarehouse(ops(), { name: 'Perth store', state: 'wa' })).id;
-    expect((await listWarehouses(db)).map((x) => [x.name, x.state])).toEqual([['Main warehouse', ''], ['North store', ''], ['Perth store', 'WA']]);
+    await expect(createWarehouse(ops(), { name: 'Perth store', states: ['Western Australia'] })).rejects.toMatchObject({ fieldErrors: { states: expect.any(String) } });
+    const perth = (await createWarehouse(ops(), { name: 'Perth store', states: ['wa'] })).id;
+    expect((await listWarehouses(db)).map((x) => [x.name, x.states])).toEqual([['Main warehouse', []], ['North store', []], ['Perth store', ['WA']]]);
     await count(perth, { [panel]: 10 });
     // A job in New South Wales is not given stock that stands in Perth.
     const nsw = await accepted();
     await list(nsw, panel, 4);
     expect(await taken(nsw, panel)).toEqual([0, null, 4]);
-    expect(await stockToKeep(db)).toEqual({ jobs: 0, units: 0 });
+    expect(await serveWaitingJobs(db)).toEqual({ matched: 0, kept: 0 });
     // A job in Western Australia is.
     const wa = await accepted({ ...second, suburb: 'Fremantle', state: 'WA', postcode: '6160' });
     await list(wa, panel, 4);
@@ -208,10 +208,13 @@ describe('free stock is kept for the jobs that wait for it', () => {
     // A person can take from Perth for the job in New South Wales all the same, and the line stays there.
     await takeJobLineFromStock(ops(), { orderId: nsw, lineId: (await lineOf(nsw, panel)).id, warehouseId: perth, count: 1 });
     expect(await taken(nsw, panel)).toEqual([1, perth, 3]);
-    // Once the warehouse serves jobs anywhere, what is free there goes to the jobs that wait.
-    await updateWarehouse(ops(), { warehouseId: perth, name: 'Perth store', state: '', isActive: true });
+    // Once the warehouse serves jobs in both states, what is free there goes to the jobs that wait in either.
+    await updateWarehouse(ops(), { warehouseId: perth, name: 'Perth store', states: ['WA', 'NSW', 'nsw'], isActive: true });
     expect(await taken(nsw, panel)).toEqual([4, perth, 0]);
-    expect(await db.auditLog.findFirstOrThrow({ where: { action: 'warehouse.update' } })).toMatchObject({ before: expect.objectContaining({ state: 'WA' }), after: expect.objectContaining({ state: '' }) });
+    expect(await db.auditLog.findFirstOrThrow({ where: { action: 'warehouse.update' } })).toMatchObject({ before: expect.objectContaining({ states: ['WA'] }), after: expect.objectContaining({ states: ['NSW', 'WA'] }) });
+    // With no state named it serves jobs anywhere.
+    await updateWarehouse(ops(), { warehouseId: perth, name: 'Perth store', states: [], isActive: true });
+    expect((await listWarehouses(db)).find((x) => x.id === perth)!.states).toEqual([]);
   });
 
   it('and what a job lets go is passed on to the next one', async () => {
@@ -261,7 +264,7 @@ describe('free stock is kept for the jobs that wait for it', () => {
     expect(await listOpenNeeds(ops())).toEqual([]);
   });
 
-  it('for every job at once from the purchasing page, for stock that stood there before', async () => {
+  it('for every job at once by the background process, for stock that stood there before', async () => {
     const a = await accepted();
     const b = await accepted(second);
     // As after the change that brought this in: stock on the shelf, and lines that never looked at it.
@@ -269,13 +272,36 @@ describe('free stock is kept for the jobs that wait for it', () => {
     await db.jobEquipment.createMany({
       data: [a, b].map((orderId, i) => ({ id: `jeq_before_${i}`, orderId, kind: 'GOODS', equipmentId: panel, text: 'Helio 440 W panel', quantity: 6, createdAt: w.clock.now() })),
     });
-    expect(await stockToKeep(db)).toEqual({ jobs: 2, units: 9 });
-    await expect(keepStockForWaitingJobs(as(w.sam, w.clock))).rejects.toMatchObject({ code: 'forbidden' });
-    expect(await keepStockForWaitingJobs(ops())).toEqual({ jobs: 2, units: 9 });
+    expect(await serveWaitingJobs(db)).toEqual({ matched: 0, kept: 9 });
     expect(await taken(a, panel)).toEqual([6, store, 0]);
     expect(await taken(b, panel)).toEqual([3, store, 3]);
-    expect(await stockToKeep(db)).toEqual({ jobs: 0, units: 0 });
-    expect(await keepStockForWaitingJobs(ops())).toEqual({ jobs: 0, units: 0 });
+    expect(await serveWaitingJobs(db)).toEqual({ matched: 0, kept: 0 });
+  });
+
+  it('for a line that found no entry in the catalogue, as soon as there is one it can be', async () => {
+    const a = await accepted();
+    const b = await accepted(second);
+    // As the quote's lines were listed before the catalogue had the goods: the name of an entry and more, something without an entry, and work.
+    const words = [['GOODS', 'Helio 440 W panel (black frame)', 6], ['GOODS', 'Stratus 13.5 battery', 1], ['WORK', 'Helio 440 W panel cleaning', 1]] as const;
+    await db.jobEquipment.createMany({ data: words.map(([kind, text, quantity], i) => ({ id: `jeq_words_${i}`, orderId: a, kind, text, quantity, source: 'QUOTE', createdAt: w.clock.now() })) });
+    const lines = async (orderId: string) => (await view(orderId)).lines.map((l) => [l.kind, l.text, l.equipmentId, l.fromStock]);
+    // Goods that are counted in are goods the lists may be waiting for.
+    await count(store, { [panel]: 7 });
+    expect(await lines(a)).toEqual([['GOODS', 'Helio 440 W panel (black frame)', panel, 6], ['GOODS', 'Stratus 13.5 battery', null, 0], ['WORK', 'Helio 440 W panel cleaning', null, 0]]);
+    expect(await notes(a, 'Matched to the catalogue')).toEqual(['In the catalogue as Helio 440 W panel: 6 × Helio 440 W panel (black frame)']);
+    // A line somebody writes in other words than the catalogue's is matched at once.
+    await addJobLine(ops(), { orderId: b, kind: 'GOODS', text: 'helio 440w PANEL', quantity: 2 });
+    expect(await lines(b)).toEqual([['GOODS', 'helio 440w PANEL', panel, 1]]);
+    // So is a line that waits, when its entry is added.
+    const battery = (await createEquipment(ops(), { name: 'Stratus 13.5 battery', category: 'BATTERY' })).id;
+    expect((await lines(a))[1]).toEqual(['GOODS', 'Stratus 13.5 battery', battery, 0]);
+
+    // What no step of a person got to is done by the background process.
+    await db.jobEquipment.update({ where: { id: 'jeq_words_1' }, data: { equipmentId: null } });
+    await db.stockMovement.create({ data: { id: 'stk_battery', equipmentId: battery, warehouseId: north, reason: 'COUNT', quantity: 3, counted: 3, note: '', createdAt: w.clock.now(), createdById: w.ops.id } });
+    expect(await serveWaitingJobs(db)).toEqual({ matched: 1, kept: 1 });
+    expect((await lines(a))[1]).toEqual(['GOODS', 'Stratus 13.5 battery', battery, 1]);
+    expect(await state(a)).toBe('ARRIVED');
   });
 });
 
@@ -287,10 +313,10 @@ describe('stock that was kept and is not there', () => {
     await list(a, panel, 10);
     await list(b, panel, 5);
     expect(await stockAt(store, panel)).toEqual({ onShelf: 15, held: 15, free: 0 });
-    // Twelve are counted. The CRM cannot know whether three went to a site with the electrician and nobody said so,
+    // Twelve are counted. The CRM cannot know whether three went to a customer with the electrician and nobody said so,
     // or are gone: the count is refused, and the person counting is asked which.
     await expect(count(store, { [panel]: 12 })).rejects.toMatchObject({
-      fieldErrors: { [`count-${panel}`]: expect.stringContaining('15 are held here for'), takeBackKept: 'Or, if none of them went to a site, tick this and count again.' },
+      fieldErrors: { [`count-${panel}`]: expect.stringContaining('15 are held here for'), takeBackKept: 'Or, if none of them went to a customer, tick this and count again.' },
     });
     expect(await taken(b, panel)).toEqual([5, store, 0]);
     // They are not on a site: three of what was kept are not there. The job accepted last gives them up.
@@ -299,7 +325,7 @@ describe('stock that was kept and is not there', () => {
     expect(await taken(b, panel)).toEqual([2, store, 3]);
     expect(await stockAt(store, panel)).toEqual({ onShelf: 12, held: 12, free: 0 });
     expect(await state(b)).toBe('TO_ORDER');
-    expect(await notes(b, 'Stock no longer kept for the job')).toEqual(['A count found fewer on the shelf than were held for jobs.\nNo longer kept at Main warehouse: 3 × Helio 440 W panel\nGoods: Still to order']);
+    expect(await notes(b, 'Stock no longer kept for the job')).toEqual(['A count found fewer on the shelf than were held for jobs.\nNo longer kept at Main warehouse: 3 × Helio 440 W panel\nGoods: Still missing']);
     expect(await notes(a, 'Stock no longer kept for the job')).toEqual([]);
     expect(await db.auditLog.findFirstOrThrow({ where: { action: 'ops.stock_given_back' } })).toMatchObject({ orderId: b, actorId: w.ops.id });
     // Operations hears of it, the person who counted included.
@@ -353,7 +379,7 @@ describe('stock that was kept and is not there', () => {
 describe('what the CRM writes about kept stock', () => {
   it('reads in Chinese', () => {
     const { retell } = recordsTranslator('zh');
-    expect(retell('Kept at Main warehouse: 12 × Helio 440 W panel\nGoods: Still to order')).toBe('在 Main warehouse 留了：12 × Helio 440 W panel\n货：还要订');
+    expect(retell('Kept at Main warehouse: 12 × Helio 440 W panel\nGoods: Still missing')).toBe('在 Main warehouse 留了：12 × Helio 440 W panel\n货：还缺货');
     expect(retell('A count found fewer on the shelf than were held for jobs.\nNo longer kept at Main warehouse: 3 × Helio 440 W panel')).toBe('盘点发现，架上的货比留给工单的少。\n不再在 Main warehouse 留：3 × Helio 440 W panel');
     expect(retell('BLV-2026-00002: stock kept for it is not there after all')).toBe('BLV-2026-00002：留给它的库存其实不在架上');
     expect(retell('BLV-2026-00001: nothing of Stratus 13.5 kWh battery is left to order. Look at what is to order again.')).toBe('BLV-2026-00001：Stratus 13.5 kWh battery 已经没有要订的了。请重新看一下要订的货。');

@@ -40,7 +40,7 @@ export default async function CostsPage({ searchParams }: { searchParams: Promis
   // How far each job is, in the words everybody reads for it.
   const statuses = await orderStatuses(ctx.db, rows.map((r) => r.orderId), now);
   const enters = can(user, 'finance.costs');
-  const orderLink = (id: string) => (enters ? `${financeHref(id)}?tab=cost` : can(user, 'ops.handoffs') ? `/ops/orders/${id}?tab=goods#cost` : `/orders/${id}?tab=operations#cost`);
+  const orderLink = (id: string) => (enters ? `${financeHref(id)}?tab=cost` : can(user, 'ops.handoffs') ? `/ops/orders/${id}?tab=cost` : `/orders/${id}?tab=operations#cost`);
   const incomplete = rows.filter((r) => r.warnings.length > 0).length;
   const amount = (cents: number) => (cents === 0 ? <span className="text-slate-300">—</span> : formatCents(cents));
 

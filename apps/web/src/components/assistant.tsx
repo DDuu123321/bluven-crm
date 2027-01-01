@@ -64,7 +64,7 @@ export function SummaryCard({ summary, available, write, hintAction, orderId }: 
         title={
           <span className="flex items-center gap-2">
             {t('Summary')}{' '}<Badge tone="violet">{t('Written by AI')}</Badge>
-            {summary.outOfDate && <Badge tone="amber">{t('Not up to date')}</Badge>}
+            {summary.outOfDate && (summary.onItsWay ? <Badge>{t('Being brought up to date')}</Badge> : <Badge tone="amber">{t('Not up to date')}</Badge>)}
           </span>
         }
         actions={

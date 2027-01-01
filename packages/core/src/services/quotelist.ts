@@ -6,12 +6,16 @@ import { Prisma, type DbOrTx, type Tx } from '@bluven/db';
 import { nowOf, actorId, type Ctx } from '../context';
 import {
   compareWithList,
+  designPartsOf,
   differenceWords,
+  isOfDesign,
   matchQuoteItems,
   partsWords,
   quoteItemsOf,
   sameReadings,
   supplyDetail,
+  withDesign,
+  type DesignPart,
   type MatchedItem,
   type QuoteCompareOptions,
   type QuoteDifference,
@@ -21,41 +25,52 @@ import { audit } from './audit';
 import { noteOnJobs, times } from './joblist';
 import { jobLines, jobSupplies, supplyStates } from './supply';
 
+/** What of a catalogue entry the quote's wording, and a component of its design, are compared with. */
+export const CATALOGUE_ENTRY = { id: true, name: true, isActive: true, model: true, category: true, pylonSku: true } as const;
+
 export interface AcceptedReading {
   packageId: string;
-  readingId: string;
+  /** READ as well where the quote was not read, or could not be, and its design says what it lists. */
   status: string;
   notes: string;
-  readAt: Date;
+  /** Null: nobody has read the quote, and all of this is from its design. */
+  readAt: Date | null;
+  /** The equipment its design in Pylon lists, which the items go by. Empty: made elsewhere, or not known. */
+  design: DesignPart[];
   /** The files that were read: the quote the customer accepted. */
   documentIds: string[];
   /** What it lists, matched to the catalogue as it stands: nothing unless it is READ. */
   items: MatchedItem[];
-  /** What it lists as the reader stored it, before any matching. */
-  stored: Prisma.JsonValue;
+  /** What it lists before any matching: as the reader stored it, with what the design says of the equipment. */
+  stored: unknown;
 }
 
 /**
- * The reading of the order's latest submission, matched to the catalogue as it stands. Null when
- * it has not been read. Before operations accept the order, they look at it to see what they
- * take on.
+ * The reading of the order's latest submission, matched to the catalogue as it stands, with the
+ * equipment as the design of the accepted version has it (see withDesign). Null when it has not
+ * been read and no design says anything. Before operations accept the order, they look at it to
+ * see what they take on.
  */
 export async function latestQuoteReading(db: DbOrTx, orderId: string): Promise<(AcceptedReading & { decision: string }) | null> {
   const latest = await db.handoffPackage.findFirst({ where: { orderId }, orderBy: { version: 'desc' }, select: { id: true, decision: true } });
   if (!latest) return null;
   const reading = await db.quoteReading.findUnique({ where: { packageId: latest.id } });
-  if (!reading) return null;
-  const catalogue = await db.equipment.findMany({ select: { id: true, name: true, isActive: true } });
+  const accepted = await db.quote.findFirst({ where: { orderId, isAccepted: true }, select: { equipment: true } });
+  const design = designPartsOf(accepted?.equipment) ?? [];
+  if (!reading && design.length === 0) return null;
+  const catalogue = await db.equipment.findMany({ select: CATALOGUE_ENTRY });
+  const read = reading?.status === 'READ' ? reading : null;
+  const stored = design.length > 0 ? withDesign(quoteItemsOf(read?.items), design, catalogue) : reading!.items;
   return {
     packageId: latest.id,
     decision: latest.decision,
-    readingId: reading.id,
-    status: reading.status,
-    notes: reading.notes,
-    readAt: reading.createdAt,
-    documentIds: reading.documentIds,
-    items: reading.status === 'READ' ? matchQuoteItems(quoteItemsOf(reading.items), catalogue) : [],
-    stored: reading.items,
+    status: design.length > 0 ? 'READ' : reading!.status,
+    notes: reading && (read || design.length === 0) ? reading.notes : '',
+    readAt: read || design.length === 0 ? reading!.createdAt : null,
+    design,
+    documentIds: reading?.documentIds ?? [],
+    items: read || design.length > 0 ? matchQuoteItems(quoteItemsOf(stored), catalogue) : [],
+    stored,
   };
 }
 
@@ -105,7 +120,7 @@ const notesWords = (reading: AcceptedReading | null): string => {
  * same. What is stored is not changed.
  */
 async function listsTheSame(tx: Tx, stored: unknown, reading: AcceptedReading): Promise<boolean> {
-  const catalogue = await tx.equipment.findMany({ select: { id: true, name: true, isActive: true } });
+  const catalogue = await tx.equipment.findMany({ select: CATALOGUE_ENTRY });
   return sameReadings(quoteItemsOf(stored), quoteItemsOf(reading.stored), catalogue);
 }
 
@@ -122,13 +137,14 @@ async function listsTheSame(tx: Tx, stored: unknown, reading: AcceptedReading): 
  * whatever the list holds: that was the quote of an earlier submission. A list that was there then
  * is marked to be checked whatever the new submission's quote says, read or not. The job keeps
  * which of these it was, so that the page can say what to look for. Either way, nothing on it is
- * ordered and nobody is booked until operations has been through it.
+ * ordered and nobody is booked until operations has been through it. What of it is free in stock is
+ * kept for the job at once: the caller sees to that once this is written (keepStockForJobs).
  */
 export async function applyQuoteReading(tx: Tx, ctx: Ctx, orderId: string, change: QuoteReadingChange = {}): Promise<void> {
   // Accepted again: the list was last checked against an earlier submission's quote, so the job
   // forgets that reading before anything else, whatever the list holds.
   if (change.acceptedAgain) await tx.opsJob.update({ where: { orderId }, data: { listCheckedItems: Prisma.DbNull } });
-  const order = await tx.order.findUnique({ where: { id: orderId }, select: { id: true, orderNo: true, customerId: true, stage: true, sideState: true, opsJob: { select: { supplyTracked: true, listCheckDue: true, listCheckedItems: true } } } });
+  const order = await tx.order.findUnique({ where: { id: orderId }, select: { id: true, orderNo: true, customerId: true, stage: true, sideState: true, opsJob: { select: { supplyTracked: true, listCheckDue: true, listCheckReason: true, listCheckedItems: true } } } });
   if (!order?.opsJob?.supplyTracked || order.stage !== 'IN_PROGRESS' || order.sideState !== 'NONE') return;
   const { reading, differences } = await quoteDifferences(tx, orderId, { unsure: true });
   // What the quote lists, as read. Nothing for a reading that found nothing, or none yet.
@@ -138,10 +154,9 @@ export async function applyQuoteReading(tx: Tx, ctx: Ctx, orderId: string, chang
   const before = await supplyStates(tx, [orderId]);
   const notes = notesWords(reading);
   const now = nowOf(ctx);
-  if (lines.length === 0) {
-    if (!read) return;
-    await tx.jobEquipment.createMany({
-      data: items.map((item, i) => ({
+  const write = (added: readonly MatchedItem[]) =>
+    tx.jobEquipment.createMany({
+      data: added.map((item, i) => ({
         id: newId('jeq'),
         orderId,
         kind: item.kind,
@@ -154,11 +169,27 @@ export async function applyQuoteReading(tx: Tx, ctx: Ctx, orderId: string, chang
         updatedById: actorId(ctx),
       })),
     });
+  const inWords = (added: readonly MatchedItem[]) => added.map((i) => [times(i.quantity, i.name), partsWords(i)].filter(Boolean).join('. '));
+  if (lines.length === 0) {
+    if (!read) return;
+    await write(items);
     await tx.opsJob.update({ where: { orderId }, data: { listCheckDue: true, listCheckReason: 'WRITTEN' } });
     const supply = (await jobSupplies(tx, [orderId])).get(orderId)!.supply;
-    const listed = items.map((i) => [times(i.quantity, i.name), partsWords(i)].filter(Boolean).join('. '));
+    const listed = inWords(items);
     await noteOnJobs(tx, ctx, [{ orderId, summary: 'The list was written from the quote', body: [...listed, `Check it against the quote before ordering. Goods: ${supplyDetail(supply)}`, notes].filter(Boolean).join('\n') }], before);
     await audit(tx, ctx, { action: 'ops.list_from_quote', entityType: 'OpsJob', entityId: orderId, orderId, customerId: order.customerId, summary: `${order.orderNo}: the list was written from the quote`, after: { items } });
+    return;
+  }
+  // The quote had not been read when the list was written, so all it has is from the design: what
+  // the quote lists besides, such as work and fees, goes on it now. A component that is not on the
+  // list any more was taken off by a person, and stays off.
+  if (change.before === null && reading && reading.design.length > 0 && order.opsJob.listCheckDue && order.opsJob.listCheckReason === 'WRITTEN') {
+    const catalogue = await tx.equipment.findMany({ select: CATALOGUE_ENTRY });
+    const added = differences.flatMap((d) => (d.type === 'ADD' && !isOfDesign(d.item, reading.design, catalogue) ? [d.item] : []));
+    if (added.length === 0) return;
+    await write(added);
+    await noteOnJobs(tx, ctx, [{ orderId, summary: 'The rest of the quote was put on the list', body: [...inWords(added), notes].filter(Boolean).join('\n') }], before);
+    await audit(tx, ctx, { action: 'ops.list_from_quote', entityType: 'OpsJob', entityId: orderId, orderId, customerId: order.customerId, summary: `${order.orderNo}: the rest of the quote was put on the list`, after: { items: added } });
     return;
   }
   // Lines in doubt are said with the differences. A reading that found nothing has none.

@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { expectSaid, expectStage, file, jobLine, openTab, pdf, runScript, saveJobLine, shot, signIn } from './helpers';
+import { expectSaid, expectStage, file, jobLine, openMore, openTab, pdf, runScript, saveJobLine, shot, signIn } from './helpers';
 
 // The balance does not wait for the certificate of compliance. So a job can be paid for, and
 // closed, with things still open on it: the certificate has not come from the electrician, the
@@ -19,9 +19,10 @@ test('a job that is paid before its certificate stays on the desk of operations 
   const made = runScript<{ orderId: string; orderNo: string; status: string }>('job-ready.ts', [JSON.stringify(lead), STORE, PANEL]);
   const { context, page } = await signIn(browser, 'ops');
   await page.goto(`/ops/orders/${made.orderId}`);
-  await page.getByRole('button', { name: 'Job done' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Job done' }).click();
-  await expectSaid(page, 'The job is marked as done.');
+  // No day was set for it, so the step is among the ones that are rarely taken.
+  await (await openMore(page)).getByRole('button', { name: 'Installation done' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Installation done' }).click();
+  await expectSaid(page, 'The installation is marked as done.');
 
   // ---- the customer pays the same hour: finance records it, and the job is closed
   const fin = await signIn(browser, 'fin');

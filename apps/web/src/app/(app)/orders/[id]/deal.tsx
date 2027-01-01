@@ -297,7 +297,7 @@ export async function DealTab({ ctx, header, editable, staff, manager }: { ctx: 
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {/* ---------------------------------------------------------------- contract */}
-        <Card>
+        <Card id="signed-copy">
           <CardHeader
             title={t('Signed copy')}
             description={t('Optional. If the customer signed something, by e-mail or on the Pylon web proposal, the signed copy is kept here. The deposit and the push to operations do not wait for it.')}
@@ -351,7 +351,7 @@ export async function DealTab({ ctx, header, editable, staff, manager }: { ctx: 
         </Card>
 
         {/* ----------------------------------------------------------------- deposit */}
-        <Card>
+        <Card id="deposit">
           <CardHeader
             title={t('Deposit')}
             description={t('When the customer has paid, record it here with the proof of payment. Operations confirm that the money has arrived when they accept the order; the balance is collected after installation.')}

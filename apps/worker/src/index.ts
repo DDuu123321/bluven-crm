@@ -1,10 +1,10 @@
 // The background process. It owns everything that happens without a person clicking:
 // idle reminders, holds that end, task reminders, the day's follow-ups, the reminders after an installation and
-// before a supplier is to be paid,
-// notification emails, the e-mails to customers and Pylon events.
-import { AI_KEY_VARIABLE, AI_PROVIDER_LABEL, getConfig, hostOf, missingOfPair, purgeExpiredSessions, purgePasswordLinks, runDocumentRetention, runFollowUpReminders, runHoldExpiry, runIdleRules, runOperationsReminders, runPurchasingReminders, runTaskReminders, systemCtx } from '@bluven/core';
+// before a supplier is to be paid, stock kept for the jobs that wait for it, notification emails, the e-mails to
+// customers and Pylon events.
+import { AI_KEY_VARIABLE, AI_PROVIDER_LABEL, getConfig, hostOf, missingOfPair, purgeExpiredSessions, purgePasswordLinks, runDocumentRetention, runFollowUpReminders, runHoldExpiry, runIdleRules, runOperationsReminders, runPurchasingReminders, runTaskReminders, serveWaitingJobs, systemCtx } from '@bluven/core';
 import { getDb } from '@bluven/db';
-import { PylonClient, assistantModel, createPacer, mailApiFactory, pollPylonEvents, processPylonEvents, pullBluvenLeads, purgePylonEvents, reconcilePylonEvents, runAssistantWork, sendCustomerNotices, setAsideCustomerNotices, syncAllMailboxes, zohoSettings } from '@bluven/integrations';
+import { PylonClient, assistantModel, createPacer, mailApiFactory, pollPylonEvents, processPylonEvents, pullBluvenLeads, purgePylonEvents, readUnreadProjects, reconcilePylonEvents, runAssistantWork, sendCustomerNotices, setAsideCustomerNotices, syncAllMailboxes, takeInDesignEquipment, zohoSettings } from '@bluven/integrations';
 import { describeMailSetup, sendDailySummaries, sendNotificationEmails } from './mailer';
 import { startScheduler, type Job } from './scheduler';
 
@@ -83,6 +83,15 @@ const jobs: Job[] = [
     },
   },
   {
+    // Lines of jobs that had no entry in the catalogue are matched once there is one, and free stock is kept for the jobs that wait for it.
+    name: 'stock-for-jobs',
+    everyMs: 5 * MINUTE,
+    run: async () => {
+      const r = await serveWaitingJobs(db);
+      return some([[r.matched, 'lines matched to the catalogue'], [r.kept, 'units kept for jobs']]);
+    },
+  },
+  {
     // The day before a supplier is to be paid, operations is reminded.
     name: 'purchasing-reminders',
     everyMs: 10 * MINUTE,
@@ -116,6 +125,17 @@ if (pylon) {
         const r = await pollPylonEvents(systemCtx(db, 'Pylon'), pylon);
         if (r.error) return `could not read from Pylon: ${r.error}`;
         return some([[r.added, 'new Pylon events']]);
+      },
+    },
+    {
+      // What the designs say besides the price: the address of the site, and the equipment for the catalogue.
+      name: 'pylon-projects',
+      everyMs: MINUTE,
+      run: async () => {
+        const ctx = systemCtx(db, 'Pylon');
+        const { read } = await readUnreadProjects(ctx, pylon);
+        const { added, recognised } = await takeInDesignEquipment(ctx, pylon);
+        return some([[read, 'Pylon projects read in full'], [added.length, 'items added to the catalogue from Pylon'], [recognised.length, 'items of the catalogue recognised in Pylon']]);
       },
     },
     {

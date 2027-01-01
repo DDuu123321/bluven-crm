@@ -108,7 +108,8 @@ test('a manager looks at an order like this and keeps the figures with it', asyn
   await expect(page.getByText('Not saved yet. It begins with the standard figures and what is known of the order.')).toBeVisible();
   await expect(page.getByLabel('Price for the whole job ($)')).toHaveValue('8400');
   await expect(page.getByLabel('Panels (W DC)')).toHaveValue('8000');
-  await expect(page.getByText('Latest proposal: version 1').first()).toBeVisible();
+  // Her signed copy is on file (mail.spec.ts), so it is the one she accepted.
+  await expect(page.getByText('Accepted proposal: version 1').first()).toBeVisible();
   await expect(page.getByLabel('STC zone of the panels')).toHaveValue('3');
   await expect(page.getByText('The address has postcode 2112.')).toBeVisible();
 

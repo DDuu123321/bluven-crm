@@ -1,7 +1,8 @@
 // Takes a new enquiry all the way to a job that waits for its day, through the application's own
 // services: the enquiry arrives and is given to Alex, the order is sold and pushed (push-order.ts),
 // operations accept it, and what the job needs is counted onto a shelf of its own and listed on
-// the job, where the CRM keeps it. A test about the schedule gets there with one call.
+// the job, where the CRM keeps it. A test about the schedule gets there with one call. Without a
+// warehouse and items it stops at the acceptance: nothing is listed on the job then.
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { SOURCE_KEY, acceptHandoff, assignOrders, createEquipment, createWarehouse, ingestLeads, orderStatuses, recordStockCount, setJobEquipment, systemCtx, userCtx } from '@bluven/core';
@@ -9,7 +10,7 @@ import { createDb } from '@bluven/db';
 import { E2E, type E2EState } from '../env';
 
 const [leadJson, place, ...items] = process.argv.slice(2);
-if (!leadJson || !place || items.length === 0) throw new Error('Usage: job-ready.ts <lead as JSON> <warehouse> <item> [<item> …]');
+if (!leadJson || (place && items.length === 0)) throw new Error('Usage: job-ready.ts <lead as JSON> [<warehouse> <item> [<item> …]]');
 
 const db = createDb(E2E.databaseUrl);
 const state = JSON.parse(readFileSync(E2E.stateFile, 'utf8')) as E2EState;
@@ -34,7 +35,7 @@ const ops = userCtx(again, operations);
 await acceptHandoff(ops, { orderId, depositReceived: true });
 // One of each item, on a shelf of the test's own, so that what other files left in stock does not matter.
 // An item is a battery when its name says so, and a panel otherwise.
-const warehouseId = (await again.warehouse.findFirst({ where: { name: place }, select: { id: true } }))?.id ?? (await createWarehouse(ops, { name: place })).id;
+const warehouseId = place ? ((await again.warehouse.findFirst({ where: { name: place }, select: { id: true } }))?.id ?? (await createWarehouse(ops, { name: place })).id) : '';
 for (const item of items) {
   const category = /battery/i.test(item) ? 'BATTERY' : 'PANEL';
   const equipmentId = (await again.equipment.findFirst({ where: { name: item }, select: { id: true } }))?.id ?? (await createEquipment(ops, { category, name: item, priceCents: 14_000, weightGrams: 20_000 })).id;

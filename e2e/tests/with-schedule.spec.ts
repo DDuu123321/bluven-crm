@@ -29,9 +29,10 @@ let anna = { orderId: '', orderNo: '' };
 test('a job with everything here waits beside the calendar, and is given its day from there', async ({ browser }) => {
   // Anna's job puts in panels and a battery, Ben's panels only. Everything both need is on the shelf.
   const made = runScript<{ orderId: string; orderNo: string; status: string }>('job-ready.ts', [JSON.stringify(lead(1, 'Anna', 'Agenda')), STORE, PANEL, BATTERY]);
-  expect(made.status).toBe('TO_BOOK');
+  // It is at the warehouse. That it still has to be brought to the customer holds no day up.
+  expect(made.status).toBe('TO_CUSTOMER');
   anna = made;
-  expect(runScript<{ status: string }>('job-ready.ts', [JSON.stringify(lead(2, 'Ben', 'Booking')), STORE, PANEL]).status).toBe('TO_BOOK');
+  expect(runScript<{ status: string }>('job-ready.ts', [JSON.stringify(lead(2, 'Ben', 'Booking')), STORE, PANEL]).status).toBe('TO_CUSTOMER');
 
   const { context, page } = await signIn(browser, 'ops');
   const menu = page.getByRole('navigation', { name: 'Main' });

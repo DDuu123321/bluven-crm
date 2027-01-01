@@ -3,7 +3,7 @@
 // still read defensively: a value that is missing or of another type becomes null, never a crash.
 import { Readable } from 'node:stream';
 import type { ReadableStream as NodeWebStream } from 'node:stream/web';
-import { parseMoneyToCents } from '@bluven/core';
+import { designPartsOf, parseMoneyToCents, siteAddressOf, type DesignPart, type EquipmentCategory, type PylonComponent, type SiteAddress } from '@bluven/core';
 import { assertPublicHttpsUrl, type Resolver } from '../net';
 
 export class PylonApiError extends Error {
@@ -35,8 +35,10 @@ export interface PylonProject {
   /** For showing a person which project this is before they link it. */
   customerName: string | null;
   siteAddress: string | null;
+  /** The same in its parts. Null when Pylon has no street. */
+  address: SiteAddress | null;
   /** What Pylon knows about the site. Empty values are null. */
-  site: { nmi: string | null; retailer: string | null; phases: 'one' | 'three' | null };
+  site: { nmi: string | null; retailer: string | null; phases: 'one' | 'two' | 'three' | null; roofType?: string | null; storeys?: string | null; commercial?: boolean };
 }
 
 export interface PylonDesign {
@@ -51,6 +53,8 @@ export interface PylonDesign {
   depositCents: number | null;
   webProposalUrl: string | null;
   pdfProposalUrl: string | null;
+  /** The panels, inverters, batteries and other equipment it lists. Null or left out: Pylon did not say. */
+  equipment?: DesignPart[] | null;
 }
 
 export interface PylonEventPage {
@@ -63,6 +67,8 @@ export interface PylonApi {
   getSolarProject(id: string): Promise<PylonProject>;
   findProjectByReference(reference: string): Promise<PylonProject | null>;
   getSolarDesign(id: string): Promise<PylonDesign>;
+  /** A component by its number. Null: Pylon has no page for it. */
+  getComponent(part: Pick<DesignPart, 'sku' | 'kind'>): Promise<PylonComponent | null>;
   /** Opens a download of a file Pylon handed us a link to (the signed proposal PDF). */
   download(url: string): Promise<Readable>;
   /** A page of Pylon's event list, newest first. Pass the previous page's `next` to go further back. */
@@ -94,6 +100,9 @@ type Json = Record<string, unknown>;
 const obj = (v: unknown): Json => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Json) : {});
 const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v : null);
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v) ? Number(v) : null);
+/** "flat_concrete" as it is read: "Flat concrete". */
+const inWords = (v: string | null): string | null => (v ? v.replace(/[_\s]+/g, ' ').trim().replace(/^\p{Ll}/u, (c) => c.toUpperCase()) : null);
+const storeysInWords = (n: number | null): string | null => (n === null || n < 1 ? null : n === 1 ? 'Single' : n === 2 ? 'Double' : String(n));
 const relatedId = (relationships: unknown, name: string): string | null => str(obj(obj(obj(relationships)[name]).data).id);
 
 export function parseProject(data: unknown): PylonProject {
@@ -119,8 +128,59 @@ export function parseProject(data: unknown): PylonProject {
     inAppUrl: pylonProjectUrl(id),
     customerName: str(obj(a.customer_details).name),
     siteAddress: [str(address.line1), str(address.line2), str(address.city), str(address.state), str(address.zip)].filter(Boolean).join(', ') || null,
-    site: { nmi: str(site.nmi), retailer: str(site.energy_retailer), phases: phases === 'one' || phases === 'three' ? phases : null },
+    address: siteAddressOf({ line1: address.line1, line2: address.line2, suburb: address.city, state: address.state, postcode: typeof address.zip === 'number' ? String(address.zip) : address.zip }),
+    site: {
+      nmi: str(site.nmi),
+      retailer: str(site.energy_retailer),
+      phases: phases === 'one' || phases === 'two' || phases === 'three' ? phases : null,
+      roofType: inWords(str(site.roof_type)),
+      storeys: storeysInWords(num(site.number_of_storeys)),
+      commercial: str(site.building_classification)?.toLowerCase() === 'commercial',
+    },
   };
+}
+
+/** The lists of a design that hold equipment, with what each holds. Mounting and materials are not ordered by the piece. */
+const EQUIPMENT_LISTS: readonly (readonly [list: string, kind: EquipmentCategory])[] = [
+  ['module_types', 'PANEL'],
+  ['inverter_types', 'INVERTER'],
+  ['storage_types', 'BATTERY'],
+  ['ev_charger_types', 'OTHER'],
+  ['heat_pump_types', 'OTHER'],
+  ['air_con_types', 'OTHER'],
+];
+
+/** What kind of equipment a line of a design's price list is. Null: none, such as labour or cable. */
+function lineKind(type: string): EquipmentCategory | null {
+  if (/module|panel/.test(type)) return 'PANEL';
+  if (/invert/.test(type)) return 'INVERTER';
+  if (/batter|storage/.test(type)) return 'BATTERY';
+  return /ev_?charger|heat_?pump|air_?con/.test(type) ? 'OTHER' : null;
+}
+
+/** The equipment of a design: from its own lists, and for a kind without a list from the lines of its price. */
+function equipmentOf(a: Json): DesignPart[] | null {
+  const listed = EQUIPMENT_LISTS.flatMap(([list, kind]) => (Array.isArray(a[list]) ? (a[list] as unknown[]).map((v) => ({ ...obj(v), kind, quantity: num(obj(v).quantity) })) : []));
+  const has = new Set(listed.map((p) => p.kind));
+  const lines = (Array.isArray(a.line_items) ? a.line_items : []).flatMap((v) => {
+    const line = obj(v);
+    const kind = lineKind(str(line.component_type)?.toLowerCase() ?? '');
+    return kind && !has.has(kind) && str(line.component_id) ? [{ sku: line.component_id, kind, description: line.description, quantity: num(line.quantity) }] : [];
+  });
+  const said = EQUIPMENT_LISTS.some(([list]) => Array.isArray(a[list])) || lines.length > 0;
+  return said ? designPartsOf([...listed, ...lines]) : null;
+}
+
+/** Where Pylon has a component of each kind. */
+const COMPONENT_PATH: Partial<Record<EquipmentCategory, string>> = { PANEL: 'solar_modules', INVERTER: 'solar_inverters', BATTERY: 'solar_batteries' };
+
+export function parseComponent(data: unknown, part: Pick<DesignPart, 'sku' | 'kind'>): PylonComponent | null {
+  const a = obj(obj(data).attributes);
+  const identity = obj(a.identity);
+  const brand = str(identity.brand) ?? str(a.manufacturer) ?? str(identity.manufacturer) ?? '';
+  const model = str(identity.model_number) ?? '';
+  const name = str(a.name) ?? [str(identity.series), model].filter(Boolean).join(' ');
+  return name ? { sku: part.sku, kind: part.kind, name, brand, model } : null;
 }
 
 export function parseDesign(data: unknown): PylonDesign {
@@ -145,6 +205,7 @@ export function parseDesign(data: unknown): PylonDesign {
     depositCents: deposit ? parseMoneyToCents(deposit.replace(/[^\d.,]/g, '')) : null,
     webProposalUrl: str(summary.web_proposal_url),
     pdfProposalUrl: str(summary.pdf_proposal_url),
+    equipment: equipmentOf(a),
   };
 }
 
@@ -157,6 +218,15 @@ export interface PylonClientOptions {
   resolve?: Resolver;
 }
 
+/**
+ * The fields of a design that are asked for. They have to be named, and a name Pylon does not
+ * know may be refused: then the next set is asked for, and remembered. The last is what the
+ * quotes need; the others say more about the equipment.
+ */
+const DESIGN_FIELDS = ['title', 'summary', 'pricing', 'proposal_quote', 'project'];
+const LISTS = EQUIPMENT_LISTS.map(([list]) => list);
+const DESIGN_FIELD_SETS: readonly string[] = [[...DESIGN_FIELDS, ...LISTS, 'line_items'], [...DESIGN_FIELDS, ...LISTS.filter((l) => l !== 'storage_types'), 'line_items'], [...DESIGN_FIELDS, 'line_items'], DESIGN_FIELDS].map((fields) => fields.join(','));
+
 /** A download link may send us on to its storage host, but not round in circles. */
 const MAX_DOWNLOAD_REDIRECTS = 3;
 
@@ -164,6 +234,8 @@ export class PylonClient implements PylonApi {
   private readonly base: string;
   private readonly fetchImpl: typeof fetch;
   private readonly timeoutMs: number;
+  /** The first set of DESIGN_FIELD_SETS that Pylon takes, as far as is known. */
+  private designFields = 0;
 
   constructor(private readonly opts: PylonClientOptions) {
     this.base = opts.apiBase.replace(/\/+$/, '');
@@ -215,7 +287,27 @@ export class PylonClient implements PylonApi {
 
   async getSolarDesign(id: string): Promise<PylonDesign> {
     // The fields parameter is mandatory on design endpoints.
-    return parseDesign((await this.get(`/v1/solar_designs/${encodeURIComponent(id)}?fields[solar_designs]=title,summary,pricing,proposal_quote,project`)).data);
+    for (;;) {
+      const set = this.designFields;
+      try {
+        return parseDesign((await this.get(`/v1/solar_designs/${encodeURIComponent(id)}?fields[solar_designs]=${DESIGN_FIELD_SETS[set]}`)).data);
+      } catch (e) {
+        if (!(e instanceof PylonApiError) || (e.status !== 400 && e.status !== 422) || set >= DESIGN_FIELD_SETS.length - 1) throw e;
+        this.designFields = Math.max(this.designFields, set + 1);
+      }
+    }
+  }
+
+  async getComponent(part: Pick<DesignPart, 'sku' | 'kind'>): Promise<PylonComponent | null> {
+    const path = COMPONENT_PATH[part.kind];
+    if (!path) return null;
+    try {
+      return parseComponent((await this.get(`/v1/${path}/${encodeURIComponent(part.sku)}`)).data, part);
+    } catch (e) {
+      // No such page, or none this token may read: what the design calls it is enough.
+      if (e instanceof PylonApiError && !e.retryable) return null;
+      throw e;
+    }
   }
 
   async download(url: string): Promise<Readable> {

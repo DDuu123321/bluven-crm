@@ -64,7 +64,7 @@ export default async function SuppliersPage() {
                 <Td className="tabular-nums text-slate-600">{s.purchaseOrders}</Td>
                 <Td>{s.isActive ? <Badge tone="green">{t('Can be chosen')}</Badge> : <Badge>{t('Switched off')}</Badge>}</Td>
                 <Td className="text-right">
-                  <Modal trigger={t('Edit')} title={t('Edit supplier')} size="md">
+                  <Modal trigger={t('Edit')} title={t('Edit supplier')} size="sm">
                     <ActionForm action={updateSupplierAction.bind(null, s.id)} keepValues className="space-y-4">
                       <div>
                         <Label htmlFor={`supplier-name-${s.id}`}>{t('Name')}</Label>

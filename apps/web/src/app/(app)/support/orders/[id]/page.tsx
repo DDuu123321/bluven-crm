@@ -7,9 +7,11 @@ import { NewsAlert } from '@/components/customer-news';
 import { EmailList } from '@/components/email-list';
 import { InvoiceReading } from '@/components/invoices';
 import { JobLinesCard } from '@/components/job-lines';
-import { OpsNotes, SupplyLines } from '@/components/operations';
+import { SupplyLines } from '@/components/job-goods';
+import { OpsNotes } from '@/components/operations';
 import { orderRelatedLinks } from '@/components/related';
 import { NewRequest, RequestsCard } from '@/components/requests';
+import { OpenStory } from '@/components/open-story';
 import { MilestoneLine, StatusChip } from '@/components/status';
 import { Timeline } from '@/components/timeline';
 import { Alert, Card, CardBody, CardHeader, Dl, EmptyState, LinkButton, RecordHeader, Tabs } from '@/components/ui';
@@ -145,8 +147,8 @@ export default async function SupportOrderPage({ params, searchParams }: { param
       )}
       {tab === 'history' && (
         <Card>
-          <CardHeader title={t('Timeline')} description={t('The full history of the sale, for context.')} />
-          <Timeline entries={await getOrderTimeline(ctx, order.id)} />
+          <CardHeader title={t('Timeline')} description={t('The full history of the sale, for context.')} actions={<OpenStory />} />
+          <Timeline entries={await getOrderTimeline(ctx, order.id)} show={15} />
         </Card>
       )}
     </>

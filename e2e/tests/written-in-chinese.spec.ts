@@ -6,8 +6,8 @@ import { shot, signIn, state } from './helpers';
 // the services wrote down in English and for what the assistant writes. Letters to customers stay
 // as they are. Runs last, on everything the other files left behind.
 const HAN = /\p{Script=Han}/u;
-/** What reads the same in both languages: names, addresses, abbreviations and the switch itself. */
-const SAME = /^(English|Pylon|API token|NMI|ABN|BSB|\{\{\w+\}\}|[A-Z]{2}|[^A-Za-z]*|\S+@\S+|Main warehouse|Schedule store|Loose ends store|Loose ends 440 W panel|Lou Send Electrical|Mono 440W solar panels|Backup circuit for the fridge|Freight)$/;
+/** What reads the same in both languages: names, addresses, abbreviations (the states among them) and the switch itself. */
+const SAME = /^(English|Pylon|API token|NMI|ABN|BSB|\{\{\w+\}\}|[A-Z]{2,3}|[^A-Za-z]*|\S+@\S+|Main warehouse|Schedule store|Goods store (west|east|10 kWh battery)|Wes Wiring Electrical|Loose ends store|Loose ends 440 W panel|Lou Send Electrical|Mono 440W solar panels|Backup circuit for the fridge|Freight)$/;
 
 const useChinese = (page: Page) => page.context().addCookies([{ name: 'language', value: 'zh', url: E2E.baseURL }]);
 
@@ -55,10 +55,10 @@ const PAGES = {
   admin: ['/dashboard', '/settings/users', '/settings/rules', '/settings/assistant', '/settings/email', '/settings/pylon', '/settings/intake-channels', '/settings/lead-sources', '/settings/lost-reasons', '/settings/checklist', '/settings/email-templates', '/settings/operations', '/settings/company', '/audit', '/settings/clear-data'],
   manager: ['/work', '/dashboard', '/orders', '/orders/unassigned', '/orders/new', '/leads/import', '/team', '/costs', '/costs?tab=closed', '/invoices', '/pricing', '/pricing?tab=orders', '/pricing?tab=standard', '/reports/delivery', '/ops/schedule', '/notifications'],
   owner: ['/work', '/work?view=board', '/work?side=sales', '/work?side=ops', '/work?side=ops&view=board', '/work?side=finance', '/orders/unassigned', '/orders/unassigned?tab=history'],
-  alex: ['/work', '/dashboard', '/orders', '/orders/unassigned', '/orders/unassigned?q=nobody', '/orders/new', '/notifications', '/account/email', '/account/password'],
+  alex: ['/work', '/dashboard', '/orders', '/orders/unassigned', '/orders/unassigned?q=nobody', '/orders/new', '/notifications', '/account/email', '/account/templates', '/account/password'],
   fin: ['/work', '/finance', '/finance?tab=final', '/finance?tab=closed', '/finance?tab=refunds', '/costs', '/costs?tab=missing', '/costs?tab=closed', '/costs?tab=cancelled', '/invoices', '/invoices?tab=without', '/pricing', '/pricing?tab=orders', '/pricing?tab=standard', '/reports/delivery', '/notifications'],
   support: ['/work', '/support', '/support?list=passed', '/support?list=closed', '/support?q=Jane', '/customers', '/customers?view=all', '/customers?q=nobody', '/notifications', '/account/email'],
-  ops: ['/work', '/customers', '/support', '/ops', '/ops?tab=jobs', '/ops?tab=closed', '/ops/installers', '/ops/schedule', '/ops/purchasing', '/ops/purchasing?tab=orders', '/ops/purchasing/equipment', '/ops/purchasing/suppliers', '/ops/purchasing/stock', '/notifications', '/account/email'],
+  ops: ['/work', '/customers', '/support', '/ops', '/ops?tab=jobs', '/ops?tab=installed', '/ops?tab=returned', '/ops?tab=closed', '/ops/installers', '/ops/schedule', '/ops/purchasing', '/ops/purchasing?tab=orders', '/ops/purchasing/new', '/ops/purchasing/equipment', '/ops/purchasing/suppliers', '/ops/purchasing/stock', '/notifications', '/account/email', '/account/templates'],
 } as const;
 
 for (const [who, pages] of Object.entries(PAGES) as [keyof typeof PAGES, readonly string[]][]) {
@@ -108,17 +108,21 @@ test('an order tells its story in Chinese, and leaves the customer’s words and
   await expect(page.locator('#job-item-ca').getByText('申请并网', { exact: true })).toBeVisible();
   await shot(page, '28-chinese-order');
 
-  const section = async (name: string) => {
+  const section = async (name: string | RegExp) => {
     await page.getByRole('navigation', { name: '分栏' }).getByRole('link', { name }).click();
     await expect(page.getByRole('navigation', { name: '分栏' }).getByRole('link', { name })).toHaveAttribute('aria-current', 'page');
-    expect(await english(page), name).toEqual([]);
+    expect(await english(page), String(name)).toEqual([]);
   };
-  await section('货和成本');
+  // A number may stand behind the word: what is on order.
+  await section(/^货/);
+  await section('成本');
   await section('发票');
   await section('资料');
-  // The timeline was written in English by the services.
+  // The timeline was written in English by the services. It stands under the step the order was at, the latest open.
   await section('时间线');
-  await expect(page.getByText('阶段从“已推送运营”改为“运营处理中”')).toBeVisible();
+  const latest = page.locator('details[data-story="latest"]');
+  await expect(latest.locator('> summary')).toContainText('运营处理中');
+  await expect(latest.getByText('运营已接收', { exact: true })).toHaveCount(1);
   await expect(page.getByText('Stage changed', { exact: false })).toHaveCount(0);
   // The assistant wrote its brief in both languages.
   await section('客户和成交');
@@ -135,11 +139,11 @@ test('the salesperson reads where an order stands and how its job is going in Ch
   await useChinese(page);
   await page.goto('/orders?view=operations');
   const row = page.getByRole('row').filter({ hasText: 'Ava Assist' });
-  await expect(row.getByText('货待订', { exact: true })).toBeVisible();
+  await expect(row.getByText('未订货', { exact: true })).toBeVisible();
   // Whose move it is stands in the column of the next step, and nowhere else in the row.
   await expect(row.getByText('等运营处理', { exact: true })).toBeVisible();
   await row.getByRole('link', { name: 'Ava Assist' }).click();
-  await expect(page.locator('h1').getByText('货待订', { exact: true })).toBeVisible();
+  await expect(page.locator('h1').getByText('未订货', { exact: true })).toBeVisible();
   // The seven milestones, with the day each was reached, and where the order stands now.
   const line = page.getByRole('list', { name: '订单进度' });
   for (const step of ['线索', '方案', '定金', '交接', '货', '安装', '尾款']) await expect(line.getByRole('listitem').filter({ hasText: step })).toHaveCount(1);
@@ -151,7 +155,10 @@ test('the salesperson reads where an order stands and how its job is going in Ch
   await page.getByRole('navigation', { name: '分栏' }).getByRole('link', { name: '进度', exact: true }).click();
   await expect(page.locator('#job').getByText('工单各项', { exact: true })).toBeVisible();
   expect(await english(page)).toEqual([]);
-  await expect(page.getByRole('listitem').filter({ hasText: '15 × Mono 440W solar panels' }).getByText('待订', { exact: true })).toBeVisible();
+  // Which warehouse holds some of them already is for operations to read, not for the salesperson.
+  const goods = page.locator('#job-item-goods');
+  await expect(goods.getByRole('listitem').filter({ hasText: '15 × Mono 440W solar panels' }).getByText('待订', { exact: true })).toBeVisible();
+  await expect(goods).not.toContainText('Main warehouse');
   await expect(page.getByText('还没申请')).toBeVisible();
   await shot(page, '69-chinese-progress');
   await context.close();

@@ -8,10 +8,10 @@
 // it the orders that work towards it, by status.
 import Link from 'next/link';
 import { ChevronRight, Headset } from 'lucide-react';
-import { HOLDER_LABEL, MILESTONES, REQUEST_LINE_LABEL, REQUEST_STATE_LABEL, type BoardColumn, type Milestone, type OrderStatusKey, type RequestLists, type RequestWork, type WorkAction, type WorkCount, type WorkRow } from '@bluven/core';
+import { HOLDER_LABEL, MILESTONES, REQUEST_LINE_LABEL, REQUEST_STATE_LABEL, STATUS_LABEL, type BoardColumn, type Milestone, type OrderStatusKey, type RequestLists, type RequestWork, type WorkAction, type WorkCount, type WorkRow } from '@bluven/core';
 import { retell, t } from '#i18n';
 import { formatDateOnly } from '@/lib/fmt';
-import { StatusChip, milestoneDot } from './status';
+import { StatusChip, milestoneDot, statusDot } from './status';
 import { Badge, Card, CardHeader, cx } from './ui';
 
 /** No list on the workbench is longer than this: beyond it the numbers above narrow it. */
@@ -138,10 +138,10 @@ export function WorkNumbers({
 }
 
 /**
- * The statuses of the step the lists are narrowed to, as a row of chips in the order of the
- * line. A chip narrows the lists further, to its status; the first one shows the whole step again.
+ * The statuses orders are in, as a row of chips in the order of the line, each with the dot of its
+ * colour. A chip narrows the lists to its status; the first one shows all of them again.
  */
-export function StatusStrip({ counts, total, current, hrefFor }: { counts: { key: OrderStatusKey; label: string; count: number; late: number }[]; total: number; current: OrderStatusKey | null; hrefFor: (status: OrderStatusKey | null) => string }) {
+export function StatusStrip({ counts, total, current, hrefFor }: { counts: { key: OrderStatusKey; count: number; late: number }[]; total: number; current: OrderStatusKey | null; hrefFor: (status: OrderStatusKey | null) => string }) {
   const chip = (active: boolean, late: boolean) =>
     cx(
       'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset transition-colors',
@@ -160,9 +160,10 @@ export function StatusStrip({ counts, total, current, hrefFor }: { counts: { key
           scroll={false}
           aria-current={current === c.key ? 'true' : undefined}
           title={c.late > 0 ? t('{n} past their day', { n: c.late }) : undefined}
-          className={chip(current === c.key, c.late > 0)}
+          className={cx(chip(current === c.key, c.late > 0), c.count === 0 && current !== c.key && 'opacity-60')}
         >
-          {t(c.label)}
+          <span aria-hidden className={cx('size-1.5 shrink-0 rounded-full', current === c.key ? 'bg-white/80' : c.late > 0 ? 'bg-red-500' : statusDot(c.key))} />
+          {t(STATUS_LABEL[c.key])}
           <span className={cx('tabular-nums', current === c.key ? 'text-white/80' : c.late > 0 ? 'text-red-500' : 'text-slate-400')}>{c.count}</span>
         </Link>
       ))}

@@ -6,6 +6,7 @@ import {
   NotFoundError,
   SOURCED_PROPERTY_FIELDS,
   actorId,
+  can,
   cleanSourcedValue,
   editBlockReason,
   inTx,
@@ -22,6 +23,7 @@ import type { Language } from '@bluven/core/i18n';
 import { FENCED_TEXT, buildOrderContext, latestRecordedAt } from './context';
 import { inLanguages, writeIn, writtenForOthers, type WritesIn } from './languages';
 import type { AiModel } from './model';
+import { assistantConfigured } from './provider';
 import { getAssistantSettings, runAi } from './runs';
 import { S, choice, record, records, text, textList } from './shape';
 
@@ -133,11 +135,12 @@ const hintKey = (h: Pick<SummaryHint, 'field' | 'value'>): string => `${h.field}
 
 /**
  * Writes the order's summary afresh from everything on record and stores it in place of the
- * previous one. For the order's salesperson, a manager, or the background process.
+ * previous one. For the order's salesperson, a manager, operations once the order is with them,
+ * and the background process.
  */
 export async function summariseOrder(ctx: Ctx, input: { orderId: string }, model: AiModel): Promise<OrderSummaryContent> {
-  const { order } = await requireOrderView(ctx.db, ctx, input.orderId);
-  if (ctx.actor.kind === 'user' && !isOrderStaff(ctx.actor, order)) throw new ForbiddenError('Only the salesperson for this order or a manager can do this.');
+  const { order, view } = await requireOrderView(ctx.db, ctx, input.orderId);
+  if (ctx.actor.kind === 'user' && !isOrderStaff(ctx.actor, order) && !(view === 'OPS' && can(ctx.actor, 'ops.handoffs'))) throw new ForbiddenError('Only the salesperson for this order, a manager or operations can do this.');
   const settings = await getAssistantSettings(ctx.db);
   // Anything recorded after this moment is not in the summary, and marks it as out of date.
   const coversUntil = nowOf(ctx);
@@ -165,9 +168,14 @@ export interface OrderSummaryView {
   otherLanguage: boolean;
   /** Something was recorded on the order after the summary was written. */
   outOfDate: boolean;
+  /** It is out of date, and the background process is about to write it again. */
+  onItsWay: boolean;
   /** Suggestions for property details that are still empty and that nobody has dealt with yet. */
   hints: SummaryHint[];
 }
+
+/** How long after something was recorded the summary is taken to be on its way: the longest wait before it is written again, and a few rounds. Later, something kept it from being written. */
+const SUMMARY_ON_ITS_WAY_MS = 20 * 60_000;
 
 /** The stored summary, for everyone who may read the order's correspondence: sales, managers, and operations once pushed. */
 export async function getOrderSummary(ctx: Ctx, orderId: string, language: Language = 'en'): Promise<OrderSummaryView | null> {
@@ -192,6 +200,14 @@ export async function getOrderSummary(ctx: Ctx, orderId: string, language: Langu
     model: row.model,
     otherLanguage: writtenForOthers(content.headline + content.situation, language, settings.writesIn),
     outOfDate: !!latest && latest > row.coversUntil,
+    onItsWay:
+      !!latest &&
+      latest > row.coversUntil &&
+      (order.sideState === 'NONE' || order.sideState === 'ON_HOLD') &&
+      order.stage !== 'COMPLETED' &&
+      nowOf(ctx).getTime() - latest.getTime() < SUMMARY_ON_ITS_WAY_MS &&
+      assistantConfigured() &&
+      settings.autoSummary,
     hints,
   };
 }

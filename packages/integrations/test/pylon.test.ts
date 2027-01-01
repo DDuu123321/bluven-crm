@@ -1,6 +1,7 @@
 import { Readable } from 'node:stream';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { archiveContract, cancelOrder, markLost, parseDateOnly, pushOrder, submitDeposit, systemCtx, unlinkPylonProject, type Ctx } from '@bluven/core';
+import { Prisma } from '@bluven/db';
+import { archiveContract, cancelOrder, getOperationsView, markLost, parseDateOnly, pushOrder, readFieldSources, submitDeposit, systemCtx, unlinkPylonProject, type Ctx, type DesignPart, type PylonComponent } from '@bluven/core';
 import { as, makeUser, pdf, resetDb, staged, startOver, testDb } from '../../core/test/helpers';
 import { makeWorld, orderAt, type World } from '../../core/test/setup-order';
 import {
@@ -15,12 +16,14 @@ import {
   previewPylonProject,
   processPylonEvents,
   purgePylonEvents,
+  readUnreadProjects,
   reconcilePylonEvents,
   recordPylonEvent,
   refreshFromPylon,
   retryPylonEvent,
   syncPylonProject,
   signPylonPayload,
+  takeInDesignEquipment,
   verifyPylonSignature,
   type PylonApi,
   type PylonDesign,
@@ -37,6 +40,7 @@ class FakePylon implements PylonApi {
   projects = new Map<string, PylonProject>();
   designs = new Map<string, PylonDesign>();
   files = new Map<string, Buffer>();
+  components = new Map<string, PylonComponent>();
   down = false;
   calls: string[] = [];
   pages: { events: unknown[]; next: string | null }[] = [];
@@ -60,6 +64,10 @@ class FakePylon implements PylonApi {
     const d = this.designs.get(id);
     if (!d) throw new PylonApiError('Pylon answered 404', 404, false);
     return d;
+  }
+  async getComponent(part: Pick<DesignPart, 'sku' | 'kind'>) {
+    this.check(`component:${part.sku}`);
+    return this.components.get(part.sku) ?? null;
   }
   async download(url: string) {
     this.check(`download:${url}`);
@@ -98,6 +106,7 @@ const project = (over: Partial<PylonProject> = {}): PylonProject => ({
   inAppUrl: `https://app.getpylon.com/library/${over.id ?? 'prj_1'}`,
   customerName: 'Jane Smith',
   siteAddress: '12 Sample St, Parramatta, New South Wales, 2150',
+  address: { line1: '12 Sample St', line2: '', suburb: 'Parramatta', state: 'NSW', postcode: '2150' },
   site: { nmi: null, retailer: null, phases: null },
   ...over,
 });
@@ -655,6 +664,53 @@ describe('reading a whole project', () => {
     expect((await db.property.findUniqueOrThrow({ where: { id: o.propertyId } })).retailer).toBe('Origin');
   });
 
+  it('keeps the address of the site to be confirmed, and fills in what Pylon knows of the house', async () => {
+    const { orderId } = await orderAt(w, 'OPENED', { address: '', suburb: '', propertyType: '' });
+    const pylon = new FakePylon();
+    const site = { nmi: null, retailer: 'AGL', phases: 'two' as const, roofType: 'Flat concrete', storeys: 'Double', commercial: true };
+    pylon.projects.set('prj_1', project({ site }));
+    await linkPylonProject(as(w.sam, w.clock), pylon, { orderId, ref: 'prj_1' });
+    const read = await db.order.findUniqueOrThrow({ where: { id: orderId }, include: { property: true } });
+    expect(read.siteAddress).toEqual({ line1: '12 Sample St', line2: '', suburb: 'Parramatta', state: 'NSW', postcode: '2150' });
+    // The address is not written on the property: a person looks at it first. The rest is, and says where it is from.
+    expect(read.property).toMatchObject({ addressLine1: '', retailer: 'AGL', phase: 'Two phase', roofType: 'Flat concrete', storeys: 'Double', propertyType: 'Commercial' });
+    expect(Object.values(readFieldSources(read.property.fieldSources)).map((s) => s.source)).toEqual(['pylon', 'pylon', 'pylon', 'pylon', 'pylon']);
+    // A project without an address was looked at all the same.
+    pylon.projects.set('prj_1', project({ address: null, siteAddress: null, site }));
+    await refreshFromPylon(as(w.sam, w.clock), pylon, { orderId });
+    expect((await order(orderId)).siteAddress).toEqual({});
+    // With another project, or none, what the old one said is forgotten.
+    await unlinkPylonProject(as(w.manager, w.clock), { orderId });
+    expect((await order(orderId)).siteAddress).toBeNull();
+  });
+
+  it('reads the projects that were linked before the CRM took the address and the equipment from them, a few at a time', async () => {
+    const pylon = new FakePylon();
+    const ids: string[] = [];
+    for (let i = 1; i <= 5; i++) {
+      const { orderId } = await orderAt(w, 'OPENED', { externalId: `old-${i}`, email: `old${i}@example.com`, phone: `0411 222 ${300 + i}`, address: `${i} Old Rd` });
+      pylon.projects.set(`prj_${i}`, project({ id: `prj_${i}`, designIds: [`des_${i}`] }));
+      pylon.designs.set(`des_${i}`, design({ id: `des_${i}`, projectId: `prj_${i}` }));
+      await db.order.update({ where: { id: orderId }, data: { pylonProjectId: `prj_${i}`, pylonSyncedAt: w.clock.now(), updatedAt: new Date(w.clock.now().getTime() + i * 1000) } });
+      ids.push(orderId);
+    }
+    // A closed one is left alone.
+    const reason = await db.lostReason.findFirstOrThrow({ where: { key: 'invalid_contact' } });
+    await markLost(as(w.sam, w.clock), { orderId: ids[0]!, reasonId: reason.id, note: '' });
+    const waiting = () => db.order.count({ where: { siteAddress: { equals: Prisma.DbNull } } });
+    pylon.down = true;
+    expect(await readUnreadProjects(ctx, pylon)).toEqual({ read: 0 });
+    expect(await waiting()).toBe(5);
+    pylon.down = false;
+    // One of them is gone from Pylon: it is not asked for again.
+    pylon.projects.delete('prj_5');
+    expect(await readUnreadProjects(ctx, pylon)).toEqual({ read: 2 });
+    expect(await readUnreadProjects(ctx, pylon)).toEqual({ read: 1 });
+    expect(await readUnreadProjects(ctx, pylon)).toEqual({ read: 0 });
+    expect(await waiting()).toBe(1);
+    expect(await db.quote.count()).toBe(3);
+  });
+
   it('tries the full read again when Pylon could not be reached the first time', async () => {
     const { orderId } = await orderAt(w, 'OPENED');
     const orderNo = (await order(orderId)).orderNo;
@@ -777,6 +833,62 @@ describe('linking an existing Pylon project by hand', () => {
     await expect(previewPylonProject(as(w.alex, w.clock), pylon, { orderId: second.orderId, ref: 'prj_1' })).rejects.toMatchObject({ code: 'not_found' });
     await expect(linkPylonProject(sam, null, { orderId: second.orderId, ref: 'prj_1' })).rejects.toBeInstanceOf(PylonApiError);
     expect((await order(second.orderId)).pylonProjectId).toBeNull();
+  });
+});
+
+describe('the equipment of the designs', () => {
+  const parts = (panels = 15): DesignPart[] => [
+    { sku: 'HX-440', kind: 'PANEL', description: 'Helio HX-440M 440W', quantity: panels },
+    { sku: 'CH-10', kind: 'INVERTER', description: 'CH-10K 10 kW hybrid', quantity: 1 },
+  ];
+  const figures = { dcOutputKw: 6.6, storageKwh: null, totalCents: 900_000, depositCents: 90_000 };
+  const entries = async () => (await db.equipment.findMany({ orderBy: { name: 'asc' } })).map((e) => [e.category, e.name, e.brand, e.model]);
+
+  it('comes into the catalogue with the maker and the model, once', async () => {
+    const { orderId } = await orderAt(w, 'OPENED');
+    const pylon = new FakePylon();
+    pylon.components.set('HX-440', { sku: 'HX-440', kind: 'PANEL', name: 'HX-440M 440W', brand: 'Helio', model: 'HX-440M' });
+    pylon.designs.set('des_1', design({ equipment: parts() }));
+    pylon.projects.set('prj_1', project({ designIds: ['des_1'] }));
+    await linkPylonProject(as(w.sam, w.clock), pylon, { orderId, ref: 'prj_1' });
+    expect((await db.quote.findFirstOrThrow({ where: { orderId } })).equipment).toEqual(parts());
+
+    // While Pylon cannot be reached, nothing is taken in under a name it may not have.
+    pylon.down = true;
+    expect(await takeInDesignEquipment(ctx, pylon)).toEqual({ added: [], recognised: [] });
+    pylon.down = false;
+    // What Pylon has no page for is called what the design calls it.
+    expect(await takeInDesignEquipment(ctx, pylon)).toEqual({ added: ['Helio HX-440M 440W', 'CH-10K 10 kW hybrid'], recognised: [] });
+    expect(await entries()).toEqual([['INVERTER', 'CH-10K 10 kW hybrid', '', ''], ['PANEL', 'Helio HX-440M 440W', 'Helio', 'HX-440M']]);
+    // Once it is there, Pylon is not asked about it again.
+    pylon.calls = [];
+    expect(await takeInDesignEquipment(ctx, pylon)).toEqual({ added: [], recognised: [] });
+    expect(pylon.calls).toEqual([]);
+  });
+
+  it('works without access to Pylon as well, from what is stored', async () => {
+    const { orderId } = await orderAt(w, 'QUOTED');
+    await db.quote.updateMany({ where: { orderId }, data: { equipment: parts() as unknown as Prisma.InputJsonArray } });
+    expect((await takeInDesignEquipment(ctx, null)).added).toEqual(['Helio HX-440M 440W', 'CH-10K 10 kW hybrid']);
+  });
+
+  it('reaches an order that operations have already: its list is written from it, and its quote stays as it was', async () => {
+    const { orderId, quoteId } = await orderAt(w, 'ACCEPTED');
+    await db.quote.update({ where: { id: quoteId! }, data: { pylonDesignId: 'des_1' } });
+    await db.order.update({ where: { id: orderId }, data: { pylonProjectId: 'prj_1' } });
+    const pylon = new FakePylon();
+    pylon.designs.set('des_1', design({ ...figures, equipment: parts() }));
+    pylon.projects.set('prj_1', project({ designIds: ['des_1'] }));
+    await readUnreadProjects(ctx, pylon);
+    await takeInDesignEquipment(ctx, pylon);
+    const lines = async () => (await getOperationsView(as(w.ops, w.clock), orderId))!.supply.lines.map((l) => [l.name, l.quantity, !!l.equipmentId]);
+    expect(await lines()).toEqual([['Helio HX-440M 440W', 15, true], ['CH-10K 10 kW hybrid', 1, true]]);
+
+    // The design is changed afterwards: what the customer accepted stays, and so does the list.
+    pylon.designs.set('des_1', design({ ...figures, totalCents: 950_000, equipment: parts(20) }));
+    await syncPylonProject(ctx, pylon, orderId);
+    expect(await db.quote.findMany({ where: { orderId } })).toMatchObject([{ totalCents: 900_000, equipment: parts() }]);
+    expect((await lines())[0]).toEqual(['Helio HX-440M 440W', 15, true]);
   });
 });
 
@@ -919,7 +1031,8 @@ describe('API client', () => {
       inAppUrl: 'https://app.getpylon.com/library/rukSigcyTR',
       customerName: null,
       siteAddress: null,
-      site: { nmi: null, retailer: null, phases: null },
+      address: null,
+      site: { nmi: null, retailer: null, phases: null, roofType: null, storeys: null, commercial: false },
     });
     expect(
       parseDesign({
@@ -932,7 +1045,7 @@ describe('API client', () => {
         },
         relationships: { project: { data: { type: 'solar_projects', id: 'rukSigcyTR' } } },
       }),
-    ).toEqual({ id: 'des_7', projectId: 'rukSigcyTR', title: null, dcOutputKw: 6.49, storageKwh: 13.5, totalCents: 760000, currency: 'AUD', depositCents: 176000, webProposalUrl: 'https://w', pdfProposalUrl: 'https://p' });
+    ).toEqual({ id: 'des_7', projectId: 'rukSigcyTR', title: null, dcOutputKw: 6.49, storageKwh: 13.5, totalCents: 760000, currency: 'AUD', depositCents: 176000, webProposalUrl: 'https://w', pdfProposalUrl: 'https://p', equipment: null });
     // Missing pieces are null, not exceptions.
     expect(parseDesign({ id: 'd', attributes: {} })).toMatchObject({ dcOutputKw: null, totalCents: null, depositCents: null, projectId: null });
     expect(() => parseProject({ attributes: {} })).toThrow(PylonApiError);
@@ -976,7 +1089,13 @@ describe('API client', () => {
       designIds: ['des_a', 'des_b'],
       customerName: 'Jane Smith',
       siteAddress: '12 Sample St, Parramatta, New South Wales, 2150',
-      site: { nmi: '41031234567', retailer: 'AGL', phases: 'three' },
+      // The state is written in full there.
+      address: { line1: '12 Sample St', line2: '', suburb: 'Parramatta', state: 'NSW', postcode: '2150' },
+      site: { nmi: '41031234567', retailer: 'AGL', phases: 'three', roofType: null, storeys: null, commercial: false },
+    });
+    expect(parseProject({ id: 'prj_2', attributes: { site_address: { line1: '12 Sample Way', city: 'Wattle Vale', state: 'Western Australia', zip: 6199 }, site_details: { roof_type: 'flat_concrete', number_of_storeys: 2, power_phases: 'two', building_classification: 'commercial' } } })).toMatchObject({
+      address: { line1: '12 Sample Way', suburb: 'Wattle Vale', state: 'WA', postcode: '6199' },
+      site: { phases: 'two', roofType: 'Flat concrete', storeys: 'Double', commercial: true },
     });
     const d = parseDesign({
       type: 'solar_designs',
@@ -990,6 +1109,73 @@ describe('API client', () => {
       relationships: {},
     });
     expect(d).toMatchObject({ title: 'Option B with battery', dcOutputKw: 13, storageKwh: 26.6, totalCents: 1234567, currency: 'AUD', depositCents: 50000, projectId: null });
+  });
+
+  it('reads the equipment of a design from its lists, and from the lines of its price where a kind has no list', () => {
+    const attributes = {
+      module_types: [{ sku: 'HX-440', description: 'Helio HX-440M 440W', quantity: 10 }, { sku: 'HX-440', description: 'Helio HX-440M 440W', quantity: 5 }],
+      inverter_types: [{ sku: 'CH-10', description: 'CH-10K 10 kW hybrid', quantity: 1 }],
+      solar_mounting_system_types: [{ sku: 'RAIL', description: 'Rail', quantity: 30 }],
+      line_items: [
+        { component_type: 'solar_module', component_id: 'HX-440', description: 'Panels', quantity: 15 },
+        { component_type: 'solar_battery', component_id: 'ST-13', description: 'Stratus Tower 13.5 kWh', quantity: 2 },
+        { component_type: 'labour', component_id: 'L1', description: 'Labour', quantity: 1 },
+        { component_type: null, component_id: null, description: 'Freight', quantity: 1 },
+      ],
+    };
+    // A component in two lines is one, a kind with a list is not counted again from the price, and rails and labour are no equipment.
+    expect(parseDesign({ id: 'd', attributes }).equipment).toEqual([
+      { sku: 'HX-440', kind: 'PANEL', description: 'Helio HX-440M 440W', quantity: 15 },
+      { sku: 'CH-10', kind: 'INVERTER', description: 'CH-10K 10 kW hybrid', quantity: 1 },
+      { sku: 'ST-13', kind: 'BATTERY', description: 'Stratus Tower 13.5 kWh', quantity: 2 },
+    ]);
+    // Lists that are there and empty say that there is none; lists that are missing say nothing.
+    expect(parseDesign({ id: 'd', attributes: { module_types: [], inverter_types: [] } }).equipment).toEqual([]);
+    expect(parseDesign({ id: 'd', attributes: { title: 'x' } }).equipment).toBeNull();
+  });
+
+  it('asks for less when Pylon does not know a field, and remembers it', async () => {
+    const fields: string[] = [];
+    const fetchImpl = (async (url: string | URL | Request) => {
+      const asked = new URL(String(url)).searchParams.get('fields[solar_designs]') ?? '';
+      fields.push(asked);
+      if (asked.includes('storage_types')) return new Response('unknown field', { status: 400 });
+      if (asked.includes('module_types')) return new Response('unknown field', { status: 422 });
+      return Response.json({ data: { id: 'des_1', attributes: { title: 'Option A', line_items: [{ component_type: 'solar_module', component_id: 'HX-440', description: 'Panel', quantity: 15 }] } } });
+    }) as typeof fetch;
+    const client = new PylonClient({ apiBase: 'https://api.getpylon.com', apiToken: 'tok', fetchImpl });
+    expect(await client.getSolarDesign('des_1')).toMatchObject({ title: 'Option A', equipment: [{ sku: 'HX-440', quantity: 15 }] });
+    expect(fields).toHaveLength(3);
+    await client.getSolarDesign('des_1');
+    expect(fields.slice(3)).toEqual(['title,summary,pricing,proposal_quote,project,line_items']);
+
+    // A design that is gone, or a Pylon that is down, is no reason to ask for less.
+    const calls: string[] = [];
+    const gone = new PylonClient({ apiBase: 'https://api.getpylon.com', apiToken: 'tok', fetchImpl: (async (url: string | URL | Request) => (calls.push(String(url)), new Response('no', { status: 404 }))) as typeof fetch });
+    await expect(gone.getSolarDesign('des_9')).rejects.toMatchObject({ status: 404 });
+    expect(calls).toHaveLength(1);
+  });
+
+  it('reads what a component is called, who makes it and its model', async () => {
+    const seen: string[] = [];
+    let status = 200;
+    const fetchImpl = (async (url: string | URL | Request) => {
+      seen.push(new URL(String(url)).pathname);
+      if (status !== 200) return new Response('no', { status });
+      if (String(url).includes('solar_batteries')) return Response.json({ data: { id: 'b', attributes: { name: 'Tower 13.5 kWh', manufacturer: 'Stratus', identity: { model_number: 'ST-13.5' } } } });
+      return Response.json({ data: { id: 'm', attributes: { name: 'HX-440M 440W', identity: { brand: 'Helio', series: 'HX', model_number: 'HX-440M', sku_identifier: 'x' } } } });
+    }) as typeof fetch;
+    const client = new PylonClient({ apiBase: 'https://api.getpylon.com', apiToken: 'tok', fetchImpl });
+    expect(await client.getComponent({ sku: 'HX/440', kind: 'PANEL' })).toEqual({ sku: 'HX/440', kind: 'PANEL', name: 'HX-440M 440W', brand: 'Helio', model: 'HX-440M' });
+    expect(await client.getComponent({ sku: 'ST-13', kind: 'BATTERY' })).toEqual({ sku: 'ST-13', kind: 'BATTERY', name: 'Tower 13.5 kWh', brand: 'Stratus', model: 'ST-13.5' });
+    expect(seen).toEqual(['/v1/solar_modules/HX%2F440', '/v1/solar_batteries/ST-13']);
+    // Other kinds have no page there, and a page that is missing is not an error.
+    expect(await client.getComponent({ sku: 'EV', kind: 'OTHER' })).toBeNull();
+    expect(seen).toHaveLength(2);
+    status = 404;
+    expect(await client.getComponent({ sku: 'CH-10', kind: 'INVERTER' })).toBeNull();
+    status = 503;
+    await expect(client.getComponent({ sku: 'CH-10', kind: 'INVERTER' })).rejects.toMatchObject({ retryable: true });
   });
 
   it('reads a project out of what a person pastes', () => {
@@ -1058,7 +1244,7 @@ describe('API client', () => {
     expect((await client.getSolarProject('a b')).referenceNumber).toBe('R');
     expect(seen[0]).toEqual({ url: 'https://api.getpylon.com/v1/solar_projects/a%20b', auth: 'Bearer tok' });
     await client.getSolarDesign('d1');
-    expect(seen[1]!.url).toBe('https://api.getpylon.com/v1/solar_designs/d1?fields[solar_designs]=title,summary,pricing,proposal_quote,project');
+    expect(seen[1]!.url).toBe('https://api.getpylon.com/v1/solar_designs/d1?fields[solar_designs]=title,summary,pricing,proposal_quote,project,module_types,inverter_types,storage_types,ev_charger_types,heat_pump_types,air_con_types,line_items');
 
     // A "next" link pointing somewhere else never receives the token.
     const page = await client.listEvents();

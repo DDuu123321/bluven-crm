@@ -65,18 +65,19 @@ export default async function WorkPage({ searchParams }: { searchParams: Promise
   // The numbers above the lists: the orders at each step of the line, or finance's work by its kind.
   const line = columns ? boardOf(bench, columns) : null;
   const numbers: WorkCount[] = line ? line.map((c) => ({ key: c.milestone ?? OFF_THE_LINE, label: c.label, count: c.count, todo: c.todo, late: c.late })) : side === 'finance' ? financeCounts(bench) : [];
-  // A number narrows the lists to its orders, and a status of that step narrows them further. The board shows everything at once.
-  const wanted = one(sp.status) as OrderStatusKey | undefined;
-  const stepOf = (key: OrderStatusKey) => line?.find((c) => c.groups.some((g) => g.key === key));
-  const status = view === 'list' && wanted && stepOf(wanted) ? wanted : null;
+  // A number narrows the lists to its orders, and a status narrows them further, or by itself. The board shows everything at once.
   const askedStep = one(sp.at);
-  const step = view !== 'list' ? null : status ? (stepOf(status)!.milestone ?? OFF_THE_LINE) : numbers.some((n) => n.key === askedStep && n.count > 0) ? askedStep! : null;
+  const step = view === 'list' && numbers.some((n) => n.key === askedStep && n.count > 0) ? askedStep! : null;
+  // The statuses to narrow by: those of the step that is chosen, or of every order of the side. A manager, who has the orders of everybody, chooses a step first.
+  const groups = (line ?? []).filter((c) => (step ? (c.milestone ?? OFF_THE_LINE) === step : true)).flatMap((c) => c.groups);
+  const wanted = one(sp.status) as OrderStatusKey | undefined;
+  const status = view === 'list' && groups.some((g) => g.key === wanted) ? wanted! : null;
   const inStep = (row: WorkRow) => (status ? row.status.key === status : step === null || (row.status.leadsTo ?? OFF_THE_LINE) === step);
   // Along the line an order stands at one step, in the list it was in. A kind of finance's work has lists of its own: an order with other work waits as far as that kind goes.
   const lists = step && !line ? financeListsOf(bench, step as FinanceWorkKey) : { todo: bench.todo.filter(inStep), waiting: bench.waiting.filter(inStep) };
   const href = (to: Side, narrow: { at?: string | null; status?: OrderStatusKey | null } = {}, show: WorkView | undefined = kept) => withParams('/work', { side: to === first ? undefined : to, at: narrow.at, status: narrow.status, view: show });
-  // The statuses of the step that is chosen: the next thing to narrow by.
-  const statuses = line && step ? (line.find((c) => (c.milestone ?? OFF_THE_LINE) === step)?.groups ?? []).map((g) => ({ key: g.key, label: g.label, count: g.rows.length, late: g.rows.filter((r) => r.status.late).length })) : [];
+  const statuses = step || status || side !== 'overview' ? groups.map((g) => ({ key: g.key, count: g.rows.length, late: g.rows.filter((r) => r.status.late).length })) : [];
+  const narrowed = !!step || !!status;
 
   const label: Record<Side, string> = { overview: t('Overview'), sales: t('Sales'), ops: t('Operations'), finance: t('Finance'), support: t('After-sales') };
   // Where a row leads: a manager reads the order, the others go to the place where the thing is done.
@@ -188,16 +189,16 @@ export default async function WorkPage({ searchParams }: { searchParams: Promise
               steps={!!line}
             />
           )}
-          {statuses.length > 0 && step && <StatusStrip counts={statuses} total={statuses.reduce((sum, c) => sum + c.count, 0)} current={status} hrefFor={(key) => href(side, key ? { status: key } : { at: step })} />}
+          {statuses.length > 0 && <StatusStrip counts={statuses} total={statuses.reduce((sum, c) => sum + c.count, 0)} current={status} hrefFor={(key) => href(side, { at: step, status: key })} />}
           {/* A number narrows the orders. What customers asked is not at a step of an order, and stays out of a narrowed list. */}
           <WorkLists
             todo={lists.todo}
             waiting={lists.waiting}
-            requests={step ? { todo: [], waiting: [] } : bench.requests}
+            requests={narrowed ? { todo: [], waiting: [] } : bench.requests}
             hrefFor={place}
             showSalesperson={side !== 'sales'}
             // Narrowed, an empty list says that of what is shown: there may well be something to do elsewhere.
-            words={step ? { ...words, todoEmpty: t('Nothing of this is to do right now.'), waitingEmpty: t('Nothing of this is waiting.') } : words}
+            words={narrowed ? { ...words, todoEmpty: t('Nothing of this is to do right now.'), waitingEmpty: t('Nothing of this is waiting.') } : words}
           />
         </>
       )}

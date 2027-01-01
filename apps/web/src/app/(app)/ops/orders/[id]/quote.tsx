@@ -4,6 +4,7 @@ import { assistantConfigured, getQuoteReading } from '@bluven/integrations';
 import { pageLanguage, t } from '#i18n';
 import { ActionButton } from '@/components/client';
 import { Badge, Card, CardBody, CardHeader } from '@/components/ui';
+import { sentenceGap } from '@/lib/fmt';
 import { readQuoteAction } from '../../actions';
 import { AssistantNotes, readingNotes, readingWords } from './equipment';
 
@@ -63,10 +64,12 @@ export function QuoteToAccept({
       <CardHeader
         title={
           <span className="flex items-center gap-2">
-            {t('What the quote lists')}{' '}<Badge tone="violet">{t('Read by AI')}</Badge>
+            {t('What the quote lists')}
+            {reading && reading.design.length > 0 && <Badge tone="violet">{t('From Pylon')}</Badge>}
+            {!(reading?.status === 'READ' && !reading.readAt) && <Badge tone="violet">{t('Read by AI')}</Badge>}
           </span>
         }
-        description={t('As the assistant read it from the quote of this submission. It can be wrong: the quote is the record. {onAccept}', { onAccept })}
+        description={`${reading?.status === 'READ' ? readingWords(reading) : t('As the assistant reads it from the quote of this submission.')}${sentenceGap()}${onAccept}`}
       />
       {reading?.status === 'READ' && reading.items.length > 0 ? (
         <ul className="divide-y divide-slate-100">

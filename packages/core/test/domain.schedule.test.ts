@@ -13,7 +13,7 @@ const entry = (over: Partial<ScheduleEntry> = {}): ScheduleEntry => ({
   installerId: 'ins_joe',
   installer: 'Joe Volt',
   state: 'CONFIRMED',
-  status: { key: 'BOOKED', label: 'Installation booked', detail: '', late: false },
+  status: { key: 'BOOKED', label: 'To install, electrician booked', detail: '', late: false },
   solar: true,
   battery: false,
   ...over,
@@ -52,17 +52,21 @@ describe('the weeks of the calendar', () => {
 });
 
 describe('how a booking stands', () => {
-  it('follows the status of its order', () => {
-    expect(bookingState({ key: 'BOOKED', holder: 'NOBODY' }, false)).toBe('CONFIRMED');
-    expect(bookingState({ key: 'DATE_TO_CONFIRM', holder: 'OPERATIONS' }, false)).toBe('TO_CONFIRM');
+  const booked = { done: false, goodsHere: true, confirmed: false, asked: false, day: day('2026-11-18'), today: day('2026-11-10') };
+
+  it('goes by the customer’s answer, and is to be marked as done from its day on', () => {
+    expect(bookingState(booked)).toBe('TO_CONFIRM');
     // The dates e-mail is out and the customer has not answered.
-    expect(bookingState({ key: 'DATE_TO_CONFIRM', holder: 'CUSTOMER' }, false)).toBe('ASKED');
-    expect(bookingState({ key: 'INSTALLATION_DUE', holder: 'OPERATIONS' }, false)).toBe('DUE');
+    expect(bookingState({ ...booked, asked: true })).toBe('ASKED');
+    expect(bookingState({ ...booked, asked: true, confirmed: true })).toBe('CONFIRMED');
+    expect(bookingState({ ...booked, confirmed: true, today: day('2026-11-18') })).toBe('DUE');
+    expect(bookingState({ ...booked, today: day('2026-11-19') })).toBe('DUE');
   });
 
-  it('is done once the job is, and held up when the job is back at an earlier step with its day still on record', () => {
-    expect(bookingState({ key: 'BALANCE_DUE', holder: 'CUSTOMER' }, true)).toBe('DONE');
-    expect(bookingState({ key: 'WAITING_FOR_GOODS', holder: 'SUPPLIER' }, false)).toBe('HELD_UP');
+  it('is done once the job is, and held up when its goods are not all here although its day is on record', () => {
+    expect(bookingState({ ...booked, done: true, goodsHere: false })).toBe('DONE');
+    expect(bookingState({ ...booked, confirmed: true, goodsHere: false })).toBe('HELD_UP');
+    expect(bookingState({ ...booked, goodsHere: false, today: day('2026-11-18') })).toBe('HELD_UP');
   });
 });
 

@@ -169,7 +169,7 @@ export async function ensureReferenceData(db: Db): Promise<void> {
   }
   // The starter texts are put in once. A manager who removed them does not get them back at the next deployment.
   if (!(await db.setting.findUnique({ where: { key: TEMPLATES_SEEDED } }))) {
-    if ((await db.emailTemplate.count()) === 0) {
+    if ((await db.emailTemplate.count({ where: { ownerId: null } })) === 0) {
       for (const [i, t] of STARTER_TEMPLATES.entries()) await db.emailTemplate.create({ data: { id: newId('etp'), ...t, sortOrder: (i + 1) * 10 } });
     }
     await db.setting.create({ data: { key: TEMPLATES_SEEDED, value: true } });

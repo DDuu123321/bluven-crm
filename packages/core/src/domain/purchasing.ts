@@ -65,12 +65,14 @@ export interface SupplyNeed {
   fromStock: number;
   /** How many come another way: the electrician brings them, the customer has them, or they come with another item. */
   otherSupply: number;
-  /** How many are on purchase orders for this job. */
+  /** How many are on their way for this job or were: on purchase orders, or brought over from another warehouse. */
   ordered: number;
-  /** How many of those have arrived, at a warehouse or on site. */
+  /** How many of those have arrived, at a warehouse or at the customer's. */
   arrived: number;
   /** How many of what was held for the job at a warehouse were found damaged or lost. They have to be replaced. */
   lost: number;
+  /** How many are at the customer's: they came in there, or were brought there from a warehouse. */
+  onSite: number;
 }
 
 /** How many still have to be ordered: neither taken from stock, nor supplied another way, nor on a purchase order. */
@@ -83,6 +85,9 @@ export function needAwaited(need: SupplyNeed): number {
   const wanted = Math.max(0, need.quantity - need.fromStock - need.otherSupply + need.lost);
   return Math.max(0, Math.min(wanted, need.ordered) - need.arrived);
 }
+
+/** How many have to be brought to the customer: what comes another way is not brought by us. */
+export const needOnSite = (need: Pick<SupplyNeed, 'quantity' | 'otherSupply'>): number => Math.max(0, need.quantity - need.otherSupply);
 
 /** A job's list, as far as its goods go. */
 export interface JobSupply {
@@ -100,7 +105,8 @@ export interface JobSupply {
  * - TO_CHECK: the list came from the quote, or differs from it, and operations has not been through it yet.
  * - TO_ORDER: some goods are neither from stock, nor supplied another way, nor ordered.
  * - ORDERED: everything is accounted for, and some of it has not arrived.
- * - ARRIVED: everything is here, or nothing has to come. Only now can the electrician and the customer be booked.
+ * - ARRIVED: everything is at a warehouse of ours or at the customer's, or nothing has to come. Only
+ *   now can the electrician and the customer be booked. Which of the two it is, is said by goodsPlace.
  */
 export const SUPPLY_STATES = ['UNLISTED', 'TO_CHECK', 'TO_ORDER', 'ORDERED', 'ARRIVED'] as const;
 export type SupplyState = (typeof SUPPLY_STATES)[number];
@@ -108,8 +114,8 @@ export const SUPPLY_STATE_LABEL: Record<SupplyState, string> = {
   UNLISTED: 'Nothing listed yet',
   TO_CHECK: 'List to check',
   TO_ORDER: 'To order',
-  ORDERED: 'Ordered',
-  ARRIVED: 'Goods arrived',
+  ORDERED: 'On the way',
+  ARRIVED: 'In the warehouse',
 };
 
 export function supplyState(supply: JobSupply): SupplyState {
@@ -120,14 +126,25 @@ export function supplyState(supply: JobSupply): SupplyState {
   return 'ARRIVED';
 }
 
-/** Ready, without anything having been ordered: every goods line is from stock or supplied another way, or there are no goods. */
-const nothingOrdered = (supply: JobSupply): boolean => supply.needs.every((n) => n.fromStock + n.otherSupply - n.lost >= n.quantity);
+/**
+ * Where the goods of a job are once all of them are here. Goods at a warehouse are not with the
+ * customer: they still have to be brought there.
+ * - NONE: nothing has to be brought, because there are no goods or all of them come another way.
+ * - WAREHOUSE: some of them are still at a warehouse, or on the way.
+ * - SITE: all of them are at the customer's.
+ */
+export type GoodsPlace = 'NONE' | 'WAREHOUSE' | 'SITE';
+export function goodsPlace(supply: JobSupply): GoodsPlace {
+  const needs = supply.needs.filter((n) => needOnSite(n) > 0);
+  if (needs.length === 0) return 'NONE';
+  return needs.every((n) => n.onSite >= needOnSite(n)) ? 'SITE' : 'WAREHOUSE';
+}
 
-/** What the badge says: the state, and for a job that is ready, whether goods came in for it. */
+/** What the badge says: the state, and for a job whose goods are all here, where they are. */
 export function supplyLabel(supply: JobSupply): string {
   const state = supplyState(supply);
-  if (state !== 'ARRIVED' || !nothingOrdered(supply)) return SUPPLY_STATE_LABEL[state];
-  return supply.needs.some((n) => n.fromStock > 0) ? 'In stock' : 'Nothing to order';
+  if (state !== 'ARRIVED') return SUPPLY_STATE_LABEL[state];
+  return { NONE: 'Nothing to order', WAREHOUSE: SUPPLY_STATE_LABEL.ARRIVED, SITE: 'At the customer’s' }[goodsPlace(supply)];
 }
 
 /** What the page says next to the state. */
@@ -137,11 +154,11 @@ export function supplyDetail(supply: JobSupply): string {
   if (state === 'TO_CHECK') return 'The list is to be checked against the quote';
   if (state === 'TO_ORDER') {
     const open = supply.needs.filter((n) => needMissing(n) > 0).length;
-    return open === supply.needs.length ? 'Still to order' : `${open} of ${supply.needs.length} still to order`;
+    // Missing, not "to order": another warehouse may have it.
+    return open === supply.needs.length ? 'Still missing' : `${open} of ${supply.needs.length} still missing`;
   }
-  if (state === 'ORDERED') return 'Ordered, not all here yet';
-  if (!nothingOrdered(supply)) return 'Arrived';
-  return supply.needs.some((n) => n.fromStock > 0) ? 'In stock' : 'Nothing to order';
+  if (state === 'ORDERED') return 'On the way, not all here yet';
+  return { NONE: 'Nothing to order', WAREHOUSE: 'In the warehouse, kept for this job', SITE: 'At the customer’s' }[goodsPlace(supply)];
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;

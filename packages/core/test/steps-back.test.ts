@@ -492,7 +492,7 @@ describe('job done', () => {
     expect(await said(b, 'Stock no longer kept for the job')).toEqual([expect.stringContaining('A job that held these goods was marked as done by mistake, and is being arranged again.\nNo longer kept at Main warehouse: 3 × Helio 440 W panel')]);
     expect(await said(a, 'Stock after the job was opened again')).toEqual(['Held for the job again at Main warehouse: 6 × Helio 440 W panel']);
     // The reason is one of the texts that are told in Chinese.
-    expect(recordsTranslator('zh').retell('A job that held these goods was marked as done by mistake, and is being arranged again.')).toBe('原先留着这些货的一张工单被误标为完工，现在重新安排。');
+    expect(recordsTranslator('zh').retell('A job that held these goods was marked as done by mistake, and is being arranged again.')).toBe('原先留着这些货的一张工单被误标为安装已完成，现在重新安排。');
   });
 
   it('gives way to what a person took for another job since, and is served again from what is free', async () => {

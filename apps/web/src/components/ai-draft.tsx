@@ -1,7 +1,7 @@
 'use client';
 
-// Asks the assistant for a draft and puts it into the subject and message fields of the form it
-// sits in. The salesperson reads it, changes it and sends it themselves.
+// Asks the assistant for a draft and puts it into the message of the form it sits in, and hands on
+// the subject it gave it. The salesperson reads it, changes it and sends it themselves.
 import { useState } from 'react';
 import { t } from '#i18n';
 import type { ActionResult } from '@/lib/action-types';
@@ -9,7 +9,7 @@ import { messageBody } from './message-body';
 import { buttonClass } from './ui';
 import { useWaiting } from './waiting';
 
-export function AiDraft({ action, replyTo, subjectId, bodyId, needsWords }: { action: (formData: FormData) => Promise<ActionResult>; replyTo?: string; subjectId: string; bodyId: string; needsWords: boolean }) {
+export function AiDraft({ action, replyTo, bodyId, needsWords, onSubject }: { action: (formData: FormData) => Promise<ActionResult>; replyTo?: string; bodyId: string; needsWords: boolean; onSubject: (subject: string) => void }) {
   const [pending, start] = useWaiting();
   const [words, setWords] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -34,8 +34,7 @@ export function AiDraft({ action, replyTo, subjectId, bodyId, needsWords }: { ac
         setError(result.fieldErrors?.instruction ?? result.error);
         return;
       }
-      const subject = document.getElementById(subjectId) as HTMLInputElement | null;
-      if (subject && typeof result.data?.subject === 'string' && (!subject.value.trim() || !replyTo)) subject.value = result.data.subject;
+      if (typeof result.data?.subject === 'string') onSubject(result.data.subject);
       if (body && typeof result.data?.body === 'string') body.setText(result.data.body);
       setDone(true);
     });

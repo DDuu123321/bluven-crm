@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
   acceptQuote,
   addActivity,
+  archiveContract,
   createQuote,
   createTask,
   deleteQuote,
@@ -31,13 +32,15 @@ import {
   runIdleRules,
   salesWorkbench,
   setIntent,
+  submitDeposit,
   systemCtx,
   undoFollowUp,
   updateSettings,
+  voidContract,
   type OrderListFilters,
 } from '../src';
 import { recordsTranslator } from '../src/i18n/records';
-import { as, makeUser, resetDb, testDb } from './helpers';
+import { as, makeUser, pdf, resetDb, staged, testDb } from './helpers';
 import { makeWorld, orderAt, type Upto, type World } from './setup-order';
 
 const db = testDb();
@@ -245,7 +248,7 @@ describe('a proposal the customer wants changed', () => {
     // The customer takes the first one after all: nothing is left to design.
     await acceptQuote(sam(), { quoteId: quoteId! });
     expect(await stage(orderId)).toBe('PROPOSAL_SENT');
-    expect(await statusOf(orderId)).toMatchObject({ detail: 'Said yes, waiting for the deposit' });
+    expect(await statusOf(orderId)).toMatchObject({ key: 'DEPOSIT_DUE', label: 'Accepted, deposit due', detail: 'Said yes on 11 Nov 2026' });
     await markQuoteNotAccepted(sam(), { quoteId: quoteId! });
     expect(await stage(orderId)).toBe('DESIGN');
     await markQuoteSent(sam(), { quoteId: third.id });
@@ -262,24 +265,70 @@ describe('a proposal the customer wants changed', () => {
     w.clock.advanceDays(1); // Friday
     await acceptQuote(sam(), { quoteId: quoteId! });
     expect(await stage(orderId)).toBe('PROPOSAL_SENT');
-    expect(await statusOf(orderId)).toMatchObject({ holder: 'CUSTOMER', detail: 'Said yes, waiting for the deposit' });
-    // Counted from Thursday, when they were last spoken to.
-    expect(await standing(orderId)).toMatchObject({ next: 'CONTACT', on: '2026-11-17', accepted: true, tries: 0 });
+    expect(await statusOf(orderId)).toMatchObject({ key: 'DEPOSIT_DUE', holder: 'CUSTOMER', detail: 'Said yes on 13 Nov 2026' });
+    // Three working days from Friday, when they said yes.
+    expect(await standing(orderId)).toMatchObject({ next: 'CONTACT', on: '2026-11-18', accepted: true, tries: 0 });
   });
 
   it('can be said yes to, which leaves the deposit to ask about', async () => {
     const { orderId } = await orderAt(w, 'QUOTED');
     w.clock.advanceDays(1);
     await press(orderId, 'AGREED');
-    expect(await statusOf(orderId)).toMatchObject({ key: 'PROPOSAL_SENT', holder: 'CUSTOMER', detail: 'Said yes, waiting for the deposit' });
+    expect(await statusOf(orderId)).toMatchObject({ key: 'DEPOSIT_DUE', holder: 'CUSTOMER', detail: 'Said yes on 11 Nov 2026' });
     w.clock.advanceDays(5); // Monday, the third working day
-    expect((await salesWorkbench(sam())).todo[0]!.actions).toEqual([{ key: 'followUp', urgent: false, title: 'Ask about the deposit', detail: 'Said yes, waiting for the deposit' }]);
+    expect((await salesWorkbench(sam())).todo[0]!.actions).toEqual([{ key: 'followUp', urgent: false, title: 'Ask about the deposit', detail: 'Said yes on 11 Nov 2026' }]);
   });
 
   it('is not put back to the time before it', async () => {
     const { orderId } = await orderAt(w, 'QUOTED');
     await press(orderId, 'CHANGES');
     await expect(setIntent(sam(), { orderId, intent: 'FOLLOW_UP' })).rejects.toMatchObject({ code: 'conflict' });
+  });
+});
+
+describe('the signed copy', () => {
+  const file = async (orderId: string, quoteId: string, name = 'signed.pdf') => archiveContract(sam(), { orderId, quoteId, signedOn: parseDateOnly('2026-11-10'), files: [await staged(pdf(`${name} ${orderId}`), name)], replaceExisting: true });
+  const letter = async (orderId: string) => {
+    const { customerId } = await order(orderId);
+    await inTx(db, (tx) => addActivity(tx, systemCtx(db, 'Jane Smith', w.clock.now), { customerId, orderId, type: 'EMAIL_IN', summary: 'Email from Jane Smith: Re: Proposal', payload: {} }));
+  };
+
+  it('on file is the yes of the customer: it settles the letter it came with, and leaves the deposit to wait for', async () => {
+    const { orderId, quoteId } = await orderAt(w, 'QUOTED');
+    w.clock.advanceDays(1);
+    await letter(orderId);
+    expect(await statusOf(orderId)).toMatchObject({ key: 'PROPOSAL_SENT', holder: 'SALES', detail: 'The customer wrote on 11 Nov 2026, not answered yet' });
+    w.clock.advanceMinutes(30);
+    await file(orderId, quoteId!);
+    expect(await statusOf(orderId)).toMatchObject({ key: 'DEPOSIT_DUE', label: 'Accepted, deposit due', holder: 'CUSTOMER', detail: 'Said yes on 11 Nov 2026' });
+    expect(await standing(orderId)).toMatchObject({ next: 'CONTACT', on: '2026-11-16', due: false, accepted: true, tries: 0 });
+    expect((await salesWorkbench(sam())).todo).toEqual([]);
+
+    // The deposit with the picture of its transfer: now it waits for the salesperson, to be pushed.
+    await submitDeposit(sam(), { orderId, amountCents: 90_000, method: 'BANK_TRANSFER', files: [await staged(pdf('proof'), 'transfer.pdf')] });
+    expect(await statusOf(orderId)).toMatchObject({ key: 'TO_HAND_OVER', label: 'Deposit paid, to push', holder: 'SALES' });
+  });
+
+  it('settles a letter also where the customer had said yes before it', async () => {
+    const { orderId, quoteId } = await orderAt(w, 'QUOTED');
+    w.clock.advanceDays(1);
+    await press(orderId, 'AGREED');
+    w.clock.advanceDays(1);
+    await letter(orderId);
+    expect(await statusOf(orderId)).toMatchObject({ key: 'DEPOSIT_DUE', holder: 'SALES' });
+    w.clock.advanceMinutes(30);
+    await file(orderId, quoteId!);
+    expect(await statusOf(orderId)).toMatchObject({ key: 'DEPOSIT_DUE', holder: 'CUSTOMER', detail: 'Said yes on 12 Nov 2026' });
+  });
+
+  it('taken off again leaves the order where it was: with the proposal in front of the customer', async () => {
+    const { orderId, quoteId } = await orderAt(w, 'QUOTED');
+    w.clock.advanceDays(1);
+    await file(orderId, quoteId!, 'of-somebody-else.pdf');
+    const contract = await db.contract.findFirstOrThrow({ where: { orderId } });
+    await voidContract(sam(), { contractId: contract.id, reason: 'Wrong file' });
+    expect(await statusOf(orderId)).toMatchObject({ key: 'PROPOSAL_SENT' });
+    expect(await db.quote.findFirstOrThrow({ where: { orderId } })).toMatchObject({ isAccepted: false, acceptedAt: null });
   });
 });
 

@@ -6,7 +6,8 @@
 // stock changes (by id).
 import type { Tx } from '@bluven/db';
 import { nowOf, actorId, type Ctx } from '../context';
-import { supplyState, usedAtJobDone, type SupplyState } from '../domain';
+import { getConfig } from '../config';
+import { supplyState, todayDateOnly, usedAtJobDone, type SupplyState } from '../domain';
 import { newId } from '../ids';
 import { addActivity } from './activity';
 import { notifyRoles } from './notify';
@@ -96,6 +97,43 @@ export async function movePurchaseLinesToStock(tx: Tx, ctx: Ctx, orderId: string
   return moved.count;
 }
 
+/** Goods that were being brought over for a job from another warehouse, as they stood before a step sent them elsewhere. */
+export interface MovedTransfer {
+  id: string;
+  /** Where they were going. Null: to the customer. */
+  toWarehouseId: string | null;
+  arrived: boolean;
+  /** What to say of them, such as "1 × Panel from South to West". */
+  words: string;
+}
+
+const TRANSFER_SELECT = { id: true, equipmentId: true, quantity: true, arrivedOn: true, fromWarehouseId: true, toWarehouseId: true, equipment: { select: { name: true } }, fromWarehouse: { select: { name: true } }, toWarehouse: { select: { name: true } } } as const;
+
+/** What is said of goods that are brought over, such as "1 × Panel from South to West". */
+export const transferWords = (t: { quantity: number; equipment: { name: string }; fromWarehouse: { name: string }; toWarehouse: { name: string } | null }): string =>
+  `${times(t.quantity, t.equipment.name)} from ${t.fromWarehouse.name} to ${t.toWarehouse?.name ?? 'the customer'}`;
+
+/**
+ * Goods brought over for a job from another warehouse that the job no longer wants: those of one
+ * item, or all of them. What is on its way to a warehouse, or has arrived at one, is stock from
+ * now on. What is on its way to the customer turns round: it goes back to the warehouse it left.
+ * What has arrived at the customer's is the job's, and stays as it is. Run with the job locked.
+ * Returns what was moved, as it stood before.
+ */
+export async function moveTransfersToStock(tx: Tx, orderId: string, equipmentId?: string): Promise<MovedTransfer[]> {
+  const rows = await tx.stockTransfer.findMany({ where: { orderId, ...(equipmentId ? { equipmentId } : {}), OR: [{ toWarehouseId: { not: null } }, { arrivedOn: null }] }, select: TRANSFER_SELECT, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
+  for (const t of rows) await tx.stockTransfer.update({ where: { id: t.id }, data: { orderId: null, ...(t.toWarehouseId ? {} : { toWarehouseId: t.fromWarehouseId }) } });
+  return rows.map((t) => ({ id: t.id, toWarehouseId: t.toWarehouseId, arrived: !!t.arrivedOn, words: transferWords(t) }));
+}
+
+/** What the timeline says of goods that were moved to stock while they were on their way. */
+export function movedTransferWords(moved: readonly MovedTransfer[]): string[] {
+  const list = (which: (t: MovedTransfer) => boolean) => moved.filter((t) => !t.arrived && which(t)).map((t) => t.words);
+  const coming = list((t) => !!t.toWarehouseId);
+  const turned = list((t) => !t.toWarehouseId);
+  return [...(coming.length > 0 ? [`Still on its way from another warehouse, now for stock: ${coming.join(', ')}`] : []), ...(turned.length > 0 ? [`On its way to the customer, now going back: ${turned.join(', ')}`] : [])];
+}
+
 /**
  * What marking a job done, or cancelling an order, changed elsewhere. Kept on the order while the
  * step stands (`Order.undo`), so that taking the step back puts things where they were.
@@ -104,6 +142,8 @@ export interface StepRecord {
   step: 'DONE' | 'CANCELLED';
   /** The purchase order lines that were for the job and became stock with the step. */
   poLines: string[];
+  /** What was being brought over for the job from another warehouse, and the step sent elsewhere or took as arrived: where it was going. Null: to the customer. */
+  transfers: { id: string; toWarehouseId: string | null }[];
   /** What the lines of the job's list took from stock, where the step put it back. */
   stock: { lineId: string; fromStock: number; warehouseId: string }[];
   /** The tasks the step closed. */
@@ -126,18 +166,23 @@ export function stepRecord(value: unknown, step: StepRecord['step']): StepRecord
       ? [{ lineId: row.lineId, fromStock: row.fromStock, warehouseId: row.warehouseId }]
       : [];
   });
-  return { step, poLines: strings(v.poLines), stock, tasks: strings(v.tasks), handoffId: typeof v.handoffId === 'string' ? v.handoffId : null, notices: strings(v.notices) };
+  const transfers = (Array.isArray(v.transfers) ? v.transfers : []).flatMap((t) => {
+    const row = t as { id?: unknown; toWarehouseId?: unknown } | null;
+    return row && typeof row.id === 'string' ? [{ id: row.id, toWarehouseId: typeof row.toWarehouseId === 'string' ? row.toWarehouseId : null }] : [];
+  });
+  return { step, poLines: strings(v.poLines), transfers, stock, tasks: strings(v.tasks), handoffId: typeof v.handoffId === 'string' ? v.handoffId : null, notices: strings(v.notices) };
 }
 
 /**
- * The catalogue entries a job has on its list or on purchase orders. Read before the job lets its
- * goods go (done, or cancelled): what it frees is of these, and is then kept for the jobs that
+ * The catalogue entries a job has on its list, on purchase orders, or being brought over from
+ * another warehouse. Read before the job lets its goods go (done, or cancelled): what it frees is of these, and is then kept for the jobs that
  * wait for it.
  */
 export async function itemsOfJob(tx: Tx, orderId: string): Promise<string[]> {
   const listed = await tx.jobEquipment.findMany({ where: { orderId, equipmentId: { not: null } }, select: { equipmentId: true } });
   const ordered = await tx.purchaseOrderLine.findMany({ where: { orderId }, select: { equipmentId: true }, distinct: ['equipmentId'] });
-  return [...new Set([...listed.flatMap((l) => (l.equipmentId ? [l.equipmentId] : [])), ...ordered.map((l) => l.equipmentId)])];
+  const transferred = await tx.stockTransfer.findMany({ where: { orderId }, select: { equipmentId: true }, distinct: ['equipmentId'] });
+  return [...new Set([...listed.flatMap((l) => (l.equipmentId ? [l.equipmentId] : [])), ...ordered.map((l) => l.equipmentId), ...transferred.map((t) => t.equipmentId)])];
 }
 
 /** The warehouses' names, for the notes. */
@@ -152,14 +197,17 @@ async function warehouseNames(tx: Tx, ids: Iterable<string>): Promise<Map<string
  * When the installation is marked done: what the job still holds at warehouses is used, up to
  * what it needed, and the rest becomes free stock. What is still on order for it now comes in for
  * stock, from `doneAt`, the moment the job is marked done: not in the job's own stock freight, as
- * it had not come in for it. Run before the job is marked done, while it still holds its goods.
- * Returns what to say on the job's timeline, and the lines that became stock, for taking the step back.
+ * it had not come in for it. Goods on their way to it from another warehouse: what goes to a
+ * warehouse is stock now, and what goes to the customer is taken as arrived. Run before the job is
+ * marked done, while it still holds its goods. Returns what to say on the job's timeline, and what
+ * was moved, for taking the step back.
  */
-export async function settleStockAtJobDone(tx: Tx, ctx: Ctx, orderId: string, doneAt: Date): Promise<{ said: string[]; released: string[] }> {
+export async function settleStockAtJobDone(tx: Tx, ctx: Ctx, orderId: string, doneAt: Date): Promise<{ said: string[]; released: string[]; transfers: StepRecord['transfers'] }> {
   const lines = ((await jobLines(tx, [orderId])).get(orderId) ?? []).filter((l) => l.kind === 'GOODS' && l.equipmentId);
   const poLines = await tx.purchaseOrderLine.findMany({ where: { orderId }, select: { id: true, equipmentId: true, quantity: true, arrivedOn: true, arrivedPlace: true, equipment: { select: { name: true } }, purchaseOrder: { select: { poNumber: true } } } });
+  const transfers = await tx.stockTransfer.findMany({ where: { orderId }, select: TRANSFER_SELECT, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
   const sentRows = await tx.stockMovement.findMany({ where: { orderId, reason: 'SENT' }, select: { equipmentId: true, quantity: true } });
-  const items = [...lines.map((l) => l.equipmentId), ...poLines.map((l) => l.equipmentId)];
+  const items = [...lines.map((l) => l.equipmentId), ...poLines.map((l) => l.equipmentId), ...transfers.map((t) => t.equipmentId)];
   await lockItems(tx, items);
   const said: string[] = [];
   const balances = await loadStockBalances(tx, { equipmentIds: items.filter((id): id is string => !!id) });
@@ -172,7 +220,8 @@ export async function settleStockAtJobDone(tx: Tx, ctx: Ctx, orderId: string, do
     const order = mine
       .map((b) => ({ warehouseId: b.warehouseId, quantity: b.heldBy.get(orderId) ?? 0 }))
       .sort((a, b) => Number(b.warehouseId === line.stockWarehouseId) - Number(a.warehouseId === line.stockWarehouseId) || (names.get(a.warehouseId) ?? '').localeCompare(names.get(b.warehouseId) ?? ''));
-    const onSite = poLines.filter((l) => l.equipmentId === line.equipmentId && l.arrivedOn && l.arrivedPlace === 'SITE').reduce((sum, l) => sum + l.quantity, 0);
+    // What goes straight to the customer from another warehouse is there by now.
+    const onSite = [...poLines.filter((l) => l.arrivedOn && l.arrivedPlace === 'SITE'), ...transfers.filter((t) => !t.toWarehouseId)].filter((l) => l.equipmentId === line.equipmentId).reduce((sum, l) => sum + l.quantity, 0);
     const sent = -sentRows.filter((m) => m.equipmentId === line.equipmentId).reduce((sum, m) => sum + m.quantity, 0);
     const used = usedAtJobDone({ quantity: line.quantity, otherSupply: line.otherSupply, onSite, sent }, order);
     for (const u of used) {
@@ -189,7 +238,12 @@ export async function settleStockAtJobDone(tx: Tx, ctx: Ctx, orderId: string, do
     await movePurchaseLinesToStock(tx, ctx, orderId, { lineIds: waiting.map((l) => l.id) }, doneAt);
     said.push(`Still on order, now for stock: ${waiting.map((l) => `PO ${l.purchaseOrder.poNumber}: ${times(l.quantity, l.equipment.name)}`).join(', ')}`);
   }
-  return { said, released: waiting.map((l) => l.id) };
+  const coming = transfers.filter((t) => !t.arrivedOn);
+  for (const t of coming) {
+    await tx.stockTransfer.update({ where: { id: t.id }, data: t.toWarehouseId ? { orderId: null } : { arrivedOn: todayDateOnly(doneAt, getConfig().timeZone), arrivedMarkedById: actorId(ctx) } });
+  }
+  said.push(...movedTransferWords(coming.filter((t) => t.toWarehouseId).map((t) => ({ id: t.id, toWarehouseId: t.toWarehouseId, arrived: false, words: transferWords(t) }))));
+  return { said, released: waiting.map((l) => l.id), transfers: coming.map((t) => ({ id: t.id, toWarehouseId: t.toWarehouseId })) };
 }
 
 /**
@@ -199,14 +253,15 @@ export async function settleStockAtJobDone(tx: Tx, ctx: Ctx, orderId: string, do
  * cancelled. Those lines count in the order's own stock freight like any stock line that came in
  * by that day: the units that left a warehouse for it were its goods. What arrived on site, and
  * what was sent there, stays with the job. Run before the order is marked cancelled, while it
- * still holds its goods. Returns what to say on the job's timeline: what it still held, per item
- * and warehouse, is what goes back to free stock; what had left a warehouse for it before is said
- * apart. And, for taking the cancellation back, the lines that became stock and what the list took
- * from stock.
+ * still holds its goods. Goods on their way to it from another warehouse are let go as
+ * moveTransfersToStock says. Returns what to say on the job's timeline: what it still held, per
+ * item and warehouse, is what goes back to free stock; what had left a warehouse for it before is
+ * said apart. And, for taking the cancellation back, what was moved and what the list took from
+ * stock.
  */
-export async function releaseStockOfCancelledJob(tx: Tx, ctx: Ctx, orderId: string, cancelledAt: Date): Promise<{ said: string[]; released: string[]; stock: StepRecord['stock'] }> {
+export async function releaseStockOfCancelledJob(tx: Tx, ctx: Ctx, orderId: string, cancelledAt: Date): Promise<{ said: string[]; released: string[]; transfers: StepRecord['transfers']; stock: StepRecord['stock'] }> {
   const job = await tx.opsJob.findUnique({ where: { orderId }, select: { orderId: true } });
-  if (!job) return { said: [], released: [], stock: [] };
+  if (!job) return { said: [], released: [], transfers: [], stock: [] };
   const taken = await tx.jobEquipment.findMany({ where: { orderId, fromStock: { gt: 0 } }, select: { id: true, equipmentId: true, fromStock: true, stockWarehouseId: true } });
   const poLines = await tx.purchaseOrderLine.findMany({
     where: { orderId },
@@ -214,7 +269,8 @@ export async function releaseStockOfCancelledJob(tx: Tx, ctx: Ctx, orderId: stri
     orderBy: [{ purchaseOrder: { poNumber: 'asc' } }, { createdAt: 'asc' }, { id: 'asc' }],
   });
   const gone = await tx.stockMovement.groupBy({ by: ['equipmentId', 'warehouseId', 'reason'], where: { orderId, reason: { in: ['SENT', 'LOST'] } }, _sum: { quantity: true } });
-  const items = [...new Set([...taken.flatMap((t) => (t.equipmentId ? [t.equipmentId] : [])), ...poLines.map((l) => l.equipmentId), ...gone.map((g) => g.equipmentId)])];
+  const transfers = await tx.stockTransfer.findMany({ where: { orderId }, select: TRANSFER_SELECT, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
+  const items = [...new Set([...taken.flatMap((t) => (t.equipmentId ? [t.equipmentId] : [])), ...poLines.map((l) => l.equipmentId), ...gone.map((g) => g.equipmentId), ...transfers.map((t) => t.equipmentId)])];
   await lockItems(tx, items);
   const balances = await loadStockBalances(tx, { equipmentIds: items });
   const held = [...balances.values()].flatMap((b) => {
@@ -241,12 +297,14 @@ export async function releaseStockOfCancelledJob(tx: Tx, ctx: Ctx, orderId: stri
   const toStock = poLines.filter((l) => l.arrivedPlace !== 'SITE');
   if (toStock.length > 0) await movePurchaseLinesToStock(tx, ctx, orderId, { lineIds: toStock.map((l) => l.id) }, cancelledAt);
   const coming = toStock.filter((l) => !l.arrivedOn);
+  const moved = await moveTransfersToStock(tx, orderId);
 
   const left = (reason: 'SENT' | 'LOST') =>
     byName(gone.filter((g) => g.reason === reason).map((g) => ({ equipmentId: g.equipmentId, warehouseId: g.warehouseId, quantity: -(g._sum.quantity ?? 0) }))).filter((g) => g.quantity > 0);
   const onSite = [
     ...poLines.filter((l) => l.arrivedOn && l.arrivedPlace === 'SITE').map((l) => `PO ${l.purchaseOrder.poNumber}: ${times(l.quantity, l.equipment.name)}`),
     ...left('SENT').map((g) => `${what(g.quantity, g.equipmentId)} from ${where(g.warehouseId)}`),
+    ...transfers.filter((t) => t.arrivedOn && !t.toWarehouseId).map((t) => `${times(t.quantity, t.equipment.name)} from ${t.fromWarehouse.name}`),
   ];
   const writtenOff = left('LOST').map((g) => `${what(g.quantity, g.equipmentId)} at ${where(g.warehouseId)}`);
 
@@ -254,8 +312,9 @@ export async function releaseStockOfCancelledJob(tx: Tx, ctx: Ctx, orderId: stri
   if (back.length > 0) said.push(`Back in free stock: ${back.join(', ')}`);
   if (nowFree.length > 0) said.push(`Now free stock: ${nowFree.join(', ')}`);
   if (coming.length > 0) said.push(`Still on order, now for stock: ${coming.map((l) => `PO ${l.purchaseOrder.poNumber}: ${times(l.quantity, l.equipment.name)}`).join(', ')}`);
+  said.push(...movedTransferWords(moved));
   if (onSite.length > 0) said.push(`Already at the site: ${onSite.join(', ')}`);
   if (writtenOff.length > 0) said.push(`Already written off: ${writtenOff.join(', ')}`);
   const stock = taken.flatMap((t) => (t.stockWarehouseId ? [{ lineId: t.id, fromStock: t.fromStock, warehouseId: t.stockWarehouseId }] : []));
-  return { said, released: toStock.map((l) => l.id), stock };
+  return { said, released: toStock.map((l) => l.id), transfers: moved.map((t) => ({ id: t.id, toWarehouseId: t.toWarehouseId })), stock };
 }

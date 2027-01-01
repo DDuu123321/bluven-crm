@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_IDLE_THRESHOLDS,
   DEFAULT_WAIT_LIMITS,
+  DELIVERY_STATES,
   NO_WAITS,
   OPS_TODO_KEYS,
   ORDER_STAGES,
@@ -12,6 +13,10 @@ import {
   canCancel,
   canHold,
   canMarkLost,
+  deliveryArranged,
+  deliveryDone,
+  deliveryState,
+  deliveryWords,
   deriveStage,
   evaluateIdle,
   idleTier,
@@ -235,7 +240,7 @@ describe('evaluateIdle', () => {
 });
 
 describe('what operations arranges', () => {
-  const nothing: OpsJobFacts = { caStatus: 'TODO', caReference: '', stcPlatform: null, stcReference: '', installerName: '', installDate: null, installDateConfirmed: false, deliveryMode: null, deliveryEta: null, supply: null, purchaseStatus: 'UNDECIDED' };
+  const nothing: OpsJobFacts = { caStatus: 'TODO', caReference: '', stcPlatform: null, stcReference: '', installerName: '', installDate: null, installDateConfirmed: false, deliveryMode: null, deliveryEta: null, deliveredOn: null, supply: null, purchaseStatus: 'UNDECIDED' };
   const done = (job: OpsJobFacts) => Object.fromEntries(opsItems(job).map((i) => [i.key, i.done]));
 
   it('starts with six open items', () => {
@@ -256,34 +261,63 @@ describe('what operations arranges', () => {
     expect(done({ ...nothing, installDate: new Date('2026-12-12T00:00:00Z') }).installDate).toBe(false);
     expect(done({ ...nothing, installDate: new Date('2026-12-12T00:00:00Z'), installDateConfirmed: true }).installDate).toBe(true);
     expect(done({ ...nothing, installDateConfirmed: true }).installDate).toBe(false);
-    // A delivery needs its day; a pickup by the installer does not.
+    // A delivery is settled once the goods are there: the day that is set for it is not the delivery. A pickup by the electrician leaves nothing to deliver.
     expect(done({ ...nothing, deliveryMode: 'DELIVERY' }).delivery).toBe(false);
-    expect(done({ ...nothing, deliveryMode: 'DELIVERY', deliveryEta: new Date('2026-12-10T00:00:00Z') }).delivery).toBe(true);
+    expect(done({ ...nothing, deliveryMode: 'DELIVERY', deliveryEta: new Date('2026-12-10T00:00:00Z') }).delivery).toBe(false);
+    expect(done({ ...nothing, deliveryMode: 'DELIVERY', deliveredOn: new Date('2026-12-10T00:00:00Z') }).delivery).toBe(true);
     expect(done({ ...nothing, deliveryMode: 'PICKUP' }).delivery).toBe(true);
+    // A job that is done asks for no delivery any more.
+    expect(opsItems({ ...nothing, closed: 'DONE' }).find((i) => i.key === 'delivery')!.done).toBe(true);
     // A job from before equipment was listed goes by what was noted about its stock.
     expect(done({ ...nothing, purchaseStatus: 'IN_STOCK' }).purchase).toBe(true);
     expect(done({ ...nothing, purchaseStatus: 'TO_ORDER' }).purchase).toBe(false);
     expect(done({ ...nothing, purchaseStatus: 'ORDERED' }).purchase).toBe(true);
   });
 
+  const supplyOf = (needs: Partial<SupplyNeed>[], checkDue = false, lines = needs.length): JobSupply => ({ lines, checkDue, needs: needs.map((n) => ({ quantity: 10, fromStock: 0, otherSupply: 0, ordered: 0, arrived: 0, lost: 0, onSite: 0, ...n })) });
+
   it('settles the goods of a job with a list only when all of it is here and the list is checked', () => {
-    const goods = (needs: Partial<SupplyNeed>[], checkDue = false, lines = needs.length) =>
-      opsItems({ ...nothing, supply: { lines, checkDue, needs: needs.map((n) => ({ quantity: 10, fromStock: 0, otherSupply: 0, ordered: 0, arrived: 0, lost: 0, ...n })) }, purchaseStatus: 'IN_STOCK' }).find((i) => i.key === 'purchase')!;
+    const goods = (needs: Partial<SupplyNeed>[], checkDue = false, lines = needs.length) => opsItems({ ...nothing, supply: supplyOf(needs, checkDue, lines), purchaseStatus: 'IN_STOCK' }).find((i) => i.key === 'purchase')!;
     // What was noted about stock before no longer counts once the job has a list.
     expect(goods([])).toEqual({ key: 'purchase', label: 'Goods', done: false, detail: 'Not listed yet' });
-    expect(goods([{}])).toMatchObject({ done: false, detail: 'Still to order' });
-    expect(goods([{ ordered: 10 }])).toMatchObject({ done: false, detail: 'Ordered, not all here yet' });
-    expect(goods([{ ordered: 10, arrived: 10 }])).toMatchObject({ done: true, detail: 'Arrived' });
-    expect(goods([{ fromStock: 10 }])).toMatchObject({ done: true, detail: 'In stock' });
+    expect(goods([{}])).toMatchObject({ done: false, detail: 'Still missing' });
+    expect(goods([{ ordered: 10 }])).toMatchObject({ done: false, detail: 'On the way, not all here yet' });
+    // Here means at a warehouse, until somebody says that they are with the customer.
+    expect(goods([{ ordered: 10, arrived: 10 }])).toMatchObject({ done: true, detail: 'In the warehouse, kept for this job' });
+    expect(goods([{ fromStock: 10 }])).toMatchObject({ done: true, detail: 'In the warehouse, kept for this job' });
+    expect(goods([{ ordered: 10, arrived: 10, onSite: 10 }])).toMatchObject({ done: true, detail: 'At the customer’s' });
     // Everything here, but the list was written from the quote and nobody has been through it.
     expect(goods([{ fromStock: 10 }], true)).toMatchObject({ done: false, detail: 'The list is to be checked against the quote' });
     // Work and fees only: nothing has to come.
     expect(goods([], false, 2)).toMatchObject({ done: true, detail: 'Nothing to order' });
   });
 
+  it('does not take goods at a warehouse for goods at the customer’s', () => {
+    const day = new Date('2026-12-10T00:00:00Z');
+    const state = (over: Partial<OpsJobFacts>) => deliveryState({ ...nothing, ...over });
+    const held = supplyOf([{ fromStock: 10 }]);
+    expect(state({ supply: held })).toBe('OPEN');
+    expect(state({ supply: held, deliveryMode: 'DELIVERY' })).toBe('NO_DAY');
+    expect(state({ supply: held, deliveryMode: 'DELIVERY', deliveryEta: day })).toBe('PLANNED');
+    expect(state({ supply: held, deliveryMode: 'PICKUP' })).toBe('PICKUP');
+    // The list decides once the job has one: a day on record is no delivery while the goods have not left.
+    expect(state({ supply: held, deliveryMode: 'DELIVERY', deliveredOn: day })).toBe('NO_DAY');
+    // What comes another way is not brought by us, and some at the customer's is not all of it.
+    expect(state({ supply: supplyOf([{ fromStock: 8, otherSupply: 2, onSite: 8 }]) })).toBe('DELIVERED');
+    expect(state({ supply: supplyOf([{ fromStock: 10, onSite: 10 }, { fromStock: 10, onSite: 4 }]) })).toBe('OPEN');
+    expect(state({ supply: supplyOf([{ otherSupply: 10 }]) })).toBe('NOTHING');
+    expect(state({ supply: supplyOf([], false, 2) })).toBe('NOTHING');
+    // A job from before the list goes by what was said of it.
+    expect(state({ deliveredOn: day })).toBe('DELIVERED');
+    expect(DELIVERY_STATES.filter(deliveryDone)).toEqual(['NOTHING', 'DELIVERED', 'PICKUP']);
+    expect(DELIVERY_STATES.filter(deliveryArranged)).toEqual(['NOTHING', 'DELIVERED', 'PICKUP', 'PLANNED']);
+    expect(DELIVERY_STATES.map((s) => deliveryWords(s, { deliveryEta: day, deliveredOn: null }))).toEqual(['Nothing to deliver', 'Delivered to the customer', 'The electrician picks it up', 'To be delivered on 10 Dec 2026', 'To be delivered, day not known yet', 'Not arranged yet']);
+    expect(deliveryWords('DELIVERED', { deliveryEta: null, deliveredOn: day })).toBe('Delivered on 10 Dec 2026');
+  });
+
   it('says what is on record in words', () => {
     const items = opsItems({ ...nothing, caStatus: 'APPLIED', caReference: 'AUS-991', stcPlatform: 'formbay', installerName: 'Joe Volt', installDate: new Date('2026-12-12T00:00:00Z'), deliveryMode: 'DELIVERY', deliveryEta: new Date('2026-12-10T00:00:00Z'), purchaseStatus: 'ORDERED' });
-    expect(items.map((i) => i.detail)).toEqual(['Applied for (AUS-991)', 'Formbay', 'Joe Volt', '12 Dec 2026, not confirmed with the customer yet', 'Expected on site 10 Dec 2026', 'Ordered']);
+    expect(items.map((i) => i.detail)).toEqual(['Applied for (AUS-991)', 'Formbay', 'Joe Volt', '12 Dec 2026, not confirmed with the customer yet', 'To be delivered on 10 Dec 2026', 'Ordered']);
     expect(opsItems({ ...nothing, installDate: new Date('2026-12-12T00:00:00Z'), installDateConfirmed: true })[3]!.detail).toBe('12 Dec 2026, confirmed with the customer');
     // A value nobody recognises is shown as not done rather than believed.
     expect(opsItems({ ...nothing, caStatus: 'DONE', stcPlatform: 'somewhere', purchaseStatus: 'YES' }).every((i) => !i.done)).toBe(true);
@@ -292,8 +326,8 @@ describe('what operations arranges', () => {
 
 describe('what operations has to do now', () => {
   const day = (d: string) => new Date(`${d}T00:00:00Z`);
-  const goods = (n: Partial<SupplyNeed>) => ({ lines: 1, checkDue: false, needs: [{ quantity: 10, fromStock: 0, otherSupply: 0, ordered: 0, arrived: 0, lost: 0, ...n }] });
-  const job: OpsJobFacts = { caStatus: 'TODO', caReference: '', stcPlatform: null, stcReference: '', installerName: '', installDate: null, installDateConfirmed: false, deliveryMode: null, deliveryEta: null, supply: goods({}), purchaseStatus: 'UNDECIDED' };
+  const goods = (n: Partial<SupplyNeed>) => ({ lines: 1, checkDue: false, needs: [{ quantity: 10, fromStock: 0, otherSupply: 0, ordered: 0, arrived: 0, lost: 0, onSite: 0, ...n }] });
+  const job: OpsJobFacts = { caStatus: 'TODO', caReference: '', stcPlatform: null, stcReference: '', installerName: '', installDate: null, installDateConfirmed: false, deliveryMode: null, deliveryEta: null, deliveredOn: null, supply: goods({}), purchaseStatus: 'UNDECIDED' };
   const settled: OpsJobFacts = { ...job, caStatus: 'APPROVED', stcPlatform: 'formbay', installerName: 'Joe Volt', installDate: day('2027-01-12'), installDateConfirmed: true, deliveryMode: 'PICKUP', supply: goods({ ordered: 10, arrived: 10 }) };
   const facts: OpsTodoFacts = {
     stage: 'IN_PROGRESS',
@@ -307,12 +341,26 @@ describe('what operations has to do now', () => {
   };
   const says = (f: Partial<OpsTodoFacts>) => opsTodo({ ...facts, ...f }).map((i) => `${i.state} ${i.key}`);
 
-  it('starts with the goods, the approval, the platform and the delivery; the electrician and the date wait', () => {
-    expect(says({})).toEqual(['NOW purchase', 'NOW ca', 'NOW stc', 'NOW delivery', 'WAITING installer']);
+  it('starts with the goods, the approval and the platform; the electrician and the date wait, and there is nothing to deliver yet', () => {
+    expect(says({})).toEqual(['NOW purchase', 'NOW ca', 'NOW stc', 'WAITING installer']);
     expect(says({ job: { ...job, supply: { lines: 0, checkDue: false, needs: [] } } })[0]).toBe('NOW list');
     expect(opsTodo({ ...facts, job: { ...job, supply: { ...goods({}), checkDue: true } } })[0]).toMatchObject({ key: 'list', title: 'Check the list against the quote' });
     // What was asked of somebody else, or is on its way, is not for operations to do.
-    expect(says({ job: { ...job, caStatus: 'APPLIED', stcPlatform: 'formbay', supply: goods({ ordered: 10 }) } })).toEqual(['NOW delivery', 'WAITING purchase', 'WAITING ca', 'WAITING installer']);
+    expect(says({ job: { ...job, caStatus: 'APPLIED', stcPlatform: 'formbay', supply: goods({ ordered: 10 }) } })).toEqual(['WAITING purchase', 'WAITING ca', 'WAITING installer']);
+  });
+
+  it('has the goods brought to the customer once they are at a warehouse, and asks on the day whether they are there', () => {
+    const here = { ...settled, deliveryMode: null as string | null, supply: goods({ fromStock: 10 }) };
+    const todo = (f: Partial<OpsJobFacts>, today = day('2027-01-04')) => opsTodo({ ...facts, job: { ...here, ...f }, today });
+    expect(todo({})).toEqual([{ key: 'delivery', state: 'NOW', title: 'Arrange the delivery to the customer', detail: 'In the warehouse, kept for this job' }]);
+    expect(todo({ deliveryMode: 'DELIVERY' })).toMatchObject([{ key: 'delivery', state: 'NOW', title: 'Set the day of the delivery' }]);
+    const planned = { deliveryMode: 'DELIVERY', deliveryEta: day('2027-01-05') };
+    expect(todo(planned)).toEqual([{ key: 'delivery', state: 'WAITING', title: 'The delivery to the customer', detail: 'On 5 Jan 2027' }]);
+    expect(todo(planned, day('2027-01-05'))).toEqual([{ key: 'delivery', state: 'NOW', title: 'Say that the equipment was delivered', detail: 'It is to be there today.' }]);
+    expect(todo(planned, day('2027-01-06'))).toEqual([{ key: 'delivery', state: 'URGENT', title: 'Say that the equipment was delivered', detail: 'It was to be there on 5 Jan 2027. Mark it as delivered, or enter the new day.' }]);
+    // With the customer, or picked up by the electrician: nothing is left to do for it.
+    expect(todo({ ...planned, supply: goods({ fromStock: 10, onSite: 10 }) }, day('2027-01-06'))).toEqual([]);
+    expect(todo({ deliveryMode: 'PICKUP' })).toEqual([]);
   });
 
   it('takes back what has been waited for too long: asking after it is the first thing to do', () => {
@@ -476,7 +524,7 @@ describe('what operations has to do now', () => {
         return { lines: lines.flatMap((t) => t.todo.filter((i) => i.state === 'NOW').map((i) => i.key)), list: todo.filter((i) => i.state === 'NOW').map((i) => i.key) };
       };
       const before = inLines({});
-      expect(before.list).toEqual(['purchase', 'ca', 'stc', 'delivery']);
+      expect(before.list).toEqual(['purchase', 'ca', 'stc']);
       expect(before.lines).toEqual(before.list);
       const booking = inLines({ job: { ...job, supply: goods({ ordered: 10, arrived: 10 }) } });
       expect(booking.list).toEqual(['ca', 'stc', 'delivery', 'installer', 'installDate']);
@@ -487,8 +535,8 @@ describe('what operations has to do now', () => {
     });
 
     it('is amber where there is something to do, blue where somebody else is waited for, and grey where it is not the line’s turn', () => {
-      // A new job: the goods, the approval, the platform and the delivery are to do; the installation waits for the goods.
-      expect(lights({})).toEqual(['NOW', 'NOW', 'NOW', 'NOW', 'WAITING', 'LATER', 'LATER', 'LATER']);
+      // A new job: the goods, the approval and the platform are to do; the installation waits for the goods, and the delivery has its turn once they are here.
+      expect(lights({})).toEqual(['NOW', 'NOW', 'NOW', 'LATER', 'WAITING', 'LATER', 'LATER', 'LATER']);
       expect(lights({ job: { ...job, caStatus: 'APPLIED', stcPlatform: 'formbay', deliveryMode: 'PICKUP', supply: goods({ ordered: 10 }) } })).toEqual(['WAITING', 'WAITING', 'DONE', 'DONE', 'WAITING', 'LATER', 'LATER', 'LATER']);
       // Everything is here: the installation is to be booked.
       expect(lights({ job: { ...settled, installerName: '', installDate: null, installDateConfirmed: false } })).toEqual(['DONE', 'DONE', 'DONE', 'DONE', 'NOW', 'LATER', 'LATER', 'LATER']);
@@ -518,7 +566,7 @@ describe('what operations has to do now', () => {
       expect(lights({ ...after, rebate: { ...rebate, applied: true }, balance: asked })).toEqual(['DONE', 'DONE', 'DONE', 'DONE', 'DONE', 'WAITING', 'DONE', 'WAITING']);
       expect(lights({ ...after, rebate: { ...rebate, applied: true, received: true }, balance: { ...asked, paidSaid: true } })).toEqual(['DONE', 'DONE', 'DONE', 'DONE', 'DONE', 'DONE', 'DONE', 'LATE']);
       // What nobody recorded before the installation: the approval and the platform stay to do, the delivery is history.
-      expect(lights({ ...after, job: { ...settled, caStatus: 'TODO', stcPlatform: null, deliveryMode: null }, rebate }).slice(0, 5)).toEqual(['DONE', 'NOW', 'NOW', 'LATER', 'DONE']);
+      expect(lights({ ...after, job: { ...settled, caStatus: 'TODO', stcPlatform: null, deliveryMode: null }, rebate }).slice(0, 5)).toEqual(['DONE', 'NOW', 'NOW', 'DONE', 'DONE']);
     });
 
     it('keeps what a closed job still owes alight, and the balance green', () => {
@@ -533,7 +581,7 @@ describe('what operations has to do now', () => {
 });
 
 describe('how a job stands for its goods', () => {
-  const need = (quantity: number, fromStock = 0, ordered = 0, arrived = 0, more: Partial<SupplyNeed> = {}): SupplyNeed => ({ quantity, fromStock, otherSupply: 0, ordered, arrived, lost: 0, ...more });
+  const need = (quantity: number, fromStock = 0, ordered = 0, arrived = 0, more: Partial<SupplyNeed> = {}): SupplyNeed => ({ quantity, fromStock, otherSupply: 0, ordered, arrived, lost: 0, onSite: 0, ...more });
   /** A job's list: its goods lines, and as many lines of work and fees as `others`. */
   const job = (needs: SupplyNeed[], others = 0, checkDue = false): JobSupply => ({ lines: needs.length + others, checkDue, needs });
 
@@ -582,19 +630,24 @@ describe('how a job stands for its goods', () => {
 
   it('says it in the words the page uses', () => {
     expect(supplyDetail(job([]))).toBe('Not listed yet');
-    expect(supplyDetail(job([need(20), need(1)]))).toBe('Still to order');
-    expect(supplyDetail(job([need(20, 0, 20), need(1), need(1, 1)]))).toBe('1 of 3 still to order');
-    expect(supplyDetail(job([need(20, 0, 20), need(1, 1)]))).toBe('Ordered, not all here yet');
-    expect(supplyDetail(job([need(20, 0, 20, 20), need(1, 1)]))).toBe('Arrived');
-    expect(supplyDetail(job([need(20, 20), need(1, 1)]))).toBe('In stock');
+    expect(supplyDetail(job([need(20), need(1)]))).toBe('Still missing');
+    expect(supplyDetail(job([need(20, 0, 20), need(1), need(1, 1)]))).toBe('1 of 3 still missing');
+    expect(supplyDetail(job([need(20, 0, 20), need(1, 1)]))).toBe('On the way, not all here yet');
+    expect(supplyDetail(job([need(20, 0, 20, 20), need(1, 1)]))).toBe('In the warehouse, kept for this job');
+    expect(supplyDetail(job([need(20, 20), need(1, 1)]))).toBe('In the warehouse, kept for this job');
+    expect(supplyDetail(job([need(20, 0, 20, 20, { onSite: 20 }), need(1, 1)]))).toBe('In the warehouse, kept for this job');
+    expect(supplyDetail(job([need(20, 0, 20, 20, { onSite: 20 }), need(1, 1, 0, 0, { onSite: 1 })]))).toBe('At the customer’s');
     expect(supplyDetail(job([need(2, 0, 0, 0, { otherSupply: 2 })], 1))).toBe('Nothing to order');
     expect(supplyDetail(job([need(20)], 0, true))).toBe('The list is to be checked against the quote');
   });
 
-  it('says on the badge whether goods came in, are in stock, or nothing has to come', () => {
-    expect(supplyLabel(job([need(20, 0, 20, 20)]))).toBe('Goods arrived');
-    expect(supplyLabel(job([need(20, 20)]))).toBe('In stock');
-    expect(supplyLabel(job([need(20, 10, 10, 10)]))).toBe('Goods arrived');
+  it('says on the badge where the goods are, or that nothing has to come', () => {
+    expect(supplyLabel(job([need(20)]))).toBe('To order');
+    expect(supplyLabel(job([need(20, 0, 20)]))).toBe('On the way');
+    // From stock or from an order makes no difference to where they are.
+    expect(supplyLabel(job([need(20, 0, 20, 20)]))).toBe('In the warehouse');
+    expect(supplyLabel(job([need(20, 20)]))).toBe('In the warehouse');
+    expect(supplyLabel(job([need(20, 20, 0, 0, { onSite: 20 })]))).toBe('At the customer’s');
     expect(supplyLabel(job([], 3))).toBe('Nothing to order');
     expect(supplyLabel(job([need(20, 20, 0, 0, { lost: 2 })]))).toBe('To order');
     expect(supplyLabel(job([need(20)], 0, true))).toBe('List to check');

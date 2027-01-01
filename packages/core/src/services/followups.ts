@@ -44,7 +44,7 @@ const STEP_SELECT = {
   openedAt: true,
   quotedAt: true,
   assignedAt: true,
-  quotes: { select: { id: true, version: true, createdAt: true, sentAt: true, changesWantedAt: true, isAccepted: true } },
+  quotes: { select: { id: true, version: true, createdAt: true, sentAt: true, changesWantedAt: true, isAccepted: true, acceptedAt: true } },
 } satisfies Prisma.OrderSelect;
 
 /** When the step the order is at began: the job was opened, or the proposal the customer has went out. */
@@ -80,6 +80,13 @@ export async function salesStepsOf(db: DbOrTx, rows: readonly { id: string; stag
     if (ofAnEarlierVersion(payloadOf(entry.payload), followed.get(entry.orderId!)!.inHand)) continue;
     const event = followUpEvent(entry, todayDateOnly(entry.occurredAt, timeZone));
     if (event) events.set(entry.orderId!, [...(events.get(entry.orderId!) ?? []), event]);
+  }
+  // A version marked as accepted, or the signed copy filed, is the customer's yes, at the moment it was recorded.
+  for (const o of orders) {
+    const accepted = o.quotes.find((q) => q.isAccepted && q.acceptedAt && !q.changesWantedAt);
+    if (!accepted || !followed.has(o.id)) continue;
+    const yes: FollowUpEvent = { at: accepted.acceptedAt!, day: todayDateOnly(accepted.acceptedAt!, timeZone), kind: 'AGREED', nextOn: null };
+    events.set(o.id, [...(events.get(o.id) ?? []), yes].sort((a, b) => a.at.getTime() - b.at.getTime()));
   }
   const limits = (await getSettings(db)).followUp;
   const today = todayDateOnly(now, timeZone);

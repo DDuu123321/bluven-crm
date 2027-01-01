@@ -17,6 +17,11 @@ export function validArgs(...values: unknown[]): boolean {
   return values.every((v) => (typeof v === 'string' ? /^[A-Za-z0-9_-]{1,64}$/.test(v) : v instanceof FormData));
 }
 
+/** For an argument that is no id but words the page showed and says back, such as an address: a string, and not an endless one. */
+export function validWords(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= 1000;
+}
+
 export const INVALID_REQUEST: Extract<ActionResult, { ok: false }> = { ok: false, error: 'This request could not be understood. Reload the page and try again.' };
 
 /** Turns a thrown error into the result shape forms understand. Unknown errors are logged, not leaked. */

@@ -24,6 +24,7 @@ import {
   listOpenNeeds,
   listPipelineOrders,
   logActivity,
+  markDelivered,
   markJobDone,
   markPurchaseArrived,
   markQuoteSent,
@@ -336,12 +337,13 @@ describe('the journey from a lead to a closed job', () => {
     await updateOpsJob(as(ops, clock), booked);
     // The date is booked. It is settled when the customer has agreed to it.
     let arranged = (await getOperationsView(as(ops, clock), orderId))!;
-    expect(arranged.items.filter((i) => !i.done).map((i) => [i.key, i.detail])).toEqual([['installDate', '12 Dec 2026, not confirmed with the customer yet']]);
+    // The inverter is still at the warehouse: it is to be brought to the customer on its day.
+    expect(arranged.items.filter((i) => !i.done).map((i) => [i.key, i.detail])).toEqual([['installDate', '12 Dec 2026, not confirmed with the customer yet'], ['delivery', 'To be delivered on 10 Dec 2026']]);
     expect(arranged.datesSettled).toBe(true);
     await expect(confirmInstallDate(as(sam, clock), { orderId, confirmed: true })).rejects.toMatchObject({ code: 'forbidden' });
     await confirmInstallDate(as(ops, clock), { orderId, confirmed: true });
     arranged = (await getOperationsView(as(ops, clock), orderId))!;
-    expect(arranged.items.every((i) => i.done)).toBe(true);
+    expect(arranged.items.filter((i) => !i.done).map((i) => i.key)).toEqual(['delivery']);
     expect(arranged.items.find((i) => i.key === 'installer')!.detail).toBe('Joe Volt');
     // The date is between operations and the customer: the salesperson is not told, and does not find it on the timeline.
     expect(await db.notification.count({ where: { userId: sam.id, type: 'ops.install_date' } })).toBe(0);
@@ -373,6 +375,9 @@ describe('the journey from a lead to a closed job', () => {
     await expect(confirmFinalPayment(as(ops, clock), { orderId, amountCents: 1_665_000 })).rejects.toMatchObject({ code: 'conflict' });
     await expect(markJobDone(as(sam, clock), { orderId })).rejects.toMatchObject({ code: 'forbidden' });
     clock.advanceDays(30);
+    // The inverter was brought over the day it was to be: with that nothing is left to arrange.
+    await markDelivered(as(ops, clock), { orderId, deliveredOn: parseDateOnly('2026-12-10') });
+    expect((await getOperationsView(as(ops, clock), orderId))!.items.every((i) => i.done)).toBe(true);
     await markJobDone(as(ops, clock), { orderId });
     expect(await stageOf()).toBe('INSTALLED');
     notices = await listNotices(db, orderId);

@@ -24,6 +24,7 @@ import {
   mailApiFor,
   openEmailAttachment,
   openEmailHtml,
+  orderExchanges,
   parseAccount,
   parseListItem,
   refreshZohoToken,
@@ -1204,6 +1205,79 @@ describe('writing to the customer', () => {
     await expect(sendOrderEmail(sam(), input, deps)).rejects.toMatchObject({ message: expect.stringContaining('Connect it again') });
     expect((await db.emailAccount.findFirstOrThrow()).needsReconnect).toBe(true);
     expect(await db.emailMessage.count()).toBe(0);
+  });
+});
+
+describe('going on with what was written before', () => {
+  /** A letter of ours that is in the sent folder, as it is once the mailbox was read. */
+  const ours = (subject: string, threadId: string, minutesAgo: number) => mail.add({ folderId: 'f_sent', threadId, from: who(SAM_MAIL), to: [JANE], subject, time: new Date(w.clock.current.getTime() - minutesAgo * 60_000) });
+  const theirs = (subject: string, threadId: string, minutesAgo: number, from = JANE) => mail.add({ threadId, from, to: [who(SAM_MAIL)], subject, time: new Date(w.clock.current.getTime() - minutesAgo * 60_000) });
+  const exchanges = async (orderId: string, by = sam()) => (await orderExchanges(by, orderId)).map((x) => ({ ...x, at: Math.round((w.clock.current.getTime() - x.at.getTime()) / 60_000) }));
+  const idOf = async (providerMessageId: string) => (await db.emailMessage.findFirstOrThrow({ where: { providerMessageId } })).id;
+
+  it('offers each exchange once, the latest first, and answers the customer’s last message in it', async () => {
+    const { orderId } = await orderAt(w, 'OPENED');
+    expect(await orderExchanges(sam(), orderId)).toEqual([]);
+    await connect();
+    const first = ours('What we still need', 't_a', 50);
+    const answer = theirs('Re: What we still need', 't_a', 40);
+    ours('Re: What we still need', 't_a', 30);
+    const quote = ours('Your quote', 't_b', 20);
+    // Another mail program gave the answer a number of its own. The customer still sees it under that subject.
+    const other = theirs('RE: Re: Your quote', 't_c', 10);
+    await run();
+    expect(await exchanges(orderId)).toEqual([
+      { replyTo: await idOf(other.id), subject: 'Re: Your quote', at: 10, to: 'jane@example.com', awaitsAnswer: true },
+      { replyTo: await idOf(answer.id), subject: 'Re: What we still need', at: 30, to: 'jane@example.com', awaitsAnswer: false },
+    ]);
+    expect([first.id, quote.id]).toHaveLength(2);
+  });
+
+  it('goes on from our own letter when the customer has not written', async () => {
+    const { orderId } = await orderAt(w, 'OPENED');
+    await connect();
+    const letter = ours('Your quote', 't_b', 20);
+    await run();
+    const [exchange] = await orderExchanges(sam(), orderId);
+    expect(exchange).toMatchObject({ replyTo: await idOf(letter.id), subject: 'Re: Your quote', to: 'jane@example.com', awaitsAnswer: false });
+    const sent = await sendOrderEmail(sam(), { orderId, to: ['jane@example.com'], subject: exchange!.subject, body: 'Did you have a chance to look at it?', replyToEmailId: exchange!.replyTo }, { apiFor: () => mail });
+    expect(mail.sent[0]).toMatchObject({ replyToMessageId: letter.id, subject: 'Re: Your quote' });
+    // It is one exchange still, and what the customer answers now belongs to it.
+    expect(await db.emailMessage.findUniqueOrThrow({ where: { id: sent.id! } })).toMatchObject({ providerThreadId: 't_b', inReplyTo: letter.messageIdHeader });
+    expect(await orderExchanges(sam(), orderId)).toHaveLength(1);
+  });
+
+  it('sends the letter by itself when the service will not have it as an answer, and says so when it cannot be reached', async () => {
+    const { orderId } = await orderAt(w, 'OPENED');
+    await connect();
+    const letter = ours('Your quote', 't_b', 20);
+    await run();
+    const input = { orderId, to: ['jane@example.com'], subject: 'Re: Your quote', body: 'Any questions?', replyToEmailId: await idOf(letter.id) };
+    mail.answers = 'flaky';
+    await expect(sendOrderEmail(sam(), input, { apiFor: () => mail })).rejects.toMatchObject({ code: 'validation', message: expect.stringContaining('or send it as a new e-mail') });
+    expect(mail.sent).toHaveLength(0);
+    mail.answers = 'refused';
+    const sent = await sendOrderEmail(sam(), input, { apiFor: () => mail });
+    expect(mail.sent.map((m) => [m.subject, m.replyToMessageId])).toEqual([['Re: Your quote', null]]);
+    // The mailbox keeps it by itself. Here it stands with the letter it goes on from, by its subject.
+    expect((await db.emailMessage.findUniqueOrThrow({ where: { id: sent.id! } })).providerThreadId).not.toBe('t_b');
+    expect(await orderExchanges(sam(), orderId)).toHaveLength(1);
+  });
+
+  it('leaves out what another mailbox holds and what the website forwarded', async () => {
+    const { orderId } = await orderAt(w, 'OPENED');
+    await connect();
+    ours('Your quote', 't_b', 20);
+    await run();
+    expect(await exchanges(orderId)).toHaveLength(1);
+    await db.emailMessage.updateMany({ data: { viaWebsite: true } });
+    expect(await exchanges(orderId)).toEqual([]);
+    await db.emailMessage.updateMany({ data: { viaWebsite: false } });
+    // The manager reads the letter on the order, and has no mailbox it could go on from.
+    expect(await exchanges(orderId, as(w.manager, w.clock))).toEqual([]);
+    await connect(w.manager, Object.assign(fakeMail(), { account: { accountId: 'acc_2', primaryAddress: 'lead@bluven.example', addresses: ['lead@bluven.example'], displayName: 'Lead' } }));
+    expect(await exchanges(orderId, as(w.manager, w.clock))).toEqual([]);
+    await expect(orderExchanges(as(w.alex, w.clock), orderId)).rejects.toMatchObject({ code: 'not_found' });
   });
 });
 

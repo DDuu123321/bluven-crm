@@ -1,12 +1,13 @@
 import Link from 'next/link';
 import { getOrderHandoff, isWithOperations, readsOpsSide, type Ctx, type OrderHeader } from '@bluven/core';
-import { assistantConfigured, getAssistantSettings, storedBrief } from '@bluven/integrations';
+import { assistantConfigured, foundAddresses, getAssistantSettings, storedBrief } from '@bluven/integrations';
 import { pageLanguage, retell, rich, t } from '#i18n';
 import { BriefCard } from '@/components/assistant';
 import { ActionButton, ActionForm, FieldError, FormMessage, SubmitButton } from '@/components/client';
 import { Alert, Badge, Card, CardBody, CardHeader, Label, Select, Textarea, cx } from '@/components/ui';
 import { fmtDateTime, sentenceGap } from '@/lib/fmt';
 import { handoffAction, withdrawPushAction, writeBriefAction } from './actions';
+import { FoundLine } from './property';
 
 export async function HandoffTab({ ctx, header, editable, staff }: { ctx: Ctx; header: OrderHeader; editable: boolean; staff: boolean }) {
   const { order } = header;
@@ -20,6 +21,8 @@ export async function HandoffTab({ ctx, header, editable, staff }: { ctx: Ctx; h
   // The e-mails that go to the customer once operations has the order need an address somebody has confirmed.
   const addresses = withOps ? [] : await ctx.db.customerEmail.findMany({ where: { customerId: order.customerId }, select: { email: true, unconfirmed: true } });
   const noConfirmedAddress = !withOps && !addresses.some((a) => !a.unconfirmed);
+  // An address that was read in Pylon or on the bill only needs somebody to say that it is the one.
+  const found = editable && checklist.items.some((i) => i.key === 'address' && !i.ok) ? (await foundAddresses(ctx, order.id)).filter((f) => f.whole && f.standing === 'FILLS') : [];
   const labelFor = new Map(checklist.items.map((i) => [i.key, i.label]));
   const latest = packages[0];
   const assistant = assistantConfigured();
@@ -53,6 +56,7 @@ export async function HandoffTab({ ctx, header, editable, staff }: { ctx: Ctx; h
                     <span className="sr-only">{item.ok ? t(': done') : t(': missing')}</span>
                   </p>
                   <p className="text-sm text-slate-500">{retell(item.detail)}</p>
+                  {item.key === 'address' && !item.ok && found.map((f) => <FoundLine key={f.text} orderId={order.id} found={f} />)}
                 </div>
                 {!item.ok && editable && (
                   <Link href={href} className="shrink-0 text-xs font-medium text-brand-700 hover:underline">

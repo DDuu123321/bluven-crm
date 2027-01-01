@@ -1,128 +1,13 @@
 // How a job stands with operations, shown the same way to operations (who change it) and to the
 // salesperson and the managers (who read it).
 import type { ReactNode } from 'react';
-import Link from 'next/link';
-import { JOB_COST_KIND_LABEL, LINE_KIND_LABEL, SUPPLY_STATE_LABEL, formatCents, lineKey, type JobCostView, type JobLine, type JobSupplyView, type NoticeView, type OperationsView, type PaymentState, type SupplyState } from '@bluven/core';
+import { JOB_COST_KIND_LABEL, formatCents, type JobCostView, type NoticeView, type OperationsView, type PaymentState } from '@bluven/core';
 import { retell, t } from '#i18n';
 import { ActionButton } from '@/components/client';
 import { RefreshSoon } from '@/components/refresh-soon';
 import { Alert, Badge, Card, CardBody, CardHeader, cx, type Tone } from '@/components/ui';
 import { fmtDate, fmtDateTime, formatDateOnly } from '@/lib/fmt';
 import type { ActionResult } from '@/lib/action-types';
-
-const SUPPLY_TONE: Record<SupplyState, Tone> = { UNLISTED: 'slate', TO_CHECK: 'violet', TO_ORDER: 'amber', ORDERED: 'blue', ARRIVED: 'green' };
-
-/** How a job stands for its goods. Nothing for a job that does not follow its list. `label` says more for a job that is ready. */
-export function SupplyBadge({ state, label }: { state: SupplyState | null; label?: string }) {
-  if (!state) return <span className="text-xs text-slate-400">{t('Not listed here')}</span>;
-  return <Badge tone={SUPPLY_TONE[state]}>{t(label ?? SUPPLY_STATE_LABEL[state])}</Badge>;
-}
-
-/** Where one line of a job's list stands: work or a fee, goods still to order, on their way, or here. Nothing for the goods of a job that is closed. */
-export function LineBadge({ line, closed }: { line: JobLine; closed?: boolean }) {
-  if (line.kind !== 'GOODS') return <Badge>{t(LINE_KIND_LABEL[line.kind])}</Badge>;
-  if (closed) return null;
-  if (line.missing > 0) return <Badge tone="amber">{t('{missing} to order', { missing: line.missing })}</Badge>;
-  if (line.awaited > 0) return <Badge tone="blue">{t('Waiting for {awaited}', { awaited: line.awaited })}</Badge>;
-  if (line.fromStock === 0 && line.ordered === 0) return <Badge>{t('Comes another way')}</Badge>;
-  return <Badge tone="green">{t('Here')}</Badge>;
-}
-
-/** Where the units of a goods line come from, in words: "5 from stock at Main warehouse, 10 ordered, 10 arrived". */
-export function lineSources(line: JobLine, closed?: boolean): string {
-  if (line.kind !== 'GOODS') return '';
-  const parts = [
-    line.fromStock > 0 ? (line.stockWarehouse ? t('{fromStock} from stock at {warehouse}', { fromStock: line.fromStock, warehouse: line.stockWarehouse }) : t('{fromStock} from stock', { fromStock: line.fromStock })) : '',
-    line.otherSupply > 0 ? (line.otherSupply === 1 ? t('{n} comes another way', { n: line.otherSupply }) : t('{n} come another way', { n: line.otherSupply })) : '',
-    line.ordered > 0 ? t('{n} ordered', { n: line.ordered }) : '',
-    line.arrived > 0 ? t('{n} arrived', { n: line.arrived }) : '',
-    line.lost > 0 ? t('{n} damaged or lost', { n: line.lost }) : '',
-  ].filter(Boolean);
-  return parts.join(t(', ')) || (closed ? '' : t('Nothing ordered yet'));
-}
-
-/** The lines of a job's list: how many of what, where goods come from, and how each stands. */
-export function JobLineList({
-  lines,
-  closed,
-  actions,
-  below,
-}: {
-  lines: JobLine[];
-  /** The job is done or cancelled: its lines say how the goods came, not what would still be to order. */
-  closed?: boolean;
-  /** For operations: what can be done with each line. */
-  actions?: (line: JobLine) => ReactNode;
-  /** For operations: what stands under a line, such as what is free of it in stock. */
-  below?: (line: JobLine) => ReactNode;
-}) {
-  return (
-    <ul className="divide-y divide-slate-100">
-      {lines.map((l) => {
-        const sources = lineSources(l, closed);
-        // The line's own words, where the catalogue calls it something else: the quote's, or those operations listed it as.
-        const own = l.equipmentId && l.text && lineKey(l.text) !== lineKey(l.name) ? (l.source === 'QUOTE' ? t('On the quote: {text}', { text: l.text }) : t('Listed as: {text}', { text: l.text })) : '';
-        return (
-          <li key={l.id} className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 px-5 py-2.5">
-            <div className="min-w-0">
-              <p className="text-sm font-medium text-slate-900">
-                {l.quantity} × {l.name}
-              </p>
-              {own && <p className="text-xs text-slate-500">{own}</p>}
-              {l.kind === 'GOODS' && !l.equipmentId && <p className="text-xs text-amber-700">{t('Not matched to the catalogue yet')}</p>}
-              {sources && <p className="text-sm text-slate-500">{sources}</p>}
-              {below?.(l)}
-            </div>
-            <div className="flex shrink-0 items-center gap-3">
-              <LineBadge line={l} closed={closed} />
-              {actions?.(l)}
-            </div>
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
-/** Where a line of a purchase order came in, in words. */
-function arrivedWords(l: JobSupplyView['purchaseOrders'][number]['lines'][number]): string {
-  if (!l.arrivedOn) return '';
-  const where = l.arrivedPlace === 'SITE' ? t('on site') : l.warehouse ? t('at {warehouse}', { warehouse: l.warehouse }) : '';
-  return ` ${where ? t('(arrived {date}, {where})', { date: formatDateOnly(l.arrivedOn), where }) : t('(arrived {date})', { date: formatDateOnly(l.arrivedOn) })}`;
-}
-
-/** The purchase orders that have something for a job, one line each. */
-export function JobPurchaseOrders({ purchaseOrders, linked, className }: { purchaseOrders: JobSupplyView['purchaseOrders']; /** For operations, who can open a purchase order. */ linked?: boolean; className?: string }) {
-  if (purchaseOrders.length === 0) return null;
-  return (
-    <ul id="purchase-orders" className={cx('scroll-mt-20 space-y-1 text-sm text-slate-600', className)}>
-      {purchaseOrders.map((po) => (
-        <li key={po.id}>
-          {linked ? (
-            <Link href={`/ops/purchasing/${po.id}`} className="font-medium text-brand-700 hover:underline">
-              {t('PO {poNumber}', { poNumber: po.poNumber })}
-            </Link>
-          ) : (
-            <span className="font-medium text-slate-900">{t('PO {poNumber}', { poNumber: po.poNumber })}</span>
-          )}
-          {t(', {supplier}, ordered {date}: {lines}', { supplier: po.supplier, date: formatDateOnly(po.orderedOn), lines: po.lines.map((l) => `${l.quantity} × ${l.equipment}${arrivedWords(l)}`).join(t(', ')) })}
-          {po.lines.some((l) => !l.arrivedOn) && <span className="ml-1.5 text-xs text-slate-500">{po.expectedOn ? t('Expected {date}', { date: formatDateOnly(po.expectedOn) }) : t('No day of arrival known yet')}</span>}
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-/** A job's list and the purchase orders that have something for it, to read. */
-export function SupplyLines({ supply, linked }: { supply: JobSupplyView; /** For operations, who can open a purchase order. */ linked?: boolean }) {
-  if (supply.lines.length === 0) return <p className="px-5 py-3 text-sm text-slate-500">{supply.tracked ? t('Nothing is listed yet.') : t('This job was accepted before its goods were listed here.')}</p>;
-  return (
-    <>
-      <JobLineList lines={supply.lines} closed={!!supply.closed} />
-      <JobPurchaseOrders purchaseOrders={supply.purchaseOrders} linked={linked} className="border-t border-slate-100 px-5 py-2.5" />
-    </>
-  );
-}
 
 /**
  * What a job costs us, without GST: its goods at their purchase price, the freight that brought

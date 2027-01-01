@@ -381,7 +381,7 @@ export async function acceptHandoff(ctx: Ctx, input: { orderId: string; depositR
       depositReceived: 'Check the account first.',
     });
   }
-  await inTx(ctx.db, async (tx) => {
+  const items = await inTx(ctx.db, async (tx) => {
     await lockOrder(tx, input.orderId);
     const order = await loadOrderState(tx, input.orderId);
     if (!order || !order.firstPushedAt) throw new NotFoundError('Order not found.');
@@ -438,7 +438,10 @@ export async function acceptHandoff(ctx: Ctx, input: { orderId: string; depositR
         includeActor: true,
       });
     }
+    return itemsOfJob(tx, order.id);
   });
+  // What is free in stock is the job's from now on.
+  await keepStockForJobs(ctx, items);
 }
 
 /**

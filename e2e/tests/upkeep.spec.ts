@@ -1,9 +1,9 @@
 import { expect, test } from '@playwright/test';
 import { E2E } from '../env';
-import { messageText, runScript, sentByCrm, shot, signIn, state } from './helpers';
+import { messageText, openTab, runScript, sentByCrm, shot, signIn, state, storyLine, writeMessage } from './helpers';
 
-// What keeps the CRM in order over time: ready-made e-mail texts, notifications by kind and the
-// daily summary, the report with its export, and what happens to documents when their time is up.
+// What keeps the CRM in order over time: ready-made e-mail texts, everybody's and a person's own,
+// notifications by kind and the daily summary, the report with its export, and what happens to documents when their time is up.
 test.describe.configure({ mode: 'serial' });
 
 const lead = { externalId: 'keep-1', firstName: 'Rex', lastName: 'Retain', phone: '0415 777 888', email: 'rex.retain@example.com', address: '4 Archive Ave', suburb: 'Hornsby', state: 'NSW', postcode: '2077', components: ['Solar'] };
@@ -64,6 +64,77 @@ test('a manager adds an e-mail template and a salesperson writes from it', async
   await expect(compose.getByLabel('Subject', { exact: true })).toHaveValue('Your site visit at 4 Archive Ave, Hornsby NSW 2077');
   await expect.poll(() => messageText(compose.getByLabel('Message', { exact: true }))).toBe('Hi Rex,\n\nI will come by on [day].\n\nSam');
   await context.close();
+});
+
+test('a salesperson keeps texts of their own, one of them from a letter they are writing', async ({ browser }) => {
+  const { context, page } = await signIn(browser, 'sam');
+  // Under the person's name, next to the mailbox.
+  await page.locator('header summary').click();
+  await page.getByRole('link', { name: 'My templates', exact: true }).click();
+  await expect(page.getByText('No templates yet')).toBeVisible();
+  await page.getByRole('button', { name: 'Add a template' }).click();
+  const dialog = page.getByRole('dialog');
+  // The same name as one for everybody is fine: this one is only theirs.
+  await dialog.getByLabel('Name').fill('Winter output');
+  await dialog.getByLabel('Text').fill('Hi {{first_name}},\n\nIn winter the days are shorter, so the panels make less.\n\n{{my_first_name}}');
+  await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole('cell', { name: 'Winter output', exact: true })).toBeVisible();
+
+  // A letter to a customer that could go to others as well is kept from where it is written.
+  await page.goto(`${orderUrl}?tab=email`);
+  await page.getByRole('button', { name: 'Write an email' }).click();
+  await dialog.getByLabel('Subject', { exact: true }).fill('Your meter box');
+  await writeMessage(dialog.getByLabel('Message', { exact: true }), 'Hi Rex,\n\nCould you take a photo of the meter box at 4 Archive Ave, Hornsby NSW 2077?\n\nSam');
+  await dialog.getByRole('button', { name: 'Keep as my template' }).click();
+  const keep = dialog.getByRole('group', { name: 'Keep as my template' });
+  // What it says about this customer has become fields, which the next customer's details fill.
+  await expect(keep.getByLabel('Name of the template')).toHaveValue('Your meter box');
+  await expect(keep.getByLabel('Text')).toHaveValue('Hi {{first_name}},\n\nCould you take a photo of the meter box at {{address}}?\n\n{{my_first_name}}');
+  await shot(page, '113-keep-as-template');
+  await keep.getByLabel('Name of the template').fill('winter output');
+  await keep.getByRole('button', { name: 'Save the template' }).click();
+  await expect(keep.getByText('You have a template with this name. Choose another name, or change that one.')).toBeVisible();
+  await keep.getByLabel('Name of the template').fill('Photo of the meter box');
+  // Enter keeps the template. It does not send the letter.
+  const before = (await sentByCrm()).length;
+  await keep.getByLabel('Name of the template').press('Enter');
+  await expect(dialog.getByText('Kept among your templates: “Photo of the meter box”.')).toBeVisible();
+  await expect(keep).toHaveCount(0);
+  await expect(dialog).toBeVisible();
+  expect(await sentByCrm()).toHaveLength(before);
+
+  // Both are in the list to start from, apart from the ones for everybody.
+  const list = dialog.getByLabel(/Start from a template/);
+  await expect(list.locator('optgroup').first()).toHaveAttribute('label', 'My templates');
+  await expect(list.locator('optgroup').first().locator('option')).toHaveText(['Photo of the meter box', 'Winter output']);
+  await expect(list.locator('optgroup').last().locator('option', { hasText: 'Site visit' })).toHaveCount(1);
+  page.once('dialog', (d) => void d.accept());
+  await list.selectOption({ label: 'Winter output' });
+  await expect.poll(() => messageText(dialog.getByLabel('Message', { exact: true }))).toBe('Hi Rex,\n\nIn winter the days are shorter, so the panels make less.\n\nSam');
+  await dialog.getByRole('button', { name: 'Cancel' }).last().click();
+  await expect(dialog).toBeHidden();
+
+  // Changed and taken away where they are listed.
+  await page.goto('/account/templates');
+  const row = page.getByRole('row').filter({ hasText: 'Winter output' });
+  page.once('dialog', (d) => void d.accept());
+  await row.getByRole('button', { name: 'Remove' }).click();
+  await expect(row).toHaveCount(0);
+  await expect(page.getByRole('cell', { name: 'Photo of the meter box', exact: true })).toBeVisible();
+  await shot(page, '114-my-templates');
+  await context.close();
+
+  // A colleague has none of them, and a manager does not see them among the ones for everybody.
+  const alex = await signIn(browser, 'alex');
+  await alex.page.goto('/account/templates');
+  await expect(alex.page.getByText('No templates yet')).toBeVisible();
+  await alex.context.close();
+  const manager = await signIn(browser, 'manager');
+  await manager.page.goto('/settings/email-templates');
+  await expect(manager.page.getByRole('cell', { name: 'Site visit', exact: true })).toBeVisible();
+  await expect(manager.page.getByText('Photo of the meter box')).toHaveCount(0);
+  await manager.context.close();
 });
 
 test('a signature stands under every message a person starts, and a template goes above it', async ({ browser }) => {
@@ -133,6 +204,10 @@ test('a signature stands under every message a person starts, and a template goe
   await expect(message).toHaveText('');
   await compose.getByLabel(/Start from a template/).selectOption({ label: 'Site visit' });
   await expect.poll(() => messageText(message)).toBe('Hi Rex,\n\nI will come by on [day].\n\nSam');
+  // The letter goes on with the one sent before, so it keeps that subject. As a new e-mail it takes the template's.
+  await expect(compose.getByLabel('Subject', { exact: true })).toHaveValue('Re: Your site visit at 4 Archive Ave, Hornsby NSW 2077');
+  await compose.getByLabel('Goes on with').selectOption({ label: 'Nothing: start a new e-mail' });
+  await expect(compose.getByLabel('Subject', { exact: true })).toHaveValue('Your site visit at 4 Archive Ave, Hornsby NSW 2077');
   await context.close();
 });
 
@@ -230,7 +305,8 @@ test('documents near the end of their retention period wait for a decision', asy
   await expect(manager.page.getByText('Nothing to review')).toBeVisible();
   // The decision is on the order's timeline.
   await manager.page.goto(orderUrl);
-  await expect(manager.page.getByText(/Kept 1 document for another year, until/)).toBeVisible();
+  await openTab(manager.page, 'Overview');
+  await expect(storyLine(manager.page, 'Kept 1 document for another year, until')).toBeVisible();
   await manager.context.close();
 
   // The period and the automatic-delete switch are an administrator's to set.

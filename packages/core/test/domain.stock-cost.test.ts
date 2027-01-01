@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   compareWithList,
   differenceWords,
+  entryFor,
   giveBackKept,
   jobCost,
   keepFreeStock,
@@ -17,11 +18,13 @@ import {
   readingKey,
   sameItems,
   sameReadings,
+  servesState,
   splitFreight,
   stockBalances,
   stockFreightOf,
   stockKey,
   usedAtJobDone,
+  warehouseFor,
   type ArrivedFreightOrder,
   type CatalogueEntry,
   type ComparedLine,
@@ -823,6 +826,47 @@ describe('matching what the quote lists to the catalogue', () => {
     expect(match(item('Panel440W', 20))[0]?.equipmentId).toBe(PANEL);
   });
 
+  describe('by what stands in the words, where no entry has exactly that name', () => {
+    const entry = (id: string, name: string, model = ''): CatalogueEntry => ({ id, name, model, isActive: true });
+    const found = (text: string, ...entries: CatalogueEntry[]) => entryFor(text, entries)?.id ?? null;
+    const x10 = entry('x10', 'Corona X 10.0 hybrid inverter');
+
+    it('finds an entry whose name the quote says with something more', () => {
+      expect(found('Corona X 10.0 hybrid inverter (10kW)', x10)).toBe('x10');
+      expect(found('1 x Corona X 10.0 Hybrid Inverter, supplied and fitted', x10)).toBe('x10');
+      // The words of the name in another order.
+      expect(found('Hybrid inverter Corona X 10.0', x10)).toBe('x10');
+      // A name that says too little is not looked for inside other words: "Battery" stands in many.
+      expect(found('Battery isolator and cabling', entry('b', 'Battery'))).toBeNull();
+    });
+
+    it('does not take a part of a number for the number', () => {
+      expect(found('Corona SG100 inverter', entry('sg10', 'Corona SG10'))).toBeNull();
+      expect(found('Corona SG 10 inverter', entry('sg10', 'Corona SG10'))).toBe('sg10');
+      expect(found('Panel 440 W black', entry('p44', 'Panel 44'))).toBeNull();
+    });
+
+    it('takes the entry that says more where one is part of the other, and none where they only differ', () => {
+      const x10s = entry('x10s', 'Corona X 10.0 hybrid inverter S2');
+      expect(found('Corona X 10.0 hybrid inverter S2 (10kW)', x10, x10s)).toBe('x10s');
+      expect(found('Corona X 10.0 hybrid inverter (10kW)', x10, x10s)).toBe('x10');
+      // Two entries that both fit and say different things: a person chooses.
+      expect(found('Helio 440 panel black frame', entry('a', 'Helio 440 black'), entry('b', 'Helio 440 frame'))).toBeNull();
+    });
+
+    it('goes by a model number, whatever stands between its parts, and not by a size', () => {
+      const battery = entry('bat', 'Nimbus battery', 'NB-BAT-13.3P');
+      expect(found('Storage NB BAT 13.3P, 13.34kWh usable', battery)).toBeNull();
+      expect(found('Storage NB-BAT-13.3P (13.34kWh / 13.34kWh usable)', battery)).toBe('bat');
+      expect(found('Something else of 10kW and 440W', entry('k', 'Inverter', '10kW'), entry('w', 'Panel', '440W'))).toBeNull();
+    });
+
+    it('leaves out what is switched off', () => {
+      expect(entryFor('Corona X 10.0 hybrid inverter (10kW)', [{ ...x10, isActive: false }])).toBeNull();
+      expect(entryFor('', [x10])).toBeNull();
+    });
+  });
+
   it('prefers the entry the words name over the one the reading chose', () => {
     expect(match(item('Battery 13.5 kWh', 1, 'GOODS', INVERTER))).toEqual([{ text: 'Battery 13.5 kWh', quantity: 1, kind: 'GOODS', equipmentId: BATTERY, name: 'Battery 13.5 kWh' }]);
   });
@@ -1374,7 +1418,7 @@ describe('the size a name states', () => {
 
 describe('free stock kept for the lines that wait', () => {
   const line = (lineId: string, over: Partial<WaitingLine> = {}): WaitingLine => ({ lineId, orderId: `job-${lineId}`, equipmentId: 'panel', missing: 10, warehouseId: null, state: 'NSW', ...over });
-  const shelf = (warehouseId: string, free: number, over: Partial<FreeUnits> = {}): FreeUnits => ({ equipmentId: 'panel', warehouseId, state: '', free, ...over });
+  const shelf = (warehouseId: string, free: number, over: Partial<FreeUnits> = {}): FreeUnits => ({ equipmentId: 'panel', warehouseId, states: [], free, ...over });
   const kept = (waiting: WaitingLine[], free: FreeUnits[]) => keepFreeStock(waiting, free).map((k) => [k.lineId, k.quantity, k.warehouseId]);
 
   it('goes to the lines in the order they are given, as far as it reaches', () => {
@@ -1395,27 +1439,44 @@ describe('free stock kept for the lines that wait', () => {
     // One covers the line, the other does not.
     expect(kept([line('a')], [shelf('main', 6), shelf('north', 12)])).toEqual([['a', 10, 'north']]);
     // Both cover it: the warehouse of the job's state before one for jobs anywhere.
-    expect(kept([line('a')], [shelf('main', 40), shelf('sydney', 12, { state: 'NSW' })])).toEqual([['a', 10, 'sydney']]);
+    expect(kept([line('a')], [shelf('main', 40), shelf('sydney', 12, { states: ['NSW'] })])).toEqual([['a', 10, 'sydney']]);
     // Both cover it and are alike: the fuller one, and of two equals the one given first.
     expect(kept([line('a')], [shelf('main', 12), shelf('north', 30)])).toEqual([['a', 10, 'north']]);
     expect(kept([line('a')], [shelf('main', 12), shelf('north', 12)])).toEqual([['a', 10, 'main']]);
     // Neither covers it: the fuller shelf gives what it has, the rest stays to order. The state's own has no say here.
-    expect(kept([line('a')], [shelf('sydney', 4, { state: 'NSW' }), shelf('main', 7)])).toEqual([['a', 7, 'main']]);
+    expect(kept([line('a')], [shelf('sydney', 4, { states: ['NSW'] }), shelf('main', 7)])).toEqual([['a', 7, 'main']]);
     // What an earlier line took is gone for the next.
     expect(kept([line('a'), line('b')], [shelf('main', 12), shelf('north', 9)])).toEqual([['a', 10, 'main'], ['b', 9, 'north']]);
   });
 
   it('leaves a warehouse that serves another state alone', () => {
-    expect(kept([line('a')], [shelf('perth', 50, { state: 'WA' })])).toEqual([]);
-    expect(kept([line('a', { state: 'WA' })], [shelf('perth', 50, { state: 'WA' })])).toEqual([['a', 10, 'perth']]);
+    expect(kept([line('a')], [shelf('perth', 50, { states: ['WA'] })])).toEqual([]);
+    expect(kept([line('a', { state: 'WA' })], [shelf('perth', 50, { states: ['WA'] })])).toEqual([['a', 10, 'perth']]);
     // An address without a state is served by the warehouses for jobs anywhere only.
-    expect(kept([line('a', { state: '' })], [shelf('perth', 50, { state: 'WA' }), shelf('main', 3)])).toEqual([['a', 3, 'main']]);
+    expect(kept([line('a', { state: '' })], [shelf('perth', 50, { states: ['WA'] }), shelf('main', 3)])).toEqual([['a', 3, 'main']]);
+  });
+
+  it('comes from a warehouse that serves several states for the jobs of each of them', () => {
+    const east = shelf('east', 50, { states: ['NSW', 'VIC'] });
+    expect(kept([line('a')], [shelf('main', 60), east])).toEqual([['a', 10, 'east']]);
+    expect(kept([line('a', { state: 'VIC' })], [east])).toEqual([['a', 10, 'east']]);
+    expect(kept([line('a', { state: 'SA' })], [east])).toEqual([]);
+    expect([servesState([], 'SA'), servesState([], ''), servesState(['NSW'], 'NSW'), servesState(['NSW'], 'SA'), servesState(['NSW'], '')]).toEqual([true, true, true, false, false]);
+  });
+
+  it('has a warehouse an order for a job goes to unless somebody says otherwise', () => {
+    const [anywhere, east, west] = [{ id: 'main', states: [] }, { id: 'east', states: ['NSW', 'VIC'] }, { id: 'west', states: ['WA'] }];
+    expect(warehouseFor([anywhere, east, west], 'VIC')).toBe(east);
+    expect(warehouseFor([anywhere, east, west], 'SA')).toBe(anywhere);
+    expect(warehouseFor([anywhere, east, west], '')).toBe(anywhere);
+    expect(warehouseFor([east, west], 'SA')).toBeNull();
+    expect(warehouseFor([], 'SA')).toBeNull();
   });
 
   it('keeps to the warehouse a line takes from already, whichever state that serves', () => {
     expect(kept([line('a', { warehouseId: 'north', missing: 4 })], [shelf('main', 50), shelf('north', 3)])).toEqual([['a', 3, 'north']]);
     expect(kept([line('a', { warehouseId: 'north', missing: 4 })], [shelf('main', 50)])).toEqual([]);
-    expect(kept([line('a', { warehouseId: 'perth', missing: 4 })], [shelf('perth', 9, { state: 'WA' })])).toEqual([['a', 4, 'perth']]);
+    expect(kept([line('a', { warehouseId: 'perth', missing: 4 })], [shelf('perth', 9, { states: ['WA'] })])).toEqual([['a', 4, 'perth']]);
   });
 
   it('is given back by the lines in the order they are given, up to what is short', () => {

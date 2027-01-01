@@ -1,6 +1,6 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { E2E } from '../env';
-import { expectSaid, expectStage, jobLine, readMailboxes, runScript, sentByCrm, shot, signIn, writeMessage } from './helpers';
+import { expectSaid, expectStage, jobLine, openMore, readMailboxes, runScript, sentByCrm, shot, signIn, storyLine, writeMessage } from './helpers';
 
 // What operations does with the customer while an order is theirs: the welcome a customer gets
 // can differ by state, operations connect a mailbox of their own, write from the order and read
@@ -15,6 +15,15 @@ const CUSTOMER = 'ava.assist@example.com';
 const SUBJECT = 'Your installation date';
 const NSW_SUBJECT = 'Welcome to Bluven in New South Wales';
 let orderUrl = '';
+
+/** What the job needs, with where it is. */
+const needs = (page: Page) => page.locator('#equipment');
+/** Who checked the list, what the assistant read in the quote and what left the warehouses: folded away under the list. */
+async function goodsRecord(page: Page) {
+  const record = page.locator('section').filter({ has: page.getByText('Records of the goods', { exact: true }) });
+  await record.getByText('Records of the goods', { exact: true }).click();
+  return record;
+}
 
 test('an administrator gives one state a welcome text of its own', async ({ browser }) => {
   const { context, page } = await signIn(browser, 'admin');
@@ -83,7 +92,9 @@ test('operations connect a mailbox of their own and write to the customer from t
   const accept = page.getByRole('dialog');
   await accept.getByLabel(/^The deposit of .* has arrived in the account$/).check();
   await accept.getByRole('button', { name: 'Accept order' }).click();
-  await expectStage(page, 'List to check');
+  // Its list was written from the quote, and nothing is ordered before it was looked over.
+  await expectStage(page, 'Not ordered yet');
+  await expect(page.getByText('The list is to be checked against the quote', { exact: true }).first()).toBeVisible();
   orderUrl = page.url().split('#')[0]!;
 
   // The installation is in New South Wales: the welcome that was written is that state's.
@@ -161,7 +172,7 @@ test('the customer’s answer arrives on the order, and operations answer it fro
   const salesUrl = orderUrl.replace('/ops/orders/', '/orders/');
   const manager = await signIn(browser, 'manager');
   await manager.page.goto(`${salesUrl}?tab=email`);
-  await expect(manager.page.getByText(`Re: ${SUBJECT}`).first()).toBeVisible();
+  await expect(manager.page.getByText(`Re: ${SUBJECT}`).filter({ visible: true }).first()).toBeVisible();
   await expect(manager.page.getByText('From Olly Ops to', { exact: false }).first()).toBeVisible();
   await manager.context.close();
 
@@ -176,7 +187,7 @@ test('the customer’s answer arrives on the order, and operations answer it fro
   await sam.page.goto(salesUrl);
   await expect(sections.getByRole('link', { name: 'Overview' })).toHaveAttribute('aria-current', 'page');
   await expect(sections.getByRole('link', { name: 'Operations' })).toHaveCount(0);
-  await expect(sam.page.getByText('Accepted by operations', { exact: false }).first()).toBeVisible();
+  await expect(storyLine(sam.page, 'Accepted by operations')).toBeVisible();
   await expect(sam.page.getByText(NSW_SUBJECT, { exact: false })).toHaveCount(0);
   await sam.context.close();
 });
@@ -188,39 +199,43 @@ test('accepting the order wrote the job’s list from the quote, and operations 
   await expect(jobLine(page, 'install').getByText('Booked once the goods are here')).toBeVisible();
   await expect(jobLine(page, 'install').getByRole('button')).toHaveCount(0);
   await expect(jobLine(page, 'goods').getByText('Check the list against the quote')).toBeVisible();
-  await jobLine(page, 'goods').getByRole('link', { name: 'Goods & cost' }).click();
+  await jobLine(page, 'goods').getByRole('link', { name: 'See the goods' }).click();
 
   // The list is what the quote lists, to be checked before anything is ordered or booked.
-  const list = page.locator('section').filter({ has: page.getByRole('heading', { name: 'What the customer bought', exact: true }) });
+  const list = needs(page);
+  await expect(list.getByRole('heading', { name: 'What this job needs' })).toBeVisible();
   await expect(list.getByText('List to check', { exact: true })).toBeVisible();
   await expect(list.getByText('Check this list against the quote')).toBeVisible();
   await expect(list.getByText('15 × Mono 440W solar panels', { exact: true })).toBeVisible();
   await expect(list.getByText('Not matched to the catalogue yet')).toBeVisible();
   await expect(list.getByText('1 × Backup circuit for the fridge', { exact: true })).toBeVisible();
   await expect(list.getByText('1 × Freight', { exact: true })).toBeVisible();
-  await expect(list.getByRole('link', { name: 'Enter a purchase order for this job' })).toHaveCount(0);
-  await expect(list).toContainText('The assistant read the quote');
+  await expect(list.getByRole('link', { name: /^Order/ })).toHaveCount(0);
+  const record = await goodsRecord(page);
+  await expect(record).toContainText('The assistant read the quote');
   // The number beside "Purchasing" on the menu is the jobs something can be ordered for. This one is not among
   // them until its list is checked.
   const toOrder = async () => Number((await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Purchasing/ }).innerText()).replace(/\D/g, '') || '0');
   const before = await toOrder();
 
-  await list.getByRole('button', { name: 'Mark the list as checked' }).click();
+  await list.getByRole('button', { name: 'The list is right' }).click();
   await expect(list.getByText('List to check', { exact: true })).toHaveCount(0);
   await expect(list.getByText('To order', { exact: true })).toBeVisible();
   await expect.poll(toOrder).toBe(before + 1);
+  // Work and fees are nothing to bring, so they are folded away once the list is checked.
+  await expect(list.getByText('Work and fees on the quote: 2 lines')).toBeVisible();
 
   // One click too many: the check is taken back, and the list waits to be checked as it did.
-  await expect(list.getByText(/^List checked against the quote on .+ by Olly Ops\.$/)).toBeVisible();
+  await expect(record.getByText(/^List checked against the quote on .+ by Olly Ops\.$/)).toBeVisible();
   await shot(page, '80-list-check-can-be-taken-back');
   page.once('dialog', (dialog) => void dialog.accept());
-  await list.getByRole('button', { name: 'Not checked after all' }).click();
+  await record.getByRole('button', { name: 'Not checked after all' }).click();
   await expectSaid(page, 'The list is to be checked again.');
   await expect(list.getByText('List to check', { exact: true })).toBeVisible();
   await expect.poll(toOrder).toBe(before);
   await expect(list.getByText('Check this list against the quote')).toBeVisible();
-  await expect(list.getByRole('button', { name: 'Not checked after all' })).toHaveCount(0);
-  await list.getByRole('button', { name: 'Mark the list as checked' }).click();
+  await expect(record.getByRole('button', { name: 'Not checked after all' })).toHaveCount(0);
+  await list.getByRole('button', { name: 'The list is right' }).click();
   await expect(list.getByText('List to check', { exact: true })).toHaveCount(0);
   await expect(list.getByText('To order', { exact: true })).toBeVisible();
 
@@ -230,9 +245,9 @@ test('accepting the order wrote the job’s list from the quote, and operations 
     asked.push(dialog.message());
     void dialog.accept();
   });
-  await list.getByRole('button', { name: 'Read it again' }).click();
+  await record.getByRole('button', { name: 'Read it again' }).click();
   expect(asked.join()).toContain('takes the place of what it read before');
-  await expect(list.getByText('Read: 3 items.')).toBeVisible();
+  await expect(record.getByText('Read: 3 items.')).toBeVisible();
   await expect(list.getByText('Check this list against the quote')).toHaveCount(0);
   await context.close();
 
@@ -246,27 +261,27 @@ test('accepting the order wrote the job’s list from the quote, and operations 
 test('a number on the list that differs from the quote is set back to the quote’s from the list', async ({ browser }) => {
   const { context, page } = await signIn(browser, 'ops');
   await page.goto(`${orderUrl}?tab=goods`);
-  const list = page.locator('section').filter({ has: page.getByRole('heading', { name: 'What the customer bought', exact: true }) });
+  const list = needs(page);
   const panels = (n: number) => `${n} × Mono 440W solar panels`;
 
   // One panel more than the quote has. The line keeps the quote's words: they are not offered for change.
-  await list.getByRole('listitem').filter({ has: page.getByText(panels(15), { exact: true }) }).getByRole('button', { name: 'Change' }).click();
+  await (await openMore(page, 'More on Mono 440W solar panels')).getByRole('button', { name: 'Change' }).click();
   const change = page.getByRole('dialog');
   await expect(change.getByText('A line from the quote keeps the quote’s words.')).toBeVisible();
   await expect(change.getByLabel('Description')).toHaveCount(0);
-  await change.getByLabel('How many').fill('16');
+  await change.getByLabel('How many the job needs').fill('16');
   await change.getByRole('button', { name: 'Save' }).click();
   await expect(change).toBeHidden();
   await expect(list.getByText(panels(16), { exact: true })).toBeVisible();
 
-  // The card says where the two differ, and the list is not held up again: operations made the change.
-  const differ = list.getByText('Where the quote and the list differ', { exact: true }).locator('..');
+  // The records under the list say where the two differ, and the list is not held up again: operations made the change.
+  const differ = (await goodsRecord(page)).getByText('Where the quote reads differently', { exact: true }).locator('..');
   const row = differ.getByRole('listitem').filter({ hasText: 'Mono 440W solar panels: 15 on the quote, 16 on the list' });
   await expect(row).toBeVisible();
   await expect(list.getByText('Check this list against the quote')).toHaveCount(0);
   await row.getByRole('button', { name: 'Set to 15' }).click();
   await expect(list.getByText(panels(15), { exact: true })).toBeVisible();
-  await expect(list.getByText('Where the quote and the list differ', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Where the quote reads differently', { exact: true })).toHaveCount(0);
   await context.close();
 });
 
@@ -299,18 +314,21 @@ test('goods that are not in the catalogue yet are matched where they are ordered
 test('what comes onto the shelves is kept for the job that waits, and a person can still decide', async ({ browser }) => {
   const { context, page } = await signIn(browser, 'ops');
   await page.goto(`${orderUrl}?tab=goods`);
-  const list = page.locator('section').filter({ has: page.getByRole('heading', { name: 'What the customer bought', exact: true }) });
-  const panels = list.getByRole('listitem').filter({ has: page.getByText('15 × Mono 440W solar panels', { exact: true }) });
+  const panels = needs(page).getByRole('listitem').filter({ has: page.getByText('15 × Mono 440W solar panels', { exact: true }) });
   const counted = (n: string) => page.getByRole('textbox', { name: 'Counted: Mono 440W solar panels' }).fill(n);
   /** The item's row on the warehouse page: on record, held for jobs, free. */
   const shelf = () => page.getByRole('row').filter({ has: page.getByRole('textbox', { name: 'Counted: Mono 440W solar panels' }) }).getByRole('cell');
+  /** To the shelves, by the entry for the stock on the menu. */
+  const toTheShelves = async () => {
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Stock', exact: true }).click();
+    await page.locator('section').filter({ has: page.getByRole('link', { name: 'Main warehouse', exact: true }) }).getByRole('link', { name: 'Open and count' }).click();
+  };
 
-  // Nothing of it is in stock yet, and the line says so: that is why it is to be ordered.
-  await expect(panels.getByText('None free in stock.')).toBeVisible();
-  // Work and fees have no shelf.
-  await expect(list.getByRole('listitem').filter({ hasText: 'Backup circuit for the fridge' })).not.toContainText('in stock');
-  await panels.getByRole('link', { name: 'See the stock' }).click();
-  await page.getByRole('link', { name: 'Open and count' }).click();
+  // Nothing of it is in stock yet: all fifteen are missing, and the one thing to do is to order them.
+  await expect(panels.getByText('15 missing')).toBeVisible();
+  await expect(panels.getByRole('link', { name: 'Order 15' })).toHaveAttribute('href', /\/ops\/purchasing\/new\?need=/);
+  await expect(panels.getByRole('button', { name: /^(Take|Bring) / })).toHaveCount(0);
+  await toTheShelves();
   await counted('6');
   await page.getByRole('button', { name: 'Save the count' }).click();
   await expect(page.getByText('1 item counted. 1 differed from the record, which now reads as counted.')).toBeVisible();
@@ -323,85 +341,72 @@ test('what comes onto the shelves is kept for the job that waits, and a person c
   await page.goto('/ops/purchasing');
   const row = page.getByRole('row').filter({ hasText: 'Mono 440W solar panels' });
   await expect(row.getByRole('cell').last()).toHaveText('9');
-  await expect(row).not.toContainText('Free in stock');
-  await expect(page.getByText('Stock is free for jobs that wait')).toHaveCount(0);
 
-  // The job's line says where its six come from, and the job's own timeline that the CRM kept them.
+  // The job's line says where its six are, and the job's own timeline that the CRM kept them.
   await page.goto(`${orderUrl}?tab=goods`);
-  await expect(panels.getByText('6 from stock at Main warehouse')).toBeVisible();
-  await expect(panels.getByText('None free in stock.')).toBeVisible();
-  await expect(panels.getByRole('button', { name: /^Take / })).toHaveCount(0);
+  await expect(panels.getByText('6 at Main warehouse, kept for this job')).toBeVisible();
+  await expect(panels.getByText('9 missing')).toBeVisible();
+  await expect(panels.getByRole('link', { name: 'Order 9' })).toBeVisible();
+  await expect(panels.getByRole('button', { name: /^(Take|Bring) / })).toHaveCount(0);
   await shot(page, '61-stock-kept-for-the-job');
   await page.goto(`${orderUrl}?tab=history`);
-  await expect(page.getByText('Stock kept for the job').first()).toBeVisible();
-  await expect(page.getByText('Kept at Main warehouse: 6 × Mono 440W solar panels').first()).toBeVisible();
+  await expect(storyLine(page, 'Stock kept for the job')).toContainText('Kept at Main warehouse: 6 × Mono 440W solar panels');
 
-  // A later count finds four. They may have gone to the site with the electrician, or be gone: the CRM asks.
-  await page.goto(`${orderUrl}?tab=goods`);
-  await panels.getByRole('link', { name: 'See the stock' }).click();
-  await page.getByRole('link', { name: 'Open and count' }).click();
+  // A later count finds four. They may have gone to the customer with the electrician, or be gone: the CRM asks.
+  await toTheShelves();
   await counted('4');
   await page.getByRole('button', { name: 'Save the count' }).click();
   await expect(page.getByText(/^6 are held here for BLV-/)).toBeVisible();
-  await expect(page.getByText('Or, if none of them went to a site, tick this and count again.')).toBeVisible();
+  await expect(page.getByText('Or, if none of them went to a customer, tick this and count again.')).toBeVisible();
   // The sentence stands under the item's name and leaves the count where it was: still in sight, to be put right.
   await expect(page.getByRole('textbox', { name: 'Counted: Mono 440W solar panels' })).toBeInViewport();
   await shot(page, '71-count-below-what-is-held');
-  await page.getByLabel(/^None of them went to a site/).check();
+  await page.getByLabel(/^None of them went to a customer/).check();
   await page.getByRole('button', { name: 'Save the count' }).click();
   await expect(page.getByText(/Kept for jobs but not on the shelf: 2\. Those jobs are told/)).toBeVisible();
   await expect(shelf().nth(1)).toHaveText('4');
   await expect(shelf().nth(2)).toHaveText('4');
-  // The job is told, and has eleven to order again.
+  // The job is told, and eleven are missing.
   await page.goto(`${orderUrl}?tab=goods`);
-  await expect(panels.getByText('4 from stock at Main warehouse')).toBeVisible();
-  await expect(panels.getByText('11 to order')).toBeVisible();
+  await expect(panels.getByText('4 at Main warehouse, kept for this job')).toBeVisible();
+  await expect(panels.getByText('11 missing')).toBeVisible();
   // The two turn up after all: counted again, they go straight back to the job.
-  await panels.getByRole('link', { name: 'See the stock' }).click();
-  await page.getByRole('link', { name: 'Open and count' }).click();
+  await toTheShelves();
   await counted('6');
   await page.getByRole('button', { name: 'Save the count' }).click();
   await expect(shelf().nth(2)).toHaveText('6');
 
   // A person can take the line into their own hands: four from the shelf, and the CRM leaves it at that.
   await page.goto(`${orderUrl}?tab=goods`);
-  await expect(panels.getByText('6 from stock at Main warehouse')).toBeVisible();
-  await panels.getByRole('button', { name: 'Change' }).click();
+  await expect(panels.getByText('6 at Main warehouse, kept for this job')).toBeVisible();
+  await (await openMore(page, 'More on Mono 440W solar panels')).getByRole('button', { name: 'Change' }).click();
   const change = page.getByRole('dialog');
-  await expect(change.getByText(/Kept now: 6 at Main warehouse\./)).toBeVisible();
-  await expect(change.getByLabel('Of them from stock')).toBeHidden();
-  await change.getByLabel('I decide what comes from stock').check();
-  await expect(change.getByLabel('Taken at')).toHaveValue(/.+/);
-  await change.getByLabel('Of them from stock').fill('4');
+  await expect(change.getByLabel('What is free is kept for this job by itself')).toBeChecked();
+  await expect(change.getByLabel('How many', { exact: true })).toBeHidden();
+  await change.getByLabel('I say how many, and from which warehouse').check();
+  await expect(change.getByLabel('Warehouse').locator('option:checked')).toHaveText('Main warehouse (0 free, besides the 6 this job takes)');
+  await change.getByLabel('How many', { exact: true }).fill('4');
   await shot(page, '72-stock-by-hand');
   await change.getByRole('button', { name: 'Save' }).click();
-  await expect(panels.getByText('4 from stock at Main warehouse')).toBeVisible();
-  await expect(panels.getByText('Set by hand: the CRM keeps no stock for this line by itself.')).toBeVisible();
+  await expect(panels.getByText('4 at Main warehouse, kept for this job')).toBeVisible();
+  const byHand = panels.getByText('What comes from stock was set by hand, so nothing is kept by itself.');
+  await expect(byHand).toBeVisible();
   // The two it let go stay free beside it, and one click takes them again.
-  await expect(panels.getByText('Free in stock: 2 at Main warehouse')).toBeVisible();
   await panels.getByRole('button', { name: 'Take 2 from Main warehouse' }).click();
-  await expect(panels.getByText('6 from stock at Main warehouse')).toBeVisible();
+  await expect(panels.getByText('6 at Main warehouse, kept for this job')).toBeVisible();
   // Handed back to the CRM, the line follows the stock again.
-  await panels.getByRole('button', { name: 'Change' }).click();
-  await page.getByRole('dialog').getByLabel('I decide what comes from stock').uncheck();
-  await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
-  await expect(panels.getByText('Set by hand', { exact: false })).toHaveCount(0);
-  await expect(panels.getByText('6 from stock at Main warehouse')).toBeVisible();
+  await (await openMore(page, 'More on Mono 440W solar panels')).getByRole('button', { name: 'Keep stock by itself again' }).click();
+  await expect(byHand).toHaveCount(0);
+  await expect(panels.getByText('6 at Main warehouse, kept for this job')).toBeVisible();
   await page.goto('/ops/purchasing');
   const toOrder = page.getByRole('row').filter({ hasText: 'Mono 440W solar panels' }).getByRole('cell').last();
   await expect(toOrder).toHaveText('9');
 
-  // Two more stand on the shelf from before the CRM kept stock by itself: no step has looked at them. Where goods wait
-  // to be ordered, the CRM says so and offers to keep them, so that they are not ordered a second time.
+  // Two more stand on the shelf from before the CRM kept stock by itself: no step has looked at them. The background
+  // process finds them within minutes, so that they are not ordered a second time. Nobody has to press anything.
   runScript('shelve-unseen.ts', ['Mono 440W solar panels', 'Main warehouse', '2']);
+  expect(runScript<{ kept: number }>('serve-jobs.ts', [])).toMatchObject({ kept: 2 });
   await page.reload();
-  await expect(page.getByText('Stock is free for jobs that wait')).toBeVisible();
-  await expect(page.getByText(/^2 of what is listed below are free in stock and not kept for a job yet\./)).toBeVisible();
-  await expect(toOrder).toHaveText('9');
-  await shot(page, '73-free-stock-to-keep');
-  await page.getByRole('button', { name: 'Keep free stock for the jobs that wait' }).click();
-  await expectSaid(page, 'Kept 2 from stock for 1 job.');
-  await expect(page.getByText('Stock is free for jobs that wait')).toHaveCount(0);
   await expect(toOrder).toHaveText('7');
   await context.close();
 });

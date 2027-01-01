@@ -5,6 +5,7 @@ import { t } from '#i18n';
 import { ActionButton } from '@/components/client';
 import { NewsAlert } from '@/components/customer-news';
 import { orderRelatedLinks } from '@/components/related';
+import { OpenStory } from '@/components/open-story';
 import { MilestoneLine, StatusChip } from '@/components/status';
 import { Timeline } from '@/components/timeline';
 import { Alert, Card, CardHeader, RecordHeader, Tabs } from '@/components/ui';
@@ -17,7 +18,7 @@ import { CustomerTab } from './customer';
 import { Decisions } from './decisions';
 import { DocumentsTab } from './documents';
 import { EmailTab } from './email';
-import { GoodsTab } from './goods';
+import { CostTab, GoodsTab } from './goods';
 import { InvoiceTab } from './invoice';
 import { OldLinks } from './old-links';
 import { loadOpsOrder } from './order';
@@ -25,7 +26,7 @@ import { OverviewTab } from './overview';
 
 export const generateMetadata = pageTitle('Order with operations');
 
-const TABS = ['overview', 'goods', 'invoice', 'documents', 'email', 'customer', 'history'] as const;
+const TABS = ['overview', 'goods', 'cost', 'invoice', 'documents', 'email', 'customer', 'history'] as const;
 type Tab = (typeof TABS)[number];
 
 export default async function OpsOrderPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }) {
@@ -36,7 +37,7 @@ export default async function OpsOrderPage({ params, searchParams }: { params: P
   const { order, latest, packages, snap, view, invoices, active, pending, deciding, arranging, installed } = o;
 
   const requested = one((await searchParams).tab) as Tab | undefined;
-  const tab: Tab = requested && TABS.includes(requested) && (requested !== 'goods' || view) && (requested !== 'invoice' || invoices) ? requested : 'overview';
+  const tab: Tab = requested && TABS.includes(requested) && ((requested !== 'goods' && requested !== 'cost') || view) && (requested !== 'invoice' || invoices) ? requested : 'overview';
   const base = `/ops/orders/${order.id}`;
   const earlierReturns = packages.filter((p) => p.decision === 'RETURNED' && p.id !== latest.id);
   const labelFor = new Map(snap.checklist.map((i) => [i.key, i.label]));
@@ -140,7 +141,7 @@ export default async function OpsOrderPage({ params, searchParams }: { params: P
         current={tab}
         tabs={[
           { key: 'overview', label: t('Overview'), href: base, count: active ? view?.todo.filter((i) => i.state !== 'WAITING').length : undefined },
-          ...(view ? [{ key: 'goods', label: t('Goods & cost'), href: `${base}?tab=goods` }] : []),
+          ...(view ? [{ key: 'goods', label: t('Goods|job'), href: `${base}?tab=goods` }, { key: 'cost', label: t('Cost|job'), href: `${base}?tab=cost` }] : []),
           ...(invoices ? [{ key: 'invoice', label: t('Invoice'), href: `${base}?tab=invoice` }] : []),
           { key: 'documents', label: t('Documents'), href: `${base}?tab=documents` },
           { key: 'email', label: t('Email|letters'), href: `${base}?tab=email`, fresh: news?.mail, freshTitle: t('Unread e-mail from the customer') },
@@ -156,6 +157,7 @@ export default async function OpsOrderPage({ params, searchParams }: { params: P
         </>
       )}
       {tab === 'goods' && view && <GoodsTab o={o} view={view} />}
+      {tab === 'cost' && view && <CostTab o={o} />}
       {tab === 'invoice' && invoices && <InvoiceTab o={o} invoices={invoices} />}
       {tab === 'documents' && <DocumentsTab o={o} />}
       {tab === 'email' && <EmailTab o={o} />}
@@ -168,8 +170,8 @@ export default async function OpsOrderPage({ params, searchParams }: { params: P
 async function HistoryTab({ ctx, orderId }: { ctx: Ctx; orderId: string }) {
   return (
     <Card>
-      <CardHeader title={t('Timeline')} description={t('The full history of the sale, for context.')} />
-      <Timeline entries={await getOrderTimeline(ctx, orderId)} />
+      <CardHeader title={t('Timeline')} description={t('The full history of the sale, for context.')} actions={<OpenStory />} />
+      <Timeline entries={await getOrderTimeline(ctx, orderId)} show={15} />
     </Card>
   );
 }

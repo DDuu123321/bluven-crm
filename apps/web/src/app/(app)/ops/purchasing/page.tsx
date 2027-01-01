@@ -1,16 +1,15 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { can, formatCents, listEquipment, listOpenNeeds, listPurchaseOrders, listStock, purchasingCounts, stockToKeep, type PurchaseOrderRow } from '@bluven/core';
+import { can, formatCents, listEquipment, listOpenNeeds, listPurchaseOrders, listWarehouses, purchasingCounts, warehouseFor, type OpenNeed, type PurchaseOrderRow, type WarehouseRow } from '@bluven/core';
 import { rich, t } from '#i18n';
 import { formatDateOnly } from '@/lib/fmt';
-import { ActionButton } from '@/components/client';
 import { PaymentBadge } from '@/components/operations';
 import { RecordCell } from '@/components/record-cells';
-import { Alert, Badge, Card, EmptyState, LinkButton, PageHeader, Table, Tabs, Td, buttonClass } from '@/components/ui';
+import { Badge, Card, EmptyState, LinkButton, PageHeader, Table, Tabs, Td, buttonClass } from '@/components/ui';
 import { one } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
-import { keepFreeStockAction } from '../actions';
 import { MatchLine } from '../catalogue';
+import { BringOver } from '../transfers';
 
 export const generateMetadata = pageTitle('Purchasing');
 
@@ -37,7 +36,9 @@ function Orders({ rows, empty }: { rows: PurchaseOrderRow[]; empty: string }) {
                 {t('{unitsArrived} of {units} here', { unitsArrived: po.unitsArrived, units: po.units })}
               </span>
             )}
-            {po.units > 0 && po.unitsArrived < po.units && po.expectedOn && <div className="text-xs text-slate-500">{t('Expected {date}', { date: formatDateOnly(po.expectedOn) })}</div>}
+            {po.units > 0 && po.unitsArrived < po.units && (po.expectedOn || po.shipTo) && (
+              <div className="text-xs text-slate-500">{[po.expectedOn ? t('Expected {date}', { date: formatDateOnly(po.expectedOn) }) : '', po.shipTo === 'SITE' ? t('to the customer') : po.shipTo ? t('to {warehouse}', { warehouse: po.shipTo }) : ''].filter(Boolean).join(t(', '))}</div>
+            )}
             {po.freightCents !== null && <div className="text-xs text-slate-500">{t('Freight {amount} ex GST', { amount: formatCents(po.freightCents) })}</div>}
           </Td>
           <Td>
@@ -46,6 +47,34 @@ function Orders({ rows, empty }: { rows: PurchaseOrderRow[]; empty: string }) {
         </tr>
       ))}
     </Table>
+  );
+}
+
+/**
+ * What is free elsewhere of goods a job still needs. The CRM has kept for the job what it may take
+ * by itself, so what is left is at a warehouse that serves other jobs: it can be brought over.
+ */
+function FreeElsewhere({ need: n, warehouses }: { need: OpenNeed; warehouses: WarehouseRow[] }) {
+  if (n.blocked || !n.equipmentId || n.free.length === 0) return null;
+  const own = warehouseFor(warehouses, n.state);
+  const [first, ...rest] = [...n.free].sort((a, b) => Number(a.warehouseId === own?.id) - Number(b.warehouseId === own?.id) || Number(b.free >= n.missing) - Number(a.free >= n.missing));
+  const count = Math.min(n.missing, first!.free);
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+      <BringOver
+        id={`bring-${n.needId}`}
+        trigger={t('Bring {n} over from {warehouse}', { n: count, warehouse: first!.warehouse })}
+        title={t('{equipment} from another warehouse', { equipment: n.equipment })}
+        equipmentId={n.equipmentId}
+        orderId={n.orderId}
+        from={[first!, ...rest]}
+        to={warehouses}
+        toFirst={own && own.id !== first!.warehouseId ? own.id : 'SITE'}
+        toCustomer
+        quantity={count}
+      />
+      {t('Free: {places}', { places: n.free.map((f) => t('{free} at {warehouse}', { free: f.free, warehouse: f.warehouse })).join(t(', ')) })}
+    </div>
   );
 }
 
@@ -58,20 +87,7 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
   const [needs, open, counts] = await Promise.all([listOpenNeeds(ctx), listPurchaseOrders(ctx, 'OPEN'), purchasingCounts(ctx)]);
   const catalogue = tab === 'needs' && needs.some((n) => n.blocked === 'UNLINKED') ? await listEquipment(ctx.db) : [];
   const canTick = needs.some((n) => !n.blocked);
-  // What is on the shelves of the goods that wait: nobody should order what is already there. The CRM keeps free stock
-  // for the jobs by itself, so what still shows here is what it leaves to a person: stock at a warehouse that serves
-  // another state than the job's, or at a second warehouse.
-  const onShelf = new Map<string, string[]>();
-  if (tab === 'needs' && needs.some((n) => n.equipmentId)) {
-    for (const w of await listStock(ctx)) {
-      if (!w.warehouse.isActive) continue;
-      const place = w.warehouse.state ? t('{warehouse} (serves {state})', { warehouse: w.warehouse.name, state: w.warehouse.state }) : w.warehouse.name;
-      for (const item of w.items) if (item.free > 0) onShelf.set(item.equipmentId, [...(onShelf.get(item.equipmentId) ?? []), t('{free} at {warehouse}', { free: item.free, warehouse: place })]);
-    }
-  }
-  // Free stock that jobs wait for and the CRM would keep for them: there after a step that did not get that far, and
-  // for stock and jobs from before it kept stock by itself.
-  const toKeep = tab === 'needs' && needs.length > 0 ? await stockToKeep(ctx.db) : { jobs: 0, units: 0 };
+  const warehouses = tab === 'needs' && needs.some((n) => n.free.length > 0) ? await listWarehouses(ctx.db) : [];
   const done = tab === 'done' ? await listPurchaseOrders(ctx, 'DONE') : [];
 
   return (
@@ -80,7 +96,7 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
         title={t('Purchasing')}
         description={t('What the jobs still need ordered, and the orders placed with suppliers. A purchase order is entered once it has been placed; goods are marked here when they arrive. A job’s electrician and installation date can be booked once everything it needs is here.')}
         actions={
-          <LinkButton href="/ops/purchasing/new" variant="primary" size="sm">
+          <LinkButton href="/ops/purchasing/new" variant="primary">
             {t('Enter a purchase order')}
           </LinkButton>
         }
@@ -93,19 +109,6 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
           { key: 'done', label: t('Finished'), href: '/ops/purchasing?tab=done' },
         ]}
       />
-
-      {tab === 'needs' && toKeep.units > 0 && (
-        <div className="mb-4">
-          <Alert tone="green" title={t('Stock is free for jobs that wait')}>
-            <p>{t('{units} of what is listed below are free in stock and not kept for a job yet. Keep them, and only what stock does not cover is left to order.', { units: toKeep.units })}</p>
-            <div className="mt-2">
-              <ActionButton action={keepFreeStockAction} variant="primary" size="sm" saysOnPage>
-                {t('Keep free stock for the jobs that wait')}
-              </ActionButton>
-            </div>
-          </Alert>
-        </div>
-      )}
 
       {tab === 'needs' && (
         <Card>
@@ -130,14 +133,7 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
                     <RecordCell href={`/ops/orders/${n.orderId}?tab=goods#equipment`} name={n.customerName} code={n.orderNo} />
                     <Td>
                       <div className={n.blocked ? 'text-slate-500' : 'text-slate-900'}>{n.equipment}</div>
-                      {n.equipmentId && onShelf.has(n.equipmentId) && (
-                        <div className="text-xs font-medium text-emerald-700">
-                          {t('Free in stock: {places}', { places: onShelf.get(n.equipmentId)!.join(t(', ')) })}{' '}
-                          <Link href={`/ops/orders/${n.orderId}?tab=goods#equipment`} className="underline">
-                            {t('Take them on the job’s page')}
-                          </Link>
-                        </div>
-                      )}
+                      <FreeElsewhere need={n} warehouses={warehouses} />
                       {n.blocked === 'CHECK' && (
                         <div className="text-xs text-amber-700">
                           {rich(t('To tick it, first <a>check the job’s list against the quote</a>.'), {

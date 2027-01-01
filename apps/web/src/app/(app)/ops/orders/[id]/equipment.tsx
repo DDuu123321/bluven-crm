@@ -5,20 +5,20 @@ import {
   LINE_KIND_LABEL,
   STOCK_REASON_LABEL,
   differenceWords,
-  lineKey,
-  supplyLabel,
+  keepFreeStock,
+  warehouseFor,
   type AcceptedReading,
   type EquipmentRow,
+  type FreeAt,
   type JobLine,
   type JobSupplyView,
-  type ListCheckReason,
   type OperationsView,
   type QuoteDifference,
   type WarehouseRow,
 } from '@bluven/core';
 import { retell, rich, t } from '#i18n';
-import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
-import { JobLineList, JobPurchaseOrders, SupplyBadge, SupplyLines } from '@/components/operations';
+import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, MENU_ITEM, Modal, MoreMenu, SubmitButton } from '@/components/client';
+import { GoodsRows, SupplyBadge, WorkAndFees } from '@/components/job-goods';
 import { Alert, Card, CardBody, CardHeader, Input, Label, LinkButton, Select, Textarea } from '@/components/ui';
 import { fmtDate, sentences } from '@/lib/fmt';
 import {
@@ -26,6 +26,7 @@ import {
   applyQuoteDifferenceAction,
   changeJobLineAction,
   heldGoodsOutAction,
+  letStockBeKeptAction,
   markListCheckedAction,
   markListNotCheckedAction,
   removeJobLineAction,
@@ -35,23 +36,20 @@ import {
   unlinkJobLineAction,
 } from '../../actions';
 import { MatchLine, catalogueOptions } from '../../catalogue';
+import { BringOver } from '../../transfers';
 
-/** What is free of one item at a warehouse in use. */
-export interface FreeAt {
-  warehouseId: string;
-  warehouse: string;
-  /** The state whose jobs the warehouse serves. Empty: jobs anywhere. */
-  state: string;
-  free: number;
-}
-
-/** For each item: what is free of it at each warehouse in use. */
+/** For each item: where it is free, at the warehouses in use. */
 export type FreeStock = Map<string, FreeAt[]>;
 
-/** What the assistant made of the quote, in a sentence. */
+/** What the list was made from, in a sentence: the reading of the quote, its design in Pylon, or both. */
 export function readingWords(reading: AcceptedReading | null): string {
   if (!reading) return t('The quote has not been read.');
-  if (reading.status === 'READ') return t('The assistant read the quote {date}. It can be wrong: the quote is the record.', { date: fmtDate(reading.readAt) });
+  if (reading.status === 'READ') {
+    if (!reading.readAt) return t('The equipment is as the design in Pylon has it. The quote itself has not been read: work and fees may be missing.');
+    return reading.design.length > 0
+      ? t('The equipment is as the design in Pylon has it. The rest is what the assistant read from the quote {date}, which can be wrong: the quote is the record.', { date: fmtDate(reading.readAt) })
+      : t('The assistant read the quote {date}. It can be wrong: the quote is the record.', { date: fmtDate(reading.readAt) });
+  }
   if (reading.status === 'NO_FILE') return t('There was no quote on file to read.');
   if (reading.status === 'NOT_A_QUOTE') return t('The file on record as the quote did not look like one, so nothing was taken from it.');
   return reading.notes ? t('The quote could not be read: {reason}', { reason: retell(reading.notes) }) : t('The quote could not be read.');
@@ -76,137 +74,6 @@ export function AssistantNotes({ notes, className }: { notes: string; className?
   );
 }
 
-/**
- * Where goods come from: so many another way, and the rest from stock as far as there is any.
- * What is free in stock is kept for the job by the CRM itself, so there is nothing to fill in for
- * it. Ticking the box hands that to the person: the two fields under it then say how many come
- * from stock and where, and the CRM leaves the line alone.
- */
-function SupplyFields({
-  id,
-  warehouses,
-  free,
-  line,
-}: {
-  id: string;
-  warehouses: WarehouseRow[];
-  /** What is free of the item at each warehouse. Null while the item is still to be chosen. */
-  free: FreeAt[] | null;
-  line: JobLine | null;
-}) {
-  const options = [...warehouses];
-  // A warehouse that was switched off stays a choice on the line that takes from it.
-  if (line?.stockWarehouseId && !options.some((w) => w.id === line.stockWarehouseId)) options.push({ id: line.stockWarehouseId, name: t('{stockWarehouse} (switched off)', { stockWarehouse: line.stockWarehouse ?? t('Warehouse') }), state: '', isActive: false });
-  const freeAt = (warehouseId: string): string => {
-    if (!free) return '';
-    const n = free.find((f) => f.warehouseId === warehouseId)?.free ?? 0;
-    const mine = line && line.stockWarehouseId === warehouseId ? line.fromStock : 0;
-    return mine > 0 ? ` ${t('({n} free, besides the {mine} this job takes)', { n, mine })}` : ` ${t('({n} free)', { n })}`;
-  };
-  return (
-    <div className="space-y-4">
-      <div>
-        <Label htmlFor={`${id}-other`}>{t('Of them supplied another way')}</Label>
-        <Input id={`${id}-other`} name="otherSupply" defaultValue={line?.otherSupply ?? 0} required inputMode="numeric" />
-        <p className="mt-1 text-xs text-slate-500">{t('The electrician brings them, the customer has them, or they come with another item. Nothing is ordered for them.')}</p>
-        <FieldError name="otherSupply" />
-      </div>
-      {/* The box, its label, the words and the fields are siblings: the fields show while the box is ticked. */}
-      <div className="rounded-lg border border-slate-200 px-3 py-2.5">
-        <p className="mb-1.5 text-xs font-medium text-slate-600">{t('From stock')}</p>
-        <input type="checkbox" id={`${id}-by-hand`} name="stockByHand" defaultChecked={line?.stockByHand ?? false} className="peer mr-2 size-4 rounded border-slate-300 align-middle accent-brand-600" />
-        <label htmlFor={`${id}-by-hand`} className="align-middle text-sm text-slate-700">
-          {t('I decide what comes from stock')}
-        </label>
-        <p className="mt-1.5 text-xs text-slate-500 peer-checked:hidden">
-          {line && line.fromStock > 0
-            ? t('What is free in stock is kept for this job by itself. Kept now: {fromStock} at {warehouse}.', { fromStock: line.fromStock, warehouse: line.stockWarehouse ?? t('Warehouse') })
-            : t('What is free in stock is kept for this job by itself, the job accepted first before the others. Only what stock does not cover is left to order.')}
-        </p>
-        <div className="mt-3 hidden gap-3 peer-checked:grid sm:grid-cols-[9rem_1fr]">
-          <div>
-            <Label htmlFor={`${id}-stock`}>{t('Of them from stock')}</Label>
-            <Input id={`${id}-stock`} name="fromStock" defaultValue={line?.fromStock ?? 0} required inputMode="numeric" />
-            {line && line.lost > 0 && <p className="mt-1 text-xs text-slate-500">{t('{lost} written off: that many more can come from stock, to replace them.', { lost: line.lost })}</p>}
-            <FieldError name="fromStock" />
-          </div>
-          <div>
-            <Label htmlFor={`${id}-warehouse`}>{t('Taken at')}</Label>
-            {options.length === 0 ? (
-              <p className="mt-2 text-sm text-slate-600">
-                {rich(t('No warehouse is on the list yet. <a>Add one</a> to take goods from stock.'), {
-                  a: (text) => (
-                    <Link href="/ops/purchasing/stock" className="font-medium text-brand-700 hover:underline">
-                      {text}
-                    </Link>
-                  ),
-                })}
-              </p>
-            ) : (
-              <Select id={`${id}-warehouse`} name="stockWarehouseId" defaultValue={line?.stockWarehouseId ?? ''}>
-                <option value="">{t('Only when some come from stock')}</option>
-                {options.map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {w.name}
-                    {freeAt(w.id)}
-                  </option>
-                ))}
-              </Select>
-            )}
-            <FieldError name="stockWarehouseId" />
-          </div>
-          <p className="text-xs text-slate-500 sm:col-span-2">{t('The CRM leaves this line as you set it: it neither keeps more stock for it nor takes any back.')}</p>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/**
- * Why the list is to be checked, and what to look for: the alert opens with it. `below`: what the
- * page shows under the alert, differences from the quote, lines in doubt, or both. The words point
- * to them, and name differences only where there are some.
- */
-function checkWords(reason: ListCheckReason | null, fromQuote: boolean, below: { differences: boolean; doubts: boolean }): string {
-  const any = below.differences || below.doubts;
-  const points = any ? t('Go through the points below.') : '';
-  if (reason === 'WRITTEN') return sentences(t('It was taken from the quote the customer accepted. Make sure every item is right, matched to the catalogue where it is goods, and says where it comes from.'), points);
-  if (reason === 'DIFFERS') {
-    return sentences(t('The quote reads differently from this list.'), below.differences ? t('Go through the differences below.') : below.doubts ? t('Go through the points below.') : t('Make sure it says what the quote says.'));
-  }
-  if (reason === 'ACCEPTED_AGAIN') return sentences(t('The order was accepted again with a later submission, and this list was made for an earlier one. Make sure it says what the new submission’s quote says.'), below.differences ? t('The differences are below.') : points);
-  // A list marked before the reason was kept.
-  if (fromQuote) return sentences(t('It was taken from the quote the customer accepted, or the quote reads differently from it. Make sure every item is right, matched to the catalogue where it is goods, and says where it comes from.'), points);
-  return any ? t('The quote reads differently from this list. Go through the differences below.') : t('Make sure it says what the quote the customer accepted says.');
-}
-
-/**
- * What Not this entry does to a line that something was ordered or taken from stock for. Nothing to
- * ask about for any other, nor for one of which some arrived on site or left a warehouse for the
- * job: that line stays its entry, and the click is told why.
- */
-function notThisEntryWords(l: JobLine, supply: JobSupplyView): string | undefined {
-  if (l.ordered === 0 && l.fromStock === 0) return undefined;
-  const onSite = supply.purchaseOrders.some((po) => po.lines.some((pl) => pl.equipmentId === l.equipmentId && pl.arrivedPlace === 'SITE'));
-  const goneOut = supply.goneOut.some((g) => g.equipmentId === l.equipmentId);
-  if (onSite || goneOut) return undefined;
-  return sentences(
-    t('Not {name} after all?', { name: l.name }),
-    l.ordered > 0 ? t('What was ordered for this job as {name} stays on its purchase order and comes in for stock.', { name: l.name }) : '',
-    l.fromStock > 0 ? t('What it took from stock is free again.') : '',
-    l.source === 'QUOTE' ? t('The line stays with the quote’s words, to be matched again.') : t('The line stays on the list, to be matched again.'),
-  );
-}
-
-/**
- * A matched line's own words, beside the entry's name: the quote's, for a line written from it, or
- * the words it was listed as, for one operations put on. Empty where they are the entry's name.
- */
-function ownWords(l: JobLine): string {
-  if (!l.text || lineKey(l.text) === lineKey(l.name)) return '';
-  return l.source === 'QUOTE' ? t(', from “{text}” on the quote', { text: l.text }) : t(', listed as “{text}”', { text: l.text });
-}
-
 function FormButtons({ label, pending }: { label: string; pending?: string }) {
   return (
     <>
@@ -220,10 +87,216 @@ function FormButtons({ label, pending }: { label: string; pending?: string }) {
 }
 
 /**
- * What the customer bought: everything on the quote they accepted, goods, work on site and fees.
- * Operations keeps the list while the job is being arranged: the goods are ordered, taken from
- * stock or come another way, and the electrician and the date wait until they are all here.
- * Afterwards it is there to read.
+ * Who says what a line takes from stock. What is free is kept for the job by the CRM itself, so
+ * nothing is to be filled in for it. A person who wants it otherwise takes the second choice, and
+ * then says how many come from stock and where; the CRM leaves the line alone from then on.
+ */
+function FromStock({ line, warehouses, free }: { line: JobLine; warehouses: WarehouseRow[]; free: FreeAt[] }) {
+  const id = `line-${line.id}`;
+  const options = [...warehouses];
+  // A warehouse that was switched off stays a choice on the line that takes from it.
+  if (line.stockWarehouseId && !options.some((w) => w.id === line.stockWarehouseId)) options.push({ id: line.stockWarehouseId, name: t('{stockWarehouse} (switched off)', { stockWarehouse: line.stockWarehouse ?? t('Warehouse') }), states: [], isActive: false });
+  const freeAt = (warehouseId: string): string => {
+    const n = free.find((f) => f.warehouseId === warehouseId)?.free ?? 0;
+    const mine = line.stockWarehouseId === warehouseId ? line.fromStock : 0;
+    return mine > 0 ? t('({n} free, besides the {mine} this job takes)', { n, mine }) : t('({n} free)', { n });
+  };
+  // The choices, their labels and the fields are siblings: the fields show while the second choice is taken.
+  return (
+    <fieldset>
+      <legend className="mb-1.5 text-xs font-medium text-slate-600">{t('From stock')}</legend>
+      <input type="radio" id={`${id}-by-itself`} name="stockByHand" value="" defaultChecked={!line.stockByHand} className="mr-2 size-4 align-middle accent-brand-600" />
+      <label htmlFor={`${id}-by-itself`} className="align-middle text-sm text-slate-700">
+        {t('What is free is kept for this job by itself')}
+      </label>
+      <br />
+      <input type="radio" id={`${id}-by-hand`} name="stockByHand" value="on" defaultChecked={line.stockByHand} className="peer mt-1.5 mr-2 size-4 align-middle accent-brand-600" />
+      <label htmlFor={`${id}-by-hand`} className="align-middle text-sm text-slate-700">
+        {t('I say how many, and from which warehouse')}
+      </label>
+      <div className="mt-3 hidden gap-3 pl-6 peer-checked:grid sm:grid-cols-[7rem_1fr]">
+        <div>
+          <Label htmlFor={`${id}-stock`}>{t('How many')}</Label>
+          <Input id={`${id}-stock`} name="fromStock" defaultValue={line.fromStock} required inputMode="numeric" />
+          {line.lost > 0 && <p className="mt-1 text-xs text-slate-500">{t('{lost} written off: that many more can come from stock, to replace them.', { lost: line.lost })}</p>}
+          <FieldError name="fromStock" />
+        </div>
+        <div>
+          <Label htmlFor={`${id}-warehouse`}>{t('Warehouse')}</Label>
+          {options.length === 0 ? (
+            <p className="mt-2 text-sm text-slate-600">
+              {rich(t('No warehouse is on the list yet. <a>Add one</a> to take goods from stock.'), {
+                a: (text) => (
+                  <Link href="/ops/purchasing/stock" className="font-medium text-brand-700 hover:underline">
+                    {text}
+                  </Link>
+                ),
+              })}
+            </p>
+          ) : (
+            <Select id={`${id}-warehouse`} name="stockWarehouseId" defaultValue={line.stockWarehouseId ?? ''}>
+              <option value="">{t('Only when some come from stock')}</option>
+              {options.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.name} {freeAt(w.id)}
+                </option>
+              ))}
+            </Select>
+          )}
+          <FieldError name="stockWarehouseId" />
+        </div>
+      </div>
+    </fieldset>
+  );
+}
+
+/** Changes a line: what it is, where it is not in the catalogue, how many, and where they come from. */
+function ChangeLine({ orderId, line: l, warehouses, free }: { orderId: string; line: JobLine; warehouses: WarehouseRow[]; free: FreeAt[] }) {
+  return (
+    <Modal trigger={t('Change')} title={l.name} size="sm" triggerClassName={MENU_ITEM}>
+      {/* Keyed by what the line is: once it has changed, by this form or by itself, the window starts from the new numbers. */}
+      <ActionForm key={[l.kind, l.text, l.quantity, l.fromStock, l.stockWarehouseId, l.otherSupply, l.stockByHand].join('|')} action={changeJobLineAction.bind(null, orderId, l.id)} keepValues className="space-y-4">
+        {!l.equipmentId && (
+          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+            <div>
+              <Label htmlFor={`line-kind-${l.id}`}>{t('What it is')}</Label>
+              <Select id={`line-kind-${l.id}`} name="kind" defaultValue={l.kind}>
+                {LINE_KINDS.map((k) => (
+                  <option key={k} value={k}>
+                    {t(LINE_KIND_LABEL[k])}
+                  </option>
+                ))}
+              </Select>
+              <FieldError name="kind" />
+            </div>
+            {l.source === 'QUOTE' ? (
+              // The quote's words pair the line with the quote, so they stay as they are.
+              <div>
+                <p className="mb-1 text-xs font-medium text-slate-600">{t('Description')}</p>
+                <p className="text-sm break-words text-slate-900">{l.text}</p>
+                <p className="mt-1 text-xs text-slate-500">{t('A line from the quote keeps the quote’s words.')}</p>
+              </div>
+            ) : (
+              <div>
+                <Label htmlFor={`line-text-${l.id}`}>{t('Description')}</Label>
+                <Input id={`line-text-${l.id}`} name="text" defaultValue={l.text} required />
+                <FieldError name="text" />
+              </div>
+            )}
+          </div>
+        )}
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div>
+            <Label htmlFor={`line-quantity-${l.id}`}>{t('How many the job needs')}</Label>
+            <Input id={`line-quantity-${l.id}`} name="quantity" defaultValue={l.quantity} required inputMode="numeric" />
+            <FieldError name="quantity" />
+          </div>
+          {l.kind === 'GOODS' && (
+            <div>
+              <Label htmlFor={`line-other-${l.id}`}>{t('Of them come another way')}</Label>
+              <Input id={`line-other-${l.id}`} name="otherSupply" defaultValue={l.otherSupply} required inputMode="numeric" />
+              <p className="mt-1 text-xs text-slate-500">{t('The electrician brings them, or the customer has them. Nothing is ordered for them.')}</p>
+              <FieldError name="otherSupply" />
+            </div>
+          )}
+        </div>
+        {l.kind === 'GOODS' && l.equipmentId && <FromStock line={l} warehouses={warehouses} free={free} />}
+        <FormButtons label={t('Save')} />
+      </ActionForm>
+    </Modal>
+  );
+}
+
+/**
+ * What Not this entry does to a line that something was ordered or taken from stock for. Nothing to
+ * ask about for any other, nor for one of which some are with the customer or left a warehouse for
+ * the job: that line stays its entry, and the click is told why.
+ */
+function notThisEntryWords(l: JobLine, supply: JobSupplyView): string | undefined {
+  if (l.ordered === 0 && l.fromStock === 0) return undefined;
+  const goneOut = supply.goneOut.some((g) => g.equipmentId === l.equipmentId);
+  if (l.onSite > 0 || goneOut) return undefined;
+  return sentences(
+    t('Not {name} after all?', { name: l.name }),
+    l.ordered > 0 ? t('What was ordered for this job as {name} stays on its purchase order and comes in for stock.', { name: l.name }) : '',
+    l.fromStock > 0 ? t('What it took from stock is free again.') : '',
+    l.source === 'QUOTE' ? t('The line stays with the quote’s words, to be matched again.') : t('The line stays on the list, to be matched again.'),
+  );
+}
+
+/** Part of what a warehouse holds for a line went to the customer ahead of the rest, or is damaged or lost. */
+function HeldGoodsOut({ orderId, held: h, reason, several }: { orderId: string; held: JobSupplyView['held'][number]; reason: 'SENT' | 'LOST'; /** Another warehouse holds some of it too, so the button says which one is meant. */ several: boolean }) {
+  const sent = reason === 'SENT';
+  const id = `${sent ? 'sent' : 'lost'}-${h.equipmentId}-${h.warehouseId}`;
+  const words = { equipment: h.equipment, warehouse: h.warehouse };
+  const label = sent ? t('Some went to the customer already') : t('Damaged or lost');
+  return (
+    <Modal
+      trigger={several ? t('{label} ({warehouse})', { label, warehouse: h.warehouse }) : label}
+      title={sent ? t('{equipment}: went to the customer', words) : t('{equipment} damaged or lost', words)}
+      size="sm"
+      triggerClassName={MENU_ITEM}
+      description={
+        sent
+          ? t('For a part that went ahead from {warehouse}. When everything is there, use Delivered instead.', words)
+          : t('They come off the shelf at {warehouse}, and the job needs that many again.', words)
+      }
+    >
+      <ActionForm action={heldGoodsOutAction.bind(null, orderId)} className="space-y-4">
+        <input type="hidden" name="equipmentId" value={h.equipmentId} />
+        <input type="hidden" name="warehouseId" value={h.warehouseId} />
+        <input type="hidden" name="reason" value={reason} />
+        <div>
+          <Label htmlFor={id}>{t('How many')}</Label>
+          <Input id={id} name="quantity" defaultValue={sent ? h.quantity : 1} required inputMode="numeric" />
+          <FieldError name="quantity" />
+        </div>
+        <div>
+          <Label htmlFor={`${id}-note`} optional={sent}>
+            {sent ? t('Note') : t('What happened?')}
+          </Label>
+          {sent ? <Input id={`${id}-note`} name="note" /> : <Textarea id={`${id}-note`} name="note" rows={2} required />}
+          <FieldError name="note" />
+        </div>
+        <FormButtons label={sent ? t('They are with the customer') : t('Write them off')} />
+      </ActionForm>
+    </Modal>
+  );
+}
+
+/** What the quote and the list say differently, each with the button that makes the list say what the quote says. */
+function Differences({ orderId, differences }: { orderId: string; differences: QuoteDifference[] }) {
+  if (differences.length === 0) return null;
+  return (
+    <div>
+      <p className="text-sm font-medium text-slate-900">{t('Where the quote reads differently')}</p>
+      <ul className="mt-2 space-y-2">
+        {differences.map((d) => (
+          <li key={d.key} className="flex flex-wrap items-center justify-between gap-2 text-sm text-slate-700">
+            <span className="min-w-0">{differenceWords(d)}</span>
+            <ActionButton action={applyQuoteDifferenceAction.bind(null, orderId, d.key)} size="sm" confirm={d.type === 'TAKE_OFF' ? t('Take {name} off this job’s list?', { name: d.name }) : undefined}>
+              {d.type === 'ADD' ? t('Add to the list') : d.type === 'TAKE_OFF' ? t('Take off') : t('Set to {to}', { to: d.to })}
+            </ActionButton>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-2 text-xs text-slate-500">{t('Leave it as it is where the list is right.')}</p>
+    </div>
+  );
+}
+
+/** Why the list is to be checked. */
+function checkWords(supply: JobSupplyView): string {
+  if (supply.checkReason === 'DIFFERS') return t('The quote reads differently from this list.');
+  if (supply.checkReason === 'ACCEPTED_AGAIN') return t('Sales pushed the order again, and this list was made for the submission before.');
+  return supply.lines.some((l) => l.source === 'QUOTE') ? t('The list was written from the quote the customer accepted.') : t('The list is to say what the quote the customer accepted says.');
+}
+
+/**
+ * The goods of a job: each with how many it needs, where they are, and the one step that is next
+ * with it. What is free in stock is kept for the job by itself, so a step is there only for what is
+ * missing: bring it over from another warehouse, or order it. Operations keeps the list while the
+ * job is being arranged. Afterwards it is there to read.
  */
 export function JobListCard({
   orderId,
@@ -234,7 +307,6 @@ export function JobListCard({
   freeStock,
   jobState,
   quote,
-  reader,
   legacyStock,
 }: {
   orderId: string;
@@ -249,186 +321,184 @@ export function JobListCard({
   jobState: string;
   /** The reading of the quote operations accepted, and where it and the list differ: lines in doubt as well, while the list is to be checked. */
   quote: { reading: AcceptedReading | null; differences: QuoteDifference[] };
-  /** The button that has the quote read, where the assistant reads quotes. */
-  reader?: ReactNode;
   /** What was noted about stock on a job from before its goods were listed here. */
   legacyStock: string;
 }) {
   const { supply } = view;
   const listed = new Set(supply.lines.flatMap((l) => (l.equipmentId ? [l.equipmentId] : [])));
   const toAdd = catalogue.filter((e) => !listed.has(e.id));
-  const missing = supply.lines.some((l) => l.missing > 0);
-  const fromQuote = supply.lines.some((l) => l.source === 'QUOTE');
-  // Where the quote and the list differ, and apart from them, lines in doubt: the page asks for
-  // those only while the list is to be checked.
-  const differences = quote.differences.flatMap((d) => (d.type === 'UNSURE' ? [] : [d]));
-  const unsure = quote.differences.flatMap((d) => (d.type === 'UNSURE' ? [d] : []));
-  const notes = readingNotes(quote.reading);
+  const short = supply.lines.filter((l) => l.missing > 0 && l.equipmentId);
   const checking = canChange && supply.checkDue;
+  const freeOf = (l: JobLine): FreeAt[] => (l.equipmentId ? (freeStock.get(l.equipmentId) ?? []) : []);
   const freeWords = (equipmentId: string): string => {
-    const at = (freeStock.get(equipmentId) ?? []).filter((f) => f.free > 0);
+    const at = freeStock.get(equipmentId) ?? [];
     return at.length === 0 ? '' : ` ${t('(free: {places})', { places: at.map((f) => t('{free} at {warehouse}', { free: f.free, warehouse: f.warehouse })).join(t(', ')) })}`;
   };
 
-  /** A warehouse by name, saying which state's jobs it serves where that is not this job's. */
-  const place = (f: FreeAt): string => (f.state && f.state !== jobState ? t('{warehouse} (serves {state})', { warehouse: f.warehouse, state: f.state }) : f.warehouse);
-
   /**
-   * Under a line of goods: that a person decides what it takes from stock, where one does, and,
-   * while the line still wants units, what is free of it on the shelves. What is free is kept
-   * for the job by the CRM itself once the list is checked, so the buttons are for what it
-   * leaves to a person: a warehouse that serves another state, a second warehouse, a line set
-   * by hand. Saying that nothing is free is as much use as a button: it is why the line has to
-   * be ordered.
+   * What is missing of a line: taken from a warehouse that serves the job, which only happens where
+   * a person decides what comes from stock, brought over from another that has it free, or ordered.
+   * The warehouse to take it from is the one the CRM itself would keep it at.
    */
-  const stockOf = (l: JobLine): ReactNode => {
-    if (l.kind !== 'GOODS' || !l.equipmentId) return null;
-    const byHand = l.stockByHand ? <p className="mt-1 text-xs text-slate-500">{t('Set by hand: the CRM keeps no stock for this line by itself.')}</p> : null;
-    if (l.missing <= 0) return byHand;
-    if (warehouses.length === 0) {
-      return (
-        <p className="mt-1 text-xs text-slate-500">
-          {rich(t('No warehouse is on the list yet. <a>Add one</a> to take goods from stock.'), {
-            a: (text) => (
-              <Link href="/ops/purchasing/stock" className="font-medium text-brand-700 hover:underline">
-                {text}
-              </Link>
-            ),
-          })}
-        </p>
-      );
-    }
-    const free = (freeStock.get(l.equipmentId) ?? []).filter((f) => f.free > 0);
-    if (free.length === 0) {
-      return (
-        <>
-          {byHand}
-          <p className="mt-1 text-xs text-slate-500">
-            {t('None free in stock.')}{' '}
-            <Link href="/ops/purchasing/stock" className="font-medium text-brand-700 hover:underline">
-              {t('See the stock')}
-            </Link>
-          </p>
-        </>
-      );
-    }
-    const freeWordsOf = t('Free in stock: {places}', { places: free.map((f) => t('{free} at {warehouse}', { free: f.free, warehouse: place(f) })).join(t(', ')) });
-    // While the list is to be checked nothing is kept yet: checking it is the step that keeps what is free, at a
-    // warehouse that serves this job.
-    if (supply.checkDue && !l.stockByHand) {
-      return (
-        <p className="mt-1 text-xs font-medium text-emerald-700">
-          {freeWordsOf}
-          {free.some((f) => !f.state || f.state === jobState) && <span className="font-normal text-slate-500"> {t('Kept for this job once the list is checked.')}</span>}
-        </p>
-      );
-    }
-    // A line takes from one warehouse: once it does, more comes from the same one.
-    const open = l.fromStock > 0 && l.stockWarehouseId ? free.filter((f) => f.warehouseId === l.stockWarehouseId) : free;
+  const supplyIt = (l: JobLine): ReactNode => {
+    if (l.missing <= 0 || supply.checkDue) return null;
+    const own = (l.stockWarehouseId && warehouses.find((w) => w.id === l.stockWarehouseId)) || warehouseFor(warehouses, jobState);
+    const free = freeOf(l);
+    const equipmentId = l.equipmentId ?? '';
+    const [shelf] = keepFreeStock(
+      [{ lineId: l.id, orderId, equipmentId, missing: l.missing, warehouseId: l.stockWarehouseId, state: jobState }],
+      free.map((f) => ({ equipmentId, warehouseId: f.warehouseId, states: warehouses.find((w) => w.id === f.warehouseId)?.states ?? [], free: f.free })),
+    );
+    const here = free.find((f) => f.warehouseId === shelf?.warehouseId);
+    // A warehouse that covers the whole of it first.
+    const from = [...free.filter((f) => f.free >= l.missing), ...free.filter((f) => f.free < l.missing)];
+    const first = here ? undefined : from[0];
+    const n = Math.min(l.missing, (here ?? first)?.free ?? 0);
     return (
       <>
-        {byHand}
-        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
-          <span className="text-xs font-medium text-emerald-700">{freeWordsOf}</span>
-          {open.map((f) => {
-            const n = Math.min(l.missing, f.free);
-            return (
-              <ActionButton key={f.warehouseId} action={takeFromStockAction.bind(null, orderId, l.id, f.warehouseId, String(n))} size="sm">
-                {t('Take {n} from {warehouse}', { n, warehouse: f.warehouse })}
-              </ActionButton>
-            );
-          })}
-          {open.length === 0 && <span className="text-xs text-slate-500">{t('This line takes from {warehouse}. Use Change to take from another warehouse.', { warehouse: l.stockWarehouse ?? t('Warehouse') })}</span>}
-        </div>
+        {here && (
+          <ActionButton action={takeFromStockAction.bind(null, orderId, l.id, here.warehouseId, String(n))} size="sm" variant="primary">
+            {t('Take {n} from {warehouse}', { n, warehouse: here.warehouse })}
+          </ActionButton>
+        )}
+        {first && (
+          <BringOver
+            id={`bring-${l.id}`}
+            trigger={t('Bring {n} over from {warehouse}', { n, warehouse: first.warehouse })}
+            title={t('{equipment} from another warehouse', { equipment: l.name })}
+            equipmentId={l.equipmentId!}
+            orderId={orderId}
+            from={from}
+            to={warehouses}
+            toFirst={own?.id ?? 'SITE'}
+            toCustomer
+            quantity={n}
+          />
+        )}
+        <LinkButton href={`/ops/purchasing/new?need=${l.id}`} size="sm" variant={here || first ? 'secondary' : 'primary'}>
+          {t('Order {n}', { n: l.missing })}
+        </LinkButton>
       </>
     );
   };
 
-  const lineActions = (l: JobLine) => (
-    <span className="flex items-center gap-2 whitespace-nowrap">
-      <Modal trigger={t('Change')} title={l.name} size="sm" variant="link">
-        {/* Keyed by what the line is: once it has changed, by this form or by itself, the window starts from the new numbers. */}
-        <ActionForm key={[l.kind, l.text, l.quantity, l.fromStock, l.stockWarehouseId, l.otherSupply, l.stockByHand].join('|')} action={changeJobLineAction.bind(null, orderId, l.id)} keepValues className="space-y-4">
-          {!l.equipmentId && (
-            <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
-              <div>
-                <Label htmlFor={`line-kind-${l.id}`}>{t('What it is')}</Label>
-                <Select id={`line-kind-${l.id}`} name="kind" defaultValue={l.kind}>
-                  {LINE_KINDS.map((k) => (
-                    <option key={k} value={k}>
-                      {t(LINE_KIND_LABEL[k])}
-                    </option>
-                  ))}
-                </Select>
-                <FieldError name="kind" />
-              </div>
-              {l.source === 'QUOTE' ? (
-                // The quote's words pair the line with the quote, so they stay as they are.
-                <div>
-                  <p className="mb-1 text-xs font-medium text-slate-600">{t('Description')}</p>
-                  <p className="break-words text-sm text-slate-900">{l.text}</p>
-                  <p className="mt-1 text-xs text-slate-500">{t('A line from the quote keeps the quote’s words.')}</p>
-                </div>
-              ) : (
-                <div>
-                  <Label htmlFor={`line-text-${l.id}`}>{t('Description')}</Label>
-                  <Input id={`line-text-${l.id}`} name="text" defaultValue={l.text} required />
-                  <FieldError name="text" />
-                </div>
-              )}
+  const lineMenu = (l: JobLine): ReactNode => {
+    const held = l.equipmentId ? supply.held.filter((h) => h.equipmentId === l.equipmentId) : [];
+    return (
+      <MoreMenu quiet label={t('More on {name}', { name: l.name })}>
+        <ChangeLine orderId={orderId} line={l} warehouses={warehouses} free={freeOf(l)} />
+        {l.stockByHand && (
+          <ActionButton inMenu action={letStockBeKeptAction.bind(null, orderId, l.id)}>
+            {t('Keep stock by itself again')}
+          </ActionButton>
+        )}
+        {l.equipmentId && (
+          <ActionButton inMenu action={unlinkJobLineAction.bind(null, orderId, l.id)} confirm={notThisEntryWords(l, supply)}>
+            {t('Not this entry')}
+          </ActionButton>
+        )}
+        {held.map((h) => (
+          <HeldGoodsOut key={`sent-${h.warehouseId}`} orderId={orderId} held={h} reason="SENT" several={held.length > 1} />
+        ))}
+        {held.map((h) => (
+          <HeldGoodsOut key={`lost-${h.warehouseId}`} orderId={orderId} held={h} reason="LOST" several={held.length > 1} />
+        ))}
+        <ActionButton
+          inMenu="danger"
+          action={removeJobLineAction.bind(null, orderId, l.id)}
+          confirm={l.ordered > 0 ? t('Take {name} off this job’s list? What was ordered for this job stays on its purchase order and comes in for stock.', { name: l.name }) : t('Take {name} off this job’s list?', { name: l.name })}
+        >
+          {t('Remove')}
+        </ActionButton>
+      </MoreMenu>
+    );
+  };
+
+  /**
+   * Under where the units are: what is to do about the line, and while nothing can be ordered yet,
+   * where more of it is free. That a person decides what comes from stock is said where the line is
+   * short: there it is why free stock is not kept by itself.
+   */
+  const under = (l: JobLine): ReactNode => {
+    const free = checking && l.missing > 0 ? freeOf(l) : [];
+    const byHand = l.stockByHand && l.missing > 0;
+    const next = l.equipmentId ? supplyIt(l) : <MatchLine orderId={orderId} lineId={l.id} text={l.text} entries={toAdd} more={freeWords} variant="primary" />;
+    if (!next && !byHand && free.length === 0) return null;
+    return (
+      <div className="pl-3.5">
+        {free.length > 0 && <p className="mt-1 text-xs text-slate-500">{t('Free: {places}', { places: free.map((f) => t('{free} at {warehouse}', { free: f.free, warehouse: f.warehouse })).join(t(', ')) })}</p>}
+        {byHand && <p className="mt-1 text-xs text-slate-500">{t('What comes from stock was set by hand, so nothing is kept by itself.')}</p>}
+        {next && <div className="mt-2 flex flex-wrap items-center gap-2">{next}</div>}
+      </div>
+    );
+  };
+
+  const addMenu = canChange && (
+    <MoreMenu label={t('Add an item')} size="sm">
+      {toAdd.length > 0 && (
+        <Modal trigger={t('Goods from the catalogue')} title={t('Add goods from the catalogue')} size="sm" triggerClassName={MENU_ITEM}>
+          <ActionForm action={setJobEquipmentAction.bind(null, orderId)} className="space-y-4">
+            <div>
+              <Label htmlFor="line-equipment">{t('Goods')}</Label>
+              <Select id="line-equipment" name="equipmentId" defaultValue="" required>
+                <option value="">{t('Choose from the catalogue')}</option>
+                {catalogueOptions(toAdd, freeWords)}
+              </Select>
+              <FieldError name="equipmentId" />
             </div>
-          )}
+            <div>
+              <Label htmlFor="line-quantity">{t('How many')}</Label>
+              <Input id="line-quantity" name="quantity" required inputMode="numeric" />
+              <FieldError name="quantity" />
+            </div>
+            <FormButtons label={t('Add to this job')} pending={t('Adding…')} />
+          </ActionForm>
+        </Modal>
+      )}
+      <Modal trigger={t('Work, a fee or other goods')} title={t('Add to this job’s list')} triggerClassName={MENU_ITEM} description={t('For what is on the quote and is not in the catalogue: work on site, a fee, or goods to be matched to the catalogue later.')}>
+        <ActionForm action={addJobLineAction.bind(null, orderId)} className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+            <div>
+              <Label htmlFor="line-kind">{t('What it is')}</Label>
+              <Select id="line-kind" name="kind" defaultValue="WORK">
+                <option value="WORK">{t(LINE_KIND_LABEL.WORK)}</option>
+                <option value="FEE">{t(LINE_KIND_LABEL.FEE)}</option>
+                <option value="GOODS">{t('Goods not in the catalogue')}</option>
+              </Select>
+              <FieldError name="kind" />
+            </div>
+            <div>
+              <Label htmlFor="line-text">{t('Description')}</Label>
+              <Input id="line-text" name="text" required placeholder={t('As on the quote, for example: Backup circuit')} />
+              <FieldError name="text" />
+            </div>
+          </div>
           <div>
-            <Label htmlFor={`line-quantity-${l.id}`}>{t('How many')}</Label>
-            <Input id={`line-quantity-${l.id}`} name="quantity" defaultValue={l.quantity} required inputMode="numeric" />
+            <Label htmlFor="line-count">{t('How many')}</Label>
+            <Input id="line-count" name="quantity" defaultValue={1} required inputMode="numeric" />
             <FieldError name="quantity" />
           </div>
-          {l.kind === 'GOODS' &&
-            (l.equipmentId ? (
-              <SupplyFields id={`line-${l.id}`} warehouses={warehouses} free={freeStock.get(l.equipmentId) ?? []} line={l} />
-            ) : (
-              <div>
-                <Label htmlFor={`line-other-${l.id}`}>{t('Of them supplied another way')}</Label>
-                <Input id={`line-other-${l.id}`} name="otherSupply" defaultValue={l.otherSupply} required inputMode="numeric" />
-                <p className="mt-1 text-xs text-slate-500">{t('To order it or take it from stock, match it to the catalogue first.')}</p>
-                <FieldError name="otherSupply" />
-              </div>
-            ))}
-          <FormButtons label={t('Save')} />
-          {l.equipmentId && (
-            <div className="flex flex-wrap items-center gap-x-2 border-t border-slate-100 pt-3 text-xs text-slate-500">
-              <span>
-                {t('Matched to {name} in the catalogue{value}.', { name: l.name, value: ownWords(l) })}
-              </span>
-              <ActionButton action={unlinkJobLineAction.bind(null, orderId, l.id)} variant="link" size="sm" confirm={notThisEntryWords(l, supply)}>
-                {t('Not this entry')}
-              </ActionButton>
-            </div>
-          )}
+          <FormButtons label={t('Add to this job')} pending={t('Adding…')} />
         </ActionForm>
       </Modal>
-      {l.kind === 'GOODS' && !l.equipmentId && <MatchLine orderId={orderId} lineId={l.id} text={l.text} entries={toAdd} more={freeWords} />}
-      <ActionButton
-        action={removeJobLineAction.bind(null, orderId, l.id)}
-        variant="link-danger"
-        size="sm"
-        confirm={l.ordered > 0 ? t('Take {name} off this job’s list? What was ordered for this job stays on its purchase order and comes in for stock.', { name: l.name }) : t('Take {name} off this job’s list?', { name: l.name })}
-      >
-        {t('Remove')}
-      </ActionButton>
-    </span>
+    </MoreMenu>
   );
 
   return (
     <Card id="equipment">
       <CardHeader
-        title={t('What the customer bought')}
-        description={
-          canChange
-            ? t('Everything on the quote the customer accepted: goods, work on site and fees. What is free in stock is kept for the job by itself; the rest is ordered, or comes another way. The electrician and the installation date are booked once all the goods are here.')
-            : t('Everything on the quote the customer accepted, and how the goods came.')
+        title={t('What this job needs')}
+        actions={
+          <>
+            {supply.tracked && !supply.closed && supply.lines.length > 0 && <SupplyBadge supply={supply} />}
+            {canChange && !supply.checkDue && short.length > 1 && (
+              <LinkButton href={`/ops/purchasing/new?order=${orderId}`} size="sm">
+                {t('Order all that is missing')}
+              </LinkButton>
+            )}
+            {addMenu}
+          </>
         }
-        actions={supply.tracked && !supply.closed ? <SupplyBadge state={supply.state} label={supplyLabel(supply.supply)} /> : undefined}
       />
       {!supply.tracked && (
         <CardBody className="text-sm text-slate-600">
@@ -438,15 +508,12 @@ export function JobListCard({
       )}
 
       {checking && (
-        <div className="border-b border-slate-100 px-5 py-3">
+        <div className="border-b border-slate-100 px-5 py-4">
           <Alert tone="violet" title={t('Check this list against the quote')}>
-            <p>
-              {sentences(checkWords(supply.checkReason, fromQuote, { differences: differences.length > 0, doubts: unsure.length > 0 }), t('Nothing is ordered or kept from stock for this job, and nobody is booked, until it is checked.'))}
-            </p>
-            <AssistantNotes notes={notes} className="mt-2" />
-            <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
+            <p>{sentences(checkWords(supply), t('See that every item and number is right. Nothing is ordered for this job, and nobody is booked, until it is checked.'))}</p>
+            <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-2">
               <ActionButton action={markListCheckedAction.bind(null, orderId)} variant="primary" size="sm">
-                {t('Mark the list as checked')}
+                {t('The list is right')}
               </ActionButton>
               {(quote.reading?.documentIds ?? []).map((documentId, i) => (
                 <a key={documentId} href={`/api/documents/${documentId}`} target="_blank" rel="noreferrer" className="text-sm font-medium text-brand-700 hover:underline">
@@ -455,253 +522,110 @@ export function JobListCard({
               ))}
             </div>
           </Alert>
-        </div>
-      )}
-
-      {canChange && differences.length > 0 && (
-        <div className="border-b border-slate-100 px-5 py-3">
-          <p className="text-sm font-medium text-slate-900">{t('Where the quote and the list differ')}</p>
-          <ul className="mt-2 space-y-2">
-            {differences.map((d) => (
-              <li key={d.key} className="flex flex-wrap items-center justify-between gap-2 text-sm text-slate-700">
-                <span className="min-w-0">{differenceWords(d)}</span>
-                <ActionButton action={applyQuoteDifferenceAction.bind(null, orderId, d.key)} size="sm" confirm={d.type === 'TAKE_OFF' ? t('Take {name} off this job’s list?', { name: d.name }) : undefined}>
-                  {d.type === 'ADD' ? t('Add to the list') : d.type === 'SET' ? t('Set to {to}', { to: d.to }) : t('Take off')}
-                </ActionButton>
-              </li>
-            ))}
-          </ul>
-          <p className="mt-2 text-xs text-slate-500">{t('Leave a difference as it is where the list is right, for example goods the electrician brings. Marking the list as checked settles it.')}</p>
-        </div>
-      )}
-
-      {canChange && unsure.length > 0 && (
-        <div className="border-b border-slate-100 px-5 py-3">
-          <p className="text-sm font-medium text-slate-900">{t('Where the quote is not clear')}</p>
-          <ul className="mt-2 space-y-2">
-            {unsure.map((d) => (
-              <li key={d.key} className="flex flex-wrap items-center justify-between gap-2 text-sm text-slate-700">
-                <span className="min-w-0">{differenceWords(d)}</span>
-                <ActionButton action={applyQuoteDifferenceAction.bind(null, orderId, d.key)} size="sm">
-                  {t('Set to {to}', { to: d.to })}
-                </ActionButton>
-              </li>
-            ))}
-          </ul>
-          <p className="mt-2 text-xs text-slate-500">{t('Leave it as it is where one line covers the others. Marking the list as checked settles it.')}</p>
-        </div>
-      )}
-
-      {!canChange ? (
-        supply.tracked && <SupplyLines supply={supply} linked />
-      ) : (
-        <>
-          {supply.lines.length > 0 && <JobLineList lines={supply.lines} actions={lineActions} below={stockOf} />}
-          <CardBody className="space-y-3">
-            {supply.tracked && supply.lines.length === 0 && (
-              <p className="text-sm text-slate-600">{t('Nothing is listed yet. Put everything on the quote here: the goods, work such as a backup circuit, and fees such as freight.')}</p>
-            )}
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-              {catalogue.length === 0 ? (
-                <p className="text-sm text-slate-600">
-                  {rich(t('The catalogue is empty. <a>Add what you order first</a>.'), {
-              a: (text) => (
-                <Link href="/ops/purchasing/equipment" className="font-medium text-brand-700 hover:underline">
-                  {text}
-                </Link>
-              ),
-            })}
-                </p>
-              ) : (
-                toAdd.length > 0 && (
-                  <Modal trigger={t('Add goods')} title={t('Add goods from the catalogue')} variant={supply.lines.length === 0 ? 'primary' : 'secondary'}>
-                    <ActionForm action={setJobEquipmentAction.bind(null, orderId)} className="space-y-4">
-                      <div>
-                        <Label htmlFor="line-equipment">{t('Goods')}</Label>
-                        <Select id="line-equipment" name="equipmentId" defaultValue="" required>
-                          <option value="">{t('Choose from the catalogue')}</option>
-                          {catalogueOptions(toAdd, freeWords)}
-                        </Select>
-                        <FieldError name="equipmentId" />
-                      </div>
-                      <div>
-                        <Label htmlFor="line-quantity">{t('How many')}</Label>
-                        <Input id="line-quantity" name="quantity" required inputMode="numeric" />
-                        <FieldError name="quantity" />
-                      </div>
-                      <SupplyFields id="line-new" warehouses={warehouses} free={null} line={null} />
-                      <FormButtons label={t('Add to this job')} pending={t('Adding…')} />
-                    </ActionForm>
-                  </Modal>
-                )
-              )}
-              <Modal trigger={t('Add work, a fee or other goods')} title={t('Add to this job’s list')} description={t('For what is on the quote and is not in the catalogue: work on site, a fee, or goods to be matched to the catalogue later.')}>
-                <ActionForm action={addJobLineAction.bind(null, orderId)} className="space-y-4">
-                  <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
-                    <div>
-                      <Label htmlFor="line-kind">{t('What it is')}</Label>
-                      <Select id="line-kind" name="kind" defaultValue="WORK">
-                        <option value="WORK">{t(LINE_KIND_LABEL.WORK)}</option>
-                        <option value="FEE">{t(LINE_KIND_LABEL.FEE)}</option>
-                        <option value="GOODS">{t('Goods not in the catalogue')}</option>
-                      </Select>
-                      <FieldError name="kind" />
-                    </div>
-                    <div>
-                      <Label htmlFor="line-text">{t('Description')}</Label>
-                      <Input id="line-text" name="text" required placeholder={t('As on the quote, for example: Backup circuit')} />
-                      <FieldError name="text" />
-                    </div>
-                  </div>
-                  <div>
-                    <Label htmlFor="line-count">{t('How many')}</Label>
-                    <Input id="line-count" name="quantity" defaultValue={1} required inputMode="numeric" />
-                    <FieldError name="quantity" />
-                  </div>
-                  <FormButtons label={t('Add to this job')} pending={t('Adding…')} />
-                </ActionForm>
-              </Modal>
-              {missing && !supply.checkDue && (
-                <LinkButton href={`/ops/purchasing/new?order=${orderId}`} variant="primary" size="sm">
-                  {t('Enter a purchase order for this job')}
-                </LinkButton>
-              )}
-              <Link href="/ops/purchasing" className="text-sm font-medium text-brand-700 hover:underline">
-                {t('Purchasing')}
-              </Link>
+          {quote.differences.length > 0 && (
+            <div className="mt-4">
+              <Differences orderId={orderId} differences={quote.differences} />
             </div>
-            <JobPurchaseOrders purchaseOrders={supply.purchaseOrders} linked className="border-t border-slate-100 pt-3" />
-          </CardBody>
-        </>
+          )}
+        </div>
       )}
 
-      {supply.held.length > 0 && (
-        <CardBody className="space-y-2 border-t border-slate-100">
-          <p className="text-sm font-medium text-slate-900">{t('Held for this job at a warehouse')}</p>
-          <ul className="space-y-1.5">
-            {supply.held.map((h) => (
-              <li key={`${h.equipmentId}|${h.warehouseId}`} className="flex flex-wrap items-center justify-between gap-2 text-sm text-slate-700">
-                <span className="min-w-0">
-                  {t('{quantity} × {equipment} at {warehouse}', { quantity: h.quantity, equipment: h.equipment, warehouse: h.warehouse })}
-                </span>
-                {canChange && (
-                  <span className="flex items-center gap-2 whitespace-nowrap">
-                    <Modal trigger={t('Sent to the site')} title={t('{equipment} sent to the site', { equipment: h.equipment })} size="sm" variant="link" description={t('From {warehouse}: delivered, or picked up by the electrician.', { warehouse: h.warehouse })}>
-                      <ActionForm action={heldGoodsOutAction.bind(null, orderId)} className="space-y-4">
-                        <input type="hidden" name="equipmentId" value={h.equipmentId} />
-                        <input type="hidden" name="warehouseId" value={h.warehouseId} />
-                        <input type="hidden" name="reason" value="SENT" />
-                        <div>
-                          <Label htmlFor={`sent-${h.equipmentId}-${h.warehouseId}`}>{t('How many')}</Label>
-                          <Input id={`sent-${h.equipmentId}-${h.warehouseId}`} name="quantity" defaultValue={h.quantity} required inputMode="numeric" />
-                          <FieldError name="quantity" />
-                        </div>
-                        <div>
-                          <Label htmlFor={`sent-note-${h.equipmentId}-${h.warehouseId}`} optional>
-                            {t('Note')}
-                          </Label>
-                          <Input id={`sent-note-${h.equipmentId}-${h.warehouseId}`} name="note" placeholder={t('For example: went with the delivery on Tuesday')} />
-                          <FieldError name="note" />
-                        </div>
-                        <FormButtons label={t('Sent to the site')} />
-                      </ActionForm>
-                    </Modal>
-                    <Modal
-                      trigger={t('Damaged or lost')}
-                      title={t('{equipment} damaged or lost', { equipment: h.equipment })}
-                      size="sm"
-                      variant="link-danger"
-                      description={t('They come off the shelf at {warehouse}, and the job needs that many again: they are to be ordered or taken from stock once more.', { warehouse: h.warehouse })}
-                    >
-                      <ActionForm action={heldGoodsOutAction.bind(null, orderId)} className="space-y-4">
-                        <input type="hidden" name="equipmentId" value={h.equipmentId} />
-                        <input type="hidden" name="warehouseId" value={h.warehouseId} />
-                        <input type="hidden" name="reason" value="LOST" />
-                        <div>
-                          <Label htmlFor={`lost-${h.equipmentId}-${h.warehouseId}`}>{t('How many')}</Label>
-                          <Input id={`lost-${h.equipmentId}-${h.warehouseId}`} name="quantity" defaultValue={1} required inputMode="numeric" />
-                          <FieldError name="quantity" />
-                        </div>
-                        <div>
-                          <Label htmlFor={`lost-note-${h.equipmentId}-${h.warehouseId}`}>{t('What happened?')}</Label>
-                          <Textarea id={`lost-note-${h.equipmentId}-${h.warehouseId}`} name="note" rows={2} required />
-                          <FieldError name="note" />
-                        </div>
-                        <FormButtons label={t('Write them off')} />
-                      </ActionForm>
-                    </Modal>
-                  </span>
-                )}
-              </li>
-            ))}
-          </ul>
-          {canChange && <p className="text-xs text-slate-500">{t('When the job is marked done, what it still holds counts as used, up to what it needs; anything beyond that goes back to free stock.')}</p>}
-        </CardBody>
+      {supply.tracked && supply.lines.length === 0 && (
+        <CardBody className="text-sm text-slate-600">{canChange ? t('Nothing is listed yet. Put everything on the quote here: the goods, work such as a backup circuit, and fees such as freight.') : t('Nothing is listed yet.')}</CardBody>
       )}
+      <GoodsRows supply={supply} ownNames={checking} under={canChange ? under : undefined} menu={canChange ? lineMenu : undefined} />
+      <WorkAndFees supply={supply} open={checking} actions={canChange ? lineMenu : undefined} />
+    </Card>
+  );
+}
 
-      {supply.goneOut.length > 0 && (
-        <CardBody className="space-y-1 border-t border-slate-100 text-sm text-slate-600">
-          <p className="font-medium text-slate-900">{t('Gone out of the warehouses')}</p>
-          <ul className="space-y-1">
-            {supply.goneOut.map((g) => {
-              const lost = g.reason === 'LOST';
-              const words = { quantity: g.quantity, equipment: g.equipment, warehouse: g.warehouse };
-              return (
-                <li key={g.id} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-                  <span className="min-w-0">
-                    {g.note
-                      ? t('{date}: {quantity} × {equipment} from {warehouse}, {label}. {note}', { date: fmtDate(g.at), ...words, label: retell(STOCK_REASON_LABEL[g.reason].toLowerCase()), note: retell(g.note) })
-                      : t('{date}: {quantity} × {equipment} from {warehouse}, {label}', { date: fmtDate(g.at), ...words, label: retell(STOCK_REASON_LABEL[g.reason].toLowerCase()) })}
-                  </span>
-                  {/* What a job used when it was marked done goes back with "done", not entry by entry. */}
-                  {canChange && (lost || g.reason === 'SENT') && (
-                    <ActionButton
-                      action={takeBackGoodsOutAction.bind(null, orderId, g.id)}
-                      variant="link"
-                      size="sm"
-                      saysOnPage
-                      confirm={
-                        lost
-                          ? t('Take this back? The {quantity} × {equipment} are on the shelf at {warehouse} again, held for this job, and the job no longer needs that many again.', words)
-                          : t('Take this back? The {quantity} × {equipment} are on the shelf at {warehouse} again, held for this job.', words)
-                      }
-                    >
-                      {lost ? t('Not lost after all') : t('Not sent to the site after all')}
-                    </ActionButton>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </CardBody>
-      )}
-
-      {supply.tracked && (canChange || quote.reading) && (
-        <CardBody className="space-y-2 border-t border-slate-100">
-          {!supply.checkDue && supply.checked && (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
-              <span>{supply.checked.by ? t('List checked against the quote on {date} by {name}.', { date: fmtDate(supply.checked.at), name: supply.checked.by }) : t('List checked against the quote on {date}.', { date: fmtDate(supply.checked.at) })}</span>
+/** What went out of the warehouses for a job, what the assistant made of its quote, and who checked its list: kept to be looked up, and out of the way until then. */
+export function JobGoodsRecord({
+  orderId,
+  supply,
+  canChange,
+  quote,
+  reader,
+}: {
+  orderId: string;
+  supply: JobSupplyView;
+  canChange: boolean;
+  quote: { reading: AcceptedReading | null; differences: QuoteDifference[] };
+  /** The button that has the quote read, where the assistant reads quotes. */
+  reader?: ReactNode;
+}) {
+  const notes = readingNotes(quote.reading);
+  const checked = !supply.checkDue && supply.checked;
+  // While the list is being checked the differences stand beside it.
+  const differences = canChange && !supply.checkDue ? quote.differences.filter((d) => d.type !== 'UNSURE') : [];
+  const showReading = supply.tracked && (canChange || !!quote.reading);
+  if (!checked && !showReading && supply.goneOut.length === 0) return null;
+  return (
+    <Card>
+      <details className="group">
+        <summary className="cursor-pointer px-5 py-3.5 text-sm font-semibold text-slate-900 hover:text-slate-700">{t('Records of the goods')}</summary>
+        <div className="space-y-4 border-t border-slate-100 px-5 py-4 text-sm text-slate-600">
+          {supply.goneOut.length > 0 && (
+            <div>
+              <p className="font-medium text-slate-900">{t('Gone out of the warehouses')}</p>
+              <ul className="mt-1 space-y-1.5">
+                {supply.goneOut.map((g) => {
+                  const lost = g.reason === 'LOST';
+                  const words = { quantity: g.quantity, equipment: g.equipment, warehouse: g.warehouse };
+                  const said = { date: fmtDate(g.at), ...words, label: retell(STOCK_REASON_LABEL[g.reason].toLowerCase()) };
+                  return (
+                    <li key={g.id} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                      <span className="min-w-0">{g.note ? t('{date}: {quantity} × {equipment} from {warehouse}, {label}. {note}', { ...said, note: retell(g.note) }) : t('{date}: {quantity} × {equipment} from {warehouse}, {label}', said)}</span>
+                      {/* What a job used when it was marked done goes back with "done", not entry by entry. */}
+                      {canChange && (lost || g.reason === 'SENT') && (
+                        <ActionButton
+                          action={takeBackGoodsOutAction.bind(null, orderId, g.id)}
+                          variant="link"
+                          size="sm"
+                          saysOnPage
+                          confirm={
+                            lost
+                              ? t('Take this back? The {quantity} × {equipment} are on the shelf at {warehouse} again, held for this job, and the job no longer needs that many again.', words)
+                              : t('Take this back? The {quantity} × {equipment} are on the shelf at {warehouse} again, held for this job.', words)
+                          }
+                        >
+                          {lost ? t('Not lost after all') : t('Not with the customer after all')}
+                        </ActionButton>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+          {checked && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span>{checked.by ? t('List checked against the quote on {date} by {name}.', { date: fmtDate(checked.at), name: checked.by }) : t('List checked against the quote on {date}.', { date: fmtDate(checked.at) })}</span>
               {canChange && (
                 <ActionButton
                   action={markListNotCheckedAction.bind(null, orderId)}
                   variant="link"
                   size="sm"
                   saysOnPage
-                  confirm={t('Mark the list as not checked after all? Nothing more is ordered or kept from stock for this job, and nobody is booked, until it is checked. What was ordered, kept or booked since stays.')}
+                  confirm={t('Mark the list as not checked after all? Nothing more is ordered for this job, and nobody is booked, until it is checked. What was ordered, kept or booked since stays.')}
                 >
                   {t('Not checked after all')}
                 </ActionButton>
               )}
             </div>
           )}
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-slate-500">
-            <span>{readingWords(quote.reading)}</span>
-            {canChange && reader}
-          </div>
-          {/* While the list is being checked, the notes are in the alert above. */}
-          {!checking && <AssistantNotes notes={notes} className="text-sm text-slate-700" />}
-        </CardBody>
-      )}
+          <Differences orderId={orderId} differences={differences} />
+          {showReading && (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span>{readingWords(quote.reading)}</span>
+                {canChange && reader}
+              </div>
+              <AssistantNotes notes={notes} className="text-slate-700" />
+            </div>
+          )}
+        </div>
+      </details>
     </Card>
   );
 }

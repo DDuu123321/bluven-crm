@@ -42,7 +42,7 @@ export const FOLLOW_UP_RESULTS = [
   'TALKED',
   /** They want the proposal changed. */
   'CHANGES',
-  /** They said yes, and the deposit is still to come. */
+  /** They said yes, and the deposit is still to come. Marking a version as accepted, or filing the signed copy, says the same. */
   'AGREED',
   /** Go on after as many follow-ups as the rules allow. */
   'GO_ON',
@@ -139,6 +139,8 @@ export interface FollowUp {
   thinking: boolean;
   /** They said yes, and the deposit is still to come. */
   accepted: boolean;
+  /** The day they said yes, or their signed copy was filed. Null: they have not, or nobody knows the day. */
+  acceptedOn: Date | null;
   /** Since when they wait for an answer, and how they got in touch. */
   heard: { on: Date; by: 'letter' | 'call' } | null;
   /** The order is worked on again since this day, and nobody has contacted the customer yet. */
@@ -172,7 +174,7 @@ export function followUpOf(f: FollowUpFacts): FollowUp {
   let undecided = 0;
   let times = 0;
   let thinking = false;
-  let saidYes = false;
+  let saidYes: Date | null = null;
   let last: Date | null = null;
   let chosen: Date | null = null;
   let atOnce: Date | null = null;
@@ -263,7 +265,7 @@ export function followUpOf(f: FollowUpFacts): FollowUp {
         contacted(e.day);
         chosen = e.nextOn;
         thinking = e.kind === 'THINKING';
-        if (e.kind === 'THINKING') saidYes = false;
+        if (e.kind === 'THINKING') saidYes = null;
         if (e.kind === 'TALKED') {
           tries = 0;
           undecided = 0;
@@ -277,7 +279,7 @@ export function followUpOf(f: FollowUpFacts): FollowUp {
         times++;
         heard = null;
         chosen = e.nextOn;
-        saidYes = e.kind === 'AGREED';
+        saidYes = e.kind === 'AGREED' ? e.day : null;
         counted = { day: e.day, tried: false, open: false };
         break;
       case 'GO_ON':
@@ -318,7 +320,8 @@ export function followUpOf(f: FollowUpFacts): FollowUp {
     times,
     silentDays: Math.max(0, Math.round((today.getTime() - quietSince.getTime()) / DAY_MS)),
     thinking,
-    accepted: afterProposal && (f.accepted || saidYes),
+    accepted: afterProposal && (f.accepted || !!saidYes),
+    acceptedOn: afterProposal ? saidYes : null,
     heard: waiting,
     againSince,
     chosenOn: waiting ? null : chosen,
@@ -343,7 +346,9 @@ export function followUpWords(f: FollowUp): string {
     return f.tries > 0 ? `${contacted} · no answer yet` : contacted;
   }
   const words = f.accepted
-    ? 'Said yes, waiting for the deposit'
+    ? f.acceptedOn
+      ? `Said yes on ${dateOnly(f.acceptedOn)}`
+      : 'Said yes'
     : f.thinking
       ? 'Still thinking'
       : f.tries === 0 && !f.due

@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { getOrderDocuments, noticeStaysBack, replySubject } from '@bluven/core';
-import { getMailPause, getOrderMail, getOwnMailbox, getOwnSignature, zohoSettings } from '@bluven/integrations';
+import { getMailPause, getOrderMail, getOwnMailbox, getOwnSignature, orderExchanges, templatesForOrder, zohoSettings } from '@bluven/integrations';
 import { pageLanguage, t } from '#i18n';
 import { ActionButton, Modal } from '@/components/client';
 import { EmailList } from '@/components/email-list';
@@ -21,17 +21,19 @@ export async function EmailTab({ o }: { o: OpsOrder }) {
   const noConfirmedAddress = !addresses.some((a) => !a.unconfirmed);
   // While the order is with them, operations write to the customer themselves, from their own mailbox.
   const mailSetUp = !!zohoSettings();
-  const [mailbox, signature] = canWrite && mailSetUp ? await Promise.all([getOwnMailbox(ctx), getOwnSignature(ctx)]) : [null, ''];
+  const [mailbox, signature, templates, exchanges] = canWrite && mailSetUp ? await Promise.all([getOwnMailbox(ctx), getOwnSignature(ctx), templatesForOrder(ctx, order.id), orderExchanges(ctx, order.id)]) : [null, '', [], []];
   const compose: ComposeData | null =
     mailbox && !mailbox.needsReconnect
       ? {
+          about: { kind: 'order', id: order.id },
           send: sendCustomerEmailAction.bind(null, order.id),
           to: addresses.find((a) => !a.unconfirmed)?.email ?? '',
+          exchanges,
           documents: documents.map((d) => ({ id: d.id, fileName: d.fileName, label: t(types.find((type) => type.id === d.typeId)?.label ?? ''), sizeBytes: d.sizeBytes })),
           // The mailbox is only offered while operations may add to the folder, so a file from the computer can always be filed.
           upload: composeUpload(order.id, types),
           signature,
-          templates: [],
+          templates,
         }
       : null;
   return (

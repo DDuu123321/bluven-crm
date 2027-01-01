@@ -108,18 +108,18 @@ describe('address normalisation', () => {
     );
     expect(formatAddress({ addressLine1: '', suburb: '', state: '', postcode: '' })).toBe('');
     // The whole address in the street field, and suburb, state and postcode filled in as well.
-    const vale = { suburb: 'Canning Vale', state: 'WA', postcode: '6155' };
-    for (const line of ['8 Sample Way, Canning Vale Western Australia 6155', '8 Sample Way Canning Vale WA 6155', '8 Sample Way, canning vale, WA', '8 Sample Way, Canning Vale 6155, Australia', '8 Sample Way']) {
-      expect(formatAddress({ addressLine1: line, ...vale })).toBe('8 Sample Way, Canning Vale WA 6155');
+    const vale = { suburb: 'Wattle Vale', state: 'WA', postcode: '6199' };
+    for (const line of ['8 Sample Way, Wattle Vale Western Australia 6199', '8 Sample Way Wattle Vale WA 6199', '8 Sample Way, wattle vale, WA', '8 Sample Way, Wattle Vale 6199, Australia', '8 Sample Way']) {
+      expect(formatAddress({ addressLine1: line, ...vale })).toBe('8 Sample Way, Wattle Vale WA 6199');
     }
     // A street that is named like its suburb, and another suburb, are left alone.
-    expect(formatAddress({ addressLine1: '5 Canning Vale', ...vale })).toBe('5 Canning Vale, Canning Vale WA 6155');
-    expect(formatAddress({ addressLine1: '8 Sample Way, Thornlie WA 6108', ...vale })).toBe('8 Sample Way, Thornlie WA 6108, Canning Vale WA 6155');
+    expect(formatAddress({ addressLine1: '5 Wattle Vale', ...vale })).toBe('5 Wattle Vale, Wattle Vale WA 6199');
+    expect(formatAddress({ addressLine1: '8 Sample Way, Otherton WA 6198', ...vale })).toBe('8 Sample Way, Otherton WA 6198, Wattle Vale WA 6199');
   });
   it('gives an address in two parts for a list that shows it on two lines', () => {
     expect(addressLines({ addressLine1: '12 Sample St', addressLine2: 'Unit 4', suburb: 'Parramatta', state: 'NSW', postcode: '2150' })).toEqual(['12 Sample St, Unit 4', 'Parramatta NSW 2150']);
     // The suburb is not said twice when the street field carries the whole address.
-    expect(addressLines({ addressLine1: '8 Sample Way, Canning Vale WA 6155', suburb: 'Canning Vale', state: 'WA', postcode: '6155' })).toEqual(['8 Sample Way', 'Canning Vale WA 6155']);
+    expect(addressLines({ addressLine1: '8 Sample Way, Wattle Vale WA 6199', suburb: 'Wattle Vale', state: 'WA', postcode: '6199' })).toEqual(['8 Sample Way', 'Wattle Vale WA 6199']);
     // Either part can be missing, and nothing at all gives two empty parts.
     expect(addressLines({ addressLine1: '12 Sample St' })).toEqual(['12 Sample St', '']);
     expect(addressLines({ suburb: 'Ryde', postcode: '2112' })).toEqual(['', 'Ryde 2112']);

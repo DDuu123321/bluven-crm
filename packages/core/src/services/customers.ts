@@ -1,7 +1,7 @@
 // Editing the customer and the property behind an order.
 import { Prisma, type Tx } from '@bluven/db';
 import { inTx, nowOf, type Ctx } from '../context';
-import { AU_STATES, PROPERTY_TYPES, addressKey, can, formatAddress, fullName, isManager, isOrderStaff, normalizeEmail, normalizePhone, orderViewFor } from '../domain';
+import { AU_STATES, PROPERTY_TYPES, addressKey, can, formatAddress, fullName, isManager, isOrderStaff, normalizeEmail, normalizePhone, orderViewFor, propertyAddress, type SiteAddress } from '../domain';
 import { FieldErrors, ForbiddenError, NotFoundError, ValidationError } from '../errors';
 import { newId } from '../ids';
 import { addActivity } from './activity';
@@ -359,8 +359,8 @@ export const SOURCED_PROPERTY_FIELDS = ['nmi', 'retailer', 'phase', 'propertyTyp
 export type SourcedPropertyField = (typeof SOURCED_PROPERTY_FIELDS)[number];
 
 export interface PropertyFieldSource {
-  /** "bill": read from an electricity bill. "summary": suggested from the correspondence and accepted by a person. */
-  source: 'bill' | 'summary';
+  /** "bill": read from an electricity bill. "pylon": as the design in Pylon has it. "summary": suggested from the correspondence and accepted by a person. */
+  source: 'bill' | 'pylon' | 'summary';
   documentId?: string;
   at: string;
 }
@@ -372,7 +372,7 @@ export function readFieldSources(value: unknown): Record<string, PropertyFieldSo
   for (const [field, raw] of Object.entries(value as Record<string, unknown>)) {
     if (typeof raw !== 'object' || raw === null) continue;
     const r = raw as Record<string, unknown>;
-    if ((r.source === 'bill' || r.source === 'summary') && typeof r.at === 'string') {
+    if ((r.source === 'bill' || r.source === 'pylon' || r.source === 'summary') && typeof r.at === 'string') {
       out[field] = { source: r.source, at: r.at, ...(typeof r.documentId === 'string' ? { documentId: r.documentId } : {}) };
     }
   }
@@ -402,6 +402,7 @@ export function cleanSourcedValue(field: SourcedPropertyField, raw: string): str
 
 const SOURCE_PHRASE: Record<PropertyFieldSource['source'], string> = {
   bill: 'filled in from the electricity bill',
+  pylon: 'filled in from Pylon',
   summary: 'taken over from the assistant’s suggestion',
 };
 
@@ -444,9 +445,33 @@ export async function setSourcedPropertyFields(
     summary: `${order.orderNo}: property details ${SOURCE_PHRASE[origin.source]} (${fields.join(', ')})`,
     before: Object.fromEntries(fields.map((f) => [f, property[f]])),
     after: data,
-    meta: { source: 'assistant', via: origin.source, documentId: origin.documentId ?? null },
+    meta: { source: origin.source === 'pylon' ? 'pylon' : 'assistant', via: origin.source, documentId: origin.documentId ?? null },
   });
   return fields;
+}
+
+/**
+ * Writes an address that was read somewhere, and that a person has looked at and confirmed, on
+ * the property. It is theirs from then on, as if they had typed it. Runs inside a transaction
+ * that holds the order lock; the caller decides whether the order may be changed.
+ */
+export async function setConfirmedAddress(tx: Tx, ctx: Ctx, order: Pick<OrderState, 'id' | 'orderNo' | 'customerId' | 'propertyId'>, address: SiteAddress, from: readonly ('pylon' | 'bill')[]): Promise<void> {
+  await lockProperty(tx, order.propertyId);
+  const property = await tx.property.findUniqueOrThrow({ where: { id: order.propertyId } });
+  const change = diff(property as unknown as Record<string, unknown>, propertyAddress(address));
+  if (!change) return;
+  await tx.property.update({ where: { id: property.id }, data: { ...(change.after as Partial<PropertyFields>), addressKey: addressKey({ line1: address.line1, suburb: address.suburb, postcode: address.postcode }) } });
+  const where = from.map((s) => (s === 'pylon' ? 'Pylon' : 'the electricity bill')).join(' and ');
+  await audit(tx, ctx, {
+    action: 'property.update',
+    entityType: 'Property',
+    entityId: property.id,
+    orderId: order.id,
+    customerId: order.customerId,
+    summary: `${order.orderNo}: address confirmed as it is in ${where}`,
+    ...change,
+    meta: { source: from.join('+') },
+  });
 }
 
 /**

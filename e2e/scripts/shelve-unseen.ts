@@ -1,7 +1,7 @@
 // Puts units of an item on a warehouse's shelf behind the CRM's back, the way stock stood there
 // before the CRM kept what is free for the jobs that wait: it is written straight into the
-// record, so that no step of the application has looked at it yet. A test can then see what the
-// purchasing page offers for stock like that.
+// record, so that no step of the application has looked at it yet. A test can then see that the
+// background process finds it (serve-jobs.ts).
 import { loadStockBalances, newId, stockKey } from '@bluven/core';
 import { createDb } from '@bluven/db';
 import { E2E } from '../env';

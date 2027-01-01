@@ -20,7 +20,7 @@ export const CLEARED_TABLES = [
   'Quote', 'Contract', 'Deposit', 'Document', 'BillReading',
   'Activity', 'Task', 'Notification',
   'HandoffPackage', 'QuoteReading', 'OpsJob', 'JobEquipment', 'JobCost', 'OrderPricing', 'Invoice', 'CustomerNotice',
-  'PurchaseOrder', 'PurchaseOrderLine', 'StockMovement',
+  'PurchaseOrder', 'PurchaseOrderLine', 'StockMovement', 'StockTransfer',
   'EmailMessage', 'EmailAttachment', 'ServiceRequest', 'IgnoredSender',
   'AiRun', 'OrderSummary',
 ] as const;
@@ -79,7 +79,7 @@ export async function heldData(db: DbOrTx): Promise<HeldData> {
       (SELECT COUNT(*) FROM "Order" o JOIN "LeadSource" s ON s."id" = o."sourceId" WHERE s."key" = ${SOURCE_KEY.bluven})::int AS "fromWebsite",
       (SELECT COUNT(*) FROM "EmailMessage")::int AS "emails",
       (SELECT COUNT(*) FROM "PurchaseOrder")::int AS "purchaseOrders",
-      (SELECT COUNT(*) FROM "StockMovement")::int AS "stockEntries",
+      ((SELECT COUNT(*) FROM "StockMovement") + (SELECT COUNT(*) FROM "StockTransfer"))::int AS "stockEntries",
       (SELECT COUNT(*) FROM "Invoice")::int AS "invoices",
       (SELECT COUNT(*) FROM "ServiceRequest")::int AS "requests",
       ((SELECT COUNT(*) FROM "Document" WHERE "purgedAt" IS NULL) + (SELECT COUNT(*) FROM "EmailAttachment" WHERE "storageKey" IS NOT NULL))::int AS "files",

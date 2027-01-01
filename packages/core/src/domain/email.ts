@@ -490,6 +490,48 @@ export function fillTemplate<Field extends string = TemplateField>(text: string,
   });
 }
 
+const literally = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** What stands on its own: not a part of a longer word or number, and not a field already. */
+const standing = (value: string): string => `(?<![\\p{L}\\p{N}_{])${literally(value)}(?![\\p{L}\\p{N}_}])`;
+
+/** Where a letter calls somebody by their first name: in a greeting or a thank-you, or set off by a comma. */
+const ADDRESSED = '(?:\\b(?:hi|hello|hey|dear|thanks|thank you|cheers|morning|afternoon|evening),?[ \\t]+|,[ \\t]+)';
+
+/**
+ * The other way round from `fillTemplate`: a letter that was written to somebody, made into a text
+ * for the next customer. What it says about this one becomes the field it would be filled from.
+ * A first name is taken only where somebody is addressed by it, because names such as Will, May or
+ * Bill are words too; `left` says that it still stands somewhere, for the person to look at.
+ * `also` holds other ways a value is written, such as the street without the town.
+ */
+export function toTemplateText(text: string, values: Partial<Record<TemplateField, string>>, also: Partial<Record<TemplateField, string[]>> = {}): { text: string; left: string | null } {
+  let out = text;
+  const put = (field: TemplateField, value: string | undefined) => {
+    if (value && value.trim().length > 1) out = out.replace(new RegExp(standing(value.trim()), 'gu'), `{{${field}}}`);
+  };
+  for (const field of ['address', 'full_name', 'order_no', 'my_name'] as const) for (const value of [values[field], ...(also[field] ?? [])]) put(field, value);
+
+  const first = values.first_name?.trim() ?? '';
+  const mine = values.my_first_name?.trim() ?? '';
+  const lines = out.split('\n');
+  if (mine) {
+    // Signed with the first name: the last lines of the letter, where it stands alone.
+    for (let i = lines.length - 1, seen = 0; i > 0 && seen < 4; i--) {
+      if (!lines[i]!.trim()) continue;
+      seen++;
+      if (lines[i]!.trim() === mine) lines[i] = lines[i]!.replace(mine, '{{my_first_name}}');
+    }
+  }
+  if (first) {
+    const greeting = lines.findIndex((line) => line.trim());
+    out = lines
+      .map((line, i) => (i === greeting && line.length <= 80 ? line.replace(new RegExp(standing(first), 'gu'), '{{first_name}}') : line.replace(new RegExp(`(${ADDRESSED})${standing(first)}(?=[ \\t]*(?:[,.!?;:]|$))`, 'giu'), '$1{{first_name}}')))
+      .join('\n');
+  } else out = lines.join('\n');
+  return { text: out, left: first && new RegExp(standing(first), 'u').test(out) ? first : null };
+}
+
 /** The names in double braces that are not known fields, for telling the person writing a template. */
 export function unknownTemplateFields(text: string, fields: Readonly<Record<string, string>> = TEMPLATE_FIELDS): string[] {
   const found = new Set<string>();

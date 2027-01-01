@@ -396,13 +396,15 @@ export async function getOrderHeader(ctx: Ctx, orderId: string): Promise<OrderHe
 
 const activityInclude = { actor: { select: { name: true } } } satisfies Prisma.ActivityInclude;
 export type TimelineEntry = Prisma.ActivityGetPayload<{ include: typeof activityInclude }>;
+/** How many entries of a timeline are read, the newest first. */
+export const TIMELINE_LIMIT = 300;
 
 /**
  * Timeline of an order, newest first. Finance does not see the timeline. The salesperson does
  * not see operations' side of it: their notes, what they arranged, the files they added and
  * their correspondence with the customer. After-sales does, but for what the job costs.
  */
-export async function getOrderTimeline(ctx: Ctx, orderId: string, limit = 200): Promise<TimelineEntry[]> {
+export async function getOrderTimeline(ctx: Ctx, orderId: string, limit = TIMELINE_LIMIT): Promise<TimelineEntry[]> {
   const { view } = await requireOrderView(ctx.db, ctx, orderId);
   if (view === 'FINANCE') return [];
   return ctx.db.activity.findMany({

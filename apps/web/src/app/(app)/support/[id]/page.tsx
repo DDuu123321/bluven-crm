@@ -19,7 +19,7 @@ import {
   type CustomerCard,
   type RequestDetail,
 } from '@bluven/core';
-import { getOwnSignature, getRequestMail, requestSender, zohoSettings } from '@bluven/integrations';
+import { getOwnSignature, getRequestMail, requestExchanges, requestSender, templatesFor, zohoSettings } from '@bluven/integrations';
 import { pageLanguage, retell, t } from '#i18n';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
 import { NewsAlert } from '@/components/customer-news';
@@ -107,7 +107,7 @@ export default async function RequestPage({ params, searchParams }: { params: Pr
             <>
               {compose && (
                 <Modal trigger={t('Write an email')} title={t('Write to {name}', { name: r.who })} variant="primary" description={t('Sent from {address}.', { address: sender!.from! })}>
-                  <Compose data={compose} idPrefix="request-mail" subject={mail.length > 0 ? replySubject(mail[0]!.subject) : r.subject} />
+                  <Compose data={compose} idPrefix="request-mail" subject={r.subject} />
                 </Modal>
               )}
               {closed ? (
@@ -213,14 +213,22 @@ export default async function RequestPage({ params, searchParams }: { params: Pr
 /** What the form for writing needs: whom to, and the files of the order the request is about. */
 async function composeFor(ctx: Ctx, r: RequestDetail, card: CustomerCard | null): Promise<ComposeData> {
   const opens = !!r.order && !!card?.orders.some((o) => o.id === r.order!.id && o.opens);
-  const [files, mayAdd] = opens ? await Promise.all([getOrderDocuments(ctx, r.order!.id), canAddToFolder(ctx, r.order!.id)]) : [null, false];
+  const [files, mayAdd, signature, exchanges, templates] = await Promise.all([
+    opens ? getOrderDocuments(ctx, r.order!.id) : null,
+    opens ? canAddToFolder(ctx, r.order!.id) : false,
+    getOwnSignature(ctx),
+    requestExchanges(ctx, r.id),
+    templatesFor(ctx, { requestId: r.id }),
+  ]);
   return {
-    signature: await getOwnSignature(ctx),
+    about: { kind: 'request', id: r.id },
+    signature,
     send: sendRequestEmailAction.bind(null, r.id),
     to: r.contact.email || (r.customer?.emails.find((e) => !e.unconfirmed)?.email ?? ''),
+    exchanges,
     documents: (files?.documents ?? []).map((d) => ({ id: d.id, fileName: d.fileName, label: t(files!.types.find((type) => type.id === d.typeId)?.label ?? ''), sizeBytes: d.sizeBytes })),
     upload: files && mayAdd ? composeUpload(r.order!.id, files.types) : null,
-    templates: [],
+    templates,
     noFiles: opens ? undefined : r.order ? t('Files of this order can only be sent by those who work on it.') : t('Files can go with the message once the request is on an order.'),
   };
 }

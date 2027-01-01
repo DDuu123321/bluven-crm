@@ -480,8 +480,8 @@ describe('the stock', () => {
     await expect(need(orderId, panel, 4, 6)).rejects.toMatchObject({ fieldErrors: { fromStock: 'No more can come from stock and another way than the job needs and the 1 written off.' } });
     await need(orderId, panel, 4, 5);
     expect(await state(orderId)).toBe('ARRIVED');
-    expect((await getOperationsView(ops(), orderId))!.items.find((i) => i.key === 'purchase')).toMatchObject({ done: true, detail: 'In stock' });
-    expect((await listOpsJobs(ops(), 'IN_PROGRESS')).find((r) => r.orderId === orderId)).toMatchObject({ supply: 'ARRIVED', supplyLabel: 'In stock' });
+    expect((await getOperationsView(ops(), orderId))!.items.find((i) => i.key === 'purchase')).toMatchObject({ done: true, detail: 'In the warehouse, kept for this job' });
+    expect((await listOpsJobs(ops(), 'IN_PROGRESS')).find((r) => r.orderId === orderId)).toMatchObject({ supply: 'ARRIVED', supplyLabel: 'In the warehouse' });
     expect(await stockAt(store, panel)).toEqual({ onShelf: 9, held: 4, free: 5 });
     // It costs the job five panels: the four it needed, and the one written off.
     expect((await getJobCost(ops(), orderId))!.goods).toEqual([{ name: 'Helio 440 W panel', category: 'PANEL', units: 5, writtenOff: 1, extra: 0, priceCents: 10_000, amountCents: 50_000, priceFixed: false }]);

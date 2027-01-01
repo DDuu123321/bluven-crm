@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { E2E } from '../env';
-import { expectStage, openTab, readMailboxes, sentByCrm, shot, signIn, state, writeMessage } from './helpers';
+import { expectStage, openTab, readMailboxes, sentByCrm, shot, signIn, state, storyLine, writeMessage } from './helpers';
 
 // After the sale: the mailbox customers write to opens requests, after-sales finds the customer
 // and their orders, answers from there, passes on what others have to do, and everybody else sees
@@ -128,7 +128,7 @@ test('after-sales reads the whole order, without what it cost and earned', async
     await expect(page.locator('main')).not.toContainText(money);
   }
   // The conversation is on the order as well.
-  await expect(page.getByText(`Email from Jane Smith: ${SUBJECT}`)).toBeVisible();
+  await expect(storyLine(page, `Email from Jane Smith: ${SUBJECT}`)).toBeVisible();
   const orderId = /ord_\w+/.exec(page.url())![0];
   for (const closed of ['/costs', '/invoices', '/pricing', '/reports/delivery', '/finance', '/ops', '/ops/purchasing', '/ops/installers', '/orders', '/dashboard', '/team', '/audit', '/settings/users', '/settings/email', `/ops/orders/${orderId}`, `/finance/orders/${orderId}`]) {
     expect((await page.goto(closed))!.status(), closed).toBe(404);

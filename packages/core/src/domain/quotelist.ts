@@ -37,6 +37,8 @@ export interface CatalogueEntry {
   id: string;
   name: string;
   isActive: boolean;
+  /** The maker's model number, where it is known. */
+  model?: string;
 }
 
 /** One line of the quote that lists a thing, in its words and with its number. */
@@ -67,6 +69,57 @@ const itemKey = (i: { kind: LineKind; equipmentId: string | null; text: string }
  */
 const nameKey = (text: string): string => lineKey(text).replace(/ /g, '');
 
+/** The words of a name or a wording, as they are looked for in another: "10.0" is one word, and "6kW" is "6kw". */
+const wordsOf = (text: string): string[] => text.normalize('NFKC').toLowerCase().match(/\d+(?:[.,]\d+)+|[\p{L}\p{N}]+/gu) ?? [];
+
+/** The same, with letters and digits apart, so that "6kW" reads as "6 kW" and "SG10" is not found in "SG100". */
+const bitsOf = (text: string): string[] => text.normalize('NFKC').toLowerCase().match(/\p{N}+|\p{L}+/gu) ?? [];
+
+/** Whether the bits stand in the wording one after the other. */
+function standsIn(bits: readonly string[], wording: readonly string[]): boolean {
+  return wording.some((_, i) => i + bits.length <= wording.length && bits.every((b, j) => wording[i + j] === b));
+}
+
+/** "10kW" and "440W" are sizes, not model numbers. */
+const SIZE = /^\d+(w|wp|kw|kwp|kwh|wh|v|vdc|vac|a|ah|mm|m|kg|kva|hz|ph)$/;
+
+/** The model numbers in a text, without what stands between their parts: letters with digits, five signs or more. */
+const codesOf = (text: string): string[] =>
+  text
+    .normalize('NFKC')
+    .toLowerCase()
+    .split(/[\s,;:()[\]/|"“”]+/)
+    .map((w) => w.replace(/[^\p{L}\p{N}]+/gu, ''))
+    .filter((w) => w.length >= 5 && /\p{L}/u.test(w) && /\p{N}/u.test(w) && !SIZE.test(w));
+
+/**
+ * The catalogue entry a wording is: the one whose name it is, or else the one whose name or model
+ * number stands in it, as "SolarMax X 10.0 (10kW)" is "SolarMax X 10.0". The quote's wording often
+ * says more than the catalogue. An entry is looked for this way only when its name says enough: a
+ * number, or three words. Where several fit, the one that says all the others say and more; with
+ * none like that, no entry, and a person says which it is.
+ */
+export function entryFor<T extends CatalogueEntry>(text: string, entries: readonly T[]): T | null {
+  const active = entries.filter((e) => e.isActive);
+  const key = nameKey(text);
+  const same = key ? active.find((e) => nameKey(e.name) === key) : undefined;
+  if (same) return same;
+  const words = new Set(wordsOf(text));
+  const bits = bitsOf(text);
+  const codes = new Set(codesOf(text));
+  const saysEnough = (e: T) => /\p{N}/u.test(e.name) || wordsOf(e.name).length >= 3;
+  const best = (fits: readonly T[]): T | null => {
+    const sorted = [...fits].sort((a, b) => wordsOf(b.name).length - wordsOf(a.name).length);
+    const first = sorted[0];
+    if (!first) return null;
+    const all = new Set(wordsOf(first.name));
+    return sorted.slice(1).every((e) => wordsOf(e.name).length < wordsOf(first.name).length && wordsOf(e.name).every((w) => all.has(w))) ? first : null;
+  };
+  const byName = active.filter((e) => saysEnough(e) && (standsIn(bitsOf(e.name), bits) || (wordsOf(e.name).length > 1 && wordsOf(e.name).every((w) => words.has(w)))));
+  if (byName.length > 0) return best(byName);
+  return best(active.filter((e) => [...codesOf(e.name), ...codesOf(e.model ?? '')].some((c) => codes.has(c))));
+}
+
 const partsOf = (item: MatchedItem): QuotePart[] => item.parts ?? [{ text: item.text, quantity: item.quantity }];
 const sumOf = (parts: readonly QuotePart[]): number => parts.reduce((n, p) => n + p.quantity, 0);
 
@@ -95,19 +148,18 @@ export function quantityOf(parts: readonly QuotePart[]): number {
 }
 
 /**
- * Says which catalogue entry each of the goods is: the entry whose name is the quote's wording,
+ * Says which catalogue entry each of the goods is: the entry the quote's wording is (see entryFor),
  * or else the one the assistant took it for, if it can still be chosen. Lines that are the same
  * entry, or the same kind in the same words, are one thing with its parts (see quantityOf). So are
  * goods the assistant matched on one line and not on another in the same words.
  */
 export function matchQuoteItems(items: readonly QuoteItem[], catalogue: readonly CatalogueEntry[]): MatchedItem[] {
   const active = catalogue.filter((c) => c.isActive);
-  const byName = new Map(active.map((c) => [nameKey(c.name), c]));
   const byId = new Map(active.map((c) => [c.id, c]));
   type Group = { kind: LineKind; equipmentId: string | null; name: string; parts: (QuotePart & { at: number })[] };
   const groups = new Map<string, Group>();
   items.forEach((item, at) => {
-    const entry = item.kind === 'GOODS' ? (byName.get(nameKey(item.text)) ?? (item.catalogueId ? byId.get(item.catalogueId) : undefined)) : undefined;
+    const entry = item.kind === 'GOODS' ? (entryFor(item.text, active) ?? (item.catalogueId ? byId.get(item.catalogueId) : undefined)) : undefined;
     const key = itemKey({ kind: item.kind, equipmentId: entry?.id ?? null, text: item.text });
     const part = { text: item.text, quantity: item.quantity, at };
     const group = groups.get(key);

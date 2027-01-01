@@ -1,9 +1,11 @@
 import { expect, test } from '@playwright/test';
 import { E2E } from '../env';
-import { expectStage, file, folder, messageText, openTab, pdf, png, readMailboxes, sentByCrm, shot, signIn, state, writeMessage } from './helpers';
+import { expectStage, file, folder, messageText, openTab, pdf, png, readMailboxes, sentByCrm, shot, signIn, state, storyLine, timeline, writeMessage } from './helpers';
 
 // E-mail with a customer, against a stand-in for Zoho: connecting a mailbox, writing from an
-// order, the customer's answer arriving with an attachment, and filing that attachment.
+// order, the customer's answer arriving with an attachment, filing that attachment, and writing
+// again: under the letters before, or as an e-mail of its own. A signed copy that comes by e-mail
+// is filed from there, and ends the waiting for an answer.
 test.describe.configure({ mode: 'serial' });
 
 const lead = { externalId: 'mail-1', firstName: 'Mia', lastName: 'Mailer', phone: '0413 222 333', email: 'mia.mailer@example.com', address: '5 Letter Ln', suburb: 'Ryde', state: 'NSW', postcode: '2112', components: ['Solar'] };
@@ -60,6 +62,8 @@ test('writes to the customer from the order, with a file of the order attached',
   await page.getByRole('button', { name: 'Write an email' }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByLabel('To', { exact: true })).toHaveValue(lead.email);
+  // Nothing was exchanged with this customer yet, so there is nothing to go on with.
+  await expect(dialog.getByLabel('Goes on with')).toHaveCount(0);
   // A typo in the address must not send a customer's file to a stranger.
   await dialog.getByLabel('To', { exact: true }).fill('mia.mailer@exmaple.com');
   await dialog.getByLabel('Subject', { exact: true }).fill(SUBJECT);
@@ -85,7 +89,7 @@ test('writes to the customer from the order, with a file of the order attached',
   await dialog.getByLabel('To', { exact: true }).fill(lead.email);
   await dialog.getByRole('button', { name: 'Send' }).click();
   await expect(dialog).toBeHidden();
-  await expect(page.getByText(SUBJECT).first()).toBeVisible();
+  await expect(page.getByText(SUBJECT).filter({ visible: true }).first()).toBeVisible();
   await expect(page.getByText('written in the CRM')).toBeVisible();
   // Writing to the customer is following up: the stage stays where it is.
   await expectStage(page, 'Qualifying');
@@ -196,8 +200,8 @@ test('the customer’s answer arrives with its attachment, which is filed into t
 
   // The timeline carries both messages.
   await openTab(page, 'Overview');
-  await expect(page.getByText(`Email from Mia Mailer: Re: ${SUBJECT}`)).toBeVisible();
-  await expect(page.getByText(`Email to Mia Mailer: ${SUBJECT}`)).toBeVisible();
+  await expect(storyLine(page, `Email from Mia Mailer: Re: ${SUBJECT}`)).toBeVisible();
+  await expect(storyLine(page, `Email to Mia Mailer: ${SUBJECT}`)).toBeVisible();
   await context.close();
 });
 
@@ -247,6 +251,35 @@ test('a reply goes out in the same conversation', async ({ browser }) => {
   // Sent as an answer to the customer's message, so both mail programs keep the thread together.
   expect(sent[1]!.replyTo).not.toBeNull();
   expect(sent[1]).toMatchObject({ to: [lead.email], subject: `Re: ${SUBJECT}` });
+  await context.close();
+});
+
+test('a letter started on the order goes on with the exchange before, unless it is to be a new one', async ({ browser }) => {
+  const { context, page } = await signIn(browser, 'sam');
+  await page.goto(`${orderUrl}?tab=email`);
+  await page.getByRole('button', { name: 'Write an email' }).click();
+  const dialog = page.getByRole('dialog');
+  const goesOn = dialog.getByLabel('Goes on with');
+  // The exchange of the customer is chosen already, with its subject and the address they wrote from.
+  await expect(goesOn.locator('option')).toHaveText([new RegExp(`^Re: ${SUBJECT} · \\d+ \\w+ \\d{4}$`), 'Nothing: start a new e-mail']);
+  await expect(goesOn).not.toHaveValue('');
+  await expect(dialog.getByText('The customer finds it under the e-mails you have exchanged before.')).toBeVisible();
+  await expect(dialog.getByLabel('Subject', { exact: true })).toHaveValue(`Re: ${SUBJECT}`);
+  await expect(dialog.getByLabel('To', { exact: true })).toHaveValue(lead.email);
+  // A new one begins with no subject, and going back to the exchange brings its subject back.
+  await goesOn.selectOption({ label: 'Nothing: start a new e-mail' });
+  await expect(dialog.getByText('The customer gets it as an e-mail of its own.')).toBeVisible();
+  await expect(dialog.getByLabel('Subject', { exact: true })).toHaveValue('');
+  await goesOn.selectOption({ index: 0 });
+  await expect(dialog.getByLabel('Subject', { exact: true })).toHaveValue(`Re: ${SUBJECT}`);
+  await writeMessage(dialog.getByLabel('Message', { exact: true }), 'Hi Mia,\n\nOne more thing: a photo of your meter box would help.\n\nSam');
+  await shot(page, '111-letter-goes-on');
+  await dialog.getByRole('button', { name: 'Send' }).click();
+  await expect(dialog).toBeHidden();
+  const sent = await sentByCrm();
+  expect(sent).toHaveLength(3);
+  // It answers the customer's last message, as the letter sent with "Reply" did: their mail program shows one conversation.
+  expect(sent[2]).toMatchObject({ to: [lead.email], subject: `Re: ${SUBJECT}`, replyTo: sent[1]!.replyTo });
   await context.close();
 });
 
@@ -316,7 +349,13 @@ test('a photo the customer pastes into an answer is seen on the order, opened an
   await openTab(page, 'Documents');
   await expect(folder(page, 'Electricity bill').getByText('IMG_2041.jpg').first()).toBeVisible();
   await openTab(page, 'Overview');
-  await expect(page.getByText('[image: IMG_2041.jpg]', { exact: true })).toBeVisible();
+  const line = storyLine(page, '[image: IMG_2041.jpg]');
+  await expect(line).toBeVisible();
+  // The line shows how the letter begins; the whole of it is one press away.
+  const whole = timeline(page).getByText('[image: IMG_2041.jpg]', { exact: true });
+  await expect(whole).toBeHidden();
+  await line.click();
+  await expect(whole).toBeVisible();
   // Nobody who does not work on the order sees the picture, large or small.
   await openTab(page, 'Email');
   const href = (await message.getByRole('link', { name: 'IMG_2041.jpg' }).first().getAttribute('href'))!;
@@ -374,6 +413,7 @@ test('the owner decides how much of a mailbox is kept, and an address from the w
   await openTab(page, 'Email');
   await page.getByRole('button', { name: 'Write an email' }).click();
   const compose = page.getByRole('dialog');
+  await compose.getByLabel('Goes on with').selectOption({ label: 'Nothing: start a new e-mail' });
   await compose.getByLabel('To', { exact: true }).fill('not.mia@example.net');
   await compose.getByLabel('Subject', { exact: true }).fill('Your contract');
   await writeMessage(compose.getByLabel('Message', { exact: true }), 'Attached.');
@@ -418,12 +458,13 @@ test('a quote version gets its file, goes out by e-mail, and is recorded as sent
   await openTab(page, 'Email');
   await page.getByRole('button', { name: 'Write an email' }).click();
   const compose = page.getByRole('dialog');
+  await compose.getByLabel('Goes on with').selectOption({ label: 'Nothing: start a new e-mail' });
   await compose.getByLabel('Subject', { exact: true }).fill('Your quote');
   await writeMessage(compose.getByLabel('Message', { exact: true }), 'Hi Mia,\n\nYour quote is attached.\n\nSam');
   await compose.getByRole('checkbox', { name: /Quote - Mia Mailer\.pdf/ }).check();
   await compose.getByRole('button', { name: 'Send' }).click();
   await expect(compose).toBeHidden();
-  expect((await sentByCrm()).at(-1)).toMatchObject({ subject: 'Your quote', attachments: ['Quote - Mia Mailer.pdf'] });
+  expect((await sentByCrm()).at(-1)).toMatchObject({ subject: 'Your quote', attachments: ['Quote - Mia Mailer.pdf'], replyTo: null });
   await openTab(page, 'Proposal & deposit');
   await expect(page.getByText('Not sent', { exact: true })).toHaveCount(0);
   await expectStage(page, 'Proposal sent');
@@ -436,6 +477,9 @@ test('a message is written with formatting, and a file from the computer goes wi
   const before = (await sentByCrm()).length;
   await page.getByRole('button', { name: 'Write an email' }).click();
   const compose = page.getByRole('dialog');
+  // Both exchanges are there to go on with, the latest first. This one is a letter of its own again.
+  await expect(compose.getByLabel('Goes on with').locator('option')).toHaveText([/^Re: Your quote · /, new RegExp(`^Re: ${SUBJECT} · `), 'Nothing: start a new e-mail']);
+  await compose.getByLabel('Goes on with').selectOption({ label: 'Nothing: start a new e-mail' });
   await compose.getByLabel('Subject', { exact: true }).fill('What we still need');
   const body = compose.getByLabel('Message', { exact: true });
   await writeMessage(body, 'Hi Mia,\n\nPlease reply by Friday.\n\nThe roof photo\n\nThe meter box\n\nThe details are on our website');
@@ -492,5 +536,45 @@ test('a message is written with formatting, and a file from the computer goes wi
   await page.getByRole('button', { name: 'Write an email' }).click();
   await expect(compose.getByLabel('Message', { exact: true })).toHaveText('');
   await expect(compose.getByRole('checkbox', { name: /Site plan - Mia Mailer\.pdf/ })).not.toBeChecked();
+  // And it goes on with what was sent a moment ago, not with a new e-mail because the last one was.
+  await expect(compose.getByLabel('Subject', { exact: true })).toHaveValue('Re: What we still need');
+  await context.close();
+});
+
+test('the signed copy the customer sends back ends the waiting: from then on only the deposit is to come', async ({ browser }) => {
+  const received = await fetch(`${E2E.zohoUrl}/__test/receive`, {
+    method: 'POST',
+    body: JSON.stringify({ from: lead.email, fromName: 'Mia Mailer', subject: 'Re: Your quote', inReplyToSubject: 'Your quote', html: '<div>Hi Sam,</div><div>Signed and attached.</div>', attachments: [{ name: 'Quote signed.pdf', base64: pdf('quote signed by Mia').toString('base64') }] }),
+  });
+  expect(received.status).toBe(200);
+  expect(readMailboxes()).toMatchObject({ stored: 1, failed: 0 });
+
+  const { context, page } = await signIn(browser, 'sam');
+  await page.goto(orderUrl);
+  // The letter waits to be read, with the ways a follow-up can go beside it.
+  await expectStage(page, 'Proposal sent');
+  const next = page.locator('#next');
+  await expect(next.getByRole('group', { name: 'How it went' })).toBeVisible();
+  await next.getByRole('link', { name: 'Read and answer' }).click();
+
+  const message = page.locator('li').filter({ hasText: 'Signed and attached.' }).first();
+  await message.getByRole('button', { name: 'Signed copy…' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Archive contract' }).click();
+  await expect(dialog).toBeHidden();
+
+  // A signed copy is a yes. Nothing is left to answer: the order says so itself, and has one step, the deposit.
+  await expectStage(page, 'Accepted, deposit due');
+  await openTab(page, 'Overview');
+  await expect(next.getByText(/^The customer said yes on \d+ \w+ \d{4}\.$/)).toBeVisible();
+  await expect(next.getByText(/nobody has answered yet/)).toHaveCount(0);
+  await expect(next.getByRole('group', { name: 'How it went' })).toHaveCount(0);
+  await expect(next.getByRole('link', { name: 'Record the deposit' })).toHaveAttribute('href', /\?tab=deal#deposit$/);
+  await shot(page, '112-signed-copy-deposit-due');
+  await page.goto('/orders');
+  const row = page.getByRole('row').filter({ hasText: 'Mia Mailer' });
+  await expect(row.getByText('Accepted, deposit due', { exact: true })).toBeVisible();
+  await page.goto('/work');
+  await expect(page.locator('#todo').getByRole('listitem').filter({ hasText: 'Mia Mailer' })).toHaveCount(0);
   await context.close();
 });

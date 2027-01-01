@@ -40,6 +40,7 @@ export function ulid(now: number = Date.now()): string {
 
 export type IdPrefix =
   | 'usr'
+  | 'trf'
   | 'ses'
   | 'cus'
   | 'cem'

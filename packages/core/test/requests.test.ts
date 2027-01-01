@@ -236,7 +236,7 @@ describe('the list of customers', () => {
     for (const who of [w.sam, w.manager]) expect((await first(who, c.miaId)).status).toMatchObject({ key: 'PROPOSAL_SENT', label: 'Proposal sent', holder: 'CUSTOMER' });
     // A job everybody may open reads the same for all of them, on the customer's page and in the list.
     const said = await Promise.all([sue, w.ops, w.sam, w.manager].map(async (who) => (await first(who, c.janeId)).status));
-    expect(said[0]).toMatchObject({ key: 'LIST_TO_CHECK', label: 'List to check', holder: 'OPERATIONS' });
+    expect(said[0]).toMatchObject({ key: 'TO_ORDER', label: 'Not ordered yet', holder: 'OPERATIONS' });
     for (const status of said) expect(status).toEqual(said[0]);
     const [row] = (await listCustomers(as(sue, w.clock), { view: 'all', q: 'jane' })).rows;
     expect(row!.orders[0]!.status).toEqual(said[0]);

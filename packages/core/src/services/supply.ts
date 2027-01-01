@@ -52,7 +52,8 @@ export interface JobLine extends SupplyNeed {
 
 /**
  * The lines of each of the given jobs, in the order they were put on. A job with nothing listed
- * has no entry. Units on purchase orders count for the job they were ordered for.
+ * has no entry. Units on purchase orders count for the job they were ordered for, and so do units
+ * that are brought over from another warehouse for it.
  */
 export async function jobLines(db: DbOrTx, orderIds: readonly string[]): Promise<Map<string, JobLine[]>> {
   const out = new Map<string, JobLine[]>();
@@ -79,23 +80,37 @@ export async function jobLines(db: DbOrTx, orderIds: readonly string[]): Promise
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
   });
   if (rows.length === 0) return out;
-  const lines = await db.purchaseOrderLine.findMany({ where: { orderId: { in: ids } }, select: { orderId: true, equipmentId: true, quantity: true, arrivedOn: true } });
-  const lost = await db.stockMovement.findMany({ where: { orderId: { in: ids }, reason: 'LOST' }, select: { orderId: true, equipmentId: true, quantity: true } });
-  const sums = new Map<string, { ordered: number; arrived: number; lost: number }>();
+  const ordered = await db.purchaseOrderLine.findMany({ where: { orderId: { in: ids } }, select: { orderId: true, equipmentId: true, quantity: true, arrivedOn: true, arrivedPlace: true } });
+  const transfers = await db.stockTransfer.findMany({ where: { orderId: { in: ids } }, select: { orderId: true, equipmentId: true, quantity: true, arrivedOn: true, toWarehouseId: true } });
+  const gone = await db.stockMovement.groupBy({ by: ['orderId', 'equipmentId', 'reason'], where: { orderId: { in: ids }, reason: { in: ['LOST', 'SENT', 'USED'] } }, _sum: { quantity: true } });
+  type Sums = Pick<SupplyNeed, 'ordered' | 'arrived' | 'lost' | 'onSite'>;
+  const nothing: Sums = { ordered: 0, arrived: 0, lost: 0, onSite: 0 };
+  const sums = new Map<string, Sums>();
   const sum = (key: string) => {
     let s = sums.get(key);
-    if (!s) sums.set(key, (s = { ordered: 0, arrived: 0, lost: 0 }));
+    if (!s) sums.set(key, (s = { ...nothing }));
     return s;
   };
-  for (const l of lines) {
+  const coming = [
+    ...ordered.map((l) => ({ ...l, atSite: l.arrivedPlace === 'SITE' })),
+    ...transfers.map((t) => ({ ...t, atSite: !t.toWarehouseId })),
+  ];
+  for (const l of coming) {
     const s = sum(`${l.orderId}|${l.equipmentId}`);
     s.ordered += l.quantity;
-    if (l.arrivedOn) s.arrived += l.quantity;
+    if (!l.arrivedOn) continue;
+    s.arrived += l.quantity;
+    if (l.atSite) s.onSite += l.quantity;
   }
-  for (const m of lost) sum(`${m.orderId}|${m.equipmentId}`).lost -= m.quantity;
+  // What left a warehouse for the job went to the customer, unless it was damaged or lost.
+  for (const m of gone) {
+    const s = sum(`${m.orderId}|${m.equipmentId}`);
+    if (m.reason === 'LOST') s.lost -= m._sum.quantity ?? 0;
+    else s.onSite -= m._sum.quantity ?? 0;
+  }
   for (const r of rows) {
     const kind = kindOf(r.kind);
-    const s = kind === 'GOODS' && r.equipmentId ? (sums.get(`${r.orderId}|${r.equipmentId}`) ?? { ordered: 0, arrived: 0, lost: 0 }) : { ordered: 0, arrived: 0, lost: 0 };
+    const s = (kind === 'GOODS' && r.equipmentId && sums.get(`${r.orderId}|${r.equipmentId}`)) || nothing;
     const need: SupplyNeed = { quantity: r.quantity, fromStock: r.fromStock, otherSupply: r.otherSupply, ...s };
     const list = out.get(r.orderId) ?? [];
     list.push({
@@ -131,30 +146,42 @@ export async function jobSupplies(db: DbOrTx, orderIds: readonly string[]): Prom
   return new Map(ids.map((id) => [id, { lines: lines.get(id) ?? [], supply: jobSupplyOf(lines.get(id) ?? [], due.get(id) ?? false) }]));
 }
 
-/** What is known of the deliveries a job still waits for: the days their suppliers named, and the orders that have none. */
+/** What is known of the goods a job still waits for, from suppliers and from our other warehouses: the days they are expected on, and the orders that have none. */
 export interface GoodsAwaited {
   /** The earliest and the latest day a delivery that has not come is expected on. Null: none of them has a day. */
   firstExpectedOn: Date | null;
   lastExpectedOn: Date | null;
   /** The day of the earliest order that has not come and has no day from the supplier. Null: every one has a day. */
   undatedSince: Date | null;
+  /** All of it goes straight to the customer. False: some of it comes to a warehouse first, or nobody has said where it goes. */
+  toCustomer: boolean;
+  /** All of it comes from a warehouse of ours: no supplier is waited for. */
+  fromOurs: boolean;
 }
 
-/** The deliveries each of the given jobs still waits for. A job that waits for none is not in the result. */
+/** The goods each of the given jobs still waits for. A job that waits for none is not in the result. */
 export async function goodsAwaited(db: DbOrTx, orderIds: readonly string[]): Promise<Map<string, GoodsAwaited>> {
   const ids = [...new Set(orderIds)];
   const out = new Map<string, GoodsAwaited>();
   if (ids.length === 0) return out;
-  const lines = await db.purchaseOrderLine.findMany({ where: { orderId: { in: ids }, arrivedOn: null }, select: { orderId: true, purchaseOrder: { select: { orderedOn: true, expectedOn: true } } } });
+  const lines = await db.purchaseOrderLine.findMany({ where: { orderId: { in: ids }, arrivedOn: null }, select: { orderId: true, purchaseOrder: { select: { orderedOn: true, expectedOn: true, shipTo: true } } } });
+  const transfers = await db.stockTransfer.findMany({ where: { orderId: { in: ids }, arrivedOn: null }, select: { orderId: true, expectedOn: true, toWarehouseId: true } });
   const earlier = (a: Date | null, b: Date): Date => (a && a.getTime() <= b.getTime() ? a : b);
   const later = (a: Date | null, b: Date): Date => (a && a.getTime() >= b.getTime() ? a : b);
-  for (const l of lines) {
-    if (!l.orderId) continue;
-    const known = out.get(l.orderId) ?? { firstExpectedOn: null, lastExpectedOn: null, undatedSince: null };
-    const { orderedOn, expectedOn } = l.purchaseOrder;
-    if (expectedOn) out.set(l.orderId, { ...known, firstExpectedOn: earlier(known.firstExpectedOn, expectedOn), lastExpectedOn: later(known.lastExpectedOn, expectedOn) });
-    else out.set(l.orderId, { ...known, undatedSince: earlier(known.undatedSince, orderedOn) });
-  }
+  const add = (orderId: string | null, goods: { expectedOn: Date | null; orderedOn: Date | null; toCustomer: boolean }) => {
+    if (!orderId) return;
+    const known = out.get(orderId) ?? { firstExpectedOn: null, lastExpectedOn: null, undatedSince: null, toCustomer: true, fromOurs: true };
+    const { expectedOn, orderedOn } = goods;
+    out.set(orderId, {
+      firstExpectedOn: expectedOn ? earlier(known.firstExpectedOn, expectedOn) : known.firstExpectedOn,
+      lastExpectedOn: expectedOn ? later(known.lastExpectedOn, expectedOn) : known.lastExpectedOn,
+      undatedSince: !expectedOn && orderedOn ? earlier(known.undatedSince, orderedOn) : known.undatedSince,
+      toCustomer: known.toCustomer && goods.toCustomer,
+      fromOurs: known.fromOurs && !orderedOn,
+    });
+  };
+  for (const l of lines) add(l.orderId, { expectedOn: l.purchaseOrder.expectedOn, orderedOn: l.purchaseOrder.orderedOn, toCustomer: l.purchaseOrder.shipTo === 'SITE' });
+  for (const t of transfers) add(t.orderId, { expectedOn: t.expectedOn, orderedOn: null, toCustomer: !t.toWarehouseId });
   return out;
 }
 
@@ -208,9 +235,18 @@ export async function loadStockFacts(db: DbOrTx, filter: StockFilter = {}): Prom
     where: { ...items, ...(filter.warehouseId ? { warehouseId: filter.warehouseId } : {}) },
     _sum: { quantity: true },
   });
+  const transfers = await db.stockTransfer.findMany({
+    where: { ...items, ...(filter.warehouseId ? { OR: [{ fromWarehouseId: filter.warehouseId }, { toWarehouseId: filter.warehouseId, arrivedOn: { not: null } }] } : {}) },
+    select: { equipmentId: true, fromWarehouseId: true, toWarehouseId: true, orderId: true, quantity: true, arrivedOn: true },
+  });
   const arrivals: StockFact[] = arrivedLines.map((l) => ({ equipmentId: l.equipmentId, warehouseId: l.arrivedWarehouseId!, orderId: l.orderId, quantity: l.quantity }));
   const taken: StockFact[] = takenLines.map((l) => ({ equipmentId: l.equipmentId!, warehouseId: l.stockWarehouseId!, orderId: l.orderId, quantity: l.fromStock }));
   const movements: StockFact[] = moved.map((m) => ({ equipmentId: m.equipmentId, warehouseId: m.warehouseId, orderId: m.orderId, quantity: m._sum.quantity ?? 0 }));
+  // Goods that are brought over are off the one shelf from the moment that is entered, and on the other once they have arrived.
+  for (const t of transfers) {
+    if (!filter.warehouseId || t.fromWarehouseId === filter.warehouseId) movements.push({ equipmentId: t.equipmentId, warehouseId: t.fromWarehouseId, orderId: null, quantity: -t.quantity });
+    if (t.arrivedOn && t.toWarehouseId && (!filter.warehouseId || t.toWarehouseId === filter.warehouseId)) arrivals.push({ equipmentId: t.equipmentId, warehouseId: t.toWarehouseId, orderId: t.orderId, quantity: t.quantity });
+  }
   const orderIds = [...new Set([...arrivals, ...taken, ...movements].flatMap((f) => (f.orderId ? [f.orderId] : [])))];
   const open = orderIds.length === 0 ? [] : await db.order.findMany({ where: { id: { in: orderIds }, ...OPEN_JOB }, select: { id: true } });
   return { arrivals, taken, movements, openJobs: new Set(open.map((o) => o.id)) };
@@ -251,8 +287,12 @@ export interface JobSupplyView {
     orderedOn: Date;
     /** The day the supplier says the goods come. Null: not known. */
     expectedOn: Date | null;
+    /** Where the goods are to go: the name of a warehouse, or straight to the customer. Null: not said. */
+    shipTo: { site: boolean; warehouse: string | null } | null;
     lines: { id: string; equipmentId: string; equipment: string; quantity: number; arrivedOn: Date | null; arrivedPlace: 'WAREHOUSE' | 'SITE' | null; warehouse: string | null }[];
   }[];
+  /** What is brought over for the job from another warehouse, latest first. `to` is null for goods that go straight to the customer. */
+  transfers: { id: string; equipmentId: string; equipment: string; quantity: number; from: string; to: string | null; sentOn: Date; expectedOn: Date | null; arrivedOn: Date | null; note: string }[];
   /** What is held for the job at warehouses, by item and warehouse: what can be sent to the site, or written off. */
   held: { equipmentId: string; equipment: string; warehouseId: string; warehouse: string; quantity: number }[];
   /** Goods that left a warehouse for the job, latest first: every stock movement of the job. */
@@ -286,7 +326,7 @@ export async function loadJobSupply(
       arrivedPlace: true,
       equipment: { select: { name: true } },
       arrivedWarehouse: { select: { name: true } },
-      purchaseOrder: { select: { id: true, poNumber: true, orderedOn: true, expectedOn: true, supplier: { select: { name: true } } } },
+      purchaseOrder: { select: { id: true, poNumber: true, orderedOn: true, expectedOn: true, shipTo: true, shipToWarehouse: { select: { name: true } }, supplier: { select: { name: true } } } },
     },
     orderBy: [{ purchaseOrder: { orderedOn: 'desc' } }, { purchaseOrder: { id: 'desc' } }, { createdAt: 'asc' }, { id: 'asc' }],
   });
@@ -294,11 +334,16 @@ export async function loadJobSupply(
   for (const l of poLines) {
     let po = purchaseOrders.find((p) => p.id === l.purchaseOrder.id);
     if (!po) {
-      po = { id: l.purchaseOrder.id, poNumber: l.purchaseOrder.poNumber, supplier: l.purchaseOrder.supplier.name, orderedOn: l.purchaseOrder.orderedOn, expectedOn: l.purchaseOrder.expectedOn, lines: [] };
+      po = { id: l.purchaseOrder.id, poNumber: l.purchaseOrder.poNumber, supplier: l.purchaseOrder.supplier.name, orderedOn: l.purchaseOrder.orderedOn, expectedOn: l.purchaseOrder.expectedOn, shipTo: l.purchaseOrder.shipTo ? { site: l.purchaseOrder.shipTo === 'SITE', warehouse: l.purchaseOrder.shipToWarehouse?.name ?? null } : null, lines: [] };
       purchaseOrders.push(po);
     }
     po.lines.push({ id: l.id, equipmentId: l.equipmentId, equipment: l.equipment.name, quantity: l.quantity, arrivedOn: l.arrivedOn, arrivedPlace: l.arrivedPlace === 'SITE' ? 'SITE' : l.arrivedPlace === 'WAREHOUSE' ? 'WAREHOUSE' : null, warehouse: l.arrivedWarehouse?.name ?? null });
   }
+  const transfers = await db.stockTransfer.findMany({
+    where: { orderId: job.orderId },
+    select: { id: true, equipmentId: true, quantity: true, sentOn: true, expectedOn: true, arrivedOn: true, note: true, equipment: { select: { name: true } }, fromWarehouse: { select: { name: true } }, toWarehouse: { select: { name: true } } },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+  });
   const items = [...new Set(lines.flatMap((l) => (l.equipmentId ? [l.equipmentId] : [])))];
   const balances = items.length === 0 ? new Map<string, StockBalance>() : await loadStockBalances(db, { equipmentIds: items });
   const names = new Map(lines.flatMap((l) => (l.equipmentId ? [[l.equipmentId, l.name] as const] : [])));
@@ -325,6 +370,7 @@ export async function loadJobSupply(
     checkReason: job.listCheckDue ? reasonOf(job.listCheckReason) : null,
     checked: job.listCheckedAt ? { at: job.listCheckedAt, by: checkedBy?.name ?? null } : null,
     purchaseOrders,
+    transfers: transfers.map((t) => ({ id: t.id, equipmentId: t.equipmentId, equipment: t.equipment.name, quantity: t.quantity, from: t.fromWarehouse.name, to: t.toWarehouse?.name ?? null, sentOn: t.sentOn, expectedOn: t.expectedOn, arrivedOn: t.arrivedOn, note: t.note })),
     held,
     goneOut: movements.map((m) => ({ id: m.id, reason: m.reason as StockReason, equipmentId: m.equipmentId, equipment: m.equipment.name, warehouse: m.warehouse.name, quantity: -m.quantity, note: m.note, at: m.createdAt })),
   };

@@ -9,6 +9,7 @@ import {
   applyQuoteDifference,
   askForBalance,
   bookInstallation,
+  cancelTransfer,
   confirmFinalPayment,
   correctDeposit,
   correctFinalPayment,
@@ -21,15 +22,18 @@ import {
   createWarehouse,
   deletePurchaseOrder,
   formatDateOnly,
-  keepStockForWaitingJobs,
+  letStockBeKept,
   linkJobLine,
   linkJobLineToNew,
+  markDelivered,
   markJobDone,
   markJobNotDone,
   markListChecked,
   markListNotChecked,
+  markNotDelivered,
   markPurchaseArrived,
   markPurchasePaid,
+  markTransferArrived,
   recordHeldGoodsOut,
   recordStockCount,
   removeJobLine,
@@ -43,12 +47,16 @@ import {
   setJobEquipment,
   setRebateApplied,
   setRebateReceived,
+  setTransferDay,
+  startTransfer,
   undoAcceptance,
   undoReturn,
   takeBackGoodsOut,
-  takeBalanceBack,
   takeJobLineFromStock,
+  takeBalanceBack,
   undoPurchaseArrival,
+  undoTransferArrival,
+  systemCtx,
   updateEquipment,
   updateInstaller,
   updateOpsJob,
@@ -56,15 +64,18 @@ import {
   updatePurchaseOrder,
   updateSupplier,
   updateWarehouse,
+  can,
   ConflictError,
+  ForbiddenError,
   ValidationError,
 } from '@bluven/core';
-import { readQuoteNow, sendOrderEmail } from '@bluven/integrations';
+import { readQuoteNow, readUnreadProjects, sendOrderEmail, takeInDesignEquipment } from '@bluven/integrations';
 import { refresh } from 'next/cache';
-import { INVALID_REQUEST, runAction, validArgs } from '@/lib/action';
+import { INVALID_REQUEST, runAction, validArgs, validWords } from '@/lib/action';
 import type { ActionResult } from '@/lib/action-types';
 import { requireAssistant } from '@/lib/assistant';
 import { bool, dateOnly, int, kilo, list, money, requiredDate, str } from '@/lib/form';
+import { withPylon } from '@/lib/pylon';
 
 // ---- taking an order on, or sending it back
 
@@ -227,7 +238,7 @@ export async function markJobDoneAction(orderId: string, formData: FormData): Pr
   if (!validArgs(orderId, formData)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
     await markJobDone(ctx, { orderId, balanceCents: money(formData, 'balance') });
-    return { message: 'The job is marked as done.' };
+    return { message: 'The installation is marked as done.' };
   });
 }
 
@@ -397,7 +408,15 @@ export async function changeJobLineAction(orderId: string, lineId: string, formD
   });
 }
 
-/** Takes so many of a line from stock at a warehouse: the button on the line itself. */
+/** A line a person had set by hand is the CRM's to keep stock for again. */
+export async function letStockBeKeptAction(orderId: string, lineId: string): Promise<ActionResult> {
+  if (!validArgs(orderId, lineId)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await letStockBeKept(ctx, { orderId, lineId });
+  });
+}
+
+/** Units that stand free at the warehouse of a line a person decides on are taken for it: one click, for as many as are missing. */
 export async function takeFromStockAction(orderId: string, lineId: string, warehouseId: string, count: string): Promise<ActionResult> {
   if (!validArgs(orderId, lineId, warehouseId, count) || !/^[0-9]{1,4}$/.test(count)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
@@ -487,13 +506,81 @@ export async function readQuoteAction(orderId: string): Promise<ActionResult> {
 export async function applyQuoteDifferenceAction(orderId: string, key: string): Promise<ActionResult> {
   // A difference's key is no id: it has a colon in it, and the quote's words for a thing to add. It
   // is only compared with the keys worked out for the order, so any string of a sane length will do.
-  if (!validArgs(orderId) || typeof key !== 'string' || key.length === 0 || key.length > 1000) return INVALID_REQUEST;
+  if (!validArgs(orderId) || !validWords(key)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
     await applyQuoteDifference(ctx, { orderId, key });
   });
 }
 
-/** Goods held for the job at a warehouse went to the site, or were found damaged or lost. */
+/** Everything the job needs is with the customer. What was held for it at our warehouses leaves them. */
+export async function markDeliveredAction(orderId: string, formData: FormData): Promise<ActionResult> {
+  if (!validArgs(orderId, formData)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await markDelivered(ctx, { orderId, deliveredOn: requiredDate(formData, 'deliveredOn') });
+    return { message: 'The equipment is with the customer.' };
+  });
+}
+
+/** The equipment was said to be with the customer by mistake. */
+export async function markNotDeliveredAction(orderId: string): Promise<ActionResult> {
+  if (!validArgs(orderId)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    const { countAgain } = await markNotDelivered(ctx, { orderId });
+    return { message: countAgain ? 'Not delivered yet. The goods are back at the warehouse, held for the job. Count them there again: the warehouse was counted since they were said to have left.' : 'Not delivered yet. The goods are back at the warehouse, held for the job.' };
+  });
+}
+
+// ---- goods brought over from one warehouse to another
+
+/** Goods leave one warehouse for another, or for the customer. For a job when its id comes with the form. */
+export async function startTransferAction(formData: FormData): Promise<ActionResult> {
+  if (!validArgs(formData)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await startTransfer(ctx, {
+      equipmentId: str(formData, 'equipmentId'),
+      fromWarehouseId: str(formData, 'from'),
+      to: str(formData, 'to'),
+      quantity: int(formData, 'quantity') ?? 0,
+      orderId: str(formData, 'orderId') || null,
+      expectedOn: dateOnly(formData, 'expectedOn'),
+      note: str(formData, 'note'),
+    });
+    return { message: 'On their way.' };
+  });
+}
+
+export async function markTransferArrivedAction(transferId: string, formData: FormData): Promise<ActionResult> {
+  if (!validArgs(transferId, formData)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await markTransferArrived(ctx, { transferId, arrivedOn: requiredDate(formData, 'arrivedOn') });
+  });
+}
+
+export async function undoTransferArrivalAction(transferId: string): Promise<ActionResult> {
+  if (!validArgs(transferId)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await undoTransferArrival(ctx, { transferId });
+  });
+}
+
+export async function setTransferDayAction(transferId: string, formData: FormData): Promise<ActionResult> {
+  if (!validArgs(transferId, formData)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await setTransferDay(ctx, { transferId, expectedOn: dateOnly(formData, 'expectedOn') });
+  });
+}
+
+/** The goods were not sent after all: they are on the shelf they came from again. */
+export async function cancelTransferAction(transferId: string): Promise<ActionResult> {
+  if (!validArgs(transferId)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await cancelTransfer(ctx, { transferId });
+  });
+}
+
+// ---- goods held for a job that leave a warehouse, part of them or by accident
+
+/** Goods held for the job at a warehouse went to the customer's, or were found damaged or lost. */
 export async function heldGoodsOutAction(orderId: string, formData: FormData): Promise<ActionResult> {
   if (!validArgs(orderId, formData)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
@@ -508,7 +595,7 @@ export async function heldGoodsOutAction(orderId: string, formData: FormData): P
   });
 }
 
-/** Goods said to have left a warehouse for the job, to the site or as a loss, are on the shelf after all. */
+/** Goods said to have left a warehouse for the job, to the customer or as a loss, are on the shelf after all. */
 export async function takeBackGoodsOutAction(orderId: string, movementId: string): Promise<ActionResult> {
   if (!validArgs(orderId, movementId)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
@@ -523,7 +610,7 @@ export async function takeBackGoodsOutAction(orderId: string, movementId: string
 export async function createWarehouseAction(formData: FormData): Promise<ActionResult> {
   if (!validArgs(formData)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
-    const warehouse = await createWarehouse(ctx, { name: str(formData, 'name'), state: str(formData, 'state') });
+    const warehouse = await createWarehouse(ctx, { name: str(formData, 'name'), states: list(formData, 'states') });
     return { message: `${warehouse.name} is on the list.` };
   });
 }
@@ -531,7 +618,7 @@ export async function createWarehouseAction(formData: FormData): Promise<ActionR
 export async function updateWarehouseAction(warehouseId: string, formData: FormData): Promise<ActionResult> {
   if (!validArgs(warehouseId, formData)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
-    await updateWarehouse(ctx, { warehouseId, name: str(formData, 'name'), state: str(formData, 'state'), isActive: bool(formData, 'isActive') });
+    await updateWarehouse(ctx, { warehouseId, name: str(formData, 'name'), states: list(formData, 'states'), isActive: bool(formData, 'isActive') });
   });
 }
 
@@ -578,6 +665,22 @@ export async function createEquipmentAction(formData: FormData): Promise<ActionR
   });
 }
 
+/** Takes what the designs in Pylon list into the catalogue now. The background process does the same every minute. */
+export async function takeInEquipmentAction(): Promise<ActionResult> {
+  return runAction(async (ctx) => {
+    if (ctx.actor.kind !== 'user' || !can(ctx.actor, 'ops.handoffs')) throw new ForbiddenError('Only operations can change the catalogue.');
+    const { added, recognised } = await withPylon(async (api) => {
+      if (api) await readUnreadProjects(systemCtx(ctx.db, 'Pylon'), api, 10);
+      return takeInDesignEquipment(ctx, api, 100);
+    });
+    const [n, n2] = [added.length, recognised.length];
+    if (n > 0 && n2 > 0) return { message: `From Pylon: ${n} added, ${n2} recognised as entries you have.` };
+    if (n > 0) return { message: `From Pylon: ${n} added.` };
+    if (n2 > 0) return { message: `From Pylon: ${n2} recognised as entries you have.` };
+    return { message: 'Everything in the designs is in the catalogue already.' };
+  });
+}
+
 export async function updateEquipmentAction(equipmentId: string, formData: FormData): Promise<ActionResult> {
   if (!validArgs(equipmentId, formData)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
@@ -594,6 +697,7 @@ const purchaseOrderFields = (formData: FormData) => ({
   orderedOn: dateOnly(formData, 'orderedOn'),
   payBy: dateOnly(formData, 'payBy'),
   expectedOn: dateOnly(formData, 'expectedOn'),
+  shipTo: str(formData, 'shipTo'),
   note: str(formData, 'note'),
 });
 
@@ -612,15 +716,6 @@ export async function createPurchaseOrderAction(formData: FormData): Promise<Act
       if (e instanceof ConflictError) refresh();
       throw e;
     }
-  });
-}
-
-/** Keeps what is free in stock for every job that waits for it. */
-export async function keepFreeStockAction(): Promise<ActionResult> {
-  return runAction(async (ctx) => {
-    const kept = await keepStockForWaitingJobs(ctx);
-    if (kept.units === 0) return { message: 'Nothing free in stock is waited for by a job.' };
-    return { message: `Kept ${kept.units} from stock for ${kept.jobs} job${kept.jobs === 1 ? '' : 's'}.` };
   });
 }
 

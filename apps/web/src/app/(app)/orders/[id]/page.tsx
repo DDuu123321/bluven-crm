@@ -4,7 +4,6 @@ import { MapPin, Megaphone, UserRound } from 'lucide-react';
 import {
   NotFoundError,
   REFUND_LABEL,
-  STAGE_HINT,
   can,
   canCancel,
   canEditOrder,
@@ -17,6 +16,7 @@ import {
   formatCents,
   fullName,
   getConfig,
+  getHandoffChecklist,
   getOrderHeader,
   getOrderProgress,
   getOrderTasks,
@@ -51,7 +51,7 @@ import { assignOneAction, cancelOrderAction, dismissDuplicateAction, leadOriginA
 import { DealTab } from './deal';
 import { DocumentsTab } from './documents';
 import { EmailTab } from './email';
-import { Designing, FollowingUp } from './following-up';
+import { DepositDue, Designing, FollowingUp } from './following-up';
 import { HandoffTab } from './handoff';
 import { HistoryTab } from './history';
 import { NextStep } from './next-step';
@@ -107,7 +107,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
   const now = new Date();
   const idle = order.ownerId && order.sideState === 'NONE' && isIdleTrackedStage(order.stage) ? Math.floor(idleDays(order.lastStaffActivityAt, now)) : 0;
 
-  const [settings, progress, tasks, last, newest, related, news, salespeople, lostReasons, origins, lastReturn] = await Promise.all([
+  const [settings, progress, tasks, last, newest, related, news, salespeople, lostReasons, origins, lastReturn, folder] = await Promise.all([
     getSettings(ctx.db),
     getOrderProgress(ctx, order.id),
     getOrderTasks(ctx, order.id),
@@ -121,10 +121,16 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
     staff ? ctx.db.lostReason.findMany({ where: { isActive: true }, orderBy: { sortOrder: 'asc' } }) : Promise.resolve([]),
     staff ? ctx.db.leadOrigin.findMany({ where: { isActive: true }, orderBy: { sortOrder: 'asc' } }) : Promise.resolve([]),
     order.stage === 'RETURNED' ? ctx.db.handoffPackage.findFirst({ where: { orderId: order.id, decision: 'RETURNED' }, orderBy: { version: 'desc' }, include: { decidedBy: { select: { name: true } } } }) : Promise.resolve(null),
+    // With the deposit paid, all that is left is to push: the card says what operations would miss.
+    order.stage === 'DEPOSIT_PAID' ? getHandoffChecklist(ctx.db, order.id) : Promise.resolve(null),
   ]);
+  // Whether there is a rebate is answered in the form that pushes.
+  const missing = folder?.items.filter((i) => !i.ok && i.key !== 'rebate') ?? [];
   const tomorrow = inputDate(new Date(now.getTime() + 86_400_000));
   const today = todayDateOnly(now, getConfig().timeZone);
   const { followUp, design } = progress.status;
+  // The customer who has said yes is only waited for with the deposit: nothing is left to find out.
+  const Customer = followUp?.accepted ? DepositDue : FollowingUp;
   // The step that moves the order on, where it is the salesperson's own. It stands on the card at
   // the top, under the milestones and whose move it is: a lead to open, the customer to follow up
   // or a proposal to make, an order to push, a balance that came to the salesperson to collect.
@@ -345,7 +351,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
             </NextStep>
           )}
           {nextStep && followUp && (
-            <FollowingUp
+            <Customer
               orderId={order.id}
               followUp={followUp}
               last={last}
@@ -356,11 +362,14 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
             />
           )}
           {nextStep && design && <Designing orderId={order.id} design={design} last={last} quoted={!!order.quotedAt} />}
-          {nextStep && order.stage === 'DEPOSIT_PAID' && (
+          {nextStep && folder && (
             <NextStep className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-              <p className="min-w-0 flex-1 text-sm text-slate-800">{t(STAGE_HINT.DEPOSIT_PAID)}</p>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-slate-900">{missing.length === 0 ? t('The deposit is paid and the folder is complete.') : t('The deposit is paid.')}</p>
+                <p className="mt-0.5 text-sm text-slate-600">{missing.length === 0 ? t('Look it over, then push the order to operations.') : t('Before the order can go to operations, this is still missing: {list}.', { list: missing.map((i) => t(i.label)).join(t(', ')) })}</p>
+              </div>
               <LinkButton href={`${base}?tab=handoff`} variant="primary">
-                {t('Complete the folder and push')}
+                {missing.length === 0 ? t('Push to operations') : t('Complete the folder')}
               </LinkButton>
             </NextStep>
           )}

@@ -367,7 +367,7 @@ describe('what the assistant is told about a job with operations', () => {
     const { text } = await buildOrderContext(db, orderId);
     expect(text).toContain('Stage: Installed, balance due');
     expect(text).toContain('Deposit of $900.00 received (confirmed by operations on 10 Nov 2026).');
-    expect(text).toContain('## After the hand-over\nOperations accepted the order on 10 Nov 2026.\nJob done on 10 Nov 2026.');
+    expect(text).toContain('## After the hand-over\nOperations accepted the order on 10 Nov 2026.\nInstallation done on 10 Nov 2026.');
     // What is written from this text is read by the salesperson: operations' side of the order is not in it.
     for (const theirs of ['AUS-1', 'Joe Volt', '12 Dec 2026', 'Steep roof', 'connection-approval.pdf', 'Approvals and certificates', 'Welcome to Bluven', 'Rebate applied for', '$3,200.00']) expect(text).not.toContain(theirs);
     // Nor does something recorded on their side make the summary look out of date.

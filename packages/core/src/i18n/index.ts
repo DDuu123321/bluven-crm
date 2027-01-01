@@ -91,6 +91,8 @@ const LOOKS_LIKE: Readonly<Record<string, string>> = {
   item: '[^:.]+',
   storageWh: `${NUMBER} kWh`,
   documents: '\\d+ documents?',
+  // More can follow it: "Said yes on 7 Jan 2027 · followed up once".
+  saidOn: '\\d{1,2} [A-Z][a-z]{2,8} \\d{4}',
   // Their names have a "to" of their own: "Stage changed from Pushed to Ops to With operations".
   STAGE_LABEL: ORDER_STAGES.map((stage) => STAGE_LABEL[stage]).join('|'),
   ...Object.fromEntries(['n', 'version', 'open', 'counted', 'changed', 'deleted', 'designs', 'fromStock', 'kw', 'kwh', 'dailyKwh', 'usageKwh', 'otherSupply'].map((name) => [name, NUMBER])),
@@ -197,6 +199,9 @@ export function createTranslator(language: Language, stored: Catalogue = {}, ...
     return text
       .split(', ')
       .map((part) => {
+        // Brought over: where from, and where to.
+        const way = /^(\d+ × .+?) from (.+?) to (.+)$/.exec(part);
+        if (way) return `${way[1]}（${fillChinese('从 {name} 到 {name2}', { name: way[2]!, name2: way[3] === 'the customer' ? '客户家' : way[3]! })}）`;
         const place = /^(\d+ × .+) (at|from) (.+)$/.exec(part);
         if (place) return `${place[1]}（${place[2] === 'at' ? place[3] : fillChinese('从 {name} 出', { name: place[3] })}）`;
         return GOODS.test(part) ? part : (whole(part, depth + 1) ?? part);

@@ -37,8 +37,9 @@ export function parseReply(output: unknown): ReplyDraft {
 const MAX_INSTRUCTION = 2_000;
 
 /**
- * Drafts an e-mail to the order's customer: an answer to `replyToEmailId` when given, a new
- * message otherwise. `instruction` is what the salesperson wants it to say, in their own words.
+ * Drafts an e-mail to the order's customer: an answer to `replyToEmailId` when given, or one that
+ * goes on from it when it is our own; a new message otherwise. `instruction` is what the
+ * salesperson wants it to say, in their own words.
  */
 export async function draftReply(ctx: Ctx, input: { orderId: string; replyToEmailId?: string | null; instruction?: string }, model: AiModel): Promise<ReplyDraft> {
   const actor = requireUser(ctx);
@@ -47,11 +48,12 @@ export async function draftReply(ctx: Ctx, input: { orderId: string; replyToEmai
   const instruction = (input.instruction ?? '').trim();
   if (instruction.length > MAX_INSTRUCTION) throw new ValidationError('Please keep the note on what to say shorter.', { instruction: `Use at most ${MAX_INSTRUCTION} characters.` });
 
-  let answering: { subject: string; fromName: string; fromAddress: string; bodyText: string } | null = null;
-  if (input.replyToEmailId) {
-    answering = await ctx.db.emailMessage.findFirst({ where: { id: input.replyToEmailId, orderId: order.id, direction: 'IN', ...mailVisibleTo(ctx) }, select: { subject: true, fromName: true, fromAddress: true, bodyText: true } });
-    if (!answering) throw new NotFoundError('E-mail not found.');
-  }
+  // The customer's message to answer, or a letter of our own that this one goes on from.
+  const before = input.replyToEmailId
+    ? await ctx.db.emailMessage.findFirst({ where: { id: input.replyToEmailId, orderId: order.id, ...mailVisibleTo(ctx) }, select: { direction: true, subject: true, fromName: true, fromAddress: true, bodyText: true } })
+    : null;
+  if (input.replyToEmailId && !before) throw new NotFoundError('E-mail not found.');
+  const answering = before?.direction === 'IN' ? before : null;
   if (!answering && !instruction) throw new ValidationError('Say in a few words what the e-mail should be about.', { instruction: 'Say what the e-mail should be about.' });
 
   const context = await buildOrderContext(ctx.db, order.id);
@@ -60,7 +62,9 @@ export async function draftReply(ctx: Ctx, input: { orderId: string; replyToEmai
     `## The salesperson writing\n${actor.name}`,
     answering
       ? `## The customer's message to answer\nSubject: ${answering.subject ? quotedLine(answering.subject) : '(no subject)'}\nFrom: ${quotedLine(answering.fromName || answering.fromAddress)}\n${quoted(stripQuotedReply(answering.bodyText).slice(0, 12_000))}\n\nThe subject of the reply is: ${quotedLine(replySubject(answering.subject))}`
-      : '## There is no message to answer\nThis is a new e-mail from the salesperson to the customer. Choose a short, specific subject.',
+      : before
+        ? `## Our own last e-mail, which this one goes on from\nSubject: ${before.subject ? quotedLine(before.subject) : '(no subject)'}\n${quoted(stripQuotedReply(before.bodyText).slice(0, 12_000))}\n\nThe customer has not answered it. Write a new e-mail in the same conversation, without repeating it. The subject stays: ${quotedLine(replySubject(before.subject))}`
+        : '## There is no message to answer\nThis is a new e-mail from the salesperson to the customer. Choose a short, specific subject.',
     instruction ? `## What the salesperson wants to say\n${instruction}` : null,
   ].filter(Boolean);
 
@@ -74,5 +78,5 @@ export async function draftReply(ctx: Ctx, input: { orderId: string; replyToEmai
   // The draft is signed with the first name. Under it comes the writer's signature, where they have one, and says the same.
   const body = (await signatureOf(ctx.db, actor.id)) ? withoutOwnSignOff(value.body, actor.name) : value.body;
   // A reply keeps its subject whatever the model wrote, so the conversation stays together.
-  return { subject: answering ? replySubject(answering.subject) : value.subject || 'Your solar enquiry', body };
+  return { subject: before ? replySubject(before.subject) : value.subject || 'Your solar enquiry', body };
 }

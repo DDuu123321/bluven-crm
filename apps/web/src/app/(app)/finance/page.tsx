@@ -101,7 +101,7 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
           {due.length === 0 ? (
             <EmptyState title={t('No balance is due')}>{t('A job appears here when operations marks the installation as done, and leaves when its final payment has arrived. The customer is asked for the balance by the thank-you e-mail; one that is not paid by its day goes to the salesperson.')}</EmptyState>
           ) : (
-            <Table head={[t('Order'), t('Salesperson'), t('Balance'), t('Job done'), t('Status'), '']}>
+            <Table head={[t('Order'), t('Salesperson'), t('Balance'), t('Installation done'), t('Status'), '']}>
               {due.map((p) => (
                 <tr key={p.orderId} id={p.orderId} className={ROW}>
                   <RecordCell href={financeHref(p.orderId)} name={p.customerName} code={p.orderNo} />

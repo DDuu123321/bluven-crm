@@ -1,18 +1,22 @@
 // Stock per warehouse. Operations adds the warehouses, counts what is on their shelves (the first
-// count is the opening stock), and says when goods held for a job leave a warehouse: sent to the
-// site, or found damaged or lost. Arrivals and the units jobs take from stock are recorded on
-// their own lines (purchasing.ts); how much is on the shelf, held and free is worked out from all
-// of it (supply.ts). Operations' side only.
+// count is the opening stock), and says when goods held for a job leave a warehouse: delivered to
+// the customer, or found damaged or lost. Arrivals and the units jobs take from stock are recorded
+// on their own lines (purchasing.ts), goods brought over from one warehouse to another in
+// transfers.ts; how much is on the shelf, held and free is worked out from all of it (supply.ts).
+// Operations' side only.
 import type { DbOrTx } from '@bluven/db';
 import { actorId, inTx, nowOf, type Ctx, type UserActor } from '../context';
-import { AU_STATES, STOCK_REASON_LABEL, can, fullName, keptWithin, stockKey, supplyDetail, type EquipmentCategory, type StockReason } from '../domain';
+import { getConfig } from '../config';
+import { AU_STATES, STOCK_REASON_LABEL, can, deliveryState, formatDateOnly, fullName, keptWithin, stockKey, supplyDetail, supplyState, todayDateOnly, usedAtJobDone, type EquipmentCategory, type StockReason } from '../domain';
 import { ConflictError, FieldErrors, ForbiddenError, NotFoundError, ValidationError } from '../errors';
 import { newId } from '../ids';
 import { audit } from './audit';
 import { lockItems, lockJobs, noteOnJobs, times } from './joblist';
+import { matchWaitingLines } from './matching';
 import { lockForOperations } from './operations';
-import { giveBackKeptStock, itemsWaitedFor, jobsKeptFor, keepStockForJobs, type KeptForJobs } from './stockkeep';
-import { countedSince, jobSupplies, loadStockBalances, supplyStates } from './supply';
+import { giveBackKeptStock, jobsKeptFor, keepStockForJobs } from './stockkeep';
+import { countedSince, jobLines, jobSupplies, loadStockBalances, supplyOfJob, supplyStates } from './supply';
+import { transferRows, type TransferRow } from './transfers';
 
 function requireOps(ctx: Ctx): UserActor {
   if (ctx.actor.kind !== 'user' || !can(ctx.actor, 'ops.handoffs')) throw new ForbiddenError('Only operations keeps the stock.');
@@ -28,21 +32,21 @@ const tidy = (text: string | undefined): string => (text ?? '').replace(/\s+/g, 
 export interface WarehouseRow {
   id: string;
   name: string;
-  /** The state whose jobs the CRM keeps this warehouse's stock for by itself, such as "NSW". Empty: jobs anywhere. */
-  state: string;
+  /** The states whose jobs the CRM keeps this warehouse's stock for by itself, such as "NSW". None: jobs anywhere. */
+  states: string[];
   isActive: boolean;
 }
 
 /** The warehouses, by name. Without `all`, only those goods can come in at or be taken from today. */
 export async function listWarehouses(db: DbOrTx, opts: { all?: boolean } = {}): Promise<WarehouseRow[]> {
-  return db.warehouse.findMany({ where: opts.all ? {} : { isActive: true }, orderBy: [{ name: 'asc' }, { id: 'asc' }], select: { id: true, name: true, state: true, isActive: true } });
+  return db.warehouse.findMany({ where: opts.all ? {} : { isActive: true }, orderBy: [{ name: 'asc' }, { id: 'asc' }], select: { id: true, name: true, states: true, isActive: true } });
 }
 
-/** The state a warehouse serves, as the form has it: one of the states, or empty for jobs anywhere. */
-function cleanWarehouseState(value: string | undefined): string {
-  const state = (value ?? '').trim().toUpperCase();
-  if (state && !(AU_STATES as readonly string[]).includes(state)) throw new ValidationError('Please correct the highlighted fields.', { state: 'Choose a state, or jobs anywhere.' });
-  return state;
+/** The states a warehouse serves, as the form has them, in the usual order. None: jobs anywhere. */
+function cleanWarehouseStates(values: readonly string[] | undefined): string[] {
+  const chosen = new Set((values ?? []).map((v) => v.trim().toUpperCase()).filter(Boolean));
+  if ([...chosen].some((v) => !(AU_STATES as readonly string[]).includes(v))) throw new ValidationError('Please correct the highlighted fields.', { states: 'Choose from the states, or none for jobs anywhere.' });
+  return AU_STATES.filter((s) => chosen.has(s));
 }
 
 async function cleanWarehouseName(db: DbOrTx, value: string, exceptId: string | null): Promise<string> {
@@ -64,46 +68,48 @@ function sameNameError(err: unknown): never {
   throw err;
 }
 
-export async function createWarehouse(ctx: Ctx, input: { name: string; state?: string }): Promise<{ id: string; name: string }> {
+export async function createWarehouse(ctx: Ctx, input: { name: string; states?: readonly string[] }): Promise<{ id: string; name: string }> {
   requireOps(ctx);
   const name = await cleanWarehouseName(ctx.db, input.name, null);
-  const state = cleanWarehouseState(input.state);
+  const states = cleanWarehouseStates(input.states);
   const id = newId('whs');
-  await ctx.db.warehouse.create({ data: { id, name, state, createdAt: nowOf(ctx), createdById: actorId(ctx) } }).catch(sameNameError);
-  await audit(ctx.db, ctx, { action: 'warehouse.create', entityType: 'Warehouse', entityId: id, summary: `Added the warehouse ${name}`, after: { name, state } });
+  await ctx.db.warehouse.create({ data: { id, name, states, createdAt: nowOf(ctx), createdById: actorId(ctx) } }).catch(sameNameError);
+  await audit(ctx.db, ctx, { action: 'warehouse.create', entityType: 'Warehouse', entityId: id, summary: `Added the warehouse ${name}`, after: { name, states } });
   return { id, name };
 }
 
 /**
- * Renames a warehouse, says which state's jobs it serves, or switches it off or on. One is
- * switched off only once nothing is on its shelves. `state` left out: as it is. A warehouse that
- * serves more jobs than before has its free stock kept for those that wait.
+ * Renames a warehouse, says which states' jobs it serves, or switches it off or on. One is
+ * switched off only once nothing is on its shelves or on its way there. `states` left out: as they
+ * are. A warehouse that serves more jobs than before has its free stock kept for those that wait.
  */
-export async function updateWarehouse(ctx: Ctx, input: { warehouseId: string; name: string; state?: string; isActive: boolean }): Promise<void> {
+export async function updateWarehouse(ctx: Ctx, input: { warehouseId: string; name: string; states?: readonly string[]; isActive: boolean }): Promise<void> {
   requireOps(ctx);
   const serves = await inTx(ctx.db, async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "Warehouse" WHERE "id" = ${input.warehouseId} FOR UPDATE`;
     const current = await tx.warehouse.findUnique({ where: { id: input.warehouseId } });
     if (!current) throw new NotFoundError('Warehouse not found.');
     const name = await cleanWarehouseName(tx, input.name, current.id);
-    const state = input.state === undefined ? current.state : cleanWarehouseState(input.state);
-    if (name === current.name && state === current.state && input.isActive === current.isActive) return false;
+    const states = input.states === undefined ? current.states : cleanWarehouseStates(input.states);
+    const sameStates = states.join() === current.states.join();
+    if (name === current.name && sameStates && input.isActive === current.isActive) return false;
     // What open jobs take from here is held here, so a warehouse with nothing on its shelves has nothing to give either.
     // Finished jobs keep its name on their lists.
     if (!input.isActive && current.isActive) {
       const balances = await loadStockBalances(tx, { warehouseId: current.id });
       if ([...balances.values()].some((b) => b.onShelf !== 0 || b.held !== 0)) throw new ConflictError('Goods are on record at this warehouse. Count them out, or wait until they are gone, before switching it off.');
+      if ((await tx.stockTransfer.count({ where: { toWarehouseId: current.id, arrivedOn: null } })) > 0) throw new ConflictError('Goods are on their way to this warehouse. Mark them as arrived, or take the transfer back, before switching it off.');
     }
-    await tx.warehouse.update({ where: { id: current.id }, data: { name, state, isActive: input.isActive } }).catch(sameNameError);
+    await tx.warehouse.update({ where: { id: current.id }, data: { name, states, isActive: input.isActive } }).catch(sameNameError);
     await audit(tx, ctx, {
       action: 'warehouse.update',
       entityType: 'Warehouse',
       entityId: current.id,
       summary: `Updated the warehouse ${name}${input.isActive === current.isActive ? '' : input.isActive ? ': switched on again' : ': switched off'}`,
-      before: { name: current.name, state: current.state, isActive: current.isActive },
-      after: { name, state, isActive: input.isActive },
+      before: { name: current.name, states: current.states, isActive: current.isActive },
+      after: { name, states, isActive: input.isActive },
     });
-    return input.isActive && (state !== current.state || !current.isActive);
+    return input.isActive && (!sameStates || !current.isActive);
   });
   if (serves) await keepStockForJobs(ctx, (await loadStockBalancesAt(ctx.db, input.warehouseId)).map((b) => b.equipmentId));
 }
@@ -155,28 +161,21 @@ export async function listStock(ctx: Ctx): Promise<WarehouseStock[]> {
     .filter((w) => w.warehouse.isActive || w.items.length > 0);
 }
 
-/**
- * Keeps what is free in stock for every job that waits for it: the step the purchasing page
- * offers. The same rule as after every step that moves goods, over all the items at once.
- */
-export async function keepStockForWaitingJobs(ctx: Ctx): Promise<KeptForJobs> {
-  requireOps(ctx);
-  return keepStockForJobs(ctx, await itemsWaitedFor(ctx.db));
-}
-
 export interface WarehouseView {
   warehouse: WarehouseRow;
   /** Every item in the catalogue that is on record here or can be counted. */
   items: (StockRow & { heldBy: { orderId: string; orderNo: string; customerName: string; quantity: number }[] })[];
   /** Counts and goods gone out, latest first. */
   movements: { id: string; reason: StockReason; label: string; equipment: string; quantity: number; counted: number | null; orderNo: string | null; orderId: string | null; note: string; at: Date; by: string | null }[];
+  /** Goods brought over from here or to here: those on their way first, then the latest. */
+  transfers: TransferRow[];
   /** Arrivals here, latest first. */
   arrivals: { purchaseOrderId: string; poNumber: string; equipment: string; quantity: number; orderNo: string | null; arrivedOn: Date }[];
 }
 
 export async function getWarehouse(ctx: Ctx, warehouseId: string): Promise<WarehouseView> {
   requireOps(ctx);
-  const warehouse = await ctx.db.warehouse.findUnique({ where: { id: warehouseId }, select: { id: true, name: true, state: true, isActive: true } });
+  const warehouse = await ctx.db.warehouse.findUnique({ where: { id: warehouseId }, select: { id: true, name: true, states: true, isActive: true } });
   if (!warehouse) throw new NotFoundError('Warehouse not found.');
   const balances = await loadStockBalances(ctx.db, { warehouseId });
   const items = await ctx.db.equipment.findMany({ select: { id: true, name: true, category: true, isActive: true } });
@@ -232,6 +231,7 @@ export async function getWarehouse(ctx: Ctx, warehouseId: string): Promise<Wareh
       at: m.createdAt,
       by: m.createdById ? (personOf.get(m.createdById) ?? null) : null,
     })),
+    transfers: await transferRows(ctx, { warehouseId }),
     arrivals: arrived.map((a) => ({ purchaseOrderId: a.purchaseOrder.id, poNumber: a.purchaseOrder.poNumber, equipment: a.equipment.name, quantity: a.quantity, orderNo: a.order?.orderNo ?? null, arrivedOn: a.arrivedOn! })),
   };
 }
@@ -246,7 +246,7 @@ export interface StockCountInput {
   counts: { equipmentId: string; counted: number }[];
   note?: string;
   /**
-   * Fewer are on the shelf than are held for jobs, and none of them went to a site: take the
+   * Fewer are on the shelf than are held for jobs, and none of them went to a customer: take the
    * difference back from what the CRM kept for jobs by itself. Without it such a count is
    * refused, because nothing here can tell goods that are gone from goods the electrician
    * took along without anybody saying so.
@@ -259,7 +259,7 @@ export interface StockCountInput {
  * difference to what is on record goes to free stock. The first count of a warehouse is its
  * opening stock. What a count adds to free stock is kept for the jobs that wait for it.
  *
- * A count below what is held for jobs is refused: most of the time the goods went to a site and
+ * A count below what is held for jobs is refused: most of the time the goods went to a customer and
  * nobody said so, and that is said on the job. Where they did not, the person counting says so
  * (`takeBackKept`): what the CRM kept for jobs by itself then comes back, the job accepted last
  * first, and those jobs are told. What a person took for a job, and what came in for one, stays
@@ -301,13 +301,13 @@ export async function recordStockCount(ctx: Ctx, input: StockCountInput): Promis
       const b = balances.get(stockKey(c.equipmentId, warehouse.id));
       if (b && c.counted < b.held) {
         const jobs = await tx.order.findMany({ where: { id: { in: [...b.heldBy.keys()] } }, select: { orderNo: true }, orderBy: { orderNo: 'asc' } });
-        short.add(`count-${c.equipmentId}`, `${b.held} are held here for ${jobs.map((j) => j.orderNo).join(', ')}. Say on the job what went to the site, or what is damaged or lost, then count again.`);
+        short.add(`count-${c.equipmentId}`, `${b.held} are held here for ${jobs.map((j) => j.orderNo).join(', ')}. Say on the job what went to the customer already, or what is damaged or lost, then count again.`);
         below.push(c.equipmentId);
       }
     }
     // The other way out goes with the refusal, where it leads somewhere: some of what is held was kept by the CRM itself.
     if (input.takeBackKept && below.length > 0) short.add('takeBackKept', 'What is still held here was taken for a job by a person, or came in for that job. Say on the job what happened to it.');
-    else if (below.length > 0 && (await jobsKeptFor(tx, below, warehouse.id)).length > 0) short.add('takeBackKept', 'Or, if none of them went to a site, tick this and count again.');
+    else if (below.length > 0 && (await jobsKeptFor(tx, below, warehouse.id)).length > 0) short.add('takeBackKept', 'Or, if none of them went to a customer, tick this and count again.');
     short.throwIfAny();
     const now = nowOf(ctx);
     let changed = 0;
@@ -326,6 +326,8 @@ export async function recordStockCount(ctx: Ctx, input: StockCountInput): Promis
     });
     return { counted: counts.length, changed, givenBack: cameBack };
   });
+  // Goods somebody counts are goods the lists of jobs may be waiting for under other words.
+  await matchWaitingLines(ctx);
   await keepStockForJobs(ctx, counts.map((c) => c.equipmentId));
   return result;
 }
@@ -339,21 +341,22 @@ export interface HeldGoodsOutInput {
   equipmentId: string;
   warehouseId: string;
   quantity: number;
-  /** "SENT": they went to the site (delivered, or picked up by the electrician). "LOST": damaged or lost. */
+  /** "SENT": they went to the customer's (delivered, or picked up by the electrician). "LOST": damaged or lost. */
   reason: string;
   note?: string;
 }
 
 /**
- * Goods held for a job leave the warehouse: they went to the site, or they were found damaged or
- * lost. What went to the site is the job's from now on. What is damaged or lost has to be
+ * Some of the goods held for a job leave the warehouse: they went to the customer's, or they were
+ * found damaged or lost. For all that the job needs, see markDelivered. What went to the
+ * customer's is the job's from now on. What is damaged or lost has to be
  * replaced: the job needs that many again. What is free in stock is kept for it at once; without
  * any, it goes back to To order.
  */
 export async function recordHeldGoodsOut(ctx: Ctx, input: HeldGoodsOutInput): Promise<void> {
   const actor = requireOps(ctx);
   const errors = new FieldErrors();
-  if (input.reason !== 'SENT' && input.reason !== 'LOST') errors.add('reason', 'Say whether they went to the site, or are damaged or lost.');
+  if (input.reason !== 'SENT' && input.reason !== 'LOST') errors.add('reason', 'Say whether they went to the customer, or are damaged or lost.');
   if (!Number.isInteger(input.quantity) || input.quantity < 1 || input.quantity > 9999) errors.add('quantity', 'Enter how many, as a whole number from 1.');
   const note = tidy(input.note).slice(0, 500);
   if (input.reason === 'LOST' && !note) errors.add('note', 'Say what happened to them.');
@@ -372,19 +375,98 @@ export async function recordHeldGoodsOut(ctx: Ctx, input: HeldGoodsOutInput): Pr
     await tx.stockMovement.create({ data: { id: newId('stk'), equipmentId: input.equipmentId, warehouseId: warehouse.id, orderId: order.id, reason, quantity: -input.quantity, note, createdAt: nowOf(ctx), createdById: actor.id } });
     const name = line.equipment?.name ?? line.text;
     const supply = (await jobSupplies(tx, [order.id])).get(order.id)!.supply;
-    const words = reason === 'SENT' ? `Sent to the site from ${warehouse.name}: ${times(input.quantity, name)}` : `Damaged or lost at ${warehouse.name}: ${times(input.quantity, name)}${note ? ` (${note})` : ''}\nThey have to be replaced. Goods: ${supplyDetail(supply)}`;
-    await noteOnJobs(tx, ctx, [{ orderId: order.id, summary: reason === 'SENT' ? 'Goods sent to the site' : 'Goods damaged or lost', body: words }], before);
+    const words = reason === 'SENT' ? `Brought to the customer from ${warehouse.name}: ${times(input.quantity, name)}` : `Damaged or lost at ${warehouse.name}: ${times(input.quantity, name)}${note ? ` (${note})` : ''}\nThey have to be replaced. Goods: ${supplyDetail(supply)}`;
+    await noteOnJobs(tx, ctx, [{ orderId: order.id, summary: reason === 'SENT' ? 'Goods brought to the customer' : 'Goods damaged or lost', body: words }], before);
     await audit(tx, ctx, {
       action: reason === 'SENT' ? 'stock.sent' : 'stock.lost',
       entityType: 'OpsJob',
       entityId: order.id,
       orderId: order.id,
       customerId: order.customerId,
-      summary: `${order.orderNo}: ${reason === 'SENT' ? 'sent to the site' : 'damaged or lost'} from ${warehouse.name}: ${times(input.quantity, name)}`,
+      summary: `${order.orderNo}: ${reason === 'SENT' ? 'brought to the customer' : 'damaged or lost'} from ${warehouse.name}: ${times(input.quantity, name)}`,
       after: { equipment: name, warehouse: warehouse.name, quantity: input.quantity, note },
     });
   });
   if (reason === 'LOST') await keepStockForJobs(ctx, [input.equipmentId]);
+}
+
+// ---------------------------------------------------------------------------
+// The delivery to the customer
+// ---------------------------------------------------------------------------
+
+/**
+ * The equipment of a job is with the customer: what the job needs and was still held for it at
+ * our warehouses was brought there on `deliveredOn`, and is off the shelves from now on. Only once
+ * everything the job needs is here: goods that are still to come cannot have been delivered. What
+ * a supplier brings straight to the customer is marked as arrived on its purchase order, and needs
+ * no step of its own. What is held beyond what the job needs stays at the warehouse, and is free
+ * once the job is done. A job from before the list was kept here only gets the day.
+ */
+export async function markDelivered(ctx: Ctx, input: { orderId: string; deliveredOn: Date | null }): Promise<void> {
+  const actor = requireOps(ctx);
+  const today = todayDateOnly(nowOf(ctx), getConfig().timeZone);
+  const { deliveredOn } = input;
+  if (!deliveredOn) throw new ValidationError('Please correct the highlighted fields.', { deliveredOn: 'Enter the day it was delivered.' });
+  if (deliveredOn.getTime() > today.getTime()) throw new ValidationError('Please correct the highlighted fields.', { deliveredOn: 'This day is still to come.' });
+  await inTx(ctx.db, async (tx) => {
+    const order = await lockForOperations(tx, input.orderId, ['IN_PROGRESS']);
+    const job = await tx.opsJob.findUniqueOrThrow({ where: { orderId: order.id } });
+    const supply = await supplyOfJob(tx, job);
+    if (supply && supplyState(supply) !== 'ARRIVED') throw new ConflictError(supply.checkDue ? 'Check this job’s list against the quote first.' : 'The goods for this job are not all here yet, so they cannot all be with the customer.');
+    const state = deliveryState({ supply, deliveryMode: job.deliveryMode, deliveryEta: job.deliveryEta, deliveredOn: job.deliveredOn });
+    if (state === 'NOTHING') throw new ConflictError('Nothing has to be delivered for this job.');
+    if (state === 'DELIVERED') throw new ConflictError('The equipment is with the customer already.');
+    const now = nowOf(ctx);
+    const before = await supplyStates(tx, [order.id]);
+    const lines = ((await jobLines(tx, [order.id])).get(order.id) ?? []).filter((l) => l.kind === 'GOODS' && l.equipmentId);
+    const items = lines.map((l) => l.equipmentId!);
+    await lockItems(tx, items);
+    const balances = items.length === 0 ? [] : [...(await loadStockBalances(tx, { equipmentIds: items })).values()].filter((b) => (b.heldBy.get(order.id) ?? 0) > 0);
+    const names = new Map((await tx.warehouse.findMany({ select: { id: true, name: true } })).map((w) => [w.id, w.name]));
+    const said: string[] = [];
+    for (const line of lines) {
+      const held = balances
+        .filter((b) => b.equipmentId === line.equipmentId)
+        .map((b) => ({ warehouseId: b.warehouseId, quantity: b.heldBy.get(order.id) ?? 0 }))
+        .sort((a, b) => (names.get(a.warehouseId) ?? '').localeCompare(names.get(b.warehouseId) ?? ''));
+      for (const out of usedAtJobDone({ quantity: line.quantity, otherSupply: line.otherSupply, onSite: line.onSite, sent: 0 }, held)) {
+        await tx.stockMovement.create({ data: { id: newId('stk'), equipmentId: line.equipmentId!, warehouseId: out.warehouseId, orderId: order.id, reason: 'SENT', quantity: -out.quantity, createdAt: now, createdById: actor.id } });
+        said.push(`From ${names.get(out.warehouseId) ?? 'the warehouse'}: ${times(out.quantity, line.name)}`);
+      }
+    }
+    // The goods that left carry the moment kept on the job, which is how the step is taken back.
+    await tx.opsJob.update({ where: { orderId: order.id }, data: { deliveryMode: 'DELIVERY', deliveredOn, deliveredAt: now, deliveredById: actor.id, updatedById: actor.id } });
+    await noteOnJobs(tx, ctx, [{ orderId: order.id, summary: 'Equipment delivered to the customer', body: [`Delivered on ${formatDateOnly(deliveredOn)}`, ...said].join('\n') }], before);
+    await audit(tx, ctx, { action: 'ops.delivered', entityType: 'OpsJob', entityId: order.id, orderId: order.id, customerId: order.customerId, summary: `${order.orderNo}: equipment delivered to the customer`, before: { deliveryMode: job.deliveryMode, deliveredOn: null }, after: { deliveryMode: 'DELIVERY', deliveredOn, goods: said } });
+  });
+}
+
+/**
+ * The equipment was said to be with the customer by mistake. What the step took off the shelves is
+ * back on them, held for the job. Where a shelf was counted since, the result says to count it
+ * again. While the job is being arranged: one that is done is taken back first.
+ */
+export async function markNotDelivered(ctx: Ctx, input: { orderId: string }): Promise<{ countAgain: boolean }> {
+  const actor = requireOps(ctx);
+  return inTx(ctx.db, async (tx) => {
+    const order = await lockForOperations(tx, input.orderId, ['IN_PROGRESS']);
+    const job = await tx.opsJob.findUniqueOrThrow({ where: { orderId: order.id } });
+    if (!job.deliveredOn) throw new ConflictError('The equipment is not marked as delivered.');
+    const before = await supplyStates(tx, [order.id]);
+    const out = job.deliveredAt ? await tx.stockMovement.findMany({ where: { orderId: order.id, reason: 'SENT', createdAt: job.deliveredAt }, include: { equipment: { select: { name: true } }, warehouse: { select: { name: true, isActive: true } } }, orderBy: { id: 'asc' } }) : [];
+    const closed = out.find((m) => !m.warehouse.isActive);
+    if (closed) throw new ConflictError(`${closed.warehouse.name} is no longer in use. Switch it on again first.`);
+    await lockItems(tx, out.map((m) => m.equipmentId));
+    await tx.stockMovement.deleteMany({ where: { id: { in: out.map((m) => m.id) } } });
+    await tx.opsJob.update({ where: { orderId: order.id }, data: { deliveredOn: null, deliveredAt: null, deliveredById: null, updatedById: actor.id } });
+    const said = out.map((m) => `Back on the shelf at ${m.warehouse.name}, held for the job: ${times(-m.quantity, m.equipment.name)}`);
+    const recount: string[] = [];
+    for (const m of out) if (await countedSince(tx, m, m.createdAt)) recount.push(m.warehouse.name);
+    for (const name of [...new Set(recount)]) said.push(`${name} was counted since they were said to have left: count them there again.`);
+    await noteOnJobs(tx, ctx, [{ orderId: order.id, summary: 'Equipment not delivered after all', body: said.join('\n') }], before);
+    await audit(tx, ctx, { action: 'ops.delivered_undone', entityType: 'OpsJob', entityId: order.id, orderId: order.id, customerId: order.customerId, summary: `${order.orderNo}: equipment not delivered after all`, before: { deliveredOn: job.deliveredOn }, after: { deliveredOn: null, goods: said } });
+    return { countAgain: recount.length > 0 };
+  });
 }
 
 export interface GoodsOutTakenBack {
@@ -394,8 +476,8 @@ export interface GoodsOutTakenBack {
 }
 
 /**
- * Goods were said to have left a warehouse for a job by mistake: sent to the site, or damaged or
- * lost. The entry is taken out, so they are on the shelf again and held for the job. A write-off
+ * Goods were said to have left a warehouse for a job by mistake: brought to the customer, or
+ * damaged or lost. The entry is taken out, so they are on the shelf again and held for the job. A write-off
  * taken back: the job no longer needs that many again, so what its line took from stock to
  * replace them is free again, as far as it has not left the shelf, and goes to the jobs that wait
  * for it. While the job is being arranged: a job that is done has used its goods, and "done" is
@@ -419,6 +501,8 @@ export async function takeBackGoodsOut(ctx: Ctx, input: { orderId: string; movem
     const quantity = 0 - movement.quantity;
     const before = await supplyStates(tx, [order.id]);
     await tx.stockMovement.delete({ where: { id: movement.id } });
+    // Part of a delivery: not everything is with the customer any more.
+    await tx.opsJob.updateMany({ where: { orderId: order.id, deliveredAt: movement.createdAt }, data: { deliveredOn: null, deliveredAt: null, deliveredById: null, updatedById: actor.id } });
 
     // A write-off taken back: the line takes no more from stock than the job needs now. Never units that have left the shelf.
     let freed = 0;
@@ -440,14 +524,14 @@ export async function takeBackGoodsOut(ctx: Ctx, input: { orderId: string; movem
       ...(lost ? [`Goods: ${supplyDetail(supply)}`] : []),
       ...(countAgain ? [`${movement.warehouse.name} was counted since they were said to have left: count them there again.`] : []),
     ];
-    await noteOnJobs(tx, ctx, [{ orderId: order.id, summary: lost ? 'Goods not damaged or lost after all' : 'Goods not sent to the site after all', body: body.join('\n') }], before);
+    await noteOnJobs(tx, ctx, [{ orderId: order.id, summary: lost ? 'Goods not damaged or lost after all' : 'Goods not brought to the customer after all', body: body.join('\n') }], before);
     await audit(tx, ctx, {
       action: lost ? 'stock.lost_undone' : 'stock.sent_undone',
       entityType: 'OpsJob',
       entityId: order.id,
       orderId: order.id,
       customerId: order.customerId,
-      summary: `${order.orderNo}: ${lost ? 'not damaged or lost after all' : 'not sent to the site after all'}, back at ${movement.warehouse.name}: ${goods}`,
+      summary: `${order.orderNo}: ${lost ? 'not damaged or lost after all' : 'not brought to the customer after all'}, back at ${movement.warehouse.name}: ${goods}`,
       before: { equipment: movement.equipment.name, warehouse: movement.warehouse.name, quantity, note: movement.note, at: movement.createdAt },
       after: { freed, countAgain },
     });

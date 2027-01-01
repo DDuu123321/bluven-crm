@@ -1,4 +1,4 @@
-// Sample data for looking around on your own computer: one account per role, twenty-three orders
+// Sample data for looking around on your own computer: one account per role, twenty-six orders
 // at different points, from a lead in the pool to a job that is installed, paid and closed, with a
 // job at every place operations can have one, and what customers asked about after the sale. It goes through the same services the screens use, so what
 // it leaves behind is what real work would have left. Never for the real system: it only fills
@@ -20,15 +20,17 @@ import { createInstaller } from './installers';
 import { ingestLeads } from './intake';
 import { addOpsNote, confirmFinalPayment, confirmInstallDate, markJobDone, runOperationsReminders, sayBalancePaid, sendScheduleNotice, setRebateApplied, setRebateReceived, updateOpsJob } from './operations';
 import { openJob, setIntent } from './pipeline';
+import { takeInComponents } from './components';
 import { addJobCost } from './costs';
 import { addPurchaseLine, arrivalGroup, createEquipment, createPurchaseOrder, createSupplier, markListChecked, markPurchaseArrived, markPurchasePaid, setJobEquipment } from './purchasing';
 import { createQuote, markQuoteSent } from './quotes';
 import { BILL_DOC_TYPE, CERTIFICATE_DOC_TYPE, SOURCE_KEY, ensureReferenceData } from './reference';
 import { closeRequest, createRequest, passRequest } from './requests';
 import { holdOrder, markLost } from './sidestate';
-import { createWarehouse, recordStockCount } from './stock';
+import { createWarehouse, markDelivered, recordStockCount } from './stock';
 import { jobSupplies } from './supply';
 import { createTask, logActivity } from './timeline';
+import { startTransfer } from './transfers';
 
 /** Every demo account signs in with this. It is written in the README, so it protects nothing. */
 export const DEMO_PASSWORD = 'Bluven-demo-1';
@@ -189,12 +191,20 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
   const hybrid15 = await stocked('INVERTER', 'Corona 15 kW three-phase hybrid inverter', 312_000, 31_000);
   const battery = await stocked('BATTERY', 'Stratus 13.5 kWh battery', 640_000, 118_000);
   const bollard = await stocked('OTHER', 'Battery bollard', 9_000, 7_500);
+  // What a design in Pylon says of three of them: who makes them, and the model number.
+  await takeInComponents(systemCtx(db, 'System', () => ago(49)), [
+    { sku: 'DEMO-HX440', kind: 'PANEL', name: 'Helio 440 W panel', brand: 'Helio', model: 'HX-440M' },
+    { sku: 'DEMO-CH10', kind: 'INVERTER', name: 'Corona 10 kW hybrid inverter', brand: 'Corona', model: 'CH-10K-1P' },
+    { sku: 'DEMO-ST135', kind: 'BATTERY', name: 'Stratus 13.5 kWh battery', brand: 'Stratus', model: 'ST-13.5' },
+  ]);
 
-  // The warehouses, added before the first count, which is the opening stock.
-  const main = (await createWarehouse(as('ops', ago(50, 1)), { name: 'Main warehouse' })).id;
-  const north = (await createWarehouse(as('ops', ago(50, 1)), { name: 'North store' })).id;
-  await recordStockCount(as('ops', ago(50)), { warehouseId: main, counts: [{ equipmentId: panel, counted: 40 }, { equipmentId: inverter8, counted: 2 }], note: 'Opening stock' });
+  // The warehouses, each with the states whose jobs it serves, added before the first count, which is the opening stock.
+  const main = (await createWarehouse(as('ops', ago(50, 1)), { name: 'Main warehouse', states: ['NSW', 'ACT'] })).id;
+  const north = (await createWarehouse(as('ops', ago(50, 1)), { name: 'North store', states: ['NSW', 'QLD'] })).id;
+  const perth = (await createWarehouse(as('ops', ago(50, 1)), { name: 'Perth store', states: ['WA'] })).id;
+  await recordStockCount(as('ops', ago(50)), { warehouseId: main, counts: [{ equipmentId: panel, counted: 60 }, { equipmentId: inverter8, counted: 2 }], note: 'Opening stock' });
   await recordStockCount(as('ops', ago(50)), { warehouseId: north, counts: [{ equipmentId: bollard, counted: 4 }], note: 'Opening stock' });
+  await recordStockCount(as('ops', ago(50)), { warehouseId: perth, counts: [{ equipmentId: panel, counted: 30 }, { equipmentId: hybrid10, counted: 1 }, { equipmentId: battery, counted: 1 }, { equipmentId: bollard, counted: 2 }], note: 'Opening stock' });
 
   /**
    * What a job needs, each line as [equipment, how many]. What is free in stock is kept for it by
@@ -275,8 +285,10 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
   await followUp(emma, 'sam', ago(2, 2), 'TALKED', 'Talked through a 6.6 kW system with a battery. She is comparing a few installers and will talk it over with her partner.', businessDay);
   await createTask(as('sam', ago(2, 2)), { orderId: emma, title: 'Send Emma the battery brochure', dueAt: new Date(today.getTime() + DAY_MS) });
 
-  // The customer wants a proposal: the system is being designed.
-  const isla = await enquiry(ago(4, 2), { firstName: 'Isla', lastName: 'Roberts', phone: '0491 570 222', email: 'isla.roberts@example.com', address: '6 Coachwood Cl', suburb: 'Epping', postcode: '2121', components: ['Solar', 'Battery'], monthlyBill: 460, timeline: 'asap' });
+  // The customer wants a proposal: the system is being designed. Her enquiry came without a street. The design has the
+  // address, as it does once its project in Pylon is linked, and it waits to be confirmed.
+  const isla = await enquiry(ago(4, 2), { firstName: 'Isla', lastName: 'Roberts', phone: '0491 570 222', email: 'isla.roberts@example.com', postcode: '2121', components: ['Solar', 'Battery'], monthlyBill: 460, timeline: 'asap' });
+  await db.order.update({ where: { id: isla }, data: { siteAddress: { line1: '6 Coachwood Cl', line2: '', suburb: 'Epping', state: 'NSW', postcode: '2121' } } });
   await take(isla, 'alex', ago(4, 1), 'partner', 'Sent by Northside Electrical');
   await call(isla, 'alex', ago(3, 3), 'Knows what she wants: 10 kW and a battery, installed before summer. Photos of the roof and the switchboard are coming by e-mail.');
   await setIntent(as('alex', ago(3, 2)), { orderId: isla, intent: 'DESIGN' });
@@ -413,7 +425,7 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
   await arrive(williamPo, ago(1, 3), null, { job: main }, [hybrid15]);
   await addOpsNote(as('ops', ago(1, 2)), { orderId: william, body: 'Battery is on back order with the supplier: confirmed for the delivery date, check again two days before.' });
 
-  // Six more jobs, so that every place operations can have a job has one. Everything each of them needs was bought for it.
+  // More jobs, so that every place operations can have a job has one. Everything most of them need was bought for them.
   const inDays = (days: number): Date => dateOnly(new Date(today.getTime() + days * DAY_MS));
 
   // Paid and closed, with something still open on it: the balance came in, and the certificate has not come from the
@@ -476,7 +488,8 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
   await updateOpsJob(as('ops', ago(7, 2)), { ...danielJob, installerId: sunrise, installDate: dateOnly(ago(1)) });
   await confirmInstallDate(as('ops', ago(6, 2)), { orderId: daniel.id, confirmed: true });
 
-  // Everything is settled: approved, the goods here, booked for three days from now, and the customer has agreed.
+  // Approved, booked for three days from now, and the customer has agreed. The goods are at the warehouse and go to the
+  // customer the day before.
   const charlotte = await soldAndOrdered({
     lead: { firstName: 'Charlotte', lastName: 'Young', phone: '0491 573 770', email: 'charlotte.young@example.com', address: '7 Flame Tree Pl', suburb: 'Cherrybrook', postcode: '2126', components: ['Solar', 'Battery'], monthlyBill: 430 },
     who: 'alex',
@@ -513,7 +526,8 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
   await updateOpsJob(as('ops', ago(2, 3)), { ...benjaminJob, installerId: sunrise, installDate: inDays(6) });
   await sendScheduleNotice(as('ops', ago(2, 2)), { orderId: benjamin.id });
 
-  // The goods came in two days ago, so the job can be booked: it is in the list beside the schedule.
+  // The goods came in at the warehouse two days ago: they are to be brought to the customer, and the job can be booked. It
+  // is in the list beside the schedule. Two batteries for stock came with them.
   const amelia = await soldAndOrdered({
     lead: { firstName: 'Amelia', lastName: 'Scott', phone: '0491 572 983', email: 'amelia.scott@example.com', address: '14 Tea Tree Ct', suburb: 'Dural', postcode: '2158', components: ['Solar', 'Battery'], monthlyBill: 390 },
     who: 'alex',
@@ -525,7 +539,62 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
     po: { supplierId: harbour, poNumber: 'PO-1056', quoteNumber: 'HEW-77098' },
   });
   await updateOpsJob(as('ops', ago(6, 2)), { orderId: amelia.id, caStatus: 'APPLIED', caReference: 'Endeavour Energy 2026-118605', stcPlatform: '', stcReference: '', installerId: '', installDate: null, deliveryMode: '', deliveryEta: null });
-  await arrive(amelia.po, ago(2, 4), 17_500, { job: main });
+  await addPurchaseLine(as('ops', ago(7)), { purchaseOrderId: amelia.po, equipmentId: battery, quantity: 2, orderId: null });
+  await arrive(amelia.po, ago(2, 4), 17_500, { job: main, stock: main });
+
+  // Everything was brought to the customer yesterday, and nobody is booked yet.
+  const jasper = await soldAndOrdered({
+    lead: { firstName: 'Jasper', lastName: 'Reed', phone: '0491 576 801', email: 'jasper.reed@example.com', address: '9 Hakea Pl', suburb: 'Menai', postcode: '2234', components: ['Solar'], monthlyBill: 300 },
+    who: 'sam',
+    heard: 'Away for work every other week. The goods can be left in the garage, the neighbour has the key.',
+    sale: { title: '8 kW solar', kw: 8, kwh: null, total: 9_100 },
+    notes: 'The neighbour at number 11 opens the garage. Tile roof, two storeys at the back.',
+    days: { in: 17, quoted: 14, paid: 11, files: 10, pushed: 9, accepted: 8 },
+    goods: [[panel, 18], [inverter8, 1]],
+    po: { supplierId: southern, poNumber: 'PO-1054', quoteNumber: 'SQ-58744' },
+  });
+  await updateOpsJob(as('ops', ago(7, 2)), { orderId: jasper.id, caStatus: 'NOT_REQUIRED', caReference: '', stcPlatform: 'formbay', stcReference: '', installerId: '', installDate: null, deliveryMode: 'DELIVERY', deliveryEta: dateOnly(ago(1)) });
+  await arrive(jasper.po, ago(1, 4), 9_000, { job: 'SITE' });
+
+  // Today is the day: the goods were brought over yesterday, and the electrician is on the roof.
+  const ruby = await soldAndOrdered({
+    lead: { firstName: 'Ruby', lastName: 'Walsh', phone: '0491 577 426', email: 'ruby.walsh@example.com', address: '30 Kurrajong Ave', suburb: 'Engadine', postcode: '2233', components: ['Solar', 'Battery'], monthlyBill: 410 },
+    who: 'alex',
+    origin: 'referral',
+    from: 'Ella Green, a friend',
+    heard: 'Wants the same as her friend, before her mother moves in.',
+    sale: { title: '10 kW solar with 13.5 kWh battery', kw: 10, kwh: 13.5, total: 22_300 },
+    notes: 'Battery beside the laundry door. The power can be off from nine to three.',
+    days: { in: 22, quoted: 19, paid: 16, files: 14, pushed: 13, accepted: 12 },
+    goods: [[panel, 23], [hybrid10, 1], [battery, 1]],
+    po: { supplierId: harbour, poNumber: 'PO-1052', quoteNumber: 'HEW-76955' },
+  });
+  const rubyJob = { orderId: ruby.id, caStatus: 'APPROVED', caReference: 'Ausgrid 2026-557318', stcPlatform: 'greendeal', stcReference: 'GD-88190', deliveryMode: 'DELIVERY', deliveryEta: dateOnly(ago(1)) };
+  await updateOpsJob(as('ops', ago(11, 2)), { ...rubyJob, installerId: '', installDate: null });
+  await arrive(ruby.po, ago(5, 4), 20_000, { job: main });
+  await updateOpsJob(as('ops', ago(5, 2)), { ...rubyJob, installerId: voltline, installDate: businessDay });
+  await confirmInstallDate(as('ops', ago(4, 2)), { orderId: ruby.id, confirmed: true });
+  await markDelivered(as('ops', ago(1, 2)), { orderId: ruby.id, deliveredOn: dateOnly(ago(1, 2)) });
+
+  // In another state. The store there has everything but one of her two batteries: it can be brought over from the main
+  // warehouse, which has two free, or ordered.
+  const zara = await enquiry(ago(15, 2), { firstName: 'Zara', lastName: 'Collins', phone: '0491 578 957', email: 'zara.collins@example.com', address: '11 Quandong St', suburb: 'Fremantle', state: 'WA', postcode: '6160', components: ['Solar', 'Battery'], monthlyBill: 560 });
+  await take(zara, 'sam', ago(15, 1));
+  await call(zara, 'sam', ago(14, 2), 'Two electric cars, charged at night. Wants two batteries from the start.');
+  await sell(zara, 'sam', 'Zara Collins', { title: '10 kW solar with 27 kWh battery', kw: 10, kwh: 27, total: 31_400 }, { quoted: 12, paid: 7, files: 5, pushed: 3 }, 'Both batteries in the garage. Limestone walls: bring the long anchors.');
+  await quoteRead(zara, ago(3, 3), [
+    { text: 'Helio 440W mono panel', quantity: 23, kind: 'GOODS', catalogueId: panel },
+    { text: 'Corona 10kW hybrid inverter', quantity: 1, kind: 'GOODS', catalogueId: hybrid10 },
+    { text: 'Stratus 13.5kWh battery', quantity: 2, kind: 'GOODS', catalogueId: battery },
+    { text: 'Battery bollard', quantity: 2, kind: 'GOODS', catalogueId: bollard },
+    { text: 'Backup circuit for essential loads', quantity: 1, kind: 'WORK', catalogueId: null },
+  ]);
+  await acceptHandoff(as('ops', ago(2, 2)), { orderId: zara, depositReceived: true });
+  await markListChecked(as('ops', ago(1, 5)), { orderId: zara });
+  await updateOpsJob(as('ops', ago(1, 4)), { orderId: zara, caStatus: 'APPLIED', caReference: 'Western Power 2026-40417', stcPlatform: 'greendeal', stcReference: '', installerId: '', installDate: null, deliveryMode: '', deliveryEta: null });
+
+  // Panels for the store in Perth are on the road.
+  await startTransfer(as('ops', ago(1, 1)), { equipmentId: panel, quantity: 20, fromWarehouseId: main, to: perth, orderId: null, expectedOn: inDays(3), note: 'With the Monday truck.' });
 
   // Refused by operations yesterday: the order is back with the salesperson, who sorts it out and pushes it again.
   const george = await enquiry(ago(9, 2), { firstName: 'George', lastName: 'Adams', phone: '0491 575 254', email: 'george.adams@example.com', address: '21 Fern St', suburb: 'Randwick', postcode: '2031', components: ['Solar', 'Battery'], monthlyBill: 360 });

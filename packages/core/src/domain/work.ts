@@ -145,6 +145,7 @@ export function salesWork(f: SalesWorkFacts): WorkAction[] {
       break;
     case 'FOLLOW_UP':
     case 'PROPOSAL_SENT':
+    case 'DEPOSIT_DUE':
       // How long the customer has been silent is in the words of the status. The day is said once it has passed.
       if (followUp?.due && !unanswered) add('followUp', { title: followUpTitle(followUp), detail: followUp.past ? `${status.detail} · was due ${dateOnly(followUp.on)}` : status.detail }, followUp.past || lain?.urgent);
       break;
@@ -169,8 +170,10 @@ export interface NextStep {
 /** What is waited for while the order is not the salesperson's to work on. */
 const WAITED_FOR: Partial<Record<OrderStatusKey, string>> = {
   WAITING_FOR_OPERATIONS: 'Waiting for operations to accept',
-  WAITING_FOR_GOODS: 'Waiting for the goods',
+  TO_WAREHOUSE: 'Waiting for the goods',
+  TO_CUSTOMER: 'Waiting for the delivery to the customer',
   BOOKED: 'Waiting for the installation day',
+  INSTALLING: 'Waiting for the installation to be done',
   BALANCE_DUE: 'Waiting for the balance',
   BALANCE_TO_CHECK: 'Waiting for the balance to be checked',
   ON_HOLD: 'Comes back by itself on that day',
@@ -211,7 +214,7 @@ export function nextStep(f: Pick<SalesWorkFacts, 'status' | 'tasks' | 'today' | 
   // A reminder is said once its day has come. At the design it stands in for the step until then, as it does on the workbench.
   if (planned && (today >= planned.dueOn || status.key === 'DESIGN')) return onDay(planned);
   const ours = stepWithoutDay(status);
-  const title = ours ?? (status.key === 'DATE_TO_CONFIRM' && status.holder === 'CUSTOMER' ? 'Waiting for the customer to agree to the date' : (WAITED_FOR[status.key] ?? 'Waiting for operations'));
+  const title = ours ?? (status.key === 'BOOKED' && status.holder === 'CUSTOMER' ? 'Waiting for the customer to agree to the date' : (WAITED_FOR[status.key] ?? 'Waiting for operations'));
   return { title, written: false, on: null, due: false, past: false, waits: !ours };
 }
 

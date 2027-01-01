@@ -1,27 +1,31 @@
 import { AU_STATES } from '@bluven/core';
 import { t } from '#i18n';
 import { FieldError } from '@/components/client';
-import { Label, Select } from '@/components/ui';
 
 /**
- * Whose jobs a warehouse serves: those in one state, or jobs anywhere. The CRM keeps what is free
- * on its shelves by itself only for the jobs it serves, so that a job is not given stock that
- * stands at the other end of the country.
+ * Whose jobs a warehouse serves: those in the states that are ticked, or jobs anywhere. The CRM
+ * keeps what is free on its shelves by itself only for the jobs it serves, so that a job is not
+ * given stock that stands at the other end of the country.
  */
-export function ServesField({ id, state }: { id: string; state: string }) {
+export function ServesField({ states }: { states: readonly string[] }) {
   return (
-    <div>
-      <Label htmlFor={id}>{t('Its stock is kept for')}</Label>
-      <Select id={id} name="state" defaultValue={state}>
-        <option value="">{t('Jobs anywhere')}</option>
+    <fieldset>
+      <legend className="mb-1.5 text-xs font-medium text-slate-600">{t('Serves the jobs in')}</legend>
+      <div className="grid grid-cols-4 gap-x-3 gap-y-2">
         {AU_STATES.map((s) => (
-          <option key={s} value={s}>
-            {t('Jobs in {state}', { state: s })}
-          </option>
+          <label key={s} className="flex items-center gap-2 text-sm text-slate-700">
+            <input type="checkbox" name="states" value={s} defaultChecked={states.includes(s)} className="size-4 rounded border-slate-300 accent-brand-600" />
+            {s}
+          </label>
         ))}
-      </Select>
-      <p className="mt-1 text-xs text-slate-500">{t('What is free here is kept by the CRM itself for the jobs that wait for it. Choose a state where this warehouse should serve only the jobs there. A person can still take from any warehouse, on the job’s page.')}</p>
-      <FieldError name="state" />
-    </div>
+      </div>
+      <p className="mt-2 text-xs text-slate-500">{t('Tick as many as it serves, or none for jobs anywhere. What is free here is kept by itself for the jobs it serves. Jobs elsewhere can have it brought over.')}</p>
+      <FieldError name="states" />
+    </fieldset>
   );
+}
+
+/** Whose jobs a warehouse serves, for its badge. Empty: jobs anywhere. */
+export function servesWords(states: readonly string[]): string {
+  return states.length === 0 ? '' : t('Serves jobs in {state}', { state: states.join(t(', ')) });
 }

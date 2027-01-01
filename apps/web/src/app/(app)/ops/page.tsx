@@ -1,9 +1,10 @@
 import { notFound } from 'next/navigation';
-import { can, formatAddress, fullName, jobNewsCounts, listHandoffs, listOpsJobs, opsJobCounts, orderNews, orderStatuses, type CustomerNews, type OpsJobRow } from '@bluven/core';
+import { ARRANGING_STATUSES, can, formatAddress, fullName, jobNewsCounts, listHandoffs, listOpsJobs, opsJobCounts, orderNews, orderStatuses, type CustomerNews, type OpsJobRow } from '@bluven/core';
 import { retell, t } from '#i18n';
 import { NewsBadge } from '@/components/customer-news';
 import { PlaceCell, RecordCell } from '@/components/record-cells';
 import { StatusCell } from '@/components/status';
+import { StatusStrip } from '@/components/workbench';
 import { Badge, Card, EmptyState, LinkButton, PageHeader, Table, Tabs, Td, cx } from '@/components/ui';
 import { fmtDate, fmtDateTime, relativeTime } from '@/lib/fmt';
 import { one } from '@/lib/params';
@@ -51,7 +52,14 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
   const heardFromIn = (pushes: { order: { id: string } }[]) => pushes.filter((p) => news.has(p.order.id)).length;
   // Where each open job stands, in the words the salesperson and the workbench use for it. An order that waits to be
   // accepted says by when, and in red once that day has passed.
-  const statuses = await orderStatuses(ctx.db, tab === 'jobs' || tab === 'installed' ? jobs.map((j) => j.orderId) : tab === 'incoming' ? incoming.map((p) => p.order.id) : [], now);
+  const statuses = await orderStatuses(ctx.db, tab === 'incoming' ? incoming.map((p) => p.order.id) : [], now);
+  // The jobs being arranged stand at one of six points, each of them always there to choose.
+  const points = ARRANGING_STATUSES.map((key) => {
+    const at = tab === 'jobs' ? jobs.filter((j) => j.status.key === key) : [];
+    return { key, count: at.length, late: at.filter((j) => j.status.late).length };
+  });
+  const point = points.find((c) => c.key === one(sp.status))?.key ?? null;
+  const shown = point ? jobs.filter((j) => j.status.key === point) : jobs;
   const freshTitle = t('Orders with news from the customer');
 
   return (
@@ -111,16 +119,21 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
         </Card>
       )}
 
+      {tab === 'jobs' && jobs.length > 0 && <StatusStrip counts={points} total={jobs.length} current={point} hrefFor={(key) => (key ? `/ops?tab=jobs&status=${key}` : '/ops?tab=jobs')} />}
       {tab === 'jobs' && (
         <Card>
           {jobs.length === 0 ? (
             <EmptyState title={t('No jobs are being arranged')}>{t('Accepted orders stay here until the installation is done.')}</EmptyState>
+          ) : shown.length === 0 ? (
+            <EmptyState title={t('No job is at this point')} />
           ) : (
             <Table head={[t('Order'), t('Address'), t('Salesperson'), t('Status'), t('Still open')]}>
-              {jobs.map((j) => (
+              {shown.map((j) => (
                 <tr key={j.orderId}>
                   <JobCells job={j} news={news.get(j.orderId)} />
-                  <Td>{statuses.get(j.orderId) && <StatusCell status={statuses.get(j.orderId)!} />}</Td>
+                  <Td>
+                    <StatusCell status={j.status} />
+                  </Td>
                   <Td className="max-w-72 text-slate-600">
                     {j.openItems.length === 0 ? (
                       <Badge tone="green">{t('All settled')}</Badge>
@@ -145,13 +158,13 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
           {jobs.length === 0 ? (
             <EmptyState title={t('No job is waiting for its balance')}>{t('A job comes here when you mark it as done, and leaves when the final payment has arrived. The customer is asked for the balance by the thank-you e-mail; one that is not paid by its day goes to the salesperson.')}</EmptyState>
           ) : (
-            <Table head={[t('Order'), t('Address'), t('Salesperson'), t('Job done'), t('Status'), t('Rebate')]}>
+            <Table head={[t('Order'), t('Address'), t('Salesperson'), t('Installation done'), t('Status'), t('Rebate')]}>
               {jobs.map((j) => (
                 <tr key={j.orderId}>
                   <JobCells job={j} news={news.get(j.orderId)} />
                   <Td className="text-slate-700">{fmtDate(j.jobDoneAt)}</Td>
                   <Td className="text-slate-700">
-                    {statuses.get(j.orderId) && <StatusCell status={statuses.get(j.orderId)!} />}
+                    <StatusCell status={j.status} />
                     {!j.certificateOnFile && <div className="mt-0.5 text-xs text-slate-500">{t('Certificate not on file')}</div>}
                   </Td>
                   <Td>{rebateBadge(j)}</Td>
@@ -167,7 +180,7 @@ export default async function OpsPage({ searchParams }: { searchParams: Promise<
           {jobs.length === 0 ? (
             <EmptyState title={t('No closed jobs yet')} />
           ) : (
-            <Table head={[t('Order'), t('Address'), t('Salesperson'), t('Job done'), t('Closed'), t('Rebate')]}>
+            <Table head={[t('Order'), t('Address'), t('Salesperson'), t('Installation done'), t('Closed'), t('Rebate')]}>
               {jobs.map((j) => (
                 <tr key={j.orderId}>
                   <JobCells job={j} news={news.get(j.orderId)} />

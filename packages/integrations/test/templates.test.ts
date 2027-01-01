@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { ensureReferenceData, fillTemplate, pushOrder, unknownTemplateFields } from '@bluven/core';
 import { as, resetDb, testDb } from '../../core/test/helpers';
 import { makeWorld, orderAt, type World } from '../../core/test/setup-order';
-import { createEmailTemplate, deleteEmailTemplate, listEmailTemplates, setOwnSignature, templatesForOrder, updateEmailTemplate } from '../src';
+import { createEmailTemplate, deleteEmailTemplate, listEmailTemplates, setOwnSignature, templateFromLetter, templatesForOrder, updateEmailTemplate } from '../src';
 
 const db = testDb();
 let w: World;
@@ -36,7 +36,11 @@ describe('ready-made e-mail texts', () => {
     await expect(templatesForOrder(as(w.alex, w.clock), orderId)).rejects.toThrow('Order not found.');
     const ready = await orderAt(w, 'READY', { firstName: 'Pia', phone: '0400 111 222', email: 'pia@example.com', address: '3 Push St' });
     await pushOrder(as(w.sam, w.clock), { orderId: ready.orderId });
-    expect(await templatesForOrder(as(w.ops, w.clock), ready.orderId)).toEqual([]);
+    // Operations write to the customer as well from the push on, and sign with their own name. Finance does not write.
+    const theirs = await templatesForOrder(as(w.ops, w.clock), ready.orderId);
+    expect(theirs.map((t) => t.name)).toEqual(texts.map((t) => t.name));
+    expect(theirs[0]!.body).toMatch(/^Hi Pia,[\s\S]*Regards,\nOlly\nBluven$/);
+    expect(await templatesForOrder(as(w.fin, w.clock), ready.orderId)).toEqual([]);
   });
 
   it('do not end with the writer’s name for somebody whose signature follows', async () => {
@@ -74,10 +78,71 @@ describe('ready-made e-mail texts', () => {
     expect((await db.auditLog.findMany({ where: { entityType: 'EmailTemplate', entityId: id }, orderBy: { at: 'asc' } })).map((a) => a.action)).toEqual(['mail.template_create', 'mail.template_update', 'mail.template_delete']);
   });
 
+  it('can be each person’s own, which nobody else sees or changes', async () => {
+    const sam = as(w.sam, w.clock);
+    const alex = as(w.alex, w.clock);
+    const { orderId } = await orderAt(w, 'OPENED');
+    const shared = await listEmailTemplates(as(w.manager, w.clock));
+    expect(await listEmailTemplates(sam, 'OWN')).toEqual([]);
+    const { id } = await createEmailTemplate(sam, { ...input, sortOrder: 900 }, 'OWN');
+    // A name is taken on one shelf only: by the same person.
+    await expect(createEmailTemplate(sam, { ...input, name: 'site VISIT' }, 'OWN')).rejects.toMatchObject({ fieldErrors: { name: expect.stringContaining('You have a template with this name.') } });
+    await createEmailTemplate(alex, input, 'OWN');
+    await createEmailTemplate(as(w.manager, w.clock), input);
+
+    // In a letter their own come first, whatever their place in the order.
+    expect((await templatesForOrder(sam, orderId)).map((t) => [t.name, t.own])).toEqual([['Site visit', true], ['Site visit', false], ...shared.map((t) => [t.name, false])]);
+    expect((await listEmailTemplates(sam, 'OWN')).map((t) => t.id)).toEqual([id]);
+    // The managers' page holds everybody's and nobody's own.
+    expect((await listEmailTemplates(as(w.manager, w.clock))).filter((t) => t.name === 'Site visit')).toHaveLength(1);
+    await expect(updateEmailTemplate(alex, { id, ...input, name: 'Mine now' }, 'OWN')).rejects.toMatchObject({ code: 'not_found' });
+    await deleteEmailTemplate(as(w.manager, w.clock), { id });
+    await deleteEmailTemplate(alex, { id }, 'OWN');
+    expect(await db.emailTemplate.findUniqueOrThrow({ where: { id } })).toMatchObject({ name: 'Site visit', ownerId: w.sam.id });
+    // Nor does a salesperson reach one of everybody's through their own shelf.
+    await expect(updateEmailTemplate(sam, { id: shared[0]!.id, ...input, name: 'Changed' }, 'OWN')).rejects.toMatchObject({ code: 'not_found' });
+    await expect(createEmailTemplate(as(w.fin, w.clock), input, 'OWN')).rejects.toMatchObject({ code: 'forbidden' });
+
+    await updateEmailTemplate(sam, { id, ...input, name: 'Visit on site' }, 'OWN');
+    expect((await templatesForOrder(sam, orderId))[0]).toMatchObject({ name: 'Visit on site', own: true });
+    await deleteEmailTemplate(sam, { id }, 'OWN');
+    expect(await listEmailTemplates(sam, 'OWN')).toEqual([]);
+    expect(await listEmailTemplates(alex, 'OWN')).toHaveLength(1);
+  });
+
+  it('can be made from a letter that was written, with what it says of the customer as fields', async () => {
+    const sam = as(w.sam, w.clock);
+    const { orderId } = await orderAt(w, 'OPENED');
+    const order = await db.order.findUniqueOrThrow({ where: { id: orderId } });
+    const bodyHtml = `<p>Hi Jane,</p><p>I will be at 12 Sample St, Parramatta NSW 2150 on Friday for ${order.orderNo}. Ask for Jane Smith at the gate.</p><p>Regards,<br>Sam</p>`;
+    expect(await templateFromLetter(sam, { orderId }, { subject: 'Re: Your visit, Jane', bodyHtml })).toEqual({
+      subject: 'Your visit, {{first_name}}',
+      body: 'Hi {{first_name}},\n\nI will be at {{address}} on Friday for {{order_no}}. Ask for {{full_name}} at the gate.\n\nRegards,\n{{my_first_name}}',
+      left: null,
+    });
+    // Nothing is kept by asking for it.
+    expect(await listEmailTemplates(sam, 'OWN')).toEqual([]);
+    // A name that still stands in the middle of a sentence is pointed out, not guessed at.
+    expect(await templateFromLetter(sam, { orderId }, { subject: 'Hello', bodyHtml: '<p>Hello Jane,</p><p>this is what Jane asked about.</p>' })).toMatchObject({ body: 'Hello {{first_name}},\n\nthis is what Jane asked about.', left: 'Jane' });
+    // The signature is put under every letter anyway.
+    await setOwnSignature(sam, { html: '<p>Sam Sales</p><p>Bluven</p>' });
+    for (const signed of ['<p>Sam Sales<br>Bluven</p>', '<p>Sam Sales</p><p></p><p>Bluven</p>']) expect((await templateFromLetter(sam, { orderId }, { subject: 'Hello', bodyHtml: `<p>Hi Jane,</p><p>See you.</p>${signed}` })).body).toBe('Hi {{first_name}},\n\nSee you.');
+    await expect(templateFromLetter(sam, { orderId }, { subject: 'Hello', bodyHtml: '<p></p>' })).rejects.toMatchObject({ code: 'validation' });
+    await expect(templateFromLetter(as(w.alex, w.clock), { orderId }, { subject: 'Hello', bodyHtml })).rejects.toMatchObject({ code: 'not_found' });
+  });
+
   it('do not come back after a manager removed them', async () => {
     const manager = as(w.manager, w.clock);
     for (const t of await listEmailTemplates(manager)) await deleteEmailTemplate(manager, { id: t.id });
     await ensureReferenceData(db);
     expect(await listEmailTemplates(manager)).toEqual([]);
+    // Somebody’s own do not count as the ones to start from: a system without those gets them.
+    await resetDb();
+    w = await makeWorld();
+    await db.emailTemplate.deleteMany({});
+    await db.setting.deleteMany({ where: { key: { contains: 'emplate' } } });
+    await createEmailTemplate(as(w.sam, w.clock), input, 'OWN');
+    await ensureReferenceData(db);
+    expect(await listEmailTemplates(as(w.manager, w.clock))).toHaveLength(4);
   });
 });

@@ -29,13 +29,15 @@ import { ConflictError, FieldErrors, ForbiddenError, NotFoundError, ValidationEr
 import { newId } from '../ids';
 import { audit } from './audit';
 import { withJobLock } from './jobs';
-import { lockItems, lockJobs, movePurchaseLinesToStock, noteOnJobs, times, type JobNote } from './joblist';
+import { lockItems, lockJobs, movePurchaseLinesToStock, moveTransfersToStock, noteOnJobs, times, type JobNote } from './joblist';
+import { matchWaitingLines } from './matching';
 import { notifyRoles } from './notify';
 import { lockForOperations } from './operations';
 import { loadOrderState, type OrderState } from './orders';
 import { acceptedQuoteReading, quoteDifferences } from './quotelist';
 import { giveBackKeptStock, jobsKeptFor, keepStockForJobs } from './stockkeep';
 import { isOpenJob, jobSupplies, loadStockBalances, supplyStates } from './supply';
+import { freeStockOf, type FreeAt } from './transfers';
 
 function requireOps(ctx: Ctx): UserActor {
   if (ctx.actor.kind !== 'user' || !can(ctx.actor, 'ops.handoffs')) throw new ForbiddenError('Only operations does the ordering.');
@@ -131,6 +133,11 @@ export interface EquipmentRow {
   category: EquipmentCategory;
   name: string;
   isActive: boolean;
+  /** The maker and the model number, as Pylon has them. Empty: not known. */
+  brand: string;
+  model: string;
+  /** It came from the designs in Pylon. */
+  fromPylon: boolean;
   /** What one costs us, without GST. Null: not entered yet. */
   priceCents: number | null;
   /** What one weighs, in grams. Null: not entered yet. */
@@ -151,10 +158,10 @@ export async function listEquipment(db: DbOrTx, opts: { all?: boolean } = {}): P
   const rows = await db.equipment.findMany({
     where: opts.all ? {} : { isActive: true },
     orderBy: [{ name: 'asc' }, { id: 'asc' }],
-    select: { id: true, category: true, name: true, isActive: true, priceCents: true, weightGrams: true, watts: true, usableWh: true, nominalWh: true, _count: { select: { needs: true } } },
+    select: { id: true, category: true, name: true, isActive: true, brand: true, model: true, pylonSku: true, priceCents: true, weightGrams: true, watts: true, usableWh: true, nominalWh: true, _count: { select: { needs: true } } },
   });
   const place = (c: EquipmentCategory) => EQUIPMENT_CATEGORIES.indexOf(c);
-  return rows.map(({ _count, category, ...r }) => ({ ...r, category: categoryOf(category), jobs: _count.needs })).sort((a, b) => place(a.category) - place(b.category));
+  return rows.map(({ _count, category, pylonSku, ...r }) => ({ ...r, category: categoryOf(category), fromPylon: pylonSku !== null, jobs: _count.needs })).sort((a, b) => place(a.category) - place(b.category));
 }
 
 export interface EquipmentInput {
@@ -208,12 +215,19 @@ async function addEquipment(db: DbOrTx, ctx: Ctx, input: EquipmentInput): Promis
   return { id, name: data.name };
 }
 
+/** Adds an entry. The lines of jobs that wait for one are looked at again: a line whose words are the new entry is matched to it. */
 export async function createEquipment(ctx: Ctx, input: EquipmentInput): Promise<{ id: string; name: string }> {
   requireOps(ctx);
-  return addEquipment(ctx.db, ctx, input);
+  const added = await addEquipment(ctx.db, ctx, input);
+  await matchWaitingLines(ctx);
+  return added;
 }
 
-/** Changes an entry, or switches it off or on. What is switched off can no longer be chosen; the jobs and orders that have it keep it. */
+/**
+ * Changes an entry, or switches it off or on. What is switched off can no longer be chosen; the
+ * jobs and orders that have it keep it. A new name, or an entry that can be chosen again, may be
+ * what a line of a job waits for.
+ */
 export async function updateEquipment(ctx: Ctx, input: EquipmentInput & { equipmentId: string; isActive: boolean }): Promise<void> {
   requireOps(ctx);
   const current = await ctx.db.equipment.findUnique({ where: { id: input.equipmentId } });
@@ -223,6 +237,7 @@ export async function updateEquipment(ctx: Ctx, input: EquipmentInput & { equipm
   if (JSON.stringify(before) === JSON.stringify(data)) return;
   await ctx.db.equipment.update({ where: { id: current.id }, data });
   await audit(ctx.db, ctx, { action: 'equipment.update', entityType: 'Equipment', entityId: current.id, summary: `Updated ${data.name} in the catalogue${data.isActive === current.isActive ? '' : data.isActive ? ': switched on again' : ': switched off'}`, before, after: data });
+  if (data.isActive && (data.name !== current.name || !current.isActive)) await matchWaitingLines(ctx);
 }
 
 // ---------------------------------------------------------------------------
@@ -457,15 +472,17 @@ export interface JobLineInput {
   quantity: number;
 }
 
-/** Puts work, a fee, or goods that are not in the catalogue yet on the job's list. */
+/** Puts work, a fee, or goods that are not in the catalogue yet on the job's list. Goods whose words are an entry after all are matched to it. */
 export async function addJobLine(ctx: Ctx, input: JobLineInput): Promise<{ id: string }> {
   const actor = requireOps(ctx);
   // Nothing of it is in the catalogue, so nothing of it was written off at a warehouse.
   const next = cleanLine({ kind: input.kind as LineKind, equipmentId: null, text: input.text, quantity: input.quantity, fromStock: 0, stockWarehouseId: null, otherSupply: 0, stockByHand: false }, 0);
-  return inTx(ctx.db, async (tx) => {
+  const added = await inTx(ctx.db, async (tx) => {
     const { order, job } = await lockListOf(tx, input.orderId);
     return { id: await saveLine(tx, ctx, actor, order, job, null, next, 'MANUAL') };
   });
+  if (next.kind === 'GOODS') await matchWaitingLines(ctx);
+  return added;
 }
 
 export interface JobLineChange {
@@ -513,6 +530,17 @@ export async function changeJobLine(ctx: Ctx, input: JobLineChange): Promise<voi
 }
 
 /**
+ * Hands what a goods line takes from stock back to the CRM, after a person had decided it. What the
+ * line takes stays, and what is free at a warehouse that serves the job is kept for the rest.
+ */
+export async function letStockBeKept(ctx: Ctx, input: { orderId: string; lineId: string }): Promise<void> {
+  requireOps(ctx);
+  const line = await ctx.db.jobEquipment.findFirst({ where: { id: input.lineId, orderId: input.orderId }, select: { quantity: true } });
+  if (!line) throw new NotFoundError('This line is no longer on the list.');
+  await changeJobLine(ctx, { ...input, quantity: line.quantity, stockByHand: false });
+}
+
+/**
  * Takes units of a goods line from stock at a warehouse, on top of what the line takes there
  * already: the one step for goods that are on the shelf. Everything else about the line stays.
  * The units have to be free at the warehouse, and the line can take from one warehouse only.
@@ -546,11 +574,14 @@ export async function linkJobLine(ctx: Ctx, input: { orderId: string; lineId: st
 /** Adds what a goods line is to the catalogue and matches the line to it: both, or neither. */
 export async function linkJobLineToNew(ctx: Ctx, input: EquipmentInput & { orderId: string; lineId: string }): Promise<{ id: string; name: string }> {
   const actor = requireOps(ctx);
-  return inTx(ctx.db, async (tx) => {
-    const equipment = await addEquipment(tx, ctx, input);
-    await linkLine(tx, ctx, actor, { orderId: input.orderId, lineId: input.lineId, equipmentId: equipment.id });
-    return equipment;
+  const equipment = await inTx(ctx.db, async (tx) => {
+    const added = await addEquipment(tx, ctx, input);
+    await linkLine(tx, ctx, actor, { orderId: input.orderId, lineId: input.lineId, equipmentId: added.id });
+    return added;
   });
+  await matchWaitingLines(ctx);
+  await keepStockForJobs(ctx, [equipment.id]);
+  return equipment;
 }
 
 /** Returns the catalogue entries whose stock the change may have freed, or that a job now waits for. */
@@ -563,7 +594,8 @@ async function linkLine(tx: Tx, ctx: Ctx, actor: UserActor, input: { orderId: st
   if (current.equipmentId) {
     const ordered = await tx.purchaseOrderLine.count({ where: { orderId: order.id, equipmentId: current.equipmentId } });
     const moved = await tx.stockMovement.count({ where: { orderId: order.id, equipmentId: current.equipmentId } });
-    if (ordered > 0 || moved > 0 || current.fromStock > 0) {
+    const broughtOver = await tx.stockTransfer.count({ where: { orderId: order.id, equipmentId: current.equipmentId } });
+    if (ordered > 0 || moved > 0 || broughtOver > 0 || current.fromStock > 0) {
       if (input.equipmentId) throw new ConflictError('Some of this has been ordered or taken from stock as it is. Use Not this entry first, then match it to the right one.');
       await notThisEntry(tx, ctx, actor, order, current, current.equipmentId);
       return [current.equipmentId];
@@ -581,21 +613,23 @@ async function linkLine(tx: Tx, ctx: Ctx, actor: UserActor, input: { orderId: st
   // A line that is no longer an entry keeps the entry's name as its words.
   const next: LineState = { ...was, equipmentId: input.equipmentId, text: input.equipmentId ? current.text : current.text || currentName, stockByHand: input.equipmentId ? was.stockByHand : false };
   await saveLine(tx, ctx, actor, order, job, current, next, current.source === 'QUOTE' ? 'QUOTE' : 'MANUAL');
+  // A person has said that it is none of them: the CRM does not match the line by itself again.
+  if (!input.equipmentId) await tx.jobEquipment.update({ where: { id: current.id }, data: { matchByHand: true } });
   return [current.equipmentId, input.equipmentId];
 }
 
 /**
  * A line is not the entry it was matched to after all, though something was ordered for the job or
  * taken from stock as that entry. What was ordered for the job as the entry stays on its purchase
- * orders and is for stock from now on; what the line took from stock is free again. The line stays,
- * with the quote's words, to be matched again: replacing it instead would lose them, and the quote
- * would read differently from the list for good. Not once some of it arrived on site or left a
- * warehouse for the job: those are the entry, and the job's. The caller has locked the job.
+ * orders and is for stock from now on, and so is what is brought over from another warehouse; what
+ * the line took from stock is free again. The line stays, with the quote's words, to be matched
+ * again by a person: replacing it instead would lose them, and the quote would read differently
+ * from the list for good. Not once some of it arrived on site or left a warehouse for the job:
+ * those are the entry, and the job's. The caller has locked the job.
  */
 async function notThisEntry(tx: Tx, ctx: Ctx, actor: UserActor, order: OrderState, current: LineRow, equipmentId: string): Promise<void> {
   await lockItems(tx, [equipmentId]);
-  const onSite = await tx.purchaseOrderLine.count({ where: { orderId: order.id, equipmentId, arrivedPlace: 'SITE' } });
-  if (onSite > 0) throw new ConflictError('Some of these arrived on site for this job, so the line stays that entry.');
+  if (await arrivedOnSite(tx, order.id, equipmentId)) throw new ConflictError('Some of these arrived on site for this job, so the line stays that entry.');
   const gone = await tx.stockMovement.count({ where: { orderId: order.id, equipmentId } });
   if (gone > 0) throw new ConflictError('Some of these left a warehouse for this job, so the line stays that entry.');
   const before = await supplyStates(tx, [order.id]);
@@ -606,15 +640,17 @@ async function notThisEntry(tx: Tx, ctx: Ctx, actor: UserActor, order: OrderStat
     orderBy: [{ purchaseOrder: { poNumber: 'asc' } }, { createdAt: 'asc' }, { id: 'asc' }],
   });
   const toStock = await movePurchaseLinesToStock(tx, ctx, order.id, { equipmentId });
+  const turned = await moveTransfersToStock(tx, order.id, equipmentId);
   const warehouse = current.stockWarehouseId ? await tx.warehouse.findUnique({ where: { id: current.stockWarehouseId }, select: { name: true } }) : null;
   const was = stateOf(current);
   // A line that has no words of its own keeps the entry's name as its words.
   const next: LineState = { ...was, equipmentId: null, text: current.text || name, fromStock: 0, stockWarehouseId: null, stockByHand: false };
-  await tx.jobEquipment.update({ where: { id: current.id }, data: { equipmentId: null, text: next.text, fromStock: 0, stockWarehouseId: null, stockByHand: false, unitPriceCents: null, updatedById: actor.id } });
+  await tx.jobEquipment.update({ where: { id: current.id }, data: { equipmentId: null, text: next.text, fromStock: 0, stockWarehouseId: null, stockByHand: false, matchByHand: true, unitPriceCents: null, updatedById: actor.id } });
   const supply = (await jobSupplies(tx, [order.id])).get(order.id)!.supply;
   const said = [
     `Not ${name} after all: ${lineWords(next, next.text)}`,
     ordered.length > 0 ? `What was ordered for this job is for stock now: ${ordered.map((l) => `PO ${l.purchaseOrder.poNumber}: ${times(l.quantity, name)}`).join(', ')}` : '',
+    turned.length > 0 ? `What was brought over for this job is for stock now: ${turned.map((t) => t.words).join(', ')}` : '',
     was.fromStock > 0 ? `Back in free stock: ${times(was.fromStock, name)} at ${warehouse?.name ?? 'the warehouse'}` : '',
   ].filter(Boolean);
   await noteOnJobs(tx, ctx, [{ orderId: order.id, summary: 'Operations updated the job', body: [`Goods: ${supplyDetail(supply)}`, ...said].join('\n') }], before);
@@ -632,8 +668,9 @@ async function notThisEntry(tx: Tx, ctx: Ctx, actor: UserActor, order: OrderStat
 
 /**
  * Takes a line off the job's list. What was ordered for the job stays on its purchase order and
- * comes in for stock: the supplier is still sending it. Not possible once some of it arrived on
- * site, or left a warehouse for the job: those are the job's.
+ * comes in for stock: the supplier is still sending it. What is brought over from another
+ * warehouse is for stock as well. Not possible once some of it arrived on site, or left a warehouse
+ * for the job: those are the job's.
  */
 export async function removeJobLine(ctx: Ctx, input: { orderId: string; lineId: string }): Promise<void> {
   requireOps(ctx);
@@ -644,23 +681,29 @@ export async function removeJobLine(ctx: Ctx, input: { orderId: string; lineId: 
   await keepStockForJobs(ctx, [item]);
 }
 
+/** Whether some of an item came in at the customer's for a job, from a supplier or from another warehouse. */
+async function arrivedOnSite(tx: Tx, orderId: string, equipmentId: string): Promise<boolean> {
+  if ((await tx.purchaseOrderLine.count({ where: { orderId, equipmentId, arrivedPlace: 'SITE' } })) > 0) return true;
+  return (await tx.stockTransfer.count({ where: { orderId, equipmentId, toWarehouseId: null, arrivedOn: { not: null } } })) > 0;
+}
+
 /** Returns the catalogue entry of the line taken off: what it took from stock, and what was ordered for it, is for others now. */
 async function takeLineOff(tx: Tx, ctx: Ctx, order: OrderState, lineId: string): Promise<string | null> {
   const current = await tx.jobEquipment.findFirst({ where: { id: lineId, orderId: order.id }, include: { equipment: { select: { name: true } } } });
   if (!current) return null;
   if (current.equipmentId) {
     await lockItems(tx, [current.equipmentId]);
-    const onSite = await tx.purchaseOrderLine.count({ where: { orderId: order.id, equipmentId: current.equipmentId, arrivedPlace: 'SITE' } });
-    if (onSite > 0) throw new ConflictError('Some of these arrived on site for this job, so the line stays. Change the number instead.');
+    if (await arrivedOnSite(tx, order.id, current.equipmentId)) throw new ConflictError('Some of these arrived on site for this job, so the line stays. Change the number instead.');
     const gone = await tx.stockMovement.count({ where: { orderId: order.id, equipmentId: current.equipmentId } });
     if (gone > 0) throw new ConflictError('Some of these left a warehouse for this job, so the line stays. Change the number instead.');
   }
   const before = await supplyStates(tx, [order.id]);
   await tx.jobEquipment.delete({ where: { id: current.id } });
   const toStock = current.equipmentId ? await movePurchaseLinesToStock(tx, ctx, order.id, { equipmentId: current.equipmentId }) : 0;
+  const turned = current.equipmentId ? await moveTransfersToStock(tx, order.id, current.equipmentId) : [];
   const supply = (await jobSupplies(tx, [order.id])).get(order.id)!.supply;
   const name = current.equipment?.name ?? current.text;
-  const kept = toStock > 0 ? '\nWhat was ordered for this job now comes in for stock.' : '';
+  const kept = `${toStock > 0 ? '\nWhat was ordered for this job now comes in for stock.' : ''}${turned.length > 0 ? `\nWhat was brought over for this job is for stock now: ${turned.map((t) => t.words).join(', ')}` : ''}`;
   await noteOnJobs(tx, ctx, [{ orderId: order.id, summary: 'Operations updated the job', body: `Goods: ${supplyDetail(supply)}\nTaken off the list: ${lineWords(stateOf(current), name)}${kept}` }], before);
   await audit(tx, ctx, {
     action: 'ops.line_remove',
@@ -714,10 +757,9 @@ export async function applyQuoteDifference(ctx: Ctx, input: { orderId: string; k
 }
 
 /**
- * Operations has been through the list against the quote. From now on what is free in stock is
- * kept for the job, the rest of its goods can be ordered, and once they are here, the job can be
- * booked. The job keeps what the reading of the accepted
- * quote lists at this moment, as the reader stored it: a later reading that lists the same has
+ * Operations has been through the list against the quote. What is free in stock is kept for the job
+ * already; from now on the rest of its goods can be ordered or brought over, and once they are
+ * here, the job can be booked. The job keeps what the reading of the accepted quote lists at this moment, as the reader stored it: a later reading that lists the same has
  * nothing new to check. The two are compared by sameReadings: an item the reader gave no entry
  * takes the entry the two readings together gave the items of its kind and words, where that is
  * one entry, and both are matched to the catalogue as it stands then. Nothing is kept without a
@@ -759,7 +801,7 @@ function listCheckBefore(value: unknown): { reason: string | null; checkedAt: Da
  * The list was marked as checked by mistake: it is to be checked again, for the reason it was to
  * be checked before, and it says again when and against which reading it was checked before
  * that. What was kept from stock, ordered or booked for the job since stays, as it does whenever
- * a list is to be checked again: nothing more is kept or ordered until it is checked.
+ * a list is to be checked again: nothing more is ordered until it is checked.
  */
 export async function markListNotChecked(ctx: Ctx, input: { orderId: string }): Promise<void> {
   const actor = requireOps(ctx);
@@ -800,6 +842,8 @@ export interface OpenNeed {
   orderId: string;
   orderNo: string;
   customerName: string;
+  /** The state the job is in, such as "WA". It says which warehouse its goods are brought to. */
+  state: string;
   /** Null: not in the catalogue yet. */
   equipmentId: string | null;
   equipment: string;
@@ -810,6 +854,8 @@ export interface OpenNeed {
   blocked: 'CHECK' | 'UNLINKED' | null;
   /** The catalogue entries the job's list has already. It holds each once, so this line cannot become one of them. */
   onList: string[];
+  /** Where some of it stands free at a warehouse of ours that does not serve this job by itself: it can be brought over instead of ordered. */
+  free: FreeAt[];
 }
 
 /** What the jobs being arranged still need ordered, the job that was accepted first at the top. */
@@ -817,11 +863,12 @@ export async function listOpenNeeds(ctx: Ctx): Promise<OpenNeed[]> {
   requireOps(ctx);
   const orders = await ctx.db.order.findMany({
     where: { ...BEING_ARRANGED, equipment: { some: { kind: 'GOODS' } } },
-    select: { id: true, orderNo: true, customer: { select: { firstName: true, lastName: true } } },
+    select: { id: true, orderNo: true, customer: { select: { firstName: true, lastName: true } }, property: { select: { state: true } } },
     orderBy: [{ handedOverAt: 'asc' }, { id: 'asc' }],
     take: 500,
   });
   const supplies = await jobSupplies(ctx.db, orders.map((o) => o.id));
+  const free = await freeStockOf(ctx.db, [...supplies.values()].flatMap((s) => s.lines.flatMap((n) => (n.equipmentId && n.missing > 0 ? [n.equipmentId] : []))));
   return orders.flatMap((o) => {
     const job = supplies.get(o.id);
     if (!job) return [];
@@ -833,12 +880,14 @@ export async function listOpenNeeds(ctx: Ctx): Promise<OpenNeed[]> {
         orderId: o.id,
         orderNo: o.orderNo,
         customerName: fullName(o.customer),
+        state: o.property.state,
         equipmentId: n.equipmentId,
         equipment: n.name,
         category: n.category,
         missing: n.missing,
         blocked: job.supply.checkDue ? ('CHECK' as const) : n.equipmentId ? null : ('UNLINKED' as const),
         onList,
+        free: (n.equipmentId && free.get(n.equipmentId)) || [],
       }));
   });
 }
@@ -865,6 +914,8 @@ export interface PurchaseOrderInput {
   payBy: Date | null;
   /** The day the supplier says the goods come. Null: not known. Left out: as it was. */
   expectedOn?: Date | null;
+  /** Where the supplier brings them: the id of a warehouse, or "SITE" for the customer. Empty: not said. Left out: as it was. */
+  shipTo?: string;
   note?: string;
 }
 
@@ -876,6 +927,8 @@ interface CleanPurchaseOrder {
   orderedOn: Date;
   payBy: Date;
   expectedOn: Date | null;
+  shipTo: 'SITE' | 'WAREHOUSE' | null;
+  shipToWarehouseId: string | null;
   note: string;
 }
 
@@ -884,7 +937,7 @@ interface CleanPurchaseOrder {
  * the number of the supplier's quote, and the day of the order, which with the supplier's days
  * gives the day the payment falls due.
  */
-async function cleanPurchaseOrder(tx: DbOrTx, ctx: Ctx, input: PurchaseOrderInput, current: { id: string; supplierId: string; expectedOn: Date | null; paidOn: Date | null } | null): Promise<CleanPurchaseOrder> {
+async function cleanPurchaseOrder(tx: DbOrTx, ctx: Ctx, input: PurchaseOrderInput, current: { id: string; supplierId: string; expectedOn: Date | null; paidOn: Date | null; shipTo: string | null; shipToWarehouseId: string | null } | null): Promise<CleanPurchaseOrder> {
   const errors = new FieldErrors();
   const poNumber = tidy(input.poNumber);
   const quoteNumber = tidy(input.quoteNumber);
@@ -908,6 +961,10 @@ async function cleanPurchaseOrder(tx: DbOrTx, ctx: Ctx, input: PurchaseOrderInpu
   // The jobs that wait for these goods, and whoever sold them, read this day.
   const expectedOn = input.expectedOn === undefined ? (current?.expectedOn ?? null) : input.expectedOn;
   if (input.orderedOn && expectedOn && expectedOn.getTime() < input.orderedOn.getTime()) errors.add('expectedOn', 'The goods cannot be expected before they were ordered.');
+  const destination = input.shipTo === undefined ? (current?.shipTo === 'SITE' ? 'SITE' : (current?.shipToWarehouseId ?? '')) : input.shipTo;
+  const shipToWarehouse = destination && destination !== 'SITE' ? await tx.warehouse.findUnique({ where: { id: destination }, select: { id: true, isActive: true } }) : null;
+  // A warehouse that was switched off stays on the orders that have it.
+  if (destination && destination !== 'SITE' && (!shipToWarehouse || (!shipToWarehouse.isActive && shipToWarehouse.id !== current?.shipToWarehouseId))) errors.add('shipTo', 'Choose a warehouse, or the customer.');
   const supplier = input.supplierId ? await tx.supplier.findUnique({ where: { id: input.supplierId }, select: { id: true, name: true, termsDays: true, isActive: true } }) : null;
   // A supplier that was switched off stays on the orders that have it.
   if (!supplier || (!supplier.isActive && supplier.id !== current?.supplierId)) errors.add('supplierId', 'Choose the supplier from the list.');
@@ -917,7 +974,7 @@ async function cleanPurchaseOrder(tx: DbOrTx, ctx: Ctx, input: PurchaseOrderInpu
   }
   errors.throwIfAny();
   const orderedOn = input.orderedOn!;
-  return { supplierId: supplier!.id, supplierName: supplier!.name, poNumber, quoteNumber, orderedOn, payBy: input.payBy ?? payByFor(orderedOn, supplier!.termsDays), expectedOn, note };
+  return { supplierId: supplier!.id, supplierName: supplier!.name, poNumber, quoteNumber, orderedOn, payBy: input.payBy ?? payByFor(orderedOn, supplier!.termsDays), expectedOn, shipTo: destination === 'SITE' ? 'SITE' : shipToWarehouse ? 'WAREHOUSE' : null, shipToWarehouseId: shipToWarehouse?.id ?? null, note };
 }
 
 const orderedBody = (po: { poNumber: string; supplierName: string }, items: string[]): string => `PO ${po.poNumber} from ${po.supplierName}: ${items.join(', ')}`;
@@ -986,7 +1043,7 @@ export async function updatePurchaseOrder(ctx: Ctx, input: PurchaseOrderInput & 
     const current = await lockPurchaseOrder(tx, input.purchaseOrderId);
     const { supplierName, ...row } = await cleanPurchaseOrder(tx, ctx, input, current);
     const next = { ...row, freightCents: input.freightCents };
-    const before = { supplierId: current.supplierId, poNumber: current.poNumber, quoteNumber: current.quoteNumber, orderedOn: current.orderedOn, payBy: current.payBy, expectedOn: current.expectedOn, note: current.note, freightCents: current.freightCents };
+    const before = { supplierId: current.supplierId, poNumber: current.poNumber, quoteNumber: current.quoteNumber, orderedOn: current.orderedOn, payBy: current.payBy, expectedOn: current.expectedOn, shipTo: current.shipTo, shipToWarehouseId: current.shipToWarehouseId, note: current.note, freightCents: current.freightCents };
     if (JSON.stringify(before) === JSON.stringify(next)) return;
     const moved = current.payBy.getTime() !== next.payBy.getTime();
     await tx.purchaseOrder.update({ where: { id: current.id }, data: { ...next, ...(moved ? { payRemindedAt: null } : {}) } });
@@ -1329,6 +1386,8 @@ export interface PurchaseOrderRow {
   payBy: Date;
   /** The day the supplier says the goods come. Null: not known. */
   expectedOn: Date | null;
+  /** Where the supplier brings them: a warehouse's name, or "SITE" for the customer. Null: not said. */
+  shipTo: string | null;
   paidOn: Date | null;
   payment: PaymentState;
   /** How many units are on the order, and how many of them have arrived. */
@@ -1356,6 +1415,8 @@ export async function listPurchaseOrders(ctx: Ctx, which: 'OPEN' | 'DONE'): Prom
       orderedOn: true,
       payBy: true,
       expectedOn: true,
+      shipTo: true,
+      shipToWarehouse: { select: { name: true } },
       paidOn: true,
       freightCents: true,
       supplier: { select: { name: true } },
@@ -1373,6 +1434,7 @@ export async function listPurchaseOrders(ctx: Ctx, which: 'OPEN' | 'DONE'): Prom
     orderedOn: po.orderedOn,
     payBy: po.payBy,
     expectedOn: po.expectedOn,
+    shipTo: po.shipTo === 'SITE' ? 'SITE' : (po.shipToWarehouse?.name ?? null),
     paidOn: po.paidOn,
     payment: paymentState(po, today),
     units: po.lines.reduce((sum, l) => sum + l.quantity, 0),
@@ -1393,6 +1455,8 @@ export interface PurchaseOrderView {
   payBy: Date;
   /** The day the supplier says the goods come. Null: not known. */
   expectedOn: Date | null;
+  /** Where the supplier brings them: a warehouse, or the customer. Null: not said. */
+  shipTo: { site: true } | { site: false; id: string; name: string } | null;
   paidOn: Date | null;
   payment: PaymentState;
   freightCents: number | null;
@@ -1408,7 +1472,8 @@ export interface PurchaseOrderView {
     arrivedPlace: 'WAREHOUSE' | 'SITE' | null;
     warehouse: string | null;
     /** The job these are for. Null: for stock. */
-    job: { orderId: string; orderNo: string; customerName: string; active: boolean; deliveryMode: string | null } | null;
+    /** `state`: where the job is, which says to which warehouse its goods are brought. */
+    job: { orderId: string; orderNo: string; customerName: string; active: boolean; state: string } | null;
     /** It has arrived and can be marked as not arrived after all: it is for stock, or for a job that is neither done nor cancelled. */
     canUndo: boolean;
   }[];
@@ -1422,6 +1487,7 @@ export async function getPurchaseOrder(ctx: Ctx, purchaseOrderId: string): Promi
     where: { id: purchaseOrderId },
     include: {
       supplier: { select: { name: true } },
+      shipToWarehouse: { select: { id: true, name: true } },
       lines: {
         select: {
           id: true,
@@ -1430,7 +1496,7 @@ export async function getPurchaseOrder(ctx: Ctx, purchaseOrderId: string): Promi
           arrivedPlace: true,
           arrivedWarehouse: { select: { name: true } },
           equipment: { select: { name: true, category: true } },
-          order: { select: { id: true, orderNo: true, stage: true, sideState: true, jobDoneAt: true, customer: { select: { firstName: true, lastName: true } }, opsJob: { select: { deliveryMode: true } } } },
+          order: { select: { id: true, orderNo: true, stage: true, sideState: true, jobDoneAt: true, customer: { select: { firstName: true, lastName: true } }, property: { select: { state: true } }, opsJob: { select: { orderId: true } } } },
         },
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       },
@@ -1447,6 +1513,7 @@ export async function getPurchaseOrder(ctx: Ctx, purchaseOrderId: string): Promi
     orderedOn: po.orderedOn,
     payBy: po.payBy,
     expectedOn: po.expectedOn,
+    shipTo: po.shipTo === 'SITE' ? { site: true } : po.shipToWarehouse ? { site: false, ...po.shipToWarehouse } : null,
     paidOn: po.paidOn,
     payment: paymentState(po, todayDateOnly(nowOf(ctx), getConfig().timeZone)),
     freightCents: po.freightCents,
@@ -1461,7 +1528,7 @@ export async function getPurchaseOrder(ctx: Ctx, purchaseOrderId: string): Promi
       arrivedPlace: l.arrivedPlace === 'SITE' ? 'SITE' : l.arrivedPlace === 'WAREHOUSE' ? 'WAREHOUSE' : null,
       warehouse: l.arrivedWarehouse?.name ?? null,
       job: l.order
-        ? { orderId: l.order.id, orderNo: l.order.orderNo, customerName: fullName(l.order.customer), active: l.order.sideState === 'NONE' && l.order.stage === 'IN_PROGRESS', deliveryMode: l.order.opsJob?.deliveryMode ?? null }
+        ? { orderId: l.order.id, orderNo: l.order.orderNo, customerName: fullName(l.order.customer), active: l.order.sideState === 'NONE' && l.order.stage === 'IN_PROGRESS', state: l.order.property.state }
         : null,
       canUndo: !!l.arrivedOn && (!l.order || isOpenJob(l.order)),
     })),

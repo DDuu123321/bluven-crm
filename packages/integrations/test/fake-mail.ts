@@ -46,6 +46,8 @@ export class FakeMail implements MailApi {
   authFailed = false;
   down = false;
   throttled = false;
+  /** It sends letters, and will not have one as an answer to the message named: for good ("refused"), or for now ("flaky"). */
+  answers: 'taken' | 'refused' | 'flaky' = 'taken';
   reportSentId = true;
   reportSentHeader = false;
   /** Messages whose content the provider will not hand out: for good ("bad"), or for now ("flaky"). */
@@ -128,6 +130,8 @@ export class FakeMail implements MailApi {
   }
   async send(_a: string, mail: OutgoingMail) {
     this.check('send');
+    if (mail.replyToMessageId && this.answers === 'refused') throw new MailApiError('Zoho Mail answered 400 (INVALID_MESSAGE_ID)', 400, false);
+    if (mail.replyToMessageId && this.answers === 'flaky') throw new MailApiError('Zoho Mail answered 502', 502, true);
     this.sent.push(mail);
     return { messageId: this.reportSentId ? `sent${this.sent.length}` : null, messageIdHeader: this.reportSentHeader ? `crm-${this.sent.length}@mail.example` : null };
   }

@@ -69,6 +69,8 @@ export async function loadJobCosts(db: DbOrTx, orderIds: readonly string[]): Pro
   const allPurchased = await db.purchaseOrderLine.findMany({ where: { orderId: { in: ids } }, select: { orderId: true, purchaseOrderId: true, equipmentId: true, quantity: true, arrivedOn: true, arrivedPlace: true } });
   // What left a warehouse for each job, per item: written off, and sent to its site or used.
   const allGone = await db.stockMovement.groupBy({ by: ['orderId', 'equipmentId', 'reason'], where: { orderId: { in: ids }, reason: { in: ['SENT', 'USED', 'LOST'] } }, _sum: { quantity: true } });
+  // What was brought over from another warehouse for each job. It came off a shelf of ours, so it costs what goods from stock cost.
+  const allMoved = await db.stockTransfer.findMany({ where: { orderId: { in: ids } }, select: { orderId: true, equipmentId: true, quantity: true, toWarehouseId: true, arrivedOn: true } });
   const allManual = await db.jobCost.findMany({ where: { orderId: { in: ids } }, select: { id: true, orderId: true, kind: true, amountCents: true, note: true }, orderBy: oldestFirst });
 
   const facts = jobs.map((order) => {
@@ -77,10 +79,14 @@ export async function loadJobCosts(db: DbOrTx, orderIds: readonly string[]): Pro
     const gone = allGone.filter((g) => g.orderId === order.id);
     const cancelled = order.sideState === 'CANCELLED';
     const out = (equipmentId: string | null, reasons: string[]) => gone.filter((g) => g.equipmentId === equipmentId && reasons.includes(g.reason)).reduce((sum, g) => sum - (g._sum.quantity ?? 0), 0);
-    // The items whose units carry the freight of their stock orders: those taken from stock, and
-    // for a cancelled order, those that had left a warehouse for it.
-    const fromStock = new Set(lines.filter((l) => l.equipmentId && (cancelled ? out(l.equipmentId, ['SENT', 'USED', 'LOST']) > 0 : l.fromStock > 0)).map((l) => l.equipmentId!));
-    return { order, lines, mine, cancelled, out, fromStock };
+    const moved = (equipmentId: string | null, which: 'ALL' | 'AT_CUSTOMER') =>
+      allMoved.filter((t) => t.orderId === order.id && t.equipmentId === equipmentId && (which === 'ALL' || (!t.toWarehouseId && t.arrivedOn))).reduce((sum, t) => sum + t.quantity, 0);
+    // The items whose units carry the freight of their stock orders: those taken from stock or
+    // brought over, and for a cancelled order, those that had left a warehouse for it.
+    const fromStock = new Set(
+      lines.filter((l) => l.equipmentId && (cancelled ? out(l.equipmentId, ['SENT', 'USED', 'LOST']) + moved(l.equipmentId, 'AT_CUSTOMER') > 0 : l.fromStock + moved(l.equipmentId, 'ALL') > 0)).map((l) => l.equipmentId!),
+    );
+    return { order, lines, mine, cancelled, out, moved, fromStock };
   });
 
   const stocked = [...new Set(facts.flatMap((f) => [...f.fromStock]))];
@@ -100,7 +106,7 @@ export async function loadJobCosts(db: DbOrTx, orderIds: readonly string[]): Pro
   );
 
   const costs = new Map<string, JobCostView>();
-  for (const { order, lines, mine, cancelled, out, fromStock } of facts) {
+  for (const { order, lines, mine, cancelled, out, moved, fromStock } of facts) {
     const onSite = (equipmentId: string | null) => mine.filter((l) => l.equipmentId === equipmentId && l.arrivedOn && l.arrivedPlace === 'SITE').reduce((sum, l) => sum + l.quantity, 0);
     const ordered = (equipmentId: string | null) => mine.filter((l) => l.equipmentId === equipmentId).reduce((sum, l) => sum + l.quantity, 0);
     const mineIds = new Set(mine.map((l) => l.purchaseOrderId));
@@ -128,12 +134,13 @@ export async function loadJobCosts(db: DbOrTx, orderIds: readonly string[]): Pro
         equipmentId: l.equipmentId,
         category: (l.equipment?.category ?? 'OTHER') as EquipmentCategory,
         quantity: l.quantity,
-        fromStock: l.fromStock,
+        fromStock: l.fromStock + (l.equipmentId ? moved(l.equipmentId, 'ALL') : 0),
         otherSupply: l.otherSupply,
         ordered: l.equipmentId ? ordered(l.equipmentId) : 0,
         writtenOff: l.equipmentId ? out(l.equipmentId, ['LOST']) : 0,
         onSite: l.equipmentId ? onSite(l.equipmentId) : 0,
-        sentOrUsed: l.equipmentId ? out(l.equipmentId, ['SENT', 'USED']) : 0,
+        // What was brought straight to the customer from a warehouse left it for the job as well.
+        sentOrUsed: l.equipmentId ? out(l.equipmentId, ['SENT', 'USED']) + moved(l.equipmentId, 'AT_CUSTOMER') : 0,
         priceCents: l.unitPriceCents ?? l.equipment?.priceCents ?? null,
         priceFixed: l.unitPriceCents !== null,
       })),
