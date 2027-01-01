@@ -11,9 +11,12 @@ This is a standing instruction from the repository owner. `main` is what the liv
 push to it deploys.
 
 - **Work that is finished and has passed every check is merged into `main` without asking.** The
-  checks are the unit tests, the browser tests, `pnpm typecheck` and `pnpm lint`, all of them, on
-  the commit that is merged. Work happens on a branch; `main` only moves forward to it
-  (fast-forward, never a force push).
+  checks are the unit tests, the browser tests, `pnpm typecheck` and `pnpm lint`, all of them. Work
+  happens on a branch; `main` only moves forward to it (fast-forward, never a force push).
+- **The checks run once, at the end.** First make every change that was asked for, then run all of
+  them one time. Do not run the whole set after each change on the way: the owner waits for it.
+  When something fails in that run, correct it and run again what failed and what the correction
+  touches, not everything from the start. A change to documents alone needs no run.
 - **What fails a check is not merged.** It stays on its branch, and the owner is told what fails.
 - **After a merge, see that the deployment succeeded** and that the site answers, and tell the owner
   what changed. A deployment interrupts the site for some tens of seconds.
