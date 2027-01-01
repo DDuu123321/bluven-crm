@@ -7,11 +7,12 @@ lead intake and duplicate detection → a manager assigns the lead, or a salespe
 salesperson opens the job and says where the customer came from → what the customer needs → design in Pylon and
 proposal by e-mail, back to the design when they want it changed (the CRM says on which day each
 customer is to be contacted again, and after three times without a result asks for a decision) →
-deposit → push to operations → operations accept the order (ticking that the
-deposit has arrived) or refuse it, check the list of what the customer bought (read from the quote
-by the assistant), order what the warehouses do not hold (what is free on a shelf is kept for the
-job by the CRM itself), book the electrician and the date once the goods are in, and mark the job as done → the
-customer is thanked and asked for the balance, which goes to the salesperson to collect when it is
+the customer signs or says yes → deposit → push to operations → operations accept the order (ticking that the
+deposit has arrived) or refuse it, check the list of what the job needs (taken from the design in
+Pylon, and from the quote as the assistant reads it), bring over or order what the warehouses near
+the job do not hold (what is free on a shelf is kept for the job by the CRM itself), have the goods
+brought to the customer, book the electrician and the date once the goods are in, and mark the
+installation as done → the customer is thanked and asked for the balance, which goes to the salesperson to collect when it is
 not paid by its day; the certificate of compliance goes on file meanwhile → final payment,
 job closed, tax invoice sent. The customer is written to automatically at four points. After the
 handover the salesperson reads how the job stands, not what operations write or what it costs.
@@ -133,6 +134,25 @@ spending alert.
   result. A letter or a missed call of the customer ends the wait at once. The page of tasks is
   gone: what is to be done is on the workbench only, the list of orders says the next step of
   each order with its day, and what a person wants to be reminded of is a reminder on the order.
+- **Changed on 1 January 2027, after the business took one order through the live system:**
+  - *Sales.* A letter to the customer goes on with the last exchange unless a new one is asked
+    for, and everybody can keep letters as templates of their own. Filing the signed copy, or
+    marking a version as accepted, ends the following up: the order says that the deposit is due,
+    and once it is paid that the order is to be pushed, or what the folder still lacks. The
+    timeline is told by the stages the order went through, a line for each entry, with the rest
+    one press away. The address of the installation is found in the Pylon project and on the
+    electricity bill, and one press confirms it. The summary keeps itself up to date.
+  - *Operations.* A job that is being arranged has one of six statuses: not ordered yet, on the
+    way to the warehouse, on the way to the customer, to install without an electrician, to
+    install with one booked, being installed. The list, the workbench and the salesperson read the
+    same one. Goods at a warehouse are no longer taken for goods at the customer's: the delivery
+    is arranged and marked as made. The models and numbers come from the design in Pylon and enter
+    the catalogue by themselves, lines are matched to the catalogue by themselves, and free stock
+    is kept before the list is checked. What is short is brought over from another warehouse or
+    ordered, for just the units that are missing. A warehouse can serve several states. Goods and
+    cost are two pages.
+  - The equipment and the address are read from Pylon after its public documentation; they have
+    not been seen with the company's own account yet.
 - **Deployed on Railway on 20 December:** in a project of its own, on the Hobby plan, in Southeast
   Asia, from the `main` branch. On the temporary address: the four start-up markers, the first
   admin, sign-in and password change, the audit log with the right visitor address, a lead, uploads
@@ -452,20 +472,24 @@ The first start builds the application and takes several minutes. Then open
 | `support@bluven.demo` | After-sales | The workbench: the requests waiting for an answer and the one passed on to operations; everybody who has bought and their orders |
 | `admin@bluven.demo` | Admin | Users, rules and the integrations |
 
-The sample data is twenty-three orders at different points: two unassigned leads, a lead that is
+The sample data is twenty-six orders at different points: two unassigned leads, a lead that is
 assigned and not opened yet, five orders being followed up (a customer to ring again today, a
-design to make, a proposal without an answer that is due today for the third time, one the
-customer wants changed, and one who said yes), two with a deposit (one ready to push), one
+design to make whose address waits to be confirmed, a proposal without an answer that is due today
+for the third time, one the customer wants changed, and one who said yes and has still to pay the
+deposit), two with a deposit (one ready to push), one
 pushed and waiting for operations (with what the assistant read from its quote), one that
 operations refused and that is back with its salesperson, and one each lost and on hold.
-Operations have a job at every place a job can be in: one waiting for its battery (its list came
-from the quote; the bollard is taken from a warehouse, the panels and the inverter have come in,
-so no electrician can be booked yet), one whose goods are here and that can be booked, one booked
-and waiting for the customer's answer, one booked and agreed, one whose day was yesterday and
-that nobody has marked as done, one installed two days ago, one installed whose balance is
-overdue and with the salesperson, one paid and closed whose certificate is still to come, and one
-closed with nothing open. There are two warehouses with their opening stock and what came in
-since. Four times somebody got in touch after the sale: one request is to do, one is with
+Operations have a job at every status a job can have: one in another state that is a battery short
+(two are free at the main warehouse, to be brought over, or one is ordered), one waiting for its
+battery (its list came from the quote; the bollard is taken from a warehouse, the panels and the
+inverter have come in, so no electrician can be booked yet), one whose goods are at the warehouse
+and are to be brought to the customer, one booked and agreed whose goods are brought over the day
+before, one with everything at the customer's and nobody booked, one booked and waiting for the
+customer's answer to the dates, one that is being installed today, one whose day was yesterday and that nobody has marked as done, one installed two days ago,
+one installed whose balance is overdue and with the salesperson, one paid and closed whose
+certificate is still to come, and one closed with nothing open. There are three warehouses, each
+serving states of its own, with their opening stock and what came in since, and panels on their way
+from one to another. Four times somebody got in touch after the sale: one request is to do, one is with
 operations, one is closed, and one caller is on no record. Customer e-mail, the AI assistant,
 Pylon and notification e-mails are not connected in the demo; their pages say so. The e-mails to
 customers that were due before today are shown as sent, as real work would have left them, though
