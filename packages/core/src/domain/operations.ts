@@ -277,7 +277,7 @@ export function opsTodo(facts: OpsTodoFacts): OpsTodo[] {
     if (supply === 'ORDERED') {
       const undated = over(waits.goodsDay);
       if (waits.goodsExpectedOn && today > waits.goodsExpectedOn) now('purchase', { title: 'Ask the supplier where the goods are', detail: `Expected ${dateOnly(waits.goodsExpectedOn)}. Enter the new day on the purchase order.` }, true);
-      else if (undated) now('purchase', { title: 'Ask the supplier when the goods come', detail: `Ordered on ${dateOnly(undated.since)}, and no day is known. Enter it on the purchase order.` }, true);
+      else if (undated) now('purchase', { title: 'Ask the supplier when the goods come', detail: `Ordered on ${dateOnly(undated.since)}, and the supplier has named no day. Enter it on the purchase order.` }, true);
       else waiting('purchase', { title: 'The goods', detail: record('purchase') });
     }
     approvalAndPlatform();

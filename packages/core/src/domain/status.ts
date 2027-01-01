@@ -180,7 +180,7 @@ export interface OrderStatus {
 const OVERDUE = {
   acceptance: 'Operations has not accepted the order in time',
   goods: 'The goods are past the day they were expected',
-  goodsDay: 'No day is known for goods that are on order',
+  goodsDay: 'The supplier has named no day for goods that are on order',
   dateAnswer: 'The customer has not answered about the installation date',
   installation: 'The installation day has passed, and the job is not marked as done',
   balance: 'The balance is past its day',
@@ -234,8 +234,8 @@ export function orderStatus(facts: StatusFacts): OrderStatus {
         // way the supplier is asked by operations: the move is theirs again.
         if (job.goodsFirstExpectedOn && passed(job.goodsFirstExpectedOn)) return is('WAITING_FOR_GOODS', 'OPERATIONS', `Expected ${dateOnly(job.goodsFirstExpectedOn)}`, OVERDUE.goods);
         const undated = waitOver(job.goodsDay, today);
-        if (undated) return is('WAITING_FOR_GOODS', 'OPERATIONS', `Ordered on ${dateOnly(undated.since)}, no day known yet`, OVERDUE.goodsDay);
-        return is('WAITING_FOR_GOODS', 'SUPPLIER', job.goodsExpectedOn ? `Expected ${dateOnly(job.goodsExpectedOn)}` : 'No day known yet');
+        if (undated) return is('WAITING_FOR_GOODS', 'OPERATIONS', `Ordered on ${dateOnly(undated.since)}, no day from the supplier yet`, OVERDUE.goodsDay);
+        return is('WAITING_FOR_GOODS', 'SUPPLIER', job.goodsExpectedOn ? `Expected ${dateOnly(job.goodsExpectedOn)}` : 'No day from the supplier yet');
       }
       // The goods are here, or nothing has to come.
       const date = job.installDate;

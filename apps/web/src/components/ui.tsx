@@ -120,10 +120,22 @@ export function PageHeader({ title, description, actions, back }: { title: React
   );
 }
 
+/** Something that belongs to a record and is kept elsewhere: what it is, how many there are, and how they stand. */
+export interface RelatedLink {
+  key: string;
+  icon: ReactNode;
+  label: string;
+  href: string;
+  count?: number;
+  /** How they stand, in a word or two. */
+  note?: string;
+}
+
 /**
  * The top of a record's page, the same for every kind of record: what it is called, its number
- * and where it stands; under that a few facts that say which one it is; and to the right the one
- * step that moves it on, with the rarer steps behind a menu.
+ * and where it stands; under that a few facts that say which one it is, and the ways to what
+ * belongs to it elsewhere; and to the right the one step that moves it on, with the rarer steps
+ * behind a menu.
  */
 export function RecordHeader({
   back,
@@ -131,6 +143,7 @@ export function RecordHeader({
   code,
   status,
   facts,
+  related,
   actions,
 }: {
   back?: { href: string; label: string };
@@ -144,6 +157,8 @@ export function RecordHeader({
    * cannot see it, its name, unless the text names itself ("Salesperson: …").
    */
   facts?: { icon: ReactNode; label: string; text: ReactNode; named?: boolean }[];
+  /** What belongs to the record and has a page of its own. Only what there is: without any, the row is not there. */
+  related?: RelatedLink[];
   actions?: ReactNode;
 }) {
   return (
@@ -172,6 +187,25 @@ export function RecordHeader({
                 </li>
               ))}
             </ul>
+          )}
+          {related && related.length > 0 && (
+            <nav aria-label={t('Related')} className="mt-3 flex flex-wrap items-center gap-1.5">
+              {related.map((r) => (
+                <Link
+                  key={r.key}
+                  href={r.href}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-surface py-1 pr-2.5 pl-2 text-xs font-medium text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900"
+                >
+                  <span aria-hidden className="shrink-0 text-slate-400 [&>svg]:size-3.5">
+                    {r.icon}
+                  </span>
+                  {/* The spaces are for whoever has the link read out: the row itself spaces its parts. */}
+                  {r.label}
+                  {r.count !== undefined && <> <span className="rounded-md bg-slate-100 px-1.5 text-[11px] text-slate-600 tabular-nums">{r.count}</span></>}
+                  {r.note && <> <span className="font-normal text-slate-500">{r.note}</span></>}
+                </Link>
+              ))}
+            </nav>
           )}
         </div>
         {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}

@@ -115,6 +115,8 @@ test('after-sales reads the whole order, without what it cost and earned', async
   await expect(page.getByRole('heading', { name: 'What the customer bought' })).toBeVisible();
   // How far the order is stands first, in the words everybody reads for it: this one is finished.
   await expectStage(page, 'Completed');
+  // The top of the page leads to what the customer asked about this order, and says how much of it is open.
+  await expect(page.getByRole('navigation', { name: 'Related' }).getByRole('link', { name: /^Requests\s*1\s*1 open$/ })).toHaveAttribute('href', new URL(requestUrl).pathname);
   await expect(page.getByRole('list', { name: 'Order progress' }).getByRole('listitem')).toHaveCount(7);
   await expect(page.getByRole('list', { name: 'Order progress' }).locator('[aria-current=step]')).toHaveCount(0);
   await expect(page.locator('#requests').getByRole('link', { name: SUBJECT })).toBeVisible();

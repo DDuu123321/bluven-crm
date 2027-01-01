@@ -6,6 +6,7 @@ import { t } from '#i18n';
 import { InvoiceReading } from '@/components/invoices';
 import { JobCostCard } from '@/components/operations';
 import { OrderPricing } from '@/components/order-pricing';
+import { orderRelatedLinks } from '@/components/related';
 import { MilestoneLine, StatusChip } from '@/components/status';
 import { Card, CardBody, CardHeader, Dl, EmptyState, RecordHeader, Tabs } from '@/components/ui';
 import { formatDateOnly, inputDate } from '@/lib/fmt';
@@ -31,7 +32,7 @@ export default async function FinanceOrderPage({ params, searchParams }: { param
     throw e;
   }
   const { order } = header;
-  const [invoices, cost, { deposits, quotes }, standing] = await Promise.all([getOrderInvoices(ctx, id), getJobCost(ctx, id), getOrderDeal(ctx, id), getOrderStanding(ctx, id)]);
+  const [invoices, cost, { deposits, quotes }, standing, related] = await Promise.all([getOrderInvoices(ctx, id), getJobCost(ctx, id), getOrderDeal(ctx, id), getOrderStanding(ctx, id), orderRelatedLinks(ctx, id, 'FINANCE')]);
   const asked = one((await searchParams).tab);
   const tab = asked === 'cost' || (asked === 'pricing' && seesPricing(user)) ? asked : 'invoice';
   const base = `/finance/orders/${order.id}`;
@@ -50,6 +51,7 @@ export default async function FinanceOrderPage({ params, searchParams }: { param
           ...(formatAddress(order.property) ? [{ icon: <MapPin />, label: t('Address'), text: formatAddress(order.property) }] : []),
           { icon: <UserRound />, label: t('Salesperson'), named: true, text: t('Salesperson: {name}', { name: order.owner?.name ?? t('unassigned') }) },
         ]}
+        related={related}
       />
       <Card className="mb-4 px-5 py-4">
         <MilestoneLine status={standing.status} milestones={standing.milestones} />

@@ -4,6 +4,7 @@ import { can, formatKw, formatKwh, getOrderStanding, getOrderTimeline, isManager
 import { t } from '#i18n';
 import { ActionButton } from '@/components/client';
 import { NewsAlert } from '@/components/customer-news';
+import { orderRelatedLinks } from '@/components/related';
 import { MilestoneLine, StatusChip } from '@/components/status';
 import { Timeline } from '@/components/timeline';
 import { Alert, Card, CardHeader, RecordHeader, Tabs } from '@/components/ui';
@@ -40,7 +41,7 @@ export default async function OpsOrderPage({ params, searchParams }: { params: P
   const earlierReturns = packages.filter((p) => p.decision === 'RETURNED' && p.id !== latest.id);
   const labelFor = new Map(snap.checklist.map((i) => [i.key, i.label]));
   // What the customer sent that this person was told about and has not looked at. Being here is looking at it.
-  const [newsOf, standing] = await Promise.all([orderNews(ctx, [order.id]), getOrderStanding(ctx, order.id)]);
+  const [newsOf, standing, related] = await Promise.all([orderNews(ctx, [order.id]), getOrderStanding(ctx, order.id), orderRelatedLinks(ctx, order.id, 'OPS')]);
   const news = newsOf.get(order.id);
   // What was sold, in a few words: the size of the system and of its battery.
   const sold = snap.quote ? [formatKw(snap.quote.dcWatts), snap.quote.storageWh ? t('{power} battery', { power: formatKwh(snap.quote.storageWh) }) : ''].filter(Boolean).join(' + ') : '';
@@ -59,6 +60,7 @@ export default async function OpsOrderPage({ params, searchParams }: { params: P
           ...(sold ? [{ icon: <Sun />, label: t('System|solar'), text: sold }] : []),
           ...(pending ? [{ icon: <Send />, label: t('Submission'), named: true, text: t('Submission {version}, pushed {date}', { version: latest.version, date: fmtDateTime(latest.pushedAt) }) }] : []),
         ]}
+        related={related}
         actions={<Decisions o={o} />}
       />
 

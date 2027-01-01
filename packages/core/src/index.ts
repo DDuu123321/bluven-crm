@@ -45,6 +45,7 @@ export * from './services/installers';
 export * from './services/customers';
 export * from './services/customer-list';
 export * from './services/requests';
+export * from './services/related';
 export * from './services/admin';
 export * from './services/jobs';
 export * from './services/queries';

@@ -314,7 +314,7 @@ describe('what operations has to do now', () => {
     expect(says({ job: ordered, waits: { ...NO_WAITS, goodsExpectedOn: day('2027-01-04') } })).toEqual(['WAITING purchase', 'WAITING installer']);
     expect(first({ job: ordered, waits: { ...NO_WAITS, goodsExpectedOn: day('2027-01-01') } })).toEqual({ key: 'purchase', state: 'URGENT', title: 'Ask the supplier where the goods are', detail: 'Expected 1 Jan 2027. Enter the new day on the purchase order.' });
     expect(says({ job: ordered, waits: { ...NO_WAITS, goodsDay: wait('2026-12-30', '2027-01-04') } })).toEqual(['WAITING purchase', 'WAITING installer']);
-    expect(first({ job: ordered, waits: { ...NO_WAITS, goodsDay: wait('2026-12-29', '2027-01-01') } })).toEqual({ key: 'purchase', state: 'URGENT', title: 'Ask the supplier when the goods come', detail: 'Ordered on 29 Dec 2026, and no day is known. Enter it on the purchase order.' });
+    expect(first({ job: ordered, waits: { ...NO_WAITS, goodsDay: wait('2026-12-29', '2027-01-01') } })).toEqual({ key: 'purchase', state: 'URGENT', title: 'Ask the supplier when the goods come', detail: 'Ordered on 29 Dec 2026, and the supplier has named no day. Enter it on the purchase order.' });
     // Once the goods are here neither is asked after, whatever was known of them.
     expect(says({ job: settled, waits: { ...NO_WAITS, goodsExpectedOn: day('2027-01-01'), goodsDay: wait('2026-12-29', '2027-01-01') } })).toEqual([]);
 

@@ -36,6 +36,7 @@ import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, MENU_I
 import { NewsAlert } from '@/components/customer-news';
 import { OrderPricing } from '@/components/order-pricing';
 import { ProgressLinesCard } from '@/components/job-lines';
+import { orderRelatedLinks } from '@/components/related';
 import { MilestoneLine, StatusChip } from '@/components/status';
 import { Alert, Badge, Card, EmptyState, Input, Label, LinkButton, RecordHeader, Select, Tabs, Textarea, cx } from '@/components/ui';
 import { fmtDate, fmtDateTime, formatDateOnly, inputDate, sentenceGap } from '@/lib/fmt';
@@ -98,8 +99,9 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
   const idle = order.ownerId && order.sideState === 'NONE' && isIdleTrackedStage(order.stage) ? Math.floor(idleDays(order.lastStaffActivityAt, now)) : 0;
 
   const idleThreshold = (await getSettings(ctx.db)).idle.remindOwnerDays;
-  const [progress, news, salespeople, lostReasons, origins, lastReturn] = await Promise.all([
+  const [progress, related, news, salespeople, lostReasons, origins, lastReturn] = await Promise.all([
     getOrderProgress(ctx, order.id),
+    orderRelatedLinks(ctx, order.id, 'SALES'),
     // What the customer sent that this person was told about and has not looked at. Being here is looking at it.
     orderNews(ctx, [order.id]).then((found) => found.get(order.id)),
     manager ? listSalespeople(ctx.db) : Promise.resolve([]),
@@ -129,6 +131,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
           { icon: <UserRound />, label: t('Salesperson'), named: !!order.owner, text: order.owner ? t('Salesperson: {name}', { name: order.owner.name }) : t('Unassigned') },
           { icon: <Megaphone />, label: t('Lead source'), named: true, text: t('Lead source: {source}', { source: order.leadOrigin ? `${t(order.leadOrigin.label)}${order.leadOriginNote ? ` (${order.leadOriginNote})` : ''}` : opened ? t('not recorded') : t('asked for when the job is opened') }) },
         ]}
+        related={related}
         actions={
           staff && (
             <>

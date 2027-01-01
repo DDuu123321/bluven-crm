@@ -8,6 +8,7 @@ import { EmailList } from '@/components/email-list';
 import { InvoiceReading } from '@/components/invoices';
 import { JobLinesCard } from '@/components/job-lines';
 import { OpsNotes, SupplyLines } from '@/components/operations';
+import { orderRelatedLinks } from '@/components/related';
 import { NewRequest, RequestsCard } from '@/components/requests';
 import { MilestoneLine, StatusChip } from '@/components/status';
 import { Timeline } from '@/components/timeline';
@@ -44,7 +45,7 @@ export default async function SupportOrderPage({ params, searchParams }: { param
   const base = `/support/orders/${order.id}`;
   const c = order.customer;
   // What the customer sent that this person was told about and has not looked at. Being here is looking at it.
-  const [newsOf, standing] = await Promise.all([orderNews(ctx, [order.id]), getOrderStanding(ctx, order.id)]);
+  const [newsOf, standing, related] = await Promise.all([orderNews(ctx, [order.id]), getOrderStanding(ctx, order.id), orderRelatedLinks(ctx, order.id, 'SUPPORT')]);
   const news = newsOf.get(order.id);
 
   return (
@@ -59,6 +60,7 @@ export default async function SupportOrderPage({ params, searchParams }: { param
           ...(order.jobDoneAt ? [{ icon: <CalendarCheck />, label: t('Installed'), named: true, text: t('Installed {date}', { date: fmtDate(order.jobDoneAt) }) }] : []),
           { icon: <UserRound />, label: t('Salesperson'), named: true, text: t('Salesperson: {name}', { name: order.owner?.name ?? t('unassigned') }) },
         ]}
+        related={related}
         actions={<NewRequest customer={{ id: order.customerId, orders: [{ id: order.id, label: order.orderNo }] }} />}
       />
 

@@ -2300,6 +2300,13 @@ export const pages: Catalogue = {
   Opened: '登记时间',
   'Handled by': '由谁处理',
   'Entered by': '登记人',
+  'Sales page': '销售页',
+  'Job page': '工单页',
+  'Invoice and cost': '发票和成本',
+  '{n} not in yet': '{n} 张未到',
+  'all in': '都到了',
+  '{n} open|requests': '{n} 张未结',
+  'all closed|requests': '都已结',
   'How long a wait may last': '等待的期限',
   'Nothing is waited for without an end. Each of these is counted in working days from the day the wait began. Once they are up, the order or the line of the job turns red, asking after it is the first thing on operations’ list, and the managers see it among the orders to look at.': '没有哪一种等待是没有尽头的。下面每一项都从开始等的那天起按工作日算。到期之后，订单或工单上的那一项变红，查问它排在运营“现在要办”的最前面，主管也会在“需要过问”里看到。',
 };

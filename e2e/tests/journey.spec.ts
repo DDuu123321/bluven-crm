@@ -496,8 +496,13 @@ test('operations accepts the order, arranges the job and marks it as done', asyn
   await expect(waiting.page.getByRole('listitem').filter({ hasText: '15 × Helio 440 W panel' }).getByText('On order', { exact: true })).toBeVisible();
   await expect(waiting.page.getByText('What is on order is expected by 4 Mar 2030.')).toBeVisible();
   await expect(waiting.page.getByText('PO-1001')).toHaveCount(0);
+  await expect(waiting.page.getByRole('navigation', { name: 'Related' }).getByRole('link', { name: /Purchase orders/ })).toHaveCount(0);
   await shot(waiting.page, '70-sales-progress-waiting');
   await waiting.context.close();
+  // The top of the job's page leads to the purchase order, and says that it has still to come.
+  await page.goto(jobUrl);
+  await page.getByRole('navigation', { name: 'Related' }).getByRole('link', { name: /^Purchase orders\s*1\s*1 not in yet$/ }).click();
+  await expect(page.getByRole('heading', { name: 'Purchase order PO-1001' })).toBeVisible();
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Purchasing' }).click();
   await expect(page.getByText('Nothing is waiting to be ordered')).toBeVisible();
   await page.getByRole('link', { name: 'Purchase orders' }).click();
@@ -520,6 +525,7 @@ test('operations accepts the order, arranges the job and marks it as done', asyn
 
   // ---- everything is here: now the electrician and the customer can be booked
   await page.goto(`${jobUrl}?tab=goods`);
+  await expect(page.getByRole('navigation', { name: 'Related' }).getByRole('link', { name: /^Purchase orders\s*1\s*all in$/ })).toBeVisible();
   await expect(equipment.getByText('Goods arrived', { exact: true })).toBeVisible();
   await expect(equipment.getByText('PO-1001')).toBeVisible();
   await expect(equipment.getByText('15 × Helio 440 W panel at Main warehouse')).toBeVisible();
@@ -737,6 +743,10 @@ test('the salesperson collects the balance, and reads how the job stands without
   // A manager still reads all of it, and changes none of it.
   const manager = await signIn(browser, 'manager');
   await manager.page.goto(orderUrl);
+  // The top of the salesperson's page leads a manager to finance's page of the same order. A purchase order is for operations to open.
+  const around = manager.page.getByRole('navigation', { name: 'Related' });
+  await expect(around.getByRole('link', { name: 'Invoice and cost' })).toHaveAttribute('href', /^\/finance\/orders\/ord_\w+$/);
+  await expect(around.getByRole('link', { name: /Purchase orders/ })).toHaveCount(0);
   await openTab(manager.page, 'Operations');
   await expect(manager.page.getByText('Joe Volt', { exact: true }).first()).toBeVisible();
   await expect(manager.page.getByText('Approved (CA-2026-0042)')).toBeVisible();

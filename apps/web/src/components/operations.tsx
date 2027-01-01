@@ -95,7 +95,7 @@ function arrivedWords(l: JobSupplyView['purchaseOrders'][number]['lines'][number
 export function JobPurchaseOrders({ purchaseOrders, linked, className }: { purchaseOrders: JobSupplyView['purchaseOrders']; /** For operations, who can open a purchase order. */ linked?: boolean; className?: string }) {
   if (purchaseOrders.length === 0) return null;
   return (
-    <ul className={cx('space-y-1 text-sm text-slate-600', className)}>
+    <ul id="purchase-orders" className={cx('scroll-mt-20 space-y-1 text-sm text-slate-600', className)}>
       {purchaseOrders.map((po) => (
         <li key={po.id}>
           {linked ? (

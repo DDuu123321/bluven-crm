@@ -120,6 +120,7 @@ export const client: Catalogue = {
   'Order progress': '订单进度',
   'Returned by Ops': '运营退回',
   Sections: '分栏',
+  Related: '相关',
   '{total} result': '{total} 条结果',
   '{total} results': '{total} 条结果',
   '{total} results · page {page} of {pageCount}': '{total} 条结果 · 第 {page} 页，共 {pageCount} 页',

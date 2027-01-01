@@ -106,6 +106,10 @@ spending alert.
   connection approval, and the rebate by either way of applying. Past its day a wait turns red
   where it is shown, asking after it is the first thing on operations' workbench, and the
   managers find it among what they are to look at, with the reason in words.
+  The top of an order's page also leads to what belongs to it elsewhere, each with a count and
+  how it stands: the purchase orders with its goods (for operations), what the customer asked
+  after-sales about it, the customer's other orders, and the pages the other teams have of the
+  same order. Only what there is, and only what the reader may open.
 - **Deployed on Railway on 20 December:** in a project of its own, on the Hobby plan, in Southeast
   Asia, from the `main` branch. On the temporary address: the four start-up markers, the first
   admin, sign-in and password change, the audit log with the right visitor address, a lead, uploads

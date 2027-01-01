@@ -56,7 +56,7 @@ describe('orderStatus', () => {
     expect(orderStatus(withOps({ supply: 'UNLISTED' }))).toMatchObject({ key: 'LIST_TO_CHECK', holder: 'OPERATIONS', detail: 'Nothing is listed yet', leadsTo: 'GOODS' });
     expect(orderStatus(withOps({ supply: 'TO_CHECK' }))).toMatchObject({ key: 'LIST_TO_CHECK', detail: 'To be checked against the quote' });
     expect(orderStatus(withOps({ supply: 'TO_ORDER' }))).toMatchObject({ key: 'TO_ORDER', holder: 'OPERATIONS', leadsTo: 'GOODS' });
-    expect(orderStatus(withOps({ supply: 'ORDERED' }))).toMatchObject({ key: 'WAITING_FOR_GOODS', holder: 'SUPPLIER', detail: 'No day known yet', late: false });
+    expect(orderStatus(withOps({ supply: 'ORDERED' }))).toMatchObject({ key: 'WAITING_FOR_GOODS', holder: 'SUPPLIER', detail: 'No day from the supplier yet', late: false });
     expect(orderStatus(withOps(expected(day('2027-01-15'))))).toMatchObject({ key: 'WAITING_FOR_GOODS', detail: 'Expected 15 Jan 2027', late: false, overdue: '' });
     // Expected today is not late yet; the day after, it is.
     expect(orderStatus(withOps(expected(today))).late).toBe(false);
@@ -108,8 +108,8 @@ describe('orderStatus', () => {
     expect(orderStatus({ ...pushed, acceptance: wait('2027-01-07', '2027-01-11') })).toMatchObject({ key: 'WAITING_FOR_OPERATIONS', holder: 'OPERATIONS', detail: 'To be accepted by 11 Jan 2027', late: false, overdue: '' });
     expect(orderStatus({ ...pushed, acceptance: wait('2027-01-06', '2027-01-08') })).toMatchObject({ key: 'WAITING_FOR_OPERATIONS', detail: 'To be accepted by 8 Jan 2027', late: true, overdue: 'Operations has not accepted the order in time' });
     // Goods on order, and the supplier has named no day: after a few days somebody asks.
-    expect(orderStatus(withOps({ supply: 'ORDERED', goodsDay: wait('2027-01-07', '2027-01-12') }))).toMatchObject({ detail: 'No day known yet', late: false });
-    expect(orderStatus(withOps({ supply: 'ORDERED', goodsDay: wait('2027-01-04', '2027-01-07') }))).toMatchObject({ key: 'WAITING_FOR_GOODS', holder: 'OPERATIONS', detail: 'Ordered on 4 Jan 2027, no day known yet', late: true, overdue: 'No day is known for goods that are on order' });
+    expect(orderStatus(withOps({ supply: 'ORDERED', goodsDay: wait('2027-01-07', '2027-01-12') }))).toMatchObject({ detail: 'No day from the supplier yet', late: false });
+    expect(orderStatus(withOps({ supply: 'ORDERED', goodsDay: wait('2027-01-04', '2027-01-07') }))).toMatchObject({ key: 'WAITING_FOR_GOODS', holder: 'OPERATIONS', detail: 'Ordered on 4 Jan 2027, no day from the supplier yet', late: true, overdue: 'The supplier has named no day for goods that are on order' });
     // A delivery that is past its day is said before an order without one.
     expect(orderStatus(withOps({ ...expected(day('2027-01-08')), goodsDay: wait('2027-01-04', '2027-01-07') })).overdue).toBe('The goods are past the day they were expected');
     // The customer was asked about the date and says nothing: the move is operations' again.
@@ -177,7 +177,7 @@ describe('what a status says', () => {
     expect(retell('Due by 20 Jan 2027')).toBe('2027年1月20日前付');
     expect(retell('20 Jan 2027, asked by e-mail')).toBe('2027年1月20日，已发邮件询问');
     expect(retell('To be accepted by 8 Jan 2027')).toBe('应在 2027年1月8日前接收');
-    expect(retell('Ordered on 4 Jan 2027, no day known yet')).toBe('2027年1月4日订的货，还没有到货日');
+    expect(retell('Ordered on 4 Jan 2027, no day from the supplier yet')).toBe('2027年1月4日订的货，供应商还没给到货日');
     expect(retell('20 Jan 2027, no answer since 5 Jan 2027')).toBe('2027年1月20日，2027年1月5日发信后没有回音');
   });
 });
