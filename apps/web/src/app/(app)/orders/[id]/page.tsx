@@ -35,7 +35,8 @@ import { ClaimLead } from '@/components/claim-lead';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, MENU_ITEM, MENU_ITEM_DANGER, Modal, MoreMenu, SubmitButton } from '@/components/client';
 import { NewsAlert } from '@/components/customer-news';
 import { OrderPricing } from '@/components/order-pricing';
-import { MilestoneLine, ProgressSummary, StatusChip } from '@/components/status';
+import { ProgressLinesCard } from '@/components/job-lines';
+import { MilestoneLine, StatusChip } from '@/components/status';
 import { Alert, Badge, Card, EmptyState, Input, Label, LinkButton, RecordHeader, Select, Tabs, Textarea, cx } from '@/components/ui';
 import { fmtDate, fmtDateTime, formatDateOnly, inputDate, sentenceGap } from '@/lib/fmt';
 import { one, withParams } from '@/lib/params';
@@ -508,7 +509,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
       {tab === 'progress' &&
         showProgress &&
         (progress.job ? (
-          <ProgressSummary job={progress.job} />
+          <ProgressLinesCard job={progress.job} yours={balanceStep} />
         ) : (
           <Card>
             <EmptyState title={t('Nothing from operations yet')}>{t('What operations arranges for this job appears here once they have accepted the order.')}</EmptyState>

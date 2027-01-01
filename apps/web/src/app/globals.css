@@ -152,6 +152,52 @@
   --color-blue-800: oklch(87% 0.07 253);
   --color-blue-900: oklch(92% 0.04 252);
 
+  /* The hues a status adds to these, one for each milestone an order works towards. */
+  --color-fuchsia-50: oklch(26% 0.06 322);
+  --color-fuchsia-100: oklch(30% 0.08 322);
+  --color-fuchsia-200: oklch(38% 0.11 322);
+  --color-fuchsia-300: oklch(50% 0.16 322);
+  --color-fuchsia-400: oklch(65% 0.2 322);
+  --color-fuchsia-500: oklch(70% 0.21 322);
+  --color-fuchsia-600: oklch(62% 0.21 322);
+  --color-fuchsia-700: oklch(82% 0.12 322);
+  --color-fuchsia-800: oklch(88% 0.09 322);
+  --color-fuchsia-900: oklch(92% 0.05 322);
+
+  --color-cyan-50: oklch(26% 0.045 215);
+  --color-cyan-100: oklch(30% 0.055 215);
+  --color-cyan-200: oklch(38% 0.07 215);
+  --color-cyan-300: oklch(50% 0.095 215);
+  --color-cyan-400: oklch(65% 0.125 214);
+  --color-cyan-500: oklch(72% 0.13 213);
+  --color-cyan-600: oklch(63% 0.12 215);
+  --color-cyan-700: oklch(82% 0.11 210);
+  --color-cyan-800: oklch(88% 0.08 208);
+  --color-cyan-900: oklch(92% 0.05 206);
+
+  --color-lime-50: oklch(27% 0.055 128);
+  --color-lime-100: oklch(31% 0.07 128);
+  --color-lime-200: oklch(39% 0.09 128);
+  --color-lime-300: oklch(52% 0.12 129);
+  --color-lime-400: oklch(68% 0.17 130);
+  --color-lime-500: oklch(76% 0.19 130);
+  --color-lime-600: oklch(68% 0.17 131);
+  --color-lime-700: oklch(85% 0.15 128);
+  --color-lime-800: oklch(89% 0.11 127);
+  --color-lime-900: oklch(93% 0.07 125);
+
+  /* Greener than the amber of what is to do, so that the two are told apart. */
+  --color-yellow-50: oklch(27% 0.05 100);
+  --color-yellow-100: oklch(31% 0.065 100);
+  --color-yellow-200: oklch(39% 0.08 100);
+  --color-yellow-300: oklch(52% 0.11 100);
+  --color-yellow-400: oklch(70% 0.15 100);
+  --color-yellow-500: oklch(82% 0.17 100);
+  --color-yellow-600: oklch(73% 0.15 98);
+  --color-yellow-700: oklch(87% 0.14 103);
+  --color-yellow-800: oklch(90% 0.11 104);
+  --color-yellow-900: oklch(93% 0.07 104);
+
   --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.3);
   --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.3), 0 1px 3px 0 rgb(0 0 0 / 0.25);
   --shadow-md: 0 2px 4px -1px rgb(0 0 0 / 0.35), 0 4px 8px -2px rgb(0 0 0 / 0.35);

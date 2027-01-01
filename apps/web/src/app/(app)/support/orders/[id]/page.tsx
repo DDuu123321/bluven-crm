@@ -1,15 +1,17 @@
 import { notFound, redirect } from 'next/navigation';
+import { CalendarCheck, MapPin, UserRound } from 'lucide-react';
 import { can, getOrderStanding, getOrderTimeline, orderNews, requestsOf } from '@bluven/core';
 import { getOrderMail, type EmailView } from '@bluven/integrations';
 import { pageLanguage, t } from '#i18n';
 import { NewsAlert } from '@/components/customer-news';
 import { EmailList } from '@/components/email-list';
 import { InvoiceReading } from '@/components/invoices';
-import { AfterInstallation, OpsItemList, OpsNotes, SupplyLines } from '@/components/operations';
+import { JobLinesCard } from '@/components/job-lines';
+import { OpsNotes, SupplyLines } from '@/components/operations';
 import { NewRequest, RequestsCard } from '@/components/requests';
 import { MilestoneLine, StatusChip } from '@/components/status';
 import { Timeline } from '@/components/timeline';
-import { Alert, Card, CardBody, CardHeader, Dl, EmptyState, LinkButton, PageHeader, Tabs } from '@/components/ui';
+import { Alert, Card, CardBody, CardHeader, Dl, EmptyState, LinkButton, RecordHeader, Tabs } from '@/components/ui';
 import { fmtDate } from '@/lib/fmt';
 import { one } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
@@ -36,7 +38,7 @@ export default async function SupportOrderPage({ params, searchParams }: { param
   if (can(user, 'ops.handoffs')) redirect(`/ops/orders/${id}`);
   if (can(user, 'orders.assign')) redirect(`/orders/${id}`);
   const o = await loadOpsOrder(ctx, user, id);
-  const { order, snap, view, invoices, installed, arranging } = o;
+  const { order, snap, view, invoices } = o;
   const asked = one((await searchParams).tab);
   const tab: Tab = TABS.find((key) => key === asked && (key !== 'invoice' || invoices)) ?? 'overview';
   const base = `/support/orders/${order.id}`;
@@ -47,22 +49,22 @@ export default async function SupportOrderPage({ params, searchParams }: { param
 
   return (
     <>
-      <PageHeader
+      <RecordHeader
         back={{ href: `/customers/${order.customerId}`, label: snap.customer.name }}
-        title={
-          <span className="flex flex-wrap items-center gap-3">
-            {snap.customer.name}
-            <span className="text-sm font-normal text-slate-500">{order.orderNo}</span>
-            <StatusChip status={standing.status} />
-          </span>
-        }
-        description={[snap.property.address, ...(order.jobDoneAt ? [t('Installed {date}', { date: fmtDate(order.jobDoneAt) })] : []), t('Salesperson: {name}', { name: order.owner?.name ?? t('unassigned') })].join(' · ')}
+        title={snap.customer.name}
+        code={order.orderNo}
+        status={<StatusChip status={standing.status} />}
+        facts={[
+          { icon: <MapPin />, label: t('Address'), text: snap.property.address },
+          ...(order.jobDoneAt ? [{ icon: <CalendarCheck />, label: t('Installed'), named: true, text: t('Installed {date}', { date: fmtDate(order.jobDoneAt) }) }] : []),
+          { icon: <UserRound />, label: t('Salesperson'), named: true, text: t('Salesperson: {name}', { name: order.owner?.name ?? t('unassigned') }) },
+        ]}
         actions={<NewRequest customer={{ id: order.customerId, orders: [{ id: order.id, label: order.orderNo }] }} />}
       />
 
       <div className="mb-4 space-y-2">
         {/* How far the order is, in the words everybody else reads: a customer who rings asks exactly this. */}
-        <Card className="px-4 py-3">
+        <Card className="px-5 py-4">
           <MilestoneLine status={standing.status} milestones={standing.milestones} />
         </Card>
         <NewsAlert news={news} mailHref={tab === 'email' ? undefined : `${base}?tab=email`} />
@@ -92,20 +94,7 @@ export default async function SupportOrderPage({ params, searchParams }: { param
                 <SupplyLines supply={view.supply} />
               </Card>
             )}
-            {view && (arranging || installed) && (
-              <Card>
-                <CardHeader title={t('What operations has arranged')} />
-                <OpsItemList items={view.items} />
-              </Card>
-            )}
-            {view?.jobDoneAt && (
-              <Card>
-                <CardHeader title={t('After the installation')} />
-                <CardBody>
-                  <AfterInstallation view={view} />
-                </CardBody>
-              </Card>
-            )}
+            {view && <JobLinesCard view={view} title={t('The job, line by line')} description={t('What operations has arranged for this job, and how each line of it stands.')} />}
           </div>
           <div className="space-y-4">
             <Card>

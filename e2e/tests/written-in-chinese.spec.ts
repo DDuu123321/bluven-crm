@@ -147,7 +147,7 @@ test('the salesperson reads where an order stands and how its job is going in Ch
 
   // What operations has arranged so far, to read.
   await page.getByRole('navigation', { name: '分栏' }).getByRole('link', { name: '进度', exact: true }).click();
-  await expect(page.getByText('这张工单要用的货，以及到没到。')).toBeVisible();
+  await expect(page.locator('#job').getByText('工单各项', { exact: true })).toBeVisible();
   expect(await english(page)).toEqual([]);
   await expect(page.getByRole('listitem').filter({ hasText: '15 × Mono 440W solar panels' }).getByText('待订', { exact: true })).toBeVisible();
   await expect(page.getByText('还没申请')).toBeVisible();

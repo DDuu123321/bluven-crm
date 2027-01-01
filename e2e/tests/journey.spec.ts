@@ -709,15 +709,19 @@ test('the salesperson collects the balance, and reads how the job stands without
   // How the job stands is for the salesperson to read, so that they can answer the customer: the goods
   // and whether they are here, the electrician and the date, the certificate, the rebate, the balance.
   await sections.getByRole('link', { name: 'Progress' }).click();
-  const goods = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Goods', exact: true }) });
-  await expect(goods.getByRole('listitem').filter({ hasText: '15 × Helio 440 W panel' }).getByText('Here', { exact: true })).toBeVisible();
-  const installation = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Installation', exact: true }) });
-  await expect(installation.getByText('Joe Volt')).toBeVisible();
-  await expect(installation.getByText('Approved', { exact: true })).toBeVisible();
-  const afterwards = page.locator('section').filter({ has: page.getByRole('heading', { name: 'After the installation', exact: true }) });
-  await expect(afterwards.getByText('On file, under Documents')).toBeVisible();
-  await expect(afterwards.getByText(/^Received \d/)).toBeVisible();
-  await expect(afterwards.getByText('With the salesperson to collect')).toBeVisible();
+  // They read it line by line, as operations does, with the light each line has there.
+  await expect(jobLine(page, 'goods').getByRole('listitem').filter({ hasText: '15 × Helio 440 W panel' }).getByText('Here', { exact: true })).toBeVisible();
+  await expect(jobLine(page, 'goods').getByText('Settled', { exact: true })).toBeAttached();
+  await expect(jobLine(page, 'install').getByText('Joe Volt')).toBeVisible();
+  await expect(jobLine(page, 'ca').getByText('Approved', { exact: true })).toBeVisible();
+  await expect(jobLine(page, 'certificate').getByText('On file, under Documents')).toBeVisible();
+  await expect(jobLine(page, 'rebate').getByText(/^Received \d/)).toBeVisible();
+  await expect(jobLine(page, 'balance').getByText('With the salesperson to collect')).toBeVisible();
+  // The balance is theirs to collect: its line says so, and the card counts it as theirs.
+  await expect(jobLine(page, 'balance').getByText('Yours to do', { exact: true })).toBeAttached();
+  await expect(page.locator('#job').getByText('1 for you to do', { exact: true })).toBeVisible();
+  // What the platform for the certificates is called is operations' business.
+  await expect(page.locator('#job-item-stc')).toHaveCount(0);
   for (const text of theirs) await expect(page.getByText(text, { exact: false })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Save' })).toHaveCount(0);
   await shot(page, '67-sales-progress');

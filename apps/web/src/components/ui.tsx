@@ -2,7 +2,6 @@
 import Link from 'next/link';
 import { Inbox } from 'lucide-react';
 import type { ComponentProps, ReactNode } from 'react';
-import { SIDE_STATE_LABEL, STAGE_LABEL, type OrderStage, type SideState } from '@bluven/core/domain';
 import { t } from '#i18n';
 
 export function cx(...parts: (string | false | null | undefined)[]): string {
@@ -236,30 +235,6 @@ export function Alert({ tone = 'blue', title, children }: { tone?: Tone; title?:
       {title && <p className="font-medium">{title}</p>}
       {children && <div className={cx(title ? 'mt-0.5' : '')}>{children}</div>}
     </div>
-  );
-}
-
-const STAGE_TONE: Record<OrderStage, Tone> = {
-  NEW: 'blue',
-  FOLLOW_UP: 'blue',
-  DESIGN: 'violet',
-  PROPOSAL_SENT: 'violet',
-  DEPOSIT_PAID: 'green',
-  PUSHED: 'amber',
-  RETURNED: 'red',
-  IN_PROGRESS: 'amber',
-  INSTALLED: 'amber',
-  COMPLETED: 'green',
-};
-
-export function StageBadge({ stage, sideState }: { stage: OrderStage; sideState?: SideState }) {
-  return (
-    <span className="inline-flex flex-wrap items-center gap-1">
-      <Badge tone={STAGE_TONE[stage]} dot>
-        {t(STAGE_LABEL[stage])}
-      </Badge>
-      {sideState && sideState !== 'NONE' && <Badge tone={sideState === 'ON_HOLD' ? 'amber' : 'red'}>{t(SIDE_STATE_LABEL[sideState])}</Badge>}
-    </span>
   );
 }
 

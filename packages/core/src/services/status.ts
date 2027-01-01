@@ -15,12 +15,14 @@ import {
   todayDateOnly,
   type CaStatus,
   type JobStatusFacts,
+  type JobTrackKey,
   type MilestoneStep,
   type OrderStatus,
   type SupplyState,
+  type TrackLight,
 } from '../domain';
-import { customerAskedForBalance, describeDelivery, getOperationsSettings, type OperationsSettings } from './notices';
-import { balanceDueOn } from './operations';
+import { customerAskedForBalance, describeDelivery, getOperationsSettings, listNotices, type OperationsSettings } from './notices';
+import { balanceDueOn, jobTracksAtRest, jobTracksOf } from './operations';
 import { requireOrderView } from './orders';
 import { CERTIFICATE_DOC_TYPE, CURRENT_DOCUMENT } from './reference';
 import { jobSupplies, type JobLine } from './supply';
@@ -159,10 +161,22 @@ export async function getOrderStanding(ctx: Ctx, orderId: string): Promise<Order
 /** How one line of goods stands, for somebody who only wants to know whether it is here. */
 export type GoodsLineState = 'TO_ORDER' | 'ON_ORDER' | 'HERE';
 
+/** The lines of a job that somebody outside operations reads: all of them but the platform for the certificates, which is operations' own. */
+export type ProgressLineKey = Exclude<JobTrackKey, 'stc'>;
+
 export interface OrderProgress extends OrderStanding {
   /** What operations has arranged, without what it costs and without their notes. Null before they have accepted the order. */
   job: {
     acceptedAt: Date | null;
+    /**
+     * The lines of the job with the lights operations has on them, so that the salesperson and
+     * operations say the same about it. What there is to do on a line is not passed on: that is
+     * for operations. While nobody is working on the job (off the line, or back with sales), each
+     * line is settled as far as it got, or not on.
+     */
+    tracks: { key: ProgressLineKey; light: TrackLight }[];
+    /** Operations is working on the job now. */
+    withOperations: boolean;
     /** The goods the job needs. Work and fees are not listed: nothing of them is waited for. */
     goods: { id: string; name: string; quantity: number; state: GoodsLineState }[];
     /** How the goods stand as a whole. Null for a job from before its goods were listed here. */
@@ -220,11 +234,16 @@ export async function getOrderProgress(ctx: Ctx, orderId: string): Promise<Order
   const expected = await ctx.db.purchaseOrderLine.findFirst({ where: { orderId: row.id, arrivedOn: null, purchaseOrder: { expectedOn: { not: null } } }, select: { purchaseOrder: { select: { expectedOn: true } } }, orderBy: { purchaseOrder: { expectedOn: 'desc' } } });
   const asked = await customerAskedForBalance(ctx.db, row.id, row.jobDoneAt);
   const certificate = await ctx.db.document.findFirst({ where: { orderId: row.id, type: { key: CERTIFICATE_DOC_TYPE }, ...CURRENT_DOCUMENT }, select: { id: true } });
+  const source = { order: { stage: row.stage, sideState: row.sideState, jobDoneAt: row.jobDoneAt, hasRebate: row.hasRebate }, job, supply: supply?.supply ?? null, notices: await listNotices(ctx.db, row.id), certificateOnFile: !!certificate };
+  const working = jobTracksOf(source, settings, now);
+  const tracks = working.length > 0 ? working : jobTracksAtRest(source);
   return {
     status,
     milestones,
     job: {
       acceptedAt: row.handedOverAt,
+      tracks: tracks.flatMap(({ key, light }) => (key === 'stc' ? [] : [{ key, light }])),
+      withOperations: working.length > 0,
       goods: (supply?.lines ?? []).filter((l) => l.kind === 'GOODS').map((l) => ({ id: l.id, name: l.name, quantity: l.quantity, state: goodsLineState(l) })),
       goodsState: supply ? supplyState(supply.supply) : null,
       goodsExpectedOn: expected?.purchaseOrder.expectedOn ?? null,

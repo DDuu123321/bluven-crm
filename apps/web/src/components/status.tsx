@@ -1,28 +1,139 @@
-// Where an order stands, shown the same way everywhere: the status as a chip, the milestones as a
-// line, and what operations has arranged as a read-only summary for whoever sold the job.
+// Where an order stands, shown the same way everywhere: the status as a chip, and the milestones
+// as a line.
+//
+// The colour of a chip says where on the line the order is. Each milestone an order can work
+// towards has a colour of its own, the same on the workbench, on the board and in every list, so
+// that a list of orders at different points is told apart at a glance. How the chip is filled
+// says whose move it is: filled while somebody in the company has to act, an outline while a
+// customer, a supplier or a day is waited for. Red is kept for what has gone wrong, whatever the
+// milestone: a day that has passed, or an order operations sent back.
 import type { ReactNode } from 'react';
-import { CA_STATUS_LABEL, HOLDER_LABEL, formatCents, isOurMove, type MilestoneStep, type OrderProgress, type OrderStage, type OrderStatus, type SideState } from '@bluven/core';
+import { HOLDER_LABEL, SIDE_STATE_LABEL, STAGE_LABEL, isOurMove, type Milestone, type MilestoneStep, type OrderStage, type OrderStatus, type SideState } from '@bluven/core';
 import { Check } from 'lucide-react';
 import { retell, t } from '#i18n';
-import { fmtDate, formatDateOnly } from '@/lib/fmt';
-import { Badge, Card, CardBody, CardHeader, Dl, StageBadge, cx } from './ui';
+import { fmtDate } from '@/lib/fmt';
+import { cx } from './ui';
 
-type Tone = 'slate' | 'blue' | 'green' | 'amber' | 'red' | 'violet';
+type Hue = 'violet' | 'fuchsia' | 'blue' | 'cyan' | 'lime' | 'yellow';
 
-/** Red when a day has passed, blue when the next move is ours, grey while somebody outside is waited for. */
-export function statusTone(status: OrderStatus): Tone {
-  if (status.key === 'COMPLETED') return 'green';
-  if (status.key === 'ON_HOLD') return 'amber';
-  if (status.key === 'LOST' || status.key === 'CANCELLED' || status.key === 'RETURNED' || status.late) return 'red';
-  return isOurMove(status.holder) ? 'blue' : 'slate';
+/**
+ * The colour of each milestone, in the order of the line: the cool ones while the order is with
+ * sales, then the goods, the installation and the money. A lead is the start of the line, which
+ * nothing works towards: a new lead works towards its proposal.
+ */
+const MILESTONE_HUE: Record<Milestone, Hue> = {
+  LEAD: 'violet',
+  PROPOSAL: 'violet',
+  DEPOSIT: 'fuchsia',
+  HANDOVER: 'blue',
+  GOODS: 'cyan',
+  INSTALLATION: 'lime',
+  BALANCE: 'yellow',
+};
+
+/** How a hue is drawn. Every class is written out in full, since classes are found by their names. */
+const HUE: Record<Hue, { filled: string; outline: string; dot: string; ring: string; step: string; stepText: string }> = {
+  violet: { filled: 'bg-violet-50 text-violet-700 ring-violet-600/20', outline: 'bg-surface text-violet-700 ring-violet-600/35', dot: 'bg-violet-500', ring: 'border-violet-500', step: 'ring-violet-600', stepText: 'text-violet-700' },
+  fuchsia: { filled: 'bg-fuchsia-50 text-fuchsia-700 ring-fuchsia-600/20', outline: 'bg-surface text-fuchsia-700 ring-fuchsia-600/35', dot: 'bg-fuchsia-500', ring: 'border-fuchsia-500', step: 'ring-fuchsia-600', stepText: 'text-fuchsia-700' },
+  blue: { filled: 'bg-blue-50 text-blue-700 ring-blue-600/20', outline: 'bg-surface text-blue-700 ring-blue-600/35', dot: 'bg-blue-500', ring: 'border-blue-500', step: 'ring-blue-600', stepText: 'text-blue-700' },
+  cyan: { filled: 'bg-cyan-50 text-cyan-700 ring-cyan-600/25', outline: 'bg-surface text-cyan-700 ring-cyan-600/40', dot: 'bg-cyan-500', ring: 'border-cyan-500', step: 'ring-cyan-600', stepText: 'text-cyan-700' },
+  lime: { filled: 'bg-lime-50 text-lime-700 ring-lime-600/30', outline: 'bg-surface text-lime-700 ring-lime-600/45', dot: 'bg-lime-500', ring: 'border-lime-500', step: 'ring-lime-600', stepText: 'text-lime-700' },
+  yellow: { filled: 'bg-yellow-50 text-yellow-800 ring-yellow-600/30', outline: 'bg-surface text-yellow-800 ring-yellow-600/45', dot: 'bg-yellow-500', ring: 'border-yellow-500', step: 'ring-yellow-600', stepText: 'text-yellow-800' },
+};
+
+/** The dot of a milestone, for a heading that names it: a number of the workbench, a column of the board. */
+export function milestoneDot(milestone: Milestone): string {
+  return HUE[MILESTONE_HUE[milestone]].dot;
+}
+
+interface Look {
+  chip: string;
+  mark: ReactNode;
+}
+
+const dot = (colour: string): ReactNode => <span aria-hidden className={cx('size-1.5 shrink-0 rounded-full', colour)} />;
+const ring = (colour: string): ReactNode => <span aria-hidden className={cx('size-1.5 shrink-0 rounded-full border-[1.5px]', colour)} />;
+
+/** Something has gone wrong, and somebody has to see to it. */
+const ALARM: Look = { chip: 'bg-red-50 text-red-700 ring-red-600/20', mark: dot('bg-red-500') };
+const DONE: Look = { chip: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20', mark: <Check aria-hidden className="-mx-px size-3 shrink-0" strokeWidth={3} /> };
+/** Put aside, to come back. */
+const PAUSED: Look = { chip: 'bg-surface text-slate-500 ring-slate-300', mark: ring('border-slate-400') };
+/** Off the line for good: nothing is left to do, and nothing draws the eye. */
+const CLOSED: Look = { chip: 'bg-slate-100 text-slate-500 ring-slate-500/15', mark: dot('bg-slate-400') };
+/** A lead nobody has worked on yet: the one chip that is filled in full, since the first answer is what counts most. */
+const NEW: Look = { chip: 'bg-violet-600 text-white ring-violet-600 dark:bg-violet-500 dark:text-canvas dark:ring-violet-500', mark: dot('bg-current') };
+
+const FILLED = Object.fromEntries(Object.entries(HUE).map(([hue, look]) => [hue, { chip: look.filled, mark: dot(look.dot) }])) as Record<Hue, Look>;
+const OUTLINE = Object.fromEntries(Object.entries(HUE).map(([hue, look]) => [hue, { chip: look.outline, mark: ring(look.ring) }])) as Record<Hue, Look>;
+
+/** A day that was set has passed, or operations sent the order back: what is red wherever the status is shown. */
+export function isAlarm(status: Pick<OrderStatus, 'key' | 'late'>): boolean {
+  return status.late || status.key === 'RETURNED';
+}
+
+function lookOf(status: OrderStatus): Look {
+  if (status.key === 'COMPLETED') return DONE;
+  if (status.key === 'ON_HOLD') return PAUSED;
+  if (status.key === 'LOST' || status.key === 'CANCELLED') return CLOSED;
+  if (isAlarm(status)) return ALARM;
+  if (status.key === 'NEW_LEAD') return NEW;
+  const hue = MILESTONE_HUE[status.leadsTo ?? 'PROPOSAL'];
+  return isOurMove(status.holder) ? FILLED[hue] : OUTLINE[hue];
+}
+
+function Chip({ look, children }: { look: Look; children: ReactNode }) {
+  return (
+    <span className={cx('inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-xs font-medium whitespace-nowrap ring-1 ring-inset', look.chip)}>
+      {look.mark}
+      {children}
+    </span>
+  );
 }
 
 /** The status in a few words. */
 export function StatusChip({ status }: { status: OrderStatus }) {
+  return <Chip look={lookOf(status)}>{t(status.label)}</Chip>;
+}
+
+/** The stage as far as it says where on the line the order is: in the colours of the statuses it is told apart into. */
+const STAGE_LOOK: Record<OrderStage, Look> = {
+  NEW: NEW,
+  FOLLOW_UP: FILLED.violet,
+  DESIGN: FILLED.violet,
+  PROPOSAL_SENT: OUTLINE.fuchsia,
+  DEPOSIT_PAID: FILLED.blue,
+  PUSHED: FILLED.blue,
+  RETURNED: ALARM,
+  IN_PROGRESS: FILLED.cyan,
+  INSTALLED: OUTLINE.yellow,
+  COMPLETED: DONE,
+};
+
+/** The dot of a stage, for a pill that narrows a list to it. */
+const STAGE_DOT: Record<OrderStage, string> = {
+  NEW: HUE.violet.dot,
+  FOLLOW_UP: HUE.violet.dot,
+  DESIGN: HUE.violet.dot,
+  PROPOSAL_SENT: HUE.fuchsia.dot,
+  DEPOSIT_PAID: HUE.blue.dot,
+  PUSHED: HUE.blue.dot,
+  RETURNED: 'bg-red-500',
+  IN_PROGRESS: HUE.cyan.dot,
+  INSTALLED: HUE.yellow.dot,
+  COMPLETED: 'bg-emerald-500',
+};
+export function stageDot(stage: OrderStage): string {
+  return STAGE_DOT[stage];
+}
+
+/** The stage alone, for somebody who only knows that the order exists, and what it was put aside as. */
+export function StageBadge({ stage, sideState }: { stage: OrderStage; sideState?: SideState }) {
   return (
-    <Badge tone={statusTone(status)} dot>
-      {t(status.label)}
-    </Badge>
+    <span className="inline-flex flex-wrap items-center gap-1">
+      <Chip look={STAGE_LOOK[stage]}>{t(STAGE_LABEL[stage])}</Chip>
+      {sideState && sideState !== 'NONE' && <Chip look={sideState === 'ON_HOLD' ? PAUSED : CLOSED}>{t(SIDE_STATE_LABEL[sideState])}</Chip>}
+    </span>
   );
 }
 
@@ -58,7 +169,7 @@ export function StatusCell({ status, extra }: { status: OrderStatus; extra?: Rea
  * and under the line where the order stands now and whose move it is.
  */
 export function MilestoneLine({ status, milestones }: { status: OrderStatus; milestones: MilestoneStep[] }) {
-  const late = statusTone(status) === 'red';
+  const late = isAlarm(status);
   return (
     <div>
       <div className="overflow-x-auto">
@@ -66,6 +177,8 @@ export function MilestoneLine({ status, milestones }: { status: OrderStatus; mil
           {milestones.map((step, i) => {
             const done = step.state === 'DONE';
             const here = step.state === 'NEXT';
+            // The step the order works towards has the colour its chip has.
+            const hue = HUE[MILESTONE_HUE[step.key]];
             return (
               <li key={step.key} className="relative flex min-w-0 flex-1 flex-col items-center text-center" aria-current={here ? 'step' : undefined}>
                 {/* The stretch from the step before: drawn through once this step is reached. */}
@@ -75,13 +188,13 @@ export function MilestoneLine({ status, milestones }: { status: OrderStatus; mil
                     // Above the stretch that starts behind it and leads on to the next step.
                     'relative z-10 flex size-6 items-center justify-center rounded-full text-[11px] font-semibold tabular-nums',
                     done && 'bg-brand-600 text-white',
-                    here && (late ? 'bg-surface ring-2 ring-red-600 ring-inset' : 'bg-surface ring-2 ring-brand-600 ring-inset'),
+                    here && cx('bg-surface ring-2 ring-inset', late ? 'ring-red-600' : hue.step),
                     !done && !here && 'bg-surface text-slate-400 ring-1 ring-slate-300 ring-inset',
                   )}
                 >
-                  {done ? <Check aria-hidden className="size-3.5" strokeWidth={3} /> : here ? <span aria-hidden className={cx('size-2 rounded-full', late ? 'bg-red-600' : 'bg-brand-600')} /> : <span aria-hidden>{i + 1}</span>}
+                  {done ? <Check aria-hidden className="size-3.5" strokeWidth={3} /> : here ? <span aria-hidden className={cx('size-2 rounded-full', late ? 'bg-red-600' : hue.dot)} /> : <span aria-hidden>{i + 1}</span>}
                 </span>
-                <span className={cx('mt-1.5 max-w-full truncate px-1 text-xs font-medium', here ? (late ? 'text-red-700' : 'text-brand-700') : done ? 'text-slate-800' : 'text-slate-400')}>{t(step.label)}</span>
+                <span className={cx('mt-1.5 max-w-full truncate px-1 text-xs font-medium', here ? (late ? 'text-red-700' : hue.stepText) : done ? 'text-slate-800' : 'text-slate-400')}>{t(step.label)}</span>
                 {done && step.at && <span className="max-w-full truncate px-1 text-[11px] leading-snug text-slate-400">{fmtDate(step.at)}</span>}
               </li>
             );
@@ -98,92 +211,3 @@ export function MilestoneLine({ status, milestones }: { status: OrderStatus; mil
   );
 }
 
-const GOODS_WORDS = { TO_ORDER: 'To order', ON_ORDER: 'On order', HERE: 'Here' } as const;
-const GOODS_TONE = { TO_ORDER: 'amber', ON_ORDER: 'blue', HERE: 'green' } as const;
-
-/**
- * What operations has arranged for a job, to read: for the salesperson who is asked by the
- * customer how far it is. Nothing here says what the job costs, and nothing can be changed.
- */
-export function ProgressSummary({ job }: { job: NonNullable<OrderProgress['job']> }) {
-  const b = job.balance;
-  return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-      <Card>
-        <CardHeader title={t('Goods')} description={t('What the job needs, and whether it is here.')} />
-        {job.goods.length === 0 ? (
-          <CardBody>
-            <p className="text-sm text-slate-500">{job.goodsState === null ? t('The goods of this job are not listed in the CRM.') : t('Operations has not listed the goods yet.')}</p>
-          </CardBody>
-        ) : (
-          <ul className="divide-y divide-slate-100">
-            {job.goods.map((g) => (
-              <li key={g.id} className="flex items-center justify-between gap-3 px-5 py-2.5 text-sm">
-                <span className="min-w-0 text-slate-900">
-                  {g.quantity} × {g.name}
-                </span>
-                <Badge tone={GOODS_TONE[g.state]}>{t(GOODS_WORDS[g.state])}</Badge>
-              </li>
-            ))}
-          </ul>
-        )}
-        {job.goodsExpectedOn && (
-          <CardBody className="border-t border-slate-100">
-            <p className="text-sm text-slate-700">{t('What is on order is expected by {date}.', { date: formatDateOnly(job.goodsExpectedOn) })}</p>
-          </CardBody>
-        )}
-      </Card>
-      <div className="space-y-4">
-        <Card>
-          <CardHeader title={t('Installation')} />
-          <CardBody>
-            <Dl
-              rows={[
-                [t('Accepted by operations'), fmtDate(job.acceptedAt)],
-                [t('Connection approval'), t(CA_STATUS_LABEL[job.connectionApproval])],
-                [t('Electrician'), job.installer],
-                [
-                  t('Installation date'),
-                  job.installDate ? (
-                    <span className="flex flex-wrap items-center gap-2">
-                      {formatDateOnly(job.installDate)}
-                      {!job.jobDoneAt && <Badge tone={job.installDateConfirmed ? 'green' : 'amber'}>{job.installDateConfirmed ? t('Confirmed by the customer') : t('Not confirmed yet')}</Badge>}
-                    </span>
-                  ) : null,
-                ],
-                [t('Delivery'), job.delivery ? retell(job.delivery) : null],
-                [t('Job done'), job.jobDoneAt ? fmtDate(job.jobDoneAt) : null],
-              ]}
-            />
-          </CardBody>
-        </Card>
-        {job.jobDoneAt && (
-          <Card>
-            <CardHeader title={t('After the installation')} />
-            <CardBody>
-              <Dl
-                rows={[
-                  [t('Certificate of compliance'), job.certificateOnFile ? t('On file, under Documents') : t('Not filed yet')],
-                  ...(job.rebate.applies ? [[t('Rebate'), job.rebate.receivedAt ? t('Received {date}', { date: fmtDate(job.rebate.receivedAt) }) : job.rebate.appliedAt ? t('Applied for {date}', { date: fmtDate(job.rebate.appliedAt) }) : t('Not applied for yet')] as [string, string]] : []),
-                  [
-                    t('Balance'),
-                    job.completedAt ? (
-                      t('{amount} received on {date}', { amount: b.receivedCents !== null ? formatCents(b.receivedCents) : t('The balance'), date: formatDateOnly(b.receivedOn) })
-                    ) : b.askedCents === 0 ? (
-                      t('Nothing is left to pay')
-                    ) : (
-                      <span className="flex flex-wrap items-center gap-2">
-                        {b.askedCents !== null ? t('{amount}, due by {date}', { amount: formatCents(b.askedCents), date: formatDateOnly(b.dueOn) }) : t('Due by {date}', { date: formatDateOnly(b.dueOn) })}
-                        {b.paidSaidAt ? <Badge tone="blue">{t('Said to be paid, being checked')}</Badge> : b.withSalesAt ? <Badge tone="amber">{t('With the salesperson to collect')}</Badge> : <Badge tone="slate">{t('The customer has been asked')}</Badge>}
-                      </span>
-                    ),
-                  ],
-                ]}
-              />
-            </CardBody>
-          </Card>
-        )}
-      </div>
-    </div>
-  );
-}

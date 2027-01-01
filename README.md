@@ -91,7 +91,13 @@ spending alert.
   window of its own that saves that line alone. The workbench follows: above its lists a row of
   numbers that keeps its places, the orders at each step of the line or finance's work by its
   kind, each of them narrowing the lists; and the two lists one under the other, in rows of three
-  columns that line up (what it is about, whose order, where it stands).
+  columns that line up (what it is about, whose order, where it stands). Then the other pages of
+  a record: everybody who reads a job reads the same lines with the same lights (managers and
+  after-sales all eight, the salesperson seven of them), and the pages of a request, a customer,
+  a purchase order and a deposit have the same header as an order. And the colour of a status
+  chip says where on the line the order is, a colour for each milestone it can work towards,
+  filled when the next move is the company's and an outline while a customer, a supplier or a
+  day is waited for; red is kept for a day that has passed and an order operations sent back.
 - **Deployed on Railway on 20 December:** in a project of its own, on the Hobby plan, in Southeast
   Asia, from the `main` branch. On the temporary address: the four start-up markers, the first
   admin, sign-in and password change, the audit log with the right visitor address, a lead, uploads

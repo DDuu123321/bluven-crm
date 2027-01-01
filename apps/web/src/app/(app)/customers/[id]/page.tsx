@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { Mail, MapPin, Phone } from 'lucide-react';
 import { NotFoundError, can, formatKw, formatKwh, getCustomerCard, getCustomerTimeline, requestsOf, type Ctx, type CustomerCard, type CustomerOrder } from '@bluven/core';
 import { getCustomerMail } from '@bluven/integrations';
 import { pageLanguage, t } from '#i18n';
@@ -8,7 +9,7 @@ import { EmailList, requestLink } from '@/components/email-list';
 import { NewRequest, RequestsCard } from '@/components/requests';
 import { StandingBadge } from '@/components/status';
 import { Timeline } from '@/components/timeline';
-import { Badge, Card, CardBody, CardHeader, Dl, EmptyState, Input, Label, PageHeader, Tabs } from '@/components/ui';
+import { Badge, Card, CardBody, CardHeader, Dl, EmptyState, Input, Label, RecordHeader, Tabs } from '@/components/ui';
 import { fmtDate } from '@/lib/fmt';
 import { one } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
@@ -40,10 +41,14 @@ export default async function CustomerPage({ params, searchParams }: { params: P
 
   return (
     <>
-      <PageHeader
+      <RecordHeader
         back={{ href: '/customers', label: t('Customers') }}
         title={customer.name}
-        description={[customer.phones[0]?.raw, customer.emails[0]?.email, customer.orders[0]?.address].filter(Boolean).join(' · ')}
+        facts={[
+          ...(customer.phones[0] ? [{ icon: <Phone />, label: t('Phone'), text: customer.phones[0].raw }] : []),
+          ...(customer.emails[0] ? [{ icon: <Mail />, label: t('Email'), text: customer.emails[0].email }] : []),
+          ...(customer.orders[0]?.address ? [{ icon: <MapPin />, label: t('Address'), text: customer.orders[0].address }] : []),
+        ]}
         actions={<NewRequest customer={{ id: customer.id, orders: customer.orders.map((o) => ({ id: o.id, label: [o.orderNo, o.address].filter(Boolean).join(' · ') })) }} />}
       />
       <Tabs

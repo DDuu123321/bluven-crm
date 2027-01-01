@@ -704,6 +704,14 @@ describe('what the salesperson sees once operations has the order', () => {
     expect(progress.milestones.map((m) => `${m.key} ${m.state}`)).toEqual(['LEAD DONE', 'PROPOSAL DONE', 'DEPOSIT DONE', 'HANDOVER DONE', 'GOODS DONE', 'INSTALLATION NEXT', 'BALANCE AHEAD']);
     expect(progress.job).toMatchObject({ goods: [{ name: 'Shelf panel 400 W', quantity: 12, state: 'HERE' }], goodsState: 'ARRIVED', installer: 'Joe Volt', installDate: parseDateOnly('2026-12-12'), installDateConfirmed: true, connectionApproval: 'APPROVED', jobDoneAt: null, certificateOnFile: false });
     expect(JSON.stringify(progress)).not.toMatch(/Cents":[1-9]|Two installers booked/);
+    // The lights on the lines of the job are the ones operations has, so that both say the same: without the
+    // platform for the certificates, which is operations' own, and without what there is to do on a line.
+    const lights = async () => (await getOperationsView(ops, orderId))!.tracks.filter((tr) => tr.key !== 'stc').map(({ key, light }) => ({ key, light }));
+    expect(progress.job!.tracks).toEqual(await lights());
+    expect(progress.job!.withOperations).toBe(true);
+    expect((await getOperationsView(ops, orderId))!.restTracks).toEqual([]);
+    expect(progress.job!.tracks.map((tr) => `${tr.key} ${tr.light}`).join(', ')).toBe('goods DONE, ca DONE, delivery DONE, install DONE, rebate LATER, certificate LATER, balance LATER');
+    expect(JSON.stringify(progress.job!.tracks)).not.toMatch(/todo|title/);
 
     // The job is done, the rebate is dealt with and the certificate is filed.
     w.clock.advanceDays(1);
@@ -715,6 +723,8 @@ describe('what the salesperson sees once operations has the order', () => {
     // What the salesperson acts on is there: the job is done and what was said about the balance, and the certificate to pass on.
     expect(after).toEqual(expect.arrayContaining(['Job done', 'Uploaded Certificate of compliance: certificate.pdf']));
     expect((await getOrderProgress(sam, orderId)).job).toMatchObject({ certificateOnFile: true, rebate: { applies: true, appliedAt: expect.any(Date) }, balance: { askedCents: 810_000 } });
+    expect((await getOrderProgress(sam, orderId)).job!.tracks).toEqual(await lights());
+    expect((await getOrderProgress(sam, orderId)).job!.tracks.map((tr) => `${tr.key} ${tr.light}`).join(', ')).toBe('goods DONE, ca DONE, delivery DONE, install DONE, rebate WAITING, certificate DONE, balance WAITING');
     expect(after).not.toContain('Rebate applied for');
     expect(await lines(manager)).toContain('Rebate applied for');
     expect(await files(sam)).toContain('certificate.pdf');
@@ -741,6 +751,12 @@ describe('what the salesperson sees once operations has the order', () => {
     expect((await getOrderDocuments(as(w.manager, w.clock), orderId)).documents.map((d) => d.fileName)).toEqual(expect.arrayContaining(['approval.pdf', 'approval-from-customer.pdf']));
     // The reason for the return is theirs to read.
     expect((await getOrderTimeline(sam, orderId)).map((a) => a.summary)).toContain('Returned by operations after they had accepted it');
+    // What operations had arranged stays to read. Nobody is working on it now: no line has anything to do on it.
+    const atRest = (await getOrderProgress(sam, orderId)).job!;
+    expect(atRest.withOperations).toBe(false);
+    expect(atRest.tracks.map((tr) => `${tr.key} ${tr.light}`).join(', ')).toBe('goods LATER, ca LATER, delivery LATER, install LATER, rebate LATER, certificate LATER, balance LATER');
+    expect((await getOperationsView(as(w.manager, w.clock), orderId))!).toMatchObject({ tracks: [] });
+    expect((await getOperationsView(as(w.manager, w.clock), orderId))!.restTracks.filter((tr) => tr.key !== 'stc').map(({ key, light }) => ({ key, light }))).toEqual(atRest.tracks);
   });
 });
 

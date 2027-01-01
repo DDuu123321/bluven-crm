@@ -6,8 +6,8 @@ import { ORDER_STAGES, ORDER_VIEWS, STAGE_LABEL, addressLines, can, fullName, ge
 import { t } from '#i18n';
 import { NewsBadge } from '@/components/customer-news';
 import { FilterSearch, FilterSelect } from '@/components/list-filters';
-import { StatusCell } from '@/components/status';
-import { Badge, Card, EmptyState, LinkButton, PageHeader, Pagination, StageBadge, Table, Tabs, Td, buttonClass, cx } from '@/components/ui';
+import { StageBadge, StatusCell, stageDot } from '@/components/status';
+import { Badge, Card, EmptyState, LinkButton, PageHeader, Pagination, Table, Tabs, Td, buttonClass, cx } from '@/components/ui';
 import { fmtDate, fmtDateTime, relativeTime, taskWords } from '@/lib/fmt';
 import { one, withParams } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
@@ -128,7 +128,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
               {t('All stages')}
             </Chip>
             {ORDER_STAGES.filter((s) => !isWithOperations(s)).map((s) => (
-              <Chip key={s} href={withParams('/orders', { ...base, stage: s, idle: undefined, page: undefined })} active={stage === s} count={counts[s]}>
+              <Chip key={s} href={withParams('/orders', { ...base, stage: s, idle: undefined, page: undefined })} active={stage === s} count={counts[s]} dot={stageDot(s)}>
                 {t(STAGE_LABEL[s])}
               </Chip>
             ))}
@@ -262,7 +262,8 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   );
 }
 
-function Chip({ href, active, count, warn, children }: { href: string; active: boolean; count?: number; warn?: boolean; children: ReactNode }) {
+/** A pill that narrows the list. One for a stage carries the dot of the colour the stage has on every chip. */
+function Chip({ href, active, count, warn, dot, children }: { href: string; active: boolean; count?: number; warn?: boolean; dot?: string; children: ReactNode }) {
   return (
     <Link
       href={href}
@@ -272,6 +273,7 @@ function Chip({ href, active, count, warn, children }: { href: string; active: b
         active ? 'bg-brand-600 text-white ring-brand-600' : warn ? 'bg-surface text-amber-700 ring-amber-200 hover:bg-amber-50' : 'bg-surface text-slate-600 ring-slate-200 hover:bg-slate-50',
       )}
     >
+      {dot && <span aria-hidden className={cx('size-1.5 shrink-0 rounded-full', active ? 'bg-white/80' : dot)} />}
       {children}
       {count !== undefined && <span className={cx('tabular-nums', active ? 'text-white/80' : 'text-slate-400')}>{count}</span>}
     </Link>

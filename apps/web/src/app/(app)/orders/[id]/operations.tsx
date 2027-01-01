@@ -2,8 +2,9 @@ import { STAGE_HINT, getJobCost, getOperationsView, getOrderInvoices, seesCosts,
 import { getMailPause } from '@bluven/integrations';
 import { t } from '#i18n';
 import { InvoiceCard } from '@/components/invoices';
-import { AfterInstallation, JobCostCard, NoticeList, OpsItemList, OpsNotes, SupplyBadge, SupplyLines } from '@/components/operations';
-import { Alert, Badge, Card, CardBody, CardHeader, EmptyState } from '@/components/ui';
+import { JobLinesCard } from '@/components/job-lines';
+import { JobCostCard, NoticeList, OpsNotes, SupplyBadge, SupplyLines } from '@/components/operations';
+import { Alert, Card, CardBody, CardHeader, EmptyState } from '@/components/ui';
 import { fmtDateTime } from '@/lib/fmt';
 
 /**
@@ -21,7 +22,6 @@ export async function OperationsTab({ ctx, user, orderId }: { ctx: Ctx; user: Se
       </Card>
     );
   }
-  const open = view.items.filter((i) => !i.done).length;
   const withSales = view.stage === 'RETURNED' || view.stage === 'PUSHED';
 
   return (
@@ -35,16 +35,9 @@ export async function OperationsTab({ ctx, user, orderId }: { ctx: Ctx; user: Se
           {t('{label} Accepted {date}.', { label: t(STAGE_HINT[view.stage]), date: fmtDateTime(view.acceptedAt) })}
         </Alert>
       )}
+      <JobLinesCard view={view} title={t('The job, line by line')} description={t('Kept by operations, who work on these lines side by side. The customer is asked for the balance by e-mail when the job is done; what is not paid by its day goes to the salesperson to collect.')} />
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <div className="space-y-4">
-          <Card>
-            <CardHeader
-              title={t('What operations has arranged')}
-              description={t('Kept by operations. They work on these side by side.')}
-              actions={open === 0 ? <Badge tone="green">{t('All settled')}</Badge> : <Badge tone="slate">{t('{open} open', { open })}</Badge>}
-            />
-            <OpsItemList items={view.items} />
-          </Card>
           {view.supply.tracked && (
             <Card>
               <CardHeader
@@ -57,14 +50,6 @@ export async function OperationsTab({ ctx, user, orderId }: { ctx: Ctx; user: Se
           )}
           {cost && <JobCostCard cost={cost} />}
           {invoices?.live && <InvoiceCard invoice={invoices.live} />}
-          {view.jobDoneAt && (
-            <Card>
-              <CardHeader title={t('After the installation')} description={t('The customer is asked for the balance by e-mail when the job is done. What is not paid by its day goes to the salesperson to collect; operations and finance see the account.')} />
-              <CardBody>
-                <AfterInstallation view={view} />
-              </CardBody>
-            </Card>
-          )}
         </div>
         <div className="space-y-4">
           <Card>

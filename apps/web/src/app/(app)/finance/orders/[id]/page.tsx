@@ -1,12 +1,13 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { MapPin, UserRound } from 'lucide-react';
 import { NotFoundError, can, formatAddress, formatCents, fullName, getJobCost, getOrderDeal, getOrderHeader, getOrderInvoices, getOrderStanding, isManager, seesPricing, type OrderHeader, type OrderInvoices } from '@bluven/core';
 import { t } from '#i18n';
 import { InvoiceReading } from '@/components/invoices';
 import { JobCostCard } from '@/components/operations';
 import { OrderPricing } from '@/components/order-pricing';
 import { MilestoneLine, StatusChip } from '@/components/status';
-import { Card, CardBody, CardHeader, Dl, EmptyState, PageHeader, Tabs } from '@/components/ui';
+import { Card, CardBody, CardHeader, Dl, EmptyState, RecordHeader, Tabs } from '@/components/ui';
 import { formatDateOnly, inputDate } from '@/lib/fmt';
 import { one } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
@@ -40,18 +41,17 @@ export default async function FinanceOrderPage({ params, searchParams }: { param
 
   return (
     <>
-      <PageHeader
+      <RecordHeader
         back={{ href: BACK[tab].href, label: t(BACK[tab].label) }}
-        title={
-          <span className="flex flex-wrap items-center gap-3">
-            {fullName(order.customer)}
-            <span className="text-sm font-normal text-slate-500">{order.orderNo}</span>
-            <StatusChip status={standing.status} />
-          </span>
-        }
-        description={[formatAddress(order.property), t('Salesperson: {name}', { name: order.owner?.name ?? t('unassigned') })].filter(Boolean).join(' · ')}
+        title={fullName(order.customer)}
+        code={order.orderNo}
+        status={<StatusChip status={standing.status} />}
+        facts={[
+          ...(formatAddress(order.property) ? [{ icon: <MapPin />, label: t('Address'), text: formatAddress(order.property) }] : []),
+          { icon: <UserRound />, label: t('Salesperson'), named: true, text: t('Salesperson: {name}', { name: order.owner?.name ?? t('unassigned') }) },
+        ]}
       />
-      <Card className="mb-4 px-4 py-3">
+      <Card className="mb-4 px-5 py-4">
         <MilestoneLine status={standing.status} milestones={standing.milestones} />
       </Card>
       <Tabs

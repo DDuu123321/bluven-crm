@@ -1068,6 +1068,8 @@ export interface OperationsView {
   todo: OpsTodo[];
   /** The same as the lines of the job, each with its light. Empty while the order is not with operations. */
   tracks: JobTrack[];
+  /** The lines of a job nobody is working on, for whoever reads it: see jobTracksAtRest. Empty while the order is with operations. */
+  restTracks: JobTrack[];
   job: JobFields;
   acceptedAt: Date | null;
   jobDoneAt: Date | null;
@@ -1182,6 +1184,31 @@ export function jobTodo(source: JobTodoSource, settings: OperationsSettings, now
 }
 
 /**
+ * The lines of a job with their lights, from what its list of things to do is worked out from, so
+ * that everybody who reads a job sees the same lights. Empty while the order is off the line or
+ * not with operations.
+ */
+export function jobTracksOf(source: JobTodoSource, settings: OperationsSettings, now: Date): JobTrack[] {
+  const { order, job } = source;
+  if (order.sideState !== 'NONE' || !isWithOperations(order.stage)) return [];
+  const items = opsItems(opsJobFacts(job, source.supply, order.jobDoneAt ? 'DONE' : null));
+  return jobTracks({ stage: order.stage, items, todo: jobTodo(source, settings, now), rebate: { applies: rebateApplies(order.hasRebate), received: !!job.rebateReceivedAt }, certificateOnFile: source.certificateOnFile });
+}
+
+/**
+ * The lines of a job nobody is working on: cancelled, on hold, or back with sales. Nothing is to do
+ * on any of them, so each is settled as far as it got, or not on. Empty while the order is with
+ * operations, where jobTracksOf has its lines.
+ */
+export function jobTracksAtRest(source: Pick<JobTodoSource, 'order' | 'job' | 'supply' | 'certificateOnFile'>): JobTrack[] {
+  const { order, job } = source;
+  if (order.sideState === 'NONE' && isWithOperations(order.stage)) return [];
+  const items = opsItems(opsJobFacts(job, source.supply, order.sideState === 'CANCELLED' ? 'CANCELLED' : order.jobDoneAt ? 'DONE' : null));
+  const stage = order.stage === 'COMPLETED' ? 'COMPLETED' : order.jobDoneAt ? 'INSTALLED' : 'IN_PROGRESS';
+  return jobTracks({ stage, items, todo: [], rebate: { applies: rebateApplies(order.hasRebate), received: !!job.rebateReceivedAt }, certificateOnFile: source.certificateOnFile });
+}
+
+/**
  * How the job stands with operations, for operations themselves and the managers, with everything
  * they arrange and note. Null before operations has accepted it, and for the salesperson, who
  * reads how far the job has got from getOrderProgress instead.
@@ -1214,12 +1241,14 @@ export async function getOperationsView(ctx: Ctx, orderId: string): Promise<Oper
   });
   const { datesEmail, scheduleUpToDate } = datesEmailOf(notices, job, settings.notices.SCHEDULE.enabled);
   const hasCertificate = await certificateOnFile(ctx.db, order.id);
-  const todo = jobTodo({ order: { stage: order.stage, sideState: order.sideState, jobDoneAt: row.jobDoneAt, hasRebate: row.hasRebate }, job, supply: supply.supply, notices, certificateOnFile: hasCertificate }, settings, nowOf(ctx));
+  const source: JobTodoSource = { order: { stage: order.stage, sideState: order.sideState, jobDoneAt: row.jobDoneAt, hasRebate: row.hasRebate }, job, supply: supply.supply, notices, certificateOnFile: hasCertificate };
+  const todo = jobTodo(source, settings, nowOf(ctx));
   return {
     stage: order.stage,
     items,
     todo,
-    tracks: order.sideState === 'NONE' && isWithOperations(order.stage) ? jobTracks({ stage: order.stage, items, todo, rebate: { applies, received: !!job.rebateReceivedAt }, certificateOnFile: hasCertificate }) : [],
+    tracks: jobTracksOf(source, settings, nowOf(ctx)),
+    restTracks: jobTracksAtRest(source),
     job: Object.fromEntries(JOB_FIELDS.map((f) => [f, job[f]])) as JobFields,
     acceptedAt: row.handedOverAt,
     jobDoneAt: row.jobDoneAt,

@@ -185,6 +185,7 @@ export default async function WorkPage({ searchParams }: { searchParams: Promise
               current={step}
               hrefFor={(key) => href(side, { at: key })}
               todoWords={(n) => (side === 'overview' ? t('{n} to look at', { n }) : t('{n} to do', { n }))}
+              steps={!!line}
             />
           )}
           {statuses.length > 0 && step && <StatusStrip counts={statuses} total={statuses.reduce((sum, c) => sum + c.count, 0)} current={status} hrefFor={(key) => href(side, key ? { status: key } : { at: step })} />}

@@ -1,6 +1,4 @@
-import type { ReactNode } from 'react';
 import Link from 'next/link';
-import { Check, Clock, Minus } from 'lucide-react';
 import {
   CA_STATUSES,
   CA_STATUS_LABEL,
@@ -11,21 +9,18 @@ import {
   STC_PLATFORMS,
   STC_PLATFORM_LABEL,
   dateOnlyString,
-  formatCents,
   listInstallers,
   type JobTrack,
   type JobTrackKey,
   type OperationsView,
   type OpsItemKey,
-  type OpsTodo,
-  type TrackLight,
 } from '@bluven/core';
 import { retell, rich, t } from '#i18n';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, MENU_ITEM, Modal, MoreMenu, SubmitButton } from '@/components/client';
 import { CorrectFinalPaymentModal, FinalPaymentModal, ReopenFinalPaymentModal } from '@/components/final-payment';
-import { AfterInstallation, OpsItemList } from '@/components/operations';
-import { Badge, Card, CardBody, CardHeader, Input, Label, LinkButton, Select, Textarea, cx, type ButtonVariant } from '@/components/ui';
-import { fmtDate, fmtDateTime, formatDateOnly, inputDate } from '@/lib/fmt';
+import { JobLine as Line, JobLineGroup as Group, JobLinesCard, jobLineWords } from '@/components/job-lines';
+import { Badge, Card, CardHeader, Input, Label, LinkButton, Select, Textarea, type ButtonVariant } from '@/components/ui';
+import { fmtDateTime, formatDateOnly, inputDate } from '@/lib/fmt';
 import {
   addInstallerToJobAction,
   askForBalanceAction,
@@ -39,121 +34,6 @@ import {
   updateOpsJobAction,
 } from '../../actions';
 import type { OpsOrder } from './order';
-
-/** How a light is drawn, and what it is called for whoever cannot see it. */
-const LIGHT: Record<TrackLight, { look: string; words: string }> = {
-  LATE: { look: 'bg-red-100 text-red-700 ring-red-600/20', words: 'Do this first' },
-  NOW: { look: 'bg-amber-100 text-amber-700 ring-amber-600/25', words: 'To do' },
-  WAITING: { look: 'bg-blue-50 text-blue-700 ring-blue-600/20', words: 'Waiting' },
-  DONE: { look: 'bg-emerald-100 text-emerald-700 ring-emerald-600/20', words: 'Settled' },
-  LATER: { look: 'bg-slate-100 text-slate-400 ring-slate-500/15', words: 'Not yet' },
-};
-
-function Light({ light }: { light: TrackLight }) {
-  const { look, words } = LIGHT[light];
-  return (
-    <span title={t(words)} className={cx('flex size-6 shrink-0 items-center justify-center rounded-full ring-1 ring-inset', look)}>
-      {light === 'DONE' ? (
-        <Check aria-hidden className="size-3.5" strokeWidth={3} />
-      ) : light === 'WAITING' ? (
-        <Clock aria-hidden className="size-3.5" strokeWidth={2.25} />
-      ) : light === 'LATER' ? (
-        <Minus aria-hidden className="size-3.5" strokeWidth={2.25} />
-      ) : (
-        <span aria-hidden className="size-2 rounded-full bg-current" />
-      )}
-      <span className="sr-only">{t(words)}</span>
-    </span>
-  );
-}
-
-/**
- * One line of the job: its light, what is on record, what is to do on it or waited for, and on the
- * right the way to do it. The workbench and the notifications lead to a line by its name, which
- * marks it.
- */
-function Line({
-  id,
-  track,
-  label,
-  record,
-  said,
-  plain,
-  later,
-  children,
-  extra,
-}: {
-  id: string;
-  track: JobTrack;
-  label: string;
-  record: ReactNode;
-  /** The record as the list of things to do words it, where that is what it adds to its own words: it is not said twice. */
-  said?: string;
-  /** The things to do whose few words more the line says itself, in its record or under it. */
-  plain?: (todo: OpsTodo) => boolean;
-  /** For a line with nothing on it: why not. */
-  later?: string;
-  /** The buttons of the line. */
-  children?: ReactNode;
-  /** What belongs to the line and needs more room than a row has. */
-  extra?: ReactNode;
-}) {
-  return (
-    <li id={id} className="scroll-mt-24 px-5 py-3.5 transition-colors target:bg-brand-50/70">
-      <div className="flex flex-wrap items-start gap-x-4 gap-y-2 md:flex-nowrap">
-        <div className="flex w-full items-center gap-2.5 md:w-44 md:shrink-0">
-          <Light light={track.light} />
-          <h3 className="text-sm font-medium text-slate-900">{label}</h3>
-        </div>
-        <div className="min-w-0 flex-1 md:pt-0.5">
-          {record && <div className={cx('text-sm', track.light === 'LATER' ? 'text-slate-500' : 'text-slate-800')}>{record}</div>}
-          {track.todo.length > 0 && (
-            <ul className="mt-0.5 flex flex-wrap gap-x-4 gap-y-0.5 text-xs leading-relaxed">
-              {track.todo.map((i) => {
-                const detail = i.detail && i.detail !== said && !plain?.(i) ? retell(i.detail) : '';
-                return (
-                  <li key={i.key} className="text-slate-500">
-                    {i.state === 'WAITING' ? (
-                      <span data-todo={i.state} className="font-medium text-blue-700">
-                        {t('Waiting for {what}', { what: lower(t(i.title)) })}
-                      </span>
-                    ) : (
-                      <span data-todo={i.state} className={cx('font-medium', i.state === 'URGENT' ? 'text-red-700' : 'text-amber-800')}>
-                        {t(i.title)}
-                      </span>
-                    )}
-                    {i.state === 'URGENT' && (
-                      <span className="ml-1.5">
-                        <Badge tone="red">{t('Do this first')}</Badge>
-                      </span>
-                    )}
-                    {detail && ` · ${detail}`}
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-          {track.todo.length === 0 && later && <p className={cx('text-xs text-slate-500', !!record && 'mt-0.5')}>{later}</p>}
-        </div>
-        {children && <div className="flex shrink-0 flex-wrap items-center gap-2 md:justify-end">{children}</div>}
-      </div>
-      {/* Under the row and as wide as it, starting where the record starts. */}
-      {extra && <div className="mt-2.5 md:ml-48">{extra}</div>}
-    </li>
-  );
-}
-
-/** A name in the middle of a sentence. Chinese has no capitals, so nothing changes there. */
-const lower = (text: string): string => text.charAt(0).toLowerCase() + text.slice(1);
-
-function Group({ id, title, children }: { id?: string; title: string; children: ReactNode }) {
-  return (
-    <section id={id} aria-label={title} className="scroll-mt-24">
-      <p className="border-y border-slate-100 bg-slate-50/70 px-5 py-1.5 text-[11px] font-semibold tracking-wide text-slate-500 uppercase">{title}</p>
-      <ul className="divide-y divide-slate-100">{children}</ul>
-    </section>
-  );
-}
 
 /** The foot of a window that saves one line of the job. */
 function SaveRow() {
@@ -181,6 +61,7 @@ export async function TracksCard({ o, view, base, description }: { o: OpsOrder; 
   const done = !!view.jobDoneAt;
   const track = (key: JobTrackKey): JobTrack => view.tracks.find((tr) => tr.key === key)!;
   const item = (key: OpsItemKey) => view.items.find((i) => i.key === key)!;
+  const words = jobLineWords(view);
   const toDo = view.todo.filter((i) => i.state !== 'WAITING').length;
   const waiting = view.todo.length - toDo;
   // One button on the page stands out: that of the first line with something to do, what is overdue before the rest.
@@ -226,7 +107,7 @@ export async function TracksCard({ o, view, base, description }: { o: OpsOrder; 
       )}
 
       <Group title={t('Up to the installation')}>
-        <Line id="job-item-goods" track={track('goods')} label={t(item('purchase').label)} record={retell(item('purchase').detail)} said={item('purchase').detail}>
+        <Line id="job-item-goods" track={track('goods')} {...words.goods}>
           {view.supply.tracked && (
             <LinkButton href={`${base}?tab=goods#equipment`} size="sm" variant={look('goods')}>
               {t('Goods & cost')}
@@ -234,7 +115,7 @@ export async function TracksCard({ o, view, base, description }: { o: OpsOrder; 
           )}
         </Line>
 
-        <Line id="job-item-ca" track={track('ca')} label={t(item('ca').label)} record={retell(item('ca').detail)} said={item('ca').detail}>
+        <Line id="job-item-ca" track={track('ca')} {...words.ca}>
           <Modal trigger={opens('ca', t('Update'))} title={t('The connection approval')} size="sm" variant={look('ca')} description={t('The application is made with the network. Here you note how it stands.')}>
             <ActionForm action={save} className="space-y-4">
               <div>
@@ -260,7 +141,7 @@ export async function TracksCard({ o, view, base, description }: { o: OpsOrder; 
           </Modal>
         </Line>
 
-        <Line id="job-item-stc" track={track('stc')} label={t('Platform for the certificates')} record={retell(item('stc').detail)}>
+        <Line id="job-item-stc" track={track('stc')} {...words.stc}>
           <Modal trigger={opens('stc', t('Record the platform'))} title={t('Where the job is assigned for its certificates')} size="sm" variant={look('stc')} description={t('The job is assigned on the platform itself. Here you note which one, and its number there.')}>
             <ActionForm action={save} className="space-y-4">
               <div>
@@ -287,7 +168,7 @@ export async function TracksCard({ o, view, base, description }: { o: OpsOrder; 
           </Modal>
         </Line>
 
-        <Line id="job-item-delivery" track={track('delivery')} label={t(item('delivery').label)} record={retell(item('delivery').detail)} said={item('delivery').detail}>
+        <Line id="job-item-delivery" track={track('delivery')} {...words.delivery}>
           {/* A closed job keeps its delivery as it is on record. */}
           {!closed && (
             <Modal trigger={opens('delivery', t('Arrange the delivery'))} title={t('How the equipment gets to the site')} size="sm" variant={look('delivery')}>
@@ -321,27 +202,7 @@ export async function TracksCard({ o, view, base, description }: { o: OpsOrder; 
         <Line
           id="job-item-install"
           track={track('install')}
-          label={t('Installation')}
-          plain={(i) => i.key === 'confirmDate' || i.key === 'tellDates'}
-          record={
-            done ? (
-              <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                {t('Done {date}', { date: fmtDate(view.jobDoneAt) })}
-                {job.installerId && <span className="text-slate-500">{item('installer').detail}</span>}
-              </span>
-            ) : booked ? (
-              <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                <span className={job.installDate ? undefined : 'text-slate-500'}>{job.installDate ? formatDateOnly(job.installDate) : t('No day yet')}</span>
-                <span aria-hidden className="text-slate-300">
-                  ·
-                </span>
-                <span className={job.installerId ? undefined : 'text-slate-500'}>{job.installerId ? item('installer').detail : t('No electrician yet')}</span>
-                {job.installDate && <Badge tone={view.installDateConfirmedAt ? 'green' : 'amber'}>{view.installDateConfirmedAt ? t('Confirmed by the customer') : t('Not confirmed yet')}</Badge>}
-              </span>
-            ) : (
-              <span className="text-slate-500">{t('Not booked yet')}</span>
-            )
-          }
+          {...words.install}
           extra={
             job.installDate && arranging ? (
               view.installDateConfirmedAt && !(canSendDates && view.datesEmail === 'DELIVERY_MOVED') ? (
@@ -477,21 +338,7 @@ export async function TracksCard({ o, view, base, description }: { o: OpsOrder; 
         <Line
           id="job-item-rebate"
           track={track('rebate')}
-          label={t('Rebate')}
-          plain={(i) => i.state === 'WAITING'}
-          record={
-            !rebate.applies ? (
-              t('No rebate on this job')
-            ) : !done ? null : rebate.appliedAt ? (
-              <span className="flex flex-wrap items-center gap-2">
-                {[t('Applied for on {date}', { date: fmtDate(rebate.appliedAt) }), rebate.amountCents !== null ? formatCents(rebate.amountCents) : null, rebate.method ? t(REBATE_METHOD_LABEL[rebate.method]).toLowerCase() : null].filter(Boolean).join(' · ')}
-                {rebate.receivedAt ? <Badge tone="green">{t('Received {date}', { date: fmtDate(rebate.receivedAt) })}</Badge> : <Badge>{t('Not received yet')}</Badge>}
-              </span>
-            ) : (
-              t('Not applied for yet')
-            )
-          }
-          later={rebate.applies && !done ? t('Applied for once the job is installed.') : undefined}
+          {...words.rebate}
         >
           {done && rebate.applies && (
             <>
@@ -555,7 +402,7 @@ export async function TracksCard({ o, view, base, description }: { o: OpsOrder; 
           )}
         </Line>
 
-        <Line id="job-item-certificate" track={track('certificate')} label={t('Certificate of compliance')} record={done ? (balance.certificateOnFile ? t('On file') : t('Not filed yet')) : null} later={done ? undefined : t('Filed once the job is installed.')}>
+        <Line id="job-item-certificate" track={track('certificate')} {...words.certificate}>
           {done && (
             <LinkButton href={`${base}?tab=documents#folder-compliance_certificate`} size="sm" variant={balance.certificateOnFile ? 'secondary' : look('certificate')}>
               {balance.certificateOnFile ? t('Open the folder') : t('File it')}
@@ -566,32 +413,7 @@ export async function TracksCard({ o, view, base, description }: { o: OpsOrder; 
         <Line
           id="job-item-balance"
           track={track('balance')}
-          label={t('Balance')}
-          plain={() => true}
-          record={
-            !done ? null : view.completedAt ? (
-              <span className="block">
-                {balance.amountCents !== null ? (balance.receivedOn ? t('Received: {amount} on {date}', { amount: formatCents(balance.amountCents), date: formatDateOnly(balance.receivedOn) }) : t('Received: {amount}', { amount: formatCents(balance.amountCents) })) : t('Received')}
-                {balance.note && <span className="mt-0.5 block text-xs whitespace-pre-wrap text-slate-500">{balance.note}</span>}
-              </span>
-            ) : (
-              <span className="flex flex-wrap items-center gap-2">
-                {balance.askedCents === 0
-                  ? t('Nothing is left to pay')
-                  : balance.askedCents !== null
-                    ? t('{amount}, due by {date}', { amount: formatCents(balance.askedCents), date: formatDateOnly(balance.dueOn) })
-                    : t('Due by {date}', { date: formatDateOnly(balance.dueOn) })}
-                {balance.paidSaidAt ? (
-                  <Badge tone="amber">{balance.paidSaidBy ? t('To check: {name} says it is paid', { name: balance.paidSaidBy }) : t('To check: sales says it is paid')}</Badge>
-                ) : balance.askedCents === 0 ? null : balance.withSalesAt ? (
-                  <Badge tone={balance.overdue ? 'red' : 'blue'}>{t('With the salesperson since {date}', { date: fmtDate(balance.withSalesAt) })}</Badge>
-                ) : (
-                  <Badge>{t('The customer has been asked')}</Badge>
-                )}
-              </span>
-            )
-          }
-          later={done ? undefined : t('Asked of the customer once the job is installed.')}
+          {...words.balance}
         >
           {installed && (
             <>
@@ -662,15 +484,5 @@ export async function TracksCard({ o, view, base, description }: { o: OpsOrder; 
 
 /** The job of an order that is not with operations at the moment: cancelled, or back with sales. What was arranged, to read. */
 export function JobRecordCard({ view }: { view: OperationsView }) {
-  return (
-    <Card id="job">
-      <CardHeader title={t('The job')} description={t('What was arranged for this job.')} />
-      <OpsItemList items={view.items} />
-      {view.jobDoneAt && (
-        <CardBody className="border-t border-slate-100">
-          <AfterInstallation view={view} />
-        </CardBody>
-      )}
-    </Card>
-  );
+  return <JobLinesCard view={view} title={t('The job')} description={t('What was arranged for this job.')} />;
 }

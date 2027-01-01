@@ -321,8 +321,8 @@ export function ActionButton({
   workName?: string;
   /** For a button that goes away with what it did: what it says is said on the page, where it stays to be read. */
   saysOnPage?: boolean;
-  /** For a button in a menu, which closes when it is pressed: a refusal is said on the page too. */
-  inMenu?: boolean;
+  /** For a button in a menu, which closes when it is pressed: a refusal is said on the page too. 'danger' for one that removes something. */
+  inMenu?: boolean | 'danger';
 }) {
   const router = useRouter();
   const [pending, start] = useWaiting(workName);
@@ -334,7 +334,7 @@ export function ActionButton({
         type="button"
         title={title}
         disabled={pending}
-        className={inMenu ? cx(MENU_ITEM, className) : cx(buttonClass(variant, size), className)}
+        className={inMenu ? cx(inMenu === 'danger' ? MENU_ITEM_DANGER : MENU_ITEM, className) : cx(buttonClass(variant, size), className)}
         onClick={() => {
           if (confirm && !window.confirm(confirm)) return;
           setError(null);

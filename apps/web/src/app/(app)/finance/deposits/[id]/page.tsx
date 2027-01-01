@@ -1,12 +1,13 @@
 import type { ReactNode } from 'react';
 import { notFound } from 'next/navigation';
+import { CircleUserRound, MapPin, UserRound } from 'lucide-react';
 import { DEPOSIT_METHOD_LABEL, NotFoundError, REFUND_LABEL, can, dateOnlyString, formatAddress, formatCents, formatKw, formatKwh, fullName, getDeposit, getOrderDeal, getOrderDocuments, orderStatuses, type DepositRow } from '@bluven/core';
 import { t } from '#i18n';
 import { ActionButton } from '@/components/client';
 import { CorrectDepositModal } from '@/components/deposit-correction';
 import { DocTile } from '@/components/doc-tile';
 import { StandingBadge } from '@/components/status';
-import { Alert, Badge, Card, CardBody, CardHeader, Dl, PageHeader } from '@/components/ui';
+import { Alert, Badge, Card, CardBody, CardHeader, Dl, RecordHeader } from '@/components/ui';
 import { fmtDateTime, formatDateOnly, inputDate } from '@/lib/fmt';
 import { pageTitle, requireSession } from '@/lib/session';
 import { refundDueAction } from '../../actions';
@@ -31,18 +32,22 @@ export default async function DepositPage({ params }: { params: Promise<{ id: st
 
   return (
     <>
-      <PageHeader
+      <RecordHeader
         back={{ href: '/finance', label: t('Payments') }}
-        title={
-          <span className="flex flex-wrap items-center gap-3">
-            {t('Deposit for {orderNo}', { orderNo: deposit.order.orderNo })}
+        title={t('Deposit for {orderNo}', { orderNo: deposit.order.orderNo })}
+        status={
+          <>
             {deposit.status === 'PENDING' && <Badge tone="amber">{t('Recorded, not confirmed yet')}</Badge>}
             {deposit.status === 'CONFIRMED' && <Badge tone="green">{t('Received')}</Badge>}
             {deposit.status === 'REJECTED' && <Badge tone="red">{t('Not accepted')}</Badge>}
             {deposit.status === 'WITHDRAWN' && <Badge>{t('Withdrawn by sales')}</Badge>}
-          </span>
+          </>
         }
-        description={t('{name} · {value} · Salesperson: {name2}', { name: fullName(deposit.order.customer), value: formatAddress(deposit.order.property) || t('no address'), name2: deposit.order.owner?.name ?? t('unassigned') })}
+        facts={[
+          { icon: <CircleUserRound />, label: t('Customer'), text: fullName(deposit.order.customer) },
+          { icon: <MapPin />, label: t('Address'), text: formatAddress(deposit.order.property) || t('no address') },
+          { icon: <UserRound />, label: t('Salesperson'), named: true, text: t('Salesperson: {name}', { name: deposit.order.owner?.name ?? t('unassigned') }) },
+        ]}
       />
       {cancelled && (
         <Alert tone="red">

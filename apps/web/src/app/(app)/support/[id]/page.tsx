@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { CircleUserRound, Clock, Headset, Mail, MessageSquare, PenLine, Phone } from 'lucide-react';
 import {
   NotFoundError,
   REQUEST_CHANNEL_LABEL,
@@ -26,7 +27,7 @@ import { EmailItem } from '@/components/email-list';
 import { Compose, composeUpload, type ComposeData } from '@/components/mail-compose';
 import { RequestBadge, requestWith } from '@/components/requests';
 import { StoryItem } from '@/components/timeline';
-import { Alert, Card, CardBody, CardHeader, Label, PageHeader, Select, Textarea, cx } from '@/components/ui';
+import { Alert, Card, CardBody, CardHeader, Label, RecordHeader, Select, Textarea, cx } from '@/components/ui';
 import { fmtDateTime, inputDateTime, sentenceGap } from '@/lib/fmt';
 import { one } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
@@ -89,16 +90,18 @@ export default async function RequestPage({ params, searchParams }: { params: Pr
 
   return (
     <>
-      <PageHeader
+      <RecordHeader
         back={{ href: '/support', label: t('Requests|customers') }}
-        title={
-          <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            {r.subject}
-            <span className="text-sm font-normal text-slate-500">{r.requestNo}</span>
-            <RequestBadge state={r.state} />
-          </span>
-        }
-        description={[r.who, t(REQUEST_CHANNEL_LABEL[r.channel]), t('since {date}', { date: fmtDateTime(r.openedAt) }), ...(closed ? [] : [t('with {name}', { name: requestWith(r) })]), ...(r.createdBy ? [t('entered by {name}', { name: r.createdBy })] : [])].join(' · ')}
+        title={r.subject}
+        code={r.requestNo}
+        status={<RequestBadge state={r.state} />}
+        facts={[
+          { icon: <CircleUserRound />, label: t('Customer'), text: r.who },
+          { icon: r.channel === 'PHONE' ? <Phone /> : r.channel === 'EMAIL' ? <Mail /> : <MessageSquare />, label: t('Channel'), text: t(REQUEST_CHANNEL_LABEL[r.channel]) },
+          { icon: <Clock />, label: t('Opened'), named: true, text: t('since {date}', { date: fmtDateTime(r.openedAt) }) },
+          ...(closed ? [] : [{ icon: <Headset />, label: t('Handled by'), named: true, text: t('with {name}', { name: requestWith(r) }) }]),
+          ...(r.createdBy ? [{ icon: <PenLine />, label: t('Entered by'), named: true, text: t('entered by {name}', { name: r.createdBy }) }] : []),
+        ]}
         actions={
           r.handles && (
             <>

@@ -1,12 +1,13 @@
 import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { CalendarDays, PenLine, Truck } from 'lucide-react';
 import { EQUIPMENT_CATEGORIES, EQUIPMENT_CATEGORY_LABEL, NotFoundError, arrivalGroup, can, dateOnlyString, formatCents, getPurchaseOrder, listEquipment, listJobsBeingArranged, listSuppliers, listWarehouses, type PurchaseOrderView } from '@bluven/core';
 import { rich, t } from '#i18n';
-import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
+import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, MoreMenu, SubmitButton } from '@/components/client';
 import { PaymentBadge } from '@/components/operations';
 import { TickAll } from '@/components/tick-all';
-import { Badge, Card, CardBody, CardHeader, Dl, EmptyState, Input, Label, PageHeader, Select, Table, Td, Textarea } from '@/components/ui';
+import { Badge, Card, CardBody, CardHeader, Dl, EmptyState, Input, Label, RecordHeader, Select, Table, Td, Textarea } from '@/components/ui';
 import { formatDateOnly, inputDate } from '@/lib/fmt';
 import { pageTitle, requireSession } from '@/lib/session';
 import {
@@ -56,15 +57,26 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
 
   return (
     <>
-      <PageHeader
+      <RecordHeader
         back={{ href: '/ops/purchasing?tab=orders', label: t('Purchase orders') }}
         title={t('Purchase order {poNumber}', { poNumber: po.poNumber })}
-        description={po.enteredBy ? t('{supplier}, ordered {date}. Entered by {enteredBy}.', { supplier: po.supplier, date: formatDateOnly(po.orderedOn), enteredBy: po.enteredBy }) : t('{supplier}, ordered {date}.', { supplier: po.supplier, date: formatDateOnly(po.orderedOn) })}
+        status={units > 0 && (unitsHere === units ? <Badge tone="green">{t('All here')}</Badge> : <Badge tone="blue">{t('{unitsHere} of {units} here', { unitsHere, units })}</Badge>)}
+        facts={[
+          { icon: <Truck />, label: t('Supplier'), text: po.supplier },
+          { icon: <CalendarDays />, label: t('Ordered'), named: true, text: t('Ordered {date}', { date: formatDateOnly(po.orderedOn) }) },
+          ...(po.enteredBy ? [{ icon: <PenLine />, label: t('Entered by'), named: true, text: t('entered by {name}', { name: po.enteredBy }) }] : []),
+        ]}
         actions={
           po.canDelete && (
-            <ActionButton action={deletePurchaseOrderAction.bind(null, po.id)} variant="link-danger" confirm={t('Remove purchase order {poNumber}? Use this for an order that was entered by mistake. The jobs it covers go back to waiting for an order.', { poNumber: po.poNumber })}>
-              {t('Remove this purchase order')}
-            </ActionButton>
+            <MoreMenu label={t('More')}>
+              <ActionButton
+                action={deletePurchaseOrderAction.bind(null, po.id)}
+                inMenu="danger"
+                confirm={t('Remove purchase order {poNumber}? Use this for an order that was entered by mistake. The jobs it covers go back to waiting for an order.', { poNumber: po.poNumber })}
+              >
+                {t('Remove this purchase order')}
+              </ActionButton>
+            </MoreMenu>
           )
         }
       />
@@ -79,7 +91,6 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
             }
             actions={
               <>
-                {units > 0 && (unitsHere === units ? <Badge tone="green">{t('All here')}</Badge> : <Badge tone="blue">{t('{unitsHere} of {units} here', { unitsHere, units })}</Badge>)}
                 <Modal trigger={t('Add a line')} title={t('Add a line')} size="md" description={t('For a job, the equipment has to be on that job’s list. Anything else is ordered for stock.')}>
                   <ActionForm action={addPurchaseLineAction.bind(null, po.id)} className="space-y-4">
                     <div>

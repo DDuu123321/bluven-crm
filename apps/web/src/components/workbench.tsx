@@ -7,17 +7,20 @@
 // The same orders can be looked at as a board: a column for each milestone of the line, and in
 // it the orders that work towards it, by status.
 import Link from 'next/link';
-import { ChevronRight } from 'lucide-react';
-import { HOLDER_LABEL, REQUEST_LINE_LABEL, REQUEST_STATE_LABEL, type BoardColumn, type OrderStatusKey, type RequestLists, type RequestWork, type WorkAction, type WorkCount, type WorkRow } from '@bluven/core';
+import { ChevronRight, Headset } from 'lucide-react';
+import { HOLDER_LABEL, MILESTONES, REQUEST_LINE_LABEL, REQUEST_STATE_LABEL, type BoardColumn, type Milestone, type OrderStatusKey, type RequestLists, type RequestWork, type WorkAction, type WorkCount, type WorkRow } from '@bluven/core';
 import { retell, t } from '#i18n';
 import { formatDateOnly } from '@/lib/fmt';
-import { StatusChip } from './status';
+import { StatusChip, milestoneDot } from './status';
 import { Badge, Card, CardHeader, cx } from './ui';
 
 /** No list on the workbench is longer than this: beyond it the numbers above narrow it. */
 const MOST_ROWS = 60;
 /** No status on the board shows more cards than this: the list of that status has the rest. */
 const MOST_CARDS = 12;
+
+/** The colour a step of the line has on every chip: its number and its column carry the same dot, and so say what the colour means. */
+const stepDot = (key: string | null): string => ((MILESTONES as readonly string[]).includes(key ?? '') ? milestoneDot(key as Milestone) : 'bg-slate-400');
 
 /** The words of a thing to do: a task somebody wrote says what they wrote. */
 const titleOf = (a: WorkAction): string => (a.written ? a.title : retell(a.title));
@@ -84,6 +87,7 @@ export function WorkNumbers({
   current,
   hrefFor,
   todoWords,
+  steps = false,
 }: {
   /** What the numbers are, for somebody who does not see them. */
   label: string;
@@ -94,6 +98,8 @@ export function WorkNumbers({
   hrefFor: (key: string | null) => string;
   /** How the orders with something to do are said: for the managers they are the ones to look at. */
   todoWords: (n: number) => string;
+  /** The numbers are the steps of the line: each has the dot of its colour. */
+  steps?: boolean;
 }) {
   const cell = (key: string | null, name: string, c: Pick<WorkCount, 'count' | 'todo' | 'late'>) => {
     const active = current === key;
@@ -109,7 +115,10 @@ export function WorkNumbers({
         aria-label={[`${name}: ${c.count}`, late, todo].filter(Boolean).join(', ')}
         className={cx('flex min-w-28 flex-1 flex-col gap-1 px-4 py-3 transition-colors', active ? 'bg-brand-50/70 shadow-[inset_0_-2px_0_var(--color-brand-600)]' : 'hover:bg-slate-50/80')}
       >
-        <span className={cx('text-xs font-medium', active ? 'text-brand-700' : 'text-slate-500')}>{name}</span>
+        <span className={cx('flex items-center gap-1.5 text-xs font-medium', active ? 'text-brand-700' : 'text-slate-500')}>
+          {steps && key !== null && <span aria-hidden className={cx('size-2 shrink-0 rounded-full', stepDot(key))} />}
+          {name}
+        </span>
         <span className={cx('text-[22px] leading-none font-semibold tracking-tight tabular-nums', c.count === 0 ? 'text-slate-300' : 'text-slate-900')}>{c.count}</span>
         <span className="flex min-h-4 flex-wrap gap-x-2 text-xs leading-4">
           {late && <span className="font-medium text-red-600">{late}</span>}
@@ -236,7 +245,8 @@ function Asked({ r }: { r: RequestWork }) {
 function RequestMark() {
   return (
     <span className={WHERE}>
-      <Badge tone="violet" dot>
+      <Badge tone="slate">
+        <Headset aria-hidden className="size-3" />
         {t('After-sales request')}
       </Badge>
     </span>
@@ -481,7 +491,10 @@ export function WorkBoard({
           {columns.map((column) => (
             <section key={column.milestone ?? 'other'} role="listitem" aria-label={t(column.label)} className="rounded-xl bg-slate-100/70 p-2 ring-1 ring-slate-200/60 ring-inset">
               <header className="flex items-baseline justify-between gap-2 px-1.5 pt-1 pb-2">
-                <h2 className="text-[13px] font-semibold tracking-[-0.005em] text-slate-900">{t(column.label)}</h2>
+                <h2 className="flex min-w-0 items-center gap-1.5 text-[13px] font-semibold tracking-[-0.005em] text-slate-900">
+                  <span aria-hidden className={cx('size-2 shrink-0 rounded-full', stepDot(column.milestone))} />
+                  <span className="truncate">{t(column.label)}</span>
+                </h2>
                 <span className="text-xs text-slate-500 tabular-nums">{column.count}</span>
               </header>
               {column.todo > 0 && <p className="px-1.5 pb-2 text-[11px] font-medium text-amber-700">{words.todoCount(column.todo)}</p>}
