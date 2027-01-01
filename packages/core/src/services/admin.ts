@@ -196,8 +196,8 @@ export async function updateDocumentType(ctx: Ctx, input: { typeId: string } & D
       data.scope = type.scope;
       data.isRequiredForHandoff = type.isRequiredForHandoff;
     } else if (type.key === CERTIFICATE_DOC_TYPE && (!data.isActive || data.scope !== type.scope)) {
-      // The balance is asked for once a file is in this folder: without it no job could be closed in the usual way.
-      throw new ConflictError('The balance is asked for once the certificate of compliance is in this folder. It cannot be switched off or moved.');
+      // Operations are reminded of a certificate that is not in this folder, and the salesperson is told when one is.
+      throw new ConflictError('The certificate of compliance of every job is filed in this folder. It cannot be switched off or moved.');
     } else if (data.scope !== type.scope && (await tx.document.count({ where: { typeId: type.id } })) > 0) {
       throw new ConflictError('Files already use this type, so it cannot move between property and order.');
     }

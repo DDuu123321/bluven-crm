@@ -221,7 +221,9 @@ export interface OpsTodo {
  * What operations has to do for a job now, in the order it is best done, what is urgent first; then
  * what is being waited for. Things that cannot be done yet are left out or shown as waiting: the
  * electrician and the date until the goods are here. After the installation the certificate of
- * compliance and the balance run side by side: neither waits for the other.
+ * compliance and the balance run side by side: neither waits for the other. So a job the balance
+ * has closed keeps what is still open on it: the certificate, the rebate, an approval or a
+ * platform nobody recorded, and who did the installation.
  */
 export function opsTodo(facts: OpsTodoFacts): OpsTodo[] {
   const { job, stage, today, rebate, balance } = facts;
@@ -263,14 +265,13 @@ export function opsTodo(facts: OpsTodoFacts): OpsTodo[] {
     // On the day itself the job is being done. From the day after, saying so is overdue.
     if (job.installDate && due(job.installDate)) now('jobDone', { title: 'Mark the job as done', detail: `Booked for ${dateOnly(job.installDate)}. Press “Job done” at the top once it is finished.` }, today > job.installDate);
   } else {
-    if (stage === 'INSTALLED') {
-      approvalAndPlatform();
-      if (open('installer')) now('installer', { title: 'Choose the electrician', detail: 'Who did the installation?' });
-    }
+    // After the installation. The balance closes the job, and closes nothing else: what is still open then stays on the list.
+    approvalAndPlatform();
+    if (open('installer')) now('installer', { title: 'Choose the electrician', detail: 'Who did the installation?' });
     if (rebate.applies && !rebate.applied) now('rebate', { title: 'Apply for the rebate', detail: rebate.dueOn ? `By ${dateOnly(rebate.dueOn)}` : '' }, due(rebate.dueOn));
     if (rebate.applies && rebate.applied && !rebate.received) waiting('rebate', { title: 'The rebate', detail: 'Applied for' });
+    if (!balance.certificateOnFile) now('certificate', { title: 'File the certificate of compliance', detail: 'The salesperson is told, to pass it on to the customer.' });
     if (stage === 'INSTALLED') {
-      if (!balance.certificateOnFile) now('certificate', { title: 'File the certificate of compliance', detail: 'The salesperson is told, to pass it on to the customer.' });
       if (balance.paidSaid) now('balance', { title: 'Check whether the balance has arrived', detail: 'The salesperson says the customer has paid.' }, true);
       else if (balance.nothingDue) now('balance', { title: 'Close the job', detail: 'Nothing is left to pay.' });
       else if (balance.withSales) waiting('balance', { title: 'The balance', detail: 'With the salesperson, to collect it from the customer' });

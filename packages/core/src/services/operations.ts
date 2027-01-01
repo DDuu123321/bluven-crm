@@ -47,7 +47,7 @@ import { addActivity } from './activity';
 import { audit, diff } from './audit';
 import { createInstaller, type InstallerInput } from './installers';
 import { withJobLock } from './jobs';
-import { THANK_YOU_TAKEN_BACK, afterNoticeDelay, asksForBalance, customerAskedForBalance, getOperationsSettings, listNotices, queueNotice, withdrawNotices, type NoticeView, type OperationsSettings, type QueueOutcome } from './notices';
+import { THANK_YOU_TAKEN_BACK, afterNoticeDelay, asksForBalance, customerAskedForBalance, getOperationsSettings, holdBalanceRequests, listNotices, queueNotice, releaseBalanceRequests, withdrawNotices, type NoticeView, type OperationsSettings, type QueueOutcome } from './notices';
 import { managerIds, notifyRoles, notifyUsers, userIdsWithRoles } from './notify';
 import { lockOrder, lockOrderForStaff, loadOrderState, orderHref, readsOpsSide, requireOrderView, syncOrderStage, type OrderState } from './orders';
 import { CERTIFICATE_DOC_TYPE, CURRENT_DOCUMENT } from './reference';
@@ -103,6 +103,8 @@ export interface OpsJobInput {
 
 const JOB_FIELDS = ['caStatus', 'caReference', 'stcPlatform', 'stcReference', 'installerId', 'installDate', 'deliveryMode', 'deliveryEta'] as const;
 type JobFields = Pick<OpsJob, (typeof JOB_FIELDS)[number]>;
+/** What a job keeps as it was once the balance has closed it. */
+const KEPT_ONCE_CLOSED = ['installDate', 'deliveryMode', 'deliveryEta'] as const satisfies readonly (typeof JOB_FIELDS)[number][];
 
 /** The record with the name of the electrician on it, which is what the items are worded from. */
 export const OPS_JOB_WITH_INSTALLER = { installer: { select: { name: true } } } satisfies Prisma.OpsJobInclude;
@@ -197,10 +199,15 @@ async function overBookedOn(db: DbOrTx, installerId: string, day: Date): Promise
 /** Saves what a job's fields become, worked out from what is on record once the order is locked. */
 async function saveJobFields(tx: Tx, ctx: Ctx, actor: UserActor, orderId: string, become: (before: JobFields) => JobFields): Promise<void> {
   {
-    const order = await lockForOperations(tx, orderId, ['IN_PROGRESS', 'INSTALLED']);
+    const order = await lockForOperations(tx, orderId, ['IN_PROGRESS', 'INSTALLED', 'COMPLETED']);
     const job = await tx.opsJob.findUniqueOrThrow({ where: { orderId: order.id }, include: OPS_JOB_WITH_INSTALLER });
     const before = Object.fromEntries(JOB_FIELDS.map((f) => [f, job[f]])) as JobFields;
     const next = become(before);
+    // A closed job is a record of what was done: its day and its delivery stay. What may have been
+    // left open when the balance came can still be recorded: the approval, the platform, the electrician.
+    if (order.stage === 'COMPLETED' && KEPT_ONCE_CLOSED.some((f) => (before[f] instanceof Date ? before[f].getTime() : before[f]) !== (next[f] instanceof Date ? next[f].getTime() : next[f]))) {
+      throw new ConflictError('This job is closed. Its day and its delivery stay as they are on record.');
+    }
     // Someone who has been switched off stays on the jobs that have them, and cannot be put on another.
     const installer = next.installerId ? await tx.installer.findUnique({ where: { id: next.installerId }, select: { name: true, isActive: true } }) : null;
     if (next.installerId && (!installer || (!installer.isActive && next.installerId !== before.installerId))) {
@@ -275,7 +282,7 @@ export async function addInstallerToJob(ctx: Ctx, input: { orderId: string } & I
   // Checked before the list grows, so that a job that can no longer change does not leave a stray entry behind.
   const order = await loadOrderState(ctx.db, input.orderId);
   if (!order || !order.firstPushedAt) throw new NotFoundError('Order not found.');
-  if (order.sideState !== 'NONE' || (order.stage !== 'IN_PROGRESS' && order.stage !== 'INSTALLED')) throw new ConflictError(NOT_IN_STAGE[order.stage] ?? 'This order is not with operations.');
+  if (order.sideState !== 'NONE' || !isWithOperations(order.stage)) throw new ConflictError(NOT_IN_STAGE[order.stage] ?? 'This order is not with operations.');
   const job = await ctx.db.opsJob.findUnique({ where: { orderId: order.id } });
   if (!job) throw new ConflictError('Accept the order first.');
   const supply = await supplyOfJob(ctx.db, job);
@@ -815,6 +822,11 @@ export async function confirmFinalPayment(ctx: Ctx, input: FinalPaymentInput): P
     await tx.task.updateMany({ where: { orderId: order.id, status: 'OPEN', kind: 'BALANCE' }, data: { status: 'DONE', completedAt: now, completedById: actor.id } });
     const summary = `Final payment of ${formatCents(amountCents)} received on ${formatDateOnly(receivedOn)}: job closed`;
     await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'DEPOSIT', summary, body: note });
+    // The thank-you waits ten minutes before it goes out, and may have been set aside: the customer is not asked for what has arrived.
+    const { jobDoneAt } = await tx.order.findUniqueOrThrow({ where: { id: order.id }, select: { jobDoneAt: true } });
+    if ((await holdBalanceRequests(tx, order.id, jobDoneAt)) > 0) {
+      await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'HANDOFF', summary: 'Thank-you e-mail held back', body: 'It had not gone out yet and asks for the balance, which has arrived.', opsSide: true });
+    }
     await syncOrderStage(tx, ctx, order.id);
     await audit(tx, ctx, { action: 'ops.final_payment', entityType: 'Order', entityId: order.id, orderId: order.id, customerId: order.customerId, summary: `${order.orderNo}: ${summary.charAt(0).toLowerCase()}${summary.slice(1)}`, after: { amountCents, receivedOn, note } });
     await notifyRoles(tx, ctx, ['FINANCE'], {
@@ -1002,6 +1014,10 @@ export async function reopenFinalPayment(ctx: Ctx, input: { orderId: string; rea
     const { sent } = await resettleInvoice(tx, ctx, order, completedAt ?? nowOf(ctx), 'TAKEN_BACK', written);
     const summary = 'Final payment taken back: the job is open again';
     await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'DEPOSIT', summary, body: reason });
+    // A thank-you that was held back because the balance had arrived asks for it after all.
+    if ((await releaseBalanceRequests(tx, order.id, afterNoticeDelay(nowOf(ctx)))) > 0) {
+      await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'HANDOFF', summary: 'Thank-you e-mail goes out after all', body: 'It asks for the balance, and goes out in a few minutes.', opsSide: true });
+    }
     await syncOrderStage(tx, ctx, order.id);
     await audit(tx, ctx, {
       action: 'ops.final_payment_undone',
@@ -1432,11 +1448,6 @@ export async function listFinalPayments(ctx: Ctx, which: 'DUE' | 'RECEIVED'): Pr
       note: o.opsJob?.finalNote ?? '',
     };
   });
-}
-
-/** How many installed jobs are waiting for the balance, for finance's menu. */
-export async function finalPaymentsDueCount(db: Db): Promise<number> {
-  return db.order.count({ where: { stage: 'INSTALLED', sideState: 'NONE' } });
 }
 
 // ---------------------------------------------------------------------------

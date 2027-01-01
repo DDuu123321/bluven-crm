@@ -314,8 +314,14 @@ export const THANK_YOU_TAKEN_BACK = 'The job was marked as not done after all be
 /** What an e-mail that was waiting to go out says once its order is cancelled. */
 export const HELD_BY_CANCELLATION = 'The order was cancelled before this went out.';
 
+/** What a thank-you that asks for the balance says once the balance arrived before it went out. */
+export const BALANCE_ARRIVED_FIRST = 'The balance arrived before this went out, and this e-mail asks for it.';
+
 /** The note of an e-mail that was held back because the step it followed was taken back. Such a one is not sent again: a new one is written when the step is taken again. */
 export const noticeTakenBack = (note: string): boolean => note === WELCOME_TAKEN_BACK || note === THANK_YOU_TAKEN_BACK;
+
+/** An e-mail nobody sends again by hand: its step was taken back, or it asks for a balance that has arrived. */
+export const noticeStaysBack = (note: string): boolean => noticeTakenBack(note) || note === BALANCE_ARRIVED_FIRST;
 
 export interface QueueOptions {
   /** Somebody asked for this very e-mail: it goes out although its kind is switched off. */
@@ -477,6 +483,32 @@ export async function requeueNotices(tx: Tx, orderId: string, ids: readonly stri
 }
 
 /**
+ * The final payment is recorded: a thank-you that has not gone out yet, and asks for the balance,
+ * would ask the customer for what they have just paid. It is held back, whether it was waiting or
+ * had been set aside for somebody to send again. One that only thanks goes out as it was written.
+ * Returns how many it held back.
+ */
+export async function holdBalanceRequests(tx: Tx, orderId: string, jobDoneAt: Date | null): Promise<number> {
+  const waiting = await tx.customerNotice.findMany({
+    where: { orderId, kind: 'JOB_DONE', status: { in: ['PENDING', 'FAILED', 'SKIPPED'] }, ...(jobDoneAt ? { createdAt: { gte: jobDoneAt } } : {}) },
+    select: { id: true, payload: true, note: true },
+  });
+  const asking = waiting.filter((n) => (n.payload as { balance?: unknown } | null)?.balance === 'asked' && !noticeStaysBack(n.note)).map((n) => n.id);
+  if (asking.length === 0) return 0;
+  const { count } = await tx.customerNotice.updateMany({ where: { id: { in: asking } }, data: { status: 'SKIPPED', nextAttemptAt: null, note: BALANCE_ARRIVED_FIRST } });
+  return count;
+}
+
+/**
+ * The final payment was taken back: the balance is owed after all, so the thank-you that was held
+ * back for it goes out, after the wait an e-mail that follows a step has. Returns how many go.
+ */
+export async function releaseBalanceRequests(tx: Tx, orderId: string, sendAt: Date): Promise<number> {
+  const { count } = await tx.customerNotice.updateMany({ where: { orderId, kind: 'JOB_DONE', status: 'SKIPPED', note: BALANCE_ARRIVED_FIRST }, data: { status: 'PENDING', attempts: 0, nextAttemptAt: sendAt, note: '' } });
+  return count;
+}
+
+/**
  * Puts an e-mail that did not go out back in the queue, as it was written. For operations, after
  * whatever stopped it has been put right: a mailbox connected, an address added to the customer.
  * Whoever sends it again has now taken the step: it goes out from their mailbox, unless one is
@@ -491,6 +523,7 @@ export async function retryNotice(ctx: Ctx, input: { noticeId: string }): Promis
     if (notice.status !== 'FAILED' && notice.status !== 'SKIPPED') throw new ConflictError(notice.status === 'SENT' ? 'This e-mail has already been sent.' : 'This e-mail is already waiting to be sent.');
     if (notice.order.sideState === 'CANCELLED') throw new ConflictError('This order has been cancelled.');
     if (noticeTakenBack(notice.note)) throw new ConflictError('The step this e-mail followed was taken back. A new one is written when the step is taken again.');
+    if (notice.note === BALANCE_ARRIVED_FIRST) throw new ConflictError('The balance has arrived, and this e-mail asks for it. It is not sent again.');
     if (notice.kind === 'INVOICE') throw new ConflictError('Finance sends the invoice again, from the page of its order.');
     const to = notice.toAddress || (await recipientOf(tx, notice.order.customerId)).to;
     if (!to) throw new ConflictError('The customer still has no confirmed e-mail address on record.');

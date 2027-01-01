@@ -170,6 +170,16 @@ export async function completeSystemTasks(tx: Tx, ctx: Ctx, orderId: string, kin
   });
 }
 
+/**
+ * The tasks the CRM raises for something it follows by itself, and closes when that is dealt with: an order sent back is
+ * pushed again, a balance is paid, a deposit is in, somebody has done something on an order that lay idle. They open again
+ * with what they are about, not by hand.
+ */
+const FOLLOWS_THE_ORDER: ReadonlySet<string> = new Set(['BALANCE', 'RETURNED', 'IDLE', 'DEPOSIT_REJECTED', 'PYLON_ACCEPTED']);
+
+/** Whether somebody may open this task again by hand: one that a person ticks, ticked by mistake. */
+export const taskOpensAgainByHand = (task: { status: string; kind: string }): boolean => task.status === 'DONE' && !FOLLOWS_THE_ORDER.has(task.kind);
+
 async function loadTaskForStaff(ctx: Ctx, taskId: string) {
   const task = await ctx.db.task.findUnique({ where: { id: taskId } });
   if (!task) throw new NotFoundError('Task not found.');
@@ -187,6 +197,14 @@ export async function setTaskStatus(ctx: Ctx, input: { taskId: string; status: '
   if (task.status === input.status) return;
   // Ticking it would record nothing, and whoever sees the account would never hear that the customer has paid.
   if (task.kind === 'BALANCE' && input.status === 'DONE') throw new ConflictError('This task is done once the balance is paid. Say on the order that the customer has paid: operations and finance then check the account.');
+  // The payment closed it, and only taking the payment back opens it again. The same holds for the other tasks that follow the order.
+  if (input.status === 'OPEN' && task.status === 'DONE' && !taskOpensAgainByHand(task)) {
+    throw new ConflictError(
+      task.kind === 'BALANCE'
+        ? 'This task was closed when the balance was dealt with. It opens again by itself if the balance is open again.'
+        : 'This task follows the order: it is closed and opened with what happens there, not by hand.',
+    );
+  }
   await inTx(ctx.db, async (tx) => {
     const order = await lockOrderForStaff(tx, ctx, task.orderId);
     const now = nowOf(ctx);
@@ -205,6 +223,8 @@ export async function setTaskStatus(ctx: Ctx, input: { taskId: string; status: '
       await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'TASK', summary: `Completed task: ${task.title}` });
       await touchStaffActivity(tx, ctx, order);
     }
+    // Ticked by mistake: the timeline says that it is open again, as it said that it was done.
+    if (input.status === 'OPEN' && task.status === 'DONE') await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'TASK', summary: `Task open again: ${task.title}` });
     await audit(tx, ctx, {
       action: 'task.status',
       entityType: 'Task',

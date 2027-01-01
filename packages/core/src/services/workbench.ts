@@ -9,6 +9,7 @@ import {
   HOLDER_LABEL,
   OPERATIONS_STAGES,
   STATUS_HOLDERS,
+  STC_PLATFORMS,
   can,
   financeWork,
   fullName,
@@ -17,6 +18,7 @@ import {
   idleTier,
   isIdleTrackedStage,
   isManager,
+  isWithOperations,
   opsWork,
   plannedTask,
   salesWork,
@@ -102,16 +104,37 @@ const OPS_SELECT = {
 } satisfies Prisma.OrderSelect;
 
 /**
+ * A closed job that may still have something open on it: the certificate is not on file, the
+ * rebate has not come in, or the approval, the platform or the electrician was never recorded.
+ * Wider than the rule itself, which is applied to what this finds.
+ */
+const CLOSED_WITH_LOOSE_ENDS = {
+  stage: 'COMPLETED',
+  sideState: 'NONE',
+  opsJob: { isNot: null },
+  OR: [
+    { documents: { none: { type: { key: CERTIFICATE_DOC_TYPE }, ...CURRENT_DOCUMENT } } },
+    { AND: [{ OR: [{ hasRebate: null }, { hasRebate: true }] }, { opsJob: { is: { rebateReceivedAt: null } } }] },
+    { opsJob: { is: { OR: [{ caStatus: { notIn: ['APPROVED', 'NOT_REQUIRED'] } }, { stcPlatform: null }, { stcPlatform: { notIn: [...STC_PLATFORMS] } }, { installerId: null }] } } },
+  ],
+} satisfies Prisma.OrderWhereInput;
+
+/**
  * What operations has in hand: the orders that wait to be accepted, every job that is being
- * arranged or waits for its balance, and the orders that are back with sales. Jobs are not
- * personal, so every one of operations reads the same.
+ * arranged or waits for its balance, the orders that are back with sales, and the closed jobs
+ * that still have something open, such as a certificate that came after the balance. Jobs are
+ * not personal, so every one of operations reads the same.
  */
 export async function opsWorkbench(ctx: Ctx): Promise<Workbench> {
   if (!can(user(ctx), 'ops.handoffs')) throw new ForbiddenError();
   const now = nowOf(ctx);
-  const orders = await ctx.db.order.findMany({ where: { stage: { in: ['PUSHED', 'IN_PROGRESS', 'INSTALLED', 'RETURNED'] }, sideState: 'NONE' }, select: OPS_SELECT, orderBy: [{ id: 'asc' }], take: MOST });
+  const [open, closed] = await Promise.all([
+    ctx.db.order.findMany({ where: { stage: { in: ['PUSHED', 'IN_PROGRESS', 'INSTALLED', 'RETURNED'] }, sideState: 'NONE' }, select: OPS_SELECT, orderBy: [{ id: 'asc' }], take: MOST }),
+    ctx.db.order.findMany({ where: CLOSED_WITH_LOOSE_ENDS, select: OPS_SELECT, orderBy: [{ id: 'asc' }], take: MOST }),
+  ]);
+  const orders = [...open, ...closed];
   const ids = orders.map((o) => o.id);
-  const jobs = orders.filter((o) => (o.stage === 'IN_PROGRESS' || o.stage === 'INSTALLED') && o.opsJob).map((o) => o.id);
+  const jobs = orders.filter((o) => isWithOperations(o.stage) && o.opsJob).map((o) => o.id);
   const supplies = await jobSupplies(ctx.db, arrangingOf(orders));
   const [statuses, settings, news, requests, notices, certificates] = await Promise.all([
     statusesOf(ctx.db, orders, now, supplies),
@@ -145,9 +168,10 @@ export async function opsWorkbench(ctx: Ctx): Promise<Workbench> {
       settings,
       now,
     );
-    return rowOf(o, status, { ...opsWork(todo, heardFrom), heardFrom, next: null, since: (o.stage === 'INSTALLED' ? o.jobDoneAt : o.handedOverAt) ?? o.lastStaffActivityAt });
+    return rowOf(o, status, { ...opsWork(todo, heardFrom), heardFrom, next: null, since: (o.stage === 'IN_PROGRESS' ? o.handedOverAt : o.jobDoneAt) ?? o.lastStaffActivityAt });
   });
-  return workbenchOf(rows, requests);
+  // A closed job is on the desk only for what is still open on it.
+  return workbenchOf(rows.filter((r, i) => orders[i]!.stage !== 'COMPLETED' || r.actions.length > 0 || r.waitingFor.length > 0), requests);
 }
 
 // ---------------------------------------------------------------------------

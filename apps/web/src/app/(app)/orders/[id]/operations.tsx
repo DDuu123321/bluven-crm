@@ -59,7 +59,7 @@ export async function OperationsTab({ ctx, user, orderId }: { ctx: Ctx; user: Se
           {invoices?.live && <InvoiceCard invoice={invoices.live} />}
           {view.jobDoneAt && (
             <Card>
-              <CardHeader title={t('After the installation')} description={t('Operations ask for the balance once the certificate of compliance is on file. The salesperson collects it; operations and finance see the account.')} />
+              <CardHeader title={t('After the installation')} description={t('The customer is asked for the balance by e-mail when the job is done. What is not paid by its day goes to the salesperson to collect; operations and finance see the account.')} />
               <CardBody>
                 <AfterInstallation view={view} />
               </CardBody>

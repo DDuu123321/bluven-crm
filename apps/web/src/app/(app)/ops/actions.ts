@@ -273,7 +273,7 @@ export async function hasRebateAction(orderId: string, hasRebate: string): Promi
   });
 }
 
-/** The certificate of compliance is on file: the salesperson is asked to collect the balance, or asked again. */
+/** The balance goes to the salesperson to collect before its day, or they are asked again. */
 export async function askForBalanceAction(orderId: string, formData: FormData): Promise<ActionResult> {
   if (!validArgs(orderId, formData)) return INVALID_REQUEST;
   return runAction(async (ctx) => {

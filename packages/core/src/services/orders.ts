@@ -207,15 +207,26 @@ export async function lockOrderForWork(tx: Tx, ctx: Ctx, orderId: string, what =
 
 /**
  * Why operations cannot add files to the order right now, or null when they can: from the push
- * until the job is closed. Once an order is theirs they chase what is missing themselves, so
- * they need somewhere to put it. While it is back with sales, the folder is the salesperson's.
+ * on. Once an order is theirs they chase what is missing themselves, so they need somewhere to
+ * put it. A closed job is no exception: the balance does not wait for the certificate of
+ * compliance, so the certificate, like the papers of a rebate, may well come after the last
+ * payment. While the order is back with sales, the folder is the salesperson's.
  */
 export function opsFolderBlockReason(o: Pick<OrderState, 'stage' | 'sideState' | 'firstPushedAt'>): string | null {
   if (!o.firstPushedAt) return 'This order has not been pushed to operations.';
   if (o.sideState === 'CANCELLED') return 'This order has been cancelled.';
   if (o.sideState !== 'NONE') return 'This order is not active.';
-  if (o.stage === 'PUSHED' || o.stage === 'IN_PROGRESS' || o.stage === 'INSTALLED') return null;
-  return o.stage === 'COMPLETED' ? 'This job is closed.' : 'This order is back with sales.';
+  if (o.stage === 'PUSHED' || isWithOperations(o.stage)) return null;
+  return 'This order is back with sales.';
+}
+
+/**
+ * Why operations cannot write to the customer from the order right now, or null when they can:
+ * from the push until the job is closed, which is when they deal with the customer themselves.
+ * After that the customer has the salesperson and after-sales.
+ */
+export function opsMailBlockReason(o: Pick<OrderState, 'stage' | 'sideState' | 'firstPushedAt'>): string | null {
+  return opsFolderBlockReason(o) ?? (o.stage === 'COMPLETED' ? 'This job is closed.' : null);
 }
 
 /** In which capacity somebody adds to an order's folder: selling it, or on operations' side of it, where after-sales works as well. */
@@ -242,8 +253,8 @@ function folderRoleOf(ctx: Ctx, order: OrderState, what: string): FolderRole {
 
 /**
  * Gate for adding a file to an order's folder, before the upload is read: the salesperson or a
- * manager while the order is theirs to work on, operations while it is with them, after-sales on
- * every order that has been with operations.
+ * manager while the order is theirs to work on, operations from the push on, also once the job is
+ * closed, after-sales on every order that has been with operations.
  */
 export async function requireFolderAccess(ctx: Ctx, orderId: string, what = 'Order'): Promise<{ order: OrderState; role: FolderRole }> {
   const order = await loadOrderState(ctx.db, orderId);

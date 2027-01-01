@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { getOrderDocuments, noticeTakenBack, replySubject } from '@bluven/core';
+import { getOrderDocuments, noticeStaysBack, replySubject } from '@bluven/core';
 import { getMailPause, getOrderMail, getOwnMailbox, getOwnSignature, zohoSettings } from '@bluven/integrations';
 import { pageLanguage, t } from '#i18n';
 import { ActionButton, Modal } from '@/components/client';
@@ -14,14 +14,14 @@ import type { OpsOrder } from './order';
 
 /** The correspondence with the customer, and the e-mails that go out by themselves. */
 export async function EmailTab({ o }: { o: OpsOrder }) {
-  const { ctx, order, snap, view, active, canAddFiles } = o;
+  const { ctx, order, snap, view, active, canWrite } = o;
   const [mail, mailPause, { documents, types }] = await Promise.all([getOrderMail(ctx, order.id, pageLanguage()), getMailPause(ctx.db), getOrderDocuments(ctx, order.id)]);
   // The e-mails that go to the customer by themselves need an address somebody has confirmed.
   const addresses = order.customer.emails;
   const noConfirmedAddress = !addresses.some((a) => !a.unconfirmed);
   // While the order is with them, operations write to the customer themselves, from their own mailbox.
   const mailSetUp = !!zohoSettings();
-  const [mailbox, signature] = canAddFiles && mailSetUp ? await Promise.all([getOwnMailbox(ctx), getOwnSignature(ctx)]) : [null, ''];
+  const [mailbox, signature] = canWrite && mailSetUp ? await Promise.all([getOwnMailbox(ctx), getOwnSignature(ctx)]) : [null, ''];
   const compose: ComposeData | null =
     mailbox && !mailbox.needsReconnect
       ? {
@@ -45,7 +45,7 @@ export async function EmailTab({ o }: { o: OpsOrder }) {
               <Modal trigger={t('Write an email')} title={t('Write to {name}', { name: snap.customer.name })} variant="primary" size="sm" description={t('Sent from {address}. It also appears in that mailbox’s sent folder.', { address: mailbox!.address })}>
                 <Compose data={compose} idPrefix="ops-mail" />
               </Modal>
-            ) : canAddFiles && mailSetUp && !mailbox ? (
+            ) : canWrite && mailSetUp && !mailbox ? (
               <Link href="/account/email" className={buttonClass('secondary', 'sm')}>
                 {t('Connect your mailbox')}
               </Link>
@@ -64,7 +64,7 @@ export async function EmailTab({ o }: { o: OpsOrder }) {
           </div>
         )}
         {mail.emails.length === 0 ? (
-          <EmptyState title={t('No email yet')}>{mailbox ? t('Messages to and from this customer appear here within a minute or two of being sent or received.') : canAddFiles && mailSetUp ? t('Connect your mailbox to write to the customer from here.') : undefined}</EmptyState>
+          <EmptyState title={t('No email yet')}>{mailbox ? t('Messages to and from this customer appear here within a minute or two of being sent or received.') : canWrite && mailSetUp ? t('Connect your mailbox to write to the customer from here.') : undefined}</EmptyState>
         ) : (
           <EmailList
             emails={mail.emails}
@@ -100,7 +100,7 @@ export async function EmailTab({ o }: { o: OpsOrder }) {
               </ul>
             </div>
           )}
-          <NoticeList notices={view.notices} pausedUntil={mailPause?.until ?? null} retry={active ? (notice) => (notice.kind === 'INVOICE' || noticeTakenBack(notice.note) ? null : retryNoticeAction.bind(null, notice.id)) : undefined} />
+          <NoticeList notices={view.notices} pausedUntil={mailPause?.until ?? null} retry={active ? (notice) => (notice.kind === 'INVOICE' || noticeStaysBack(notice.note) ? null : retryNoticeAction.bind(null, notice.id)) : undefined} />
         </Card>
       )}
     </div>

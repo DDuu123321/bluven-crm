@@ -348,9 +348,12 @@ describe('what operations has to do now', () => {
     expect(opsTodo({ ...facts, ...after, rebate: done, balance: { ...asked, withSales: true } })).toEqual([{ key: 'balance', state: 'WAITING', title: 'The balance', detail: 'With the salesperson, to collect it from the customer' }]);
     expect(opsTodo({ ...facts, ...after, rebate: done, balance: { ...asked, withSales: true, paidSaid: true } })).toEqual([{ key: 'balance', state: 'URGENT', title: 'Check whether the balance has arrived', detail: 'The salesperson says the customer has paid.' }]);
     expect(opsTodo({ ...facts, ...after, rebate: done, balance: { ...asked, nothingDue: true } })).toEqual([{ key: 'balance', state: 'NOW', title: 'Close the job', detail: 'Nothing is left to pay.' }]);
-    // The balance closes the job. A rebate that is still to be applied for stays on the list.
-    expect(says({ ...after, stage: 'COMPLETED', rebate })).toEqual(['NOW rebate']);
-    expect(says({ ...after, stage: 'COMPLETED', rebate: { ...applied, received: true } })).toEqual([]);
+    // The balance closes the job, and nothing else: what is still open stays on the list, without the balance.
+    expect(says({ ...after, stage: 'COMPLETED', rebate })).toEqual(['NOW rebate', 'NOW certificate']);
+    expect(says({ ...after, stage: 'COMPLETED', rebate: applied, balance: asked })).toEqual(['WAITING rebate']);
+    expect(says({ ...after, stage: 'COMPLETED', rebate: done, balance: asked })).toEqual([]);
+    // An approval that was only applied for, and a job nobody assigned for the certificates or noted an electrician on.
+    expect(says({ ...after, stage: 'COMPLETED', job: { ...settled, caStatus: 'APPLIED', stcPlatform: null, installerName: '' }, rebate: done, balance: asked })).toEqual(['NOW stc', 'NOW installer', 'WAITING ca']);
   });
 
   it('puts an e-mail that did not go out first, while it still matters', () => {

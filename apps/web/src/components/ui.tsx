@@ -1,8 +1,8 @@
 // Presentational building blocks. No client-side state in here.
 import Link from 'next/link';
-import { Check, Inbox } from 'lucide-react';
+import { Inbox } from 'lucide-react';
 import type { ComponentProps, ReactNode } from 'react';
-import { SIDE_STATE_LABEL, STAGE_LABEL, STAGE_STEPS, stageStepIndex, type OrderStage, type SideState } from '@bluven/core/domain';
+import { SIDE_STATE_LABEL, STAGE_LABEL, type OrderStage, type SideState } from '@bluven/core/domain';
 import { t } from '#i18n';
 
 export function cx(...parts: (string | false | null | undefined)[]): string {
@@ -53,6 +53,8 @@ const control = cx(
   'transition-[border-color,box-shadow] duration-150 hover:border-slate-400/70',
   'focus:border-brand-500 focus:ring-3 focus:ring-brand-500/15 focus:outline-none',
   'disabled:bg-slate-50 disabled:text-slate-500 disabled:shadow-none',
+  // A field that is kept as it is still goes along with its form, and reads like one that is switched off.
+  '[&[readonly]]:bg-slate-50 [&[readonly]]:text-slate-500 [&[readonly]]:shadow-none',
 );
 
 export function Input({ className, ...props }: ComponentProps<'input'>) {
@@ -198,42 +200,6 @@ export function StageBadge({ stage, sideState }: { stage: OrderStage; sideState?
       </Badge>
       {sideState && sideState !== 'NONE' && <Badge tone={sideState === 'ON_HOLD' ? 'amber' : 'red'}>{t(SIDE_STATE_LABEL[sideState])}</Badge>}
     </span>
-  );
-}
-
-/** The main line as a row of steps, with the current one highlighted. */
-export function StageTracker({ stage }: { stage: OrderStage }) {
-  const current = stageStepIndex(stage);
-  return (
-    <ol className="flex flex-wrap items-center gap-y-2 text-xs" aria-label={t('Order progress')}>
-      {STAGE_STEPS.map((step, i) => {
-        const done = i < current;
-        const here = i === current;
-        const label = here && stage === 'RETURNED' ? t('Returned by Ops') : t(step.label);
-        return (
-          <li key={step.key} className="flex items-center" aria-current={here ? 'step' : undefined}>
-            <span
-              className={cx(
-                'flex items-center gap-1.5 rounded-full px-2.5 py-1 font-medium',
-                here && (stage === 'RETURNED' ? 'bg-red-600 text-white shadow-button' : 'bg-brand-600 text-white shadow-button'),
-                done && 'bg-brand-50 text-brand-700',
-                !here && !done && 'text-slate-400 ring-1 ring-slate-200 ring-inset',
-              )}
-            >
-              {done ? (
-                <Check aria-hidden className="size-3" strokeWidth={2.5} />
-              ) : here ? (
-                <span aria-hidden className={cx('size-1.5 rounded-full', stage === 'RETURNED' ? 'bg-white' : 'bg-sun-400')} />
-              ) : (
-                <span aria-hidden className="tabular-nums opacity-70">{i + 1}</span>
-              )}
-              {label}
-            </span>
-            {i < STAGE_STEPS.length - 1 && <span aria-hidden className={cx('mx-1 h-px w-3 sm:w-5', done ? 'bg-brand-300' : 'bg-slate-200')} />}
-          </li>
-        );
-      })}
-    </ol>
   );
 }
 

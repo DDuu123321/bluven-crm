@@ -30,7 +30,7 @@ import {
   normalizeEmailAddress,
   nowOf,
   offSalesSide,
-  opsFolderBlockReason,
+  opsMailBlockReason,
   readsOpsSide,
   replySubject,
   requestWho,
@@ -92,12 +92,12 @@ export type MailRole = 'STAFF' | 'OPS';
 /**
  * Who may write to the customer from an order: its salesperson and the managers at any time,
  * and operations from the push until the job is closed, which is when they deal with the
- * customer themselves. The same span in which they add to the order's folder.
+ * customer themselves. They still add to the folder of a closed job; they do not write from it.
  */
 export function mailRoleFor(actor: UserActor, order: OrderState): MailRole {
   if (isOrderStaff(actor, order)) return 'STAFF';
   if (!can(actor, 'ops.handoffs')) throw new ForbiddenError('Only the salesperson for this order, a manager, or operations while the order is with them can write to the customer.');
-  const reason = opsFolderBlockReason(order);
+  const reason = opsMailBlockReason(order);
   if (reason) throw new ConflictError(`${reason} Operations write to the customer while the order is with them.`);
   return 'OPS';
 }

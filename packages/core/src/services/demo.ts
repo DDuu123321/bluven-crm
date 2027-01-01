@@ -149,7 +149,7 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
   };
   const deposit = async (orderId: string, who: Seller, when: Date, dollars: number, customer: string, quoteId?: string): Promise<string> =>
     (await submitDeposit(as(who, when), { orderId, amountCents: dollars * 100, method: 'BANK_TRANSFER', quoteId, files: [await stageUpload(stream(samplePdf(['Bank transfer receipt', customer, `$${dollars}.00`, 'Sample file from the demo data.'])), 'transfer-receipt.pdf')] })).id;
-  /** Operations file the certificate of compliance, which is what lets them ask for the balance. */
+  /** Operations file the certificate of compliance: the salesperson is told, and passes it on to the customer. */
   const certificate = async (orderId: string, when: Date): Promise<void> => {
     await uploadDocument(as('ops', when), { orderId, typeId: types.certificate, fileName: 'certificate-of-compliance.pdf', body: stream(samplePdf(['Certificate of compliance', 'Sample file from the demo data.'])) });
   };

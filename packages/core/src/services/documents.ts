@@ -181,9 +181,9 @@ export interface UploadDocumentInput {
  * here: they come in through the contract and deposit flows, which create the matching record.
  *
  * The salesperson and the managers add files while the order is theirs to work on. Operations
- * add files while the order is with them, from the push until the job is closed: what is
- * missing they ask the customer for themselves. They add to the folder and replace what they
- * put there; what sales filed stays as it is.
+ * add files from the push on: what is missing they ask the customer for themselves, and what
+ * comes after the last payment, such as the certificate of compliance, is filed on the closed
+ * job. They add to the folder and replace what they put there; what sales filed stays as it is.
  */
 export async function uploadDocument(ctx: Ctx, input: UploadDocumentInput): Promise<{ id: string }> {
   // Check access and state before reading the body, so a refused upload costs no bandwidth.

@@ -911,6 +911,14 @@ test('finance confirms the final payment and the job is closed', async ({ browse
   await expect(sam.page.getByText(/The final payment arrived and the job was closed on/)).toBeVisible();
   // The task to collect the balance is done with it.
   await expect(sam.page.getByRole('button', { name: 'Done' })).toHaveCount(1); // only the task Sam added himself is still open
+  // Ticked by mistake, it is opened again. The task the final payment closed has no such button: it opens with the payment.
+  await sam.page.getByRole('button', { name: 'Done' }).click();
+  const ticked = sam.page.getByRole('listitem').filter({ hasText: 'Send the proposal' });
+  await expect(ticked.getByRole('button', { name: 'Open it again' })).toBeVisible();
+  await expect(sam.page.getByRole('button', { name: 'Open it again' })).toHaveCount(1);
+  await ticked.getByRole('button', { name: 'Open it again' }).click();
+  await expect(sam.page.getByRole('button', { name: 'Done' })).toHaveCount(1);
+  await expect(sam.page.getByRole('button', { name: 'Open it again' })).toHaveCount(0);
   await sam.page.goto('/orders?view=completed');
   await expect(sam.page.getByRole('link', { name: 'Jane Smith' })).toBeVisible();
   await sam.context.close();

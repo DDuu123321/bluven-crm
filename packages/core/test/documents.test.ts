@@ -286,9 +286,11 @@ describe('the folder while operations has the order', () => {
     // A manager who is not in operations reads the folder and does not add to it now.
     await expect(add(w.manager, orderId, 'other', 'manager.pdf')).rejects.toMatchObject({ code: 'conflict' });
 
-    // Closed: the folder is a record.
+    // Closed: what comes after the last payment, such as the certificate, is still filed. The folder stays operations' to add to, and nobody else's.
     await confirmFinalPayment(as(w.fin, w.clock), { orderId, amountCents: 810_000 });
-    await expect(add(w.ops, orderId, 'approvals', 'after.pdf')).rejects.toMatchObject({ code: 'conflict', message: 'This job is closed.' });
+    await add(w.ops, orderId, 'compliance_certificate', 'certificate.pdf');
+    await expect(add(w.sam, orderId, 'other', 'after.pdf')).rejects.toMatchObject({ code: 'conflict' });
+    await expect(add(w.manager, orderId, 'other', 'after.pdf')).rejects.toMatchObject({ code: 'conflict' });
     // Finance never adds files.
     await expect(add(w.fin, orderId, 'other', 'fin.pdf')).rejects.toMatchObject({ code: 'forbidden' });
   });

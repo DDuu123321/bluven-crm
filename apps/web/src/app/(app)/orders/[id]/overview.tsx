@@ -14,6 +14,7 @@ import {
   orderStatuses,
   readFieldSources,
   requestsOf,
+  taskOpensAgainByHand,
   type Ctx,
   type LeadDetails,
   type OrderHeader,
@@ -27,7 +28,7 @@ import { StandingBadge } from '@/components/status';
 import { Timeline } from '@/components/timeline';
 import { Card, CardBody, CardHeader, FilledDl, Input, Label, Select, Textarea, cx } from '@/components/ui';
 import { fmtDateTime, inputDateTime, taskWords } from '@/lib/fmt';
-import { completeTaskAction, createTaskAction } from '../../tasks/actions';
+import { completeTaskAction, createTaskAction, reopenTaskAction } from '../../tasks/actions';
 import { balancePaidTaskAction, confirmEmailAction, logActivityAction, movePropertyAction, readBillAction, summariseAction, summaryHintAction, updateCustomerAction, updatePropertyAction, billValueAction } from './actions';
 import { ActivityFields } from './activity-fields';
 
@@ -161,8 +162,14 @@ export async function OverviewTab({ ctx, header, editable, staff, opened }: { ct
                 </li>
               ))}
               {doneTasks.map((task) => (
-                <li key={task.id} className="px-5 py-2 text-sm text-slate-400 line-through">
-                  {taskWords(task).title}
+                <li key={task.id} className="flex items-center justify-between gap-3 px-5 py-2 text-sm">
+                  <span className="min-w-0 text-slate-400 line-through">{taskWords(task).title}</span>
+                  {/* Ticked by mistake. The tasks that follow the order, such as the one the payment closes, open again with it. */}
+                  {staff && taskOpensAgainByHand(task) && (
+                    <ActionButton action={reopenTaskAction.bind(null, task.id)} variant="link" className="shrink-0">
+                      {t('Open it again')}
+                    </ActionButton>
+                  )}
                 </li>
               ))}
             </ul>

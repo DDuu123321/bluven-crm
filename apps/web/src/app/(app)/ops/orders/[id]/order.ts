@@ -10,6 +10,7 @@ import {
   getOrderHeader,
   getOrderInvoices,
   opsFolderBlockReason,
+  opsMailBlockReason,
   type Ctx,
   type HandoffSnapshot,
   type OperationsSettings,
@@ -49,10 +50,12 @@ export interface OpsOrder {
   /** Installed, and waiting for the balance. */
   installed: boolean;
   /**
-   * Operations add to the folder themselves, and write to the customer, from the push until the job
-   * is closed; after-sales on every order that has been pushed.
+   * Operations add to the folder themselves from the push on, also once the job is closed;
+   * after-sales on every order that has been pushed.
    */
   canAddFiles: boolean;
+  /** Whether they write to the customer from here: operations until the job is closed. */
+  canWrite: boolean;
   /** Whether the reader arranges the job. After-sales only reads what operations did. */
   arranges: boolean;
   today: string;
@@ -98,6 +101,7 @@ export async function loadOpsOrder(ctx: Ctx, user: SessionUser, id: string): Pro
     arranging: active && order.stage === 'IN_PROGRESS',
     installed: active && order.stage === 'INSTALLED',
     canAddFiles,
+    canWrite: canAddFiles && (!arranges || opsMailBlockReason(order) === null),
     arranges,
     today: inputDate(new Date()),
   };

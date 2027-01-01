@@ -18,8 +18,11 @@ const PLACE = 'scroll-mt-24 rounded-md outline-brand-400 target:outline-2 target
 export async function JobCard({ o, view }: { o: OpsOrder; view: OperationsView }) {
   const { ctx, order, arranging, installed } = o;
   const { job, waitsForGoods } = view;
-  const canChange = arranging || installed;
-  const openItems = view.items.filter((i) => !i.done);
+  // The balance closes the job, and the day and the delivery with it. What may still be open then can be recorded.
+  const closed = o.active && order.stage === 'COMPLETED';
+  const canChange = arranging || installed || closed;
+  // On a closed job only what can still be recorded counts as open: a day nobody noted stays that way.
+  const openItems = view.items.filter((i) => !i.done && (!closed || i.key === 'ca' || i.key === 'stc' || i.key === 'installer'));
   // The electricians to choose from. One who was switched off since stays a choice on the job that has them.
   const installers = canChange ? await listInstallers(ctx.db) : [];
   const chosen = job.installerId && !installers.some((i) => i.id === job.installerId) ? { id: job.installerId, name: `${view.items.find((i) => i.key === 'installer')!.detail} (no longer on the list)` } : null;
@@ -41,7 +44,9 @@ export async function JobCard({ o, view }: { o: OpsOrder; view: OperationsView }
         description={
           arranging
             ? t('Fill in whichever is settled. The electrician and the date wait until the goods are here.')
-            : t('What was arranged for this job.')
+            : closed
+              ? t('The job is closed. The approval, the platform and the electrician can still be recorded; the day and the delivery stay as they are.')
+              : t('What was arranged for this job.')
         }
         actions={openItems.length === 0 ? <Badge tone="green">{t('All settled')}</Badge> : <Badge tone="slate">{t('{n} open', { n: openItems.length })}</Badge>}
       />
@@ -103,15 +108,17 @@ export async function JobCard({ o, view }: { o: OpsOrder; view: OperationsView }
               </div>
               <div id="job-item-date" className={PLACE}>
                 <Label htmlFor="job-date">{t('Installation date')}</Label>
-                <Input id="job-date" name="installDate" type="date" defaultValue={dateOnlyString(job.installDate)} disabled={waitsForGoods && !job.installDate} />
-                <p className="mt-1 text-xs text-slate-500">
+                <Input id="job-date" name="installDate" type="date" defaultValue={dateOnlyString(job.installDate)} disabled={waitsForGoods && !job.installDate} readOnly={closed} />
+                <p className={cx('mt-1 text-xs text-slate-500', closed && 'hidden')}>
                   {waitsForGoods ? (job.installDate ? t('{heldBack}: the date can be taken off, not moved.', { heldBack }) : goodsFirst) : t('Once the customer has agreed to it, say so below. A date that moves has to be agreed again.')}
                 </p>
                 <FieldError name="installDate" />
               </div>
               <div id="job-item-delivery" className={PLACE}>
                 <Label htmlFor="job-delivery">{t('Delivery')}</Label>
-                <Select id="job-delivery" name="deliveryMode" defaultValue={job.deliveryMode ?? ''}>
+                {/* A list that is switched off sends nothing: what is on record goes along instead. */}
+                {closed && <input type="hidden" name="deliveryMode" value={job.deliveryMode ?? ''} />}
+                <Select id="job-delivery" name="deliveryMode" defaultValue={job.deliveryMode ?? ''} disabled={closed}>
                   <option value="">{t('Not arranged yet')}</option>
                   {DELIVERY_MODES.map((v) => (
                     <option key={v} value={v}>
@@ -125,8 +132,8 @@ export async function JobCard({ o, view }: { o: OpsOrder; view: OperationsView }
                 <Label htmlFor="job-eta" optional>
                   {t('Expected on site')}
                 </Label>
-                <Input id="job-eta" name="deliveryEta" type="date" defaultValue={dateOnlyString(job.deliveryEta)} />
-                <p className="mt-1 text-xs text-slate-500">{t('For a delivery. Not kept when the installer picks the equipment up.')}</p>
+                <Input id="job-eta" name="deliveryEta" type="date" defaultValue={dateOnlyString(job.deliveryEta)} readOnly={closed} />
+                <p className={cx('mt-1 text-xs text-slate-500', closed && 'hidden')}>{t('For a delivery. Not kept when the installer picks the equipment up.')}</p>
                 <FieldError name="deliveryEta" />
               </div>
             </div>
@@ -161,7 +168,7 @@ export async function JobCard({ o, view }: { o: OpsOrder; view: OperationsView }
                 {t('The list of electricians')}
               </Link>
             </div>
-            {job.installDate && (
+            {job.installDate && !closed && (
               <div id="job-dates" className={cx('space-y-2 text-sm text-slate-700', PLACE)}>
                 {view.installDateConfirmedAt ? (
                   <>

@@ -13,7 +13,6 @@ import {
   createInstaller,
   createLeadOrigin,
   deleteDocument,
-  finalPaymentsDueCount,
   getOperationsSettings,
   getOperationsView,
   getOrderDocuments,
@@ -581,7 +580,6 @@ describe('the lists operations and finance work from', () => {
     expect(await opsJobCounts(db)).toEqual({ inProgress: 1, installed: 1 });
 
     // Finance sees what should still come in: the total of the accepted proposal less the deposit.
-    expect(await finalPaymentsDueCount(db)).toBe(1);
     const due = await listFinalPayments(as(w.fin, w.clock), 'DUE');
     expect(due).toEqual([expect.objectContaining({ orderId: waiting.orderId, totalCents: 900_000, depositCents: 90_000, balanceCents: 810_000, overdue: true, receivedCents: null })]);
     await expect(listFinalPayments(as(w.sam, w.clock), 'DUE')).rejects.toMatchObject({ code: 'forbidden' });

@@ -80,6 +80,9 @@ spending alert.
   four weeks on a page, each coloured by where it stands, and beside the calendar the jobs whose
   goods are all here and that wait for a day. A day is given and moved there under the rules of
   the job's page, and more than two installations for one electrician on a day are pointed out.
+  A job the final payment has closed keeps what is still open on it: the certificate of
+  compliance, the rebate, the approval, the platform and the electrician stay on its list and on
+  operations' workbench, and are still recorded on it.
 - **Deployed on Railway on 20 December:** in a project of its own, on the Hobby plan, in Southeast
   Asia, from the `main` branch. On the temporary address: the four start-up markers, the first
   admin, sign-in and password change, the audit log with the right visitor address, a lead, uploads
