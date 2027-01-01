@@ -105,7 +105,7 @@ function Message({ email, compose, filing, labels }: { email: EmailView; compose
                       ))}
                     </Select>
                     <SubmitButton size="sm" variant="secondary" pendingLabel={t('Filing…')}>
-                      {t('File')}
+                      {t('File|away')}
                     </SubmitButton>
                     <FormMessage className="py-1 text-xs" />
                   </ActionForm>

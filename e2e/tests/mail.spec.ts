@@ -297,6 +297,17 @@ test('a photo the customer pastes into an answer is seen on the order, opened an
   await expect.poll(() => original.locator('img').evaluate((img: HTMLImageElement) => [img.naturalWidth, img.width])).toEqual([1120, 414]);
   await original.close();
 
+  // In Chinese the letter stays as it is, and only what stands for the picture is said in Chinese.
+  const language = (value: string) => context.addCookies([{ name: 'language', value, url: E2E.baseURL }]);
+  await language('zh');
+  await page.goto(`${orderUrl}?tab=email`);
+  await expect(message.getByText('[图片：IMG_2041.jpg]', { exact: true })).toBeVisible();
+  await message.getByLabel('IMG_2041.jpg 放进哪一类').selectOption({ label: '电费账单' });
+  await expect(message.getByRole('button', { name: '存入', exact: true })).toBeEnabled();
+  await shot(page, '102-photo-in-a-letter-chinese');
+  await language('en');
+  await page.goto(`${orderUrl}?tab=email`);
+
   // It is filed like any other file, and the story of the order says that a picture came.
   await message.getByLabel('Folder for IMG_2041.jpg').selectOption({ label: 'Electricity bill' });
   await message.getByRole('button', { name: 'File', exact: true }).click();
@@ -306,13 +317,9 @@ test('a photo the customer pastes into an answer is seen on the order, opened an
   await expect(folder(page, 'Electricity bill').getByText('IMG_2041.jpg').first()).toBeVisible();
   await openTab(page, 'Overview');
   await expect(page.getByText('[image: IMG_2041.jpg]', { exact: true })).toBeVisible();
-  // In Chinese the letter stays as it is, and only what stands for the picture is said in Chinese.
-  await context.addCookies([{ name: 'language', value: 'zh', url: E2E.baseURL }]);
-  await page.goto(`${orderUrl}?tab=email`);
-  await expect(page.getByText('[图片：IMG_2041.jpg]', { exact: true })).toBeVisible();
-  await shot(page, '102-photo-in-a-letter-chinese');
   // Nobody who does not work on the order sees the picture, large or small.
-  const href = (await page.getByRole('link', { name: 'IMG_2041.jpg' }).first().getAttribute('href'))!;
+  await openTab(page, 'Email');
+  const href = (await message.getByRole('link', { name: 'IMG_2041.jpg' }).first().getAttribute('href'))!;
   await context.close();
   const stranger = await signIn(browser, 'alex');
   for (const address of [href, `${href}/preview`]) expect((await stranger.context.request.get(address)).status()).toBe(404);

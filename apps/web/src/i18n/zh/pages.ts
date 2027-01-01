@@ -849,6 +849,7 @@ export const pages: Catalogue = {
   'AI: {text}': 'AI：{text}',
   'Folder for {fileName}': '{fileName} 放进哪一类',
   'File under…': '存进…',
+  'File|away': '存入',
   'Signed copy…': '签字版…',
   'File as the signed copy': '存档为签字版',
   '“{fileName}” becomes the signed copy of this order. It is optional: the deposit and the push to operations do not wait for it.': '“{fileName}”会成为这张订单的签字版。签字版是选填的：登记定金和推送给运营都不用等它。',
