@@ -1,10 +1,10 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { expectSaid, expectStage, file, openTab, pdf, runScript, shot, signIn } from './helpers';
+import { expectSaid, expectStage, file, jobLine, openTab, pdf, runScript, saveJobLine, shot, signIn } from './helpers';
 
 // The balance does not wait for the certificate of compliance. So a job can be paid for, and
 // closed, with things still open on it: the certificate has not come from the electrician, the
 // rebate has not been applied for, nobody noted the approval. Those stay on operations' workbench
-// and on the job's own list, and are still done on the closed job. A thank-you that had not gone
+// and on the job's own lines, and are still done on the closed job. A thank-you that had not gone
 // out when the money came does not ask for it any more.
 
 /** Goods of this file's own, on a shelf of its own: what other files left in stock does not matter here. */
@@ -48,26 +48,40 @@ test('a job that is paid before its certificate stays on the desk of operations 
   await shot(page, '98-closed-job-on-the-workbench');
   await onDesk.getByRole('link').click();
   await expect(page.getByRole('heading', { name: 'Cleo Closing' })).toBeVisible();
-  for (const open of ['Apply for the connection approval', 'Assign the job for the certificates', 'Choose the electrician', 'Apply for the rebate', 'File the certificate of compliance']) {
-    await expect(todo(page).getByRole('link', { name: open })).toBeVisible();
-  }
+  const job = page.locator('#job');
+  const open = [
+    ['ca', 'Apply for the connection approval'],
+    ['stc', 'Assign the job for the certificates'],
+    ['install', 'Choose the electrician'],
+    ['rebate', 'Apply for the rebate'],
+    ['certificate', 'File the certificate of compliance'],
+  ] as const;
+  for (const [line, words] of open) await expect(jobLine(page, line).getByText(words, { exact: true })).toBeVisible();
+  await expect(job.getByText('5 to do', { exact: true })).toBeVisible();
+  // The balance has its line too, with what came in, and nothing asks for it any more.
+  await expect(jobLine(page, 'balance').getByText(/^Received: \$/)).toBeVisible();
 
   // ---- what nobody recorded is recorded on the closed job; its day and its delivery are history
-  await expect(page.getByText('The job is closed. The approval, the platform and the electrician can still be recorded', { exact: false })).toBeVisible();
-  await expect(page.getByLabel('Installation date')).not.toBeEditable();
-  await expect(page.getByLabel('Delivery', { exact: true })).toBeDisabled();
-  await page.getByLabel('Connection approval').selectOption({ label: 'Approved' });
-  await page.locator('#job-ca-ref').fill('CA-4410');
-  await page.getByLabel('Job assigned on').selectOption({ label: 'Formbay' });
-  await page.locator('#job').getByRole('button', { name: 'Save' }).click();
-  await expect(page.locator('#job').getByText('Saved.')).toBeVisible();
+  await expect(jobLine(page, 'delivery').getByRole('button')).toHaveCount(0);
+  await saveJobLine(page, 'ca', 'Update', async (window) => {
+    await window.getByLabel('Connection approval').selectOption({ label: 'Approved' });
+    await window.locator('#job-ca-ref').fill('CA-4410');
+  });
+  await expectSaid(page, 'Saved.');
+  await saveJobLine(page, 'stc', 'Record the platform', (window) => window.getByLabel('Job assigned on').selectOption({ label: 'Formbay' }));
+  // Who did the installation can be chosen from the list, with no day to set any more, or added to the list from here.
+  await jobLine(page, 'install').getByRole('button', { name: 'Record the electrician' }).click();
+  const who = page.getByRole('dialog');
+  await expect(who.getByText('The job is closed: its day stays as it is on record. Who did the installation can still be noted.')).toBeVisible();
+  await expect(who.getByLabel('Installer', { exact: true })).toBeVisible();
+  await expect(who.getByLabel('Installation date')).toHaveCount(0);
+  await who.getByRole('button', { name: 'Cancel' }).click();
   await page.getByRole('button', { name: 'Add an electrician' }).click();
   await page.getByRole('dialog').locator('#new-installer-name').fill(ELECTRICIAN);
   await page.getByRole('dialog').getByRole('button', { name: 'Add to the list and to this job' }).click();
-  await expect(page.locator('#job').getByLabel('Installer', { exact: true })).toHaveValue(/^ins_/);
-  for (const done of ['Apply for the connection approval', 'Assign the job for the certificates', 'Choose the electrician']) {
-    await expect(todo(page).getByRole('link', { name: done })).toHaveCount(0);
-  }
+  await expect(jobLine(page, 'install').getByText(ELECTRICIAN, { exact: true }).filter({ visible: true })).toBeVisible();
+  for (const [line, words] of open.slice(0, 3)) await expect(jobLine(page, line).getByText(words, { exact: true })).toHaveCount(0);
+  await expect(job.getByText('2 to do', { exact: true })).toBeVisible();
   await shot(page, '99-closed-job-still-to-record');
 
   // ---- the job has no rebate after all: that is put right on the closed job too
@@ -78,15 +92,16 @@ test('a job that is paid before its certificate stays on the desk of operations 
 
   // ---- the certificate comes from the electrician a week later, and is filed on the closed job
   await openTab(page, 'Overview');
-  await todo(page).getByRole('link', { name: 'File the certificate of compliance' }).click();
+  await expect(jobLine(page, 'rebate').getByText('No rebate on this job')).toBeVisible();
+  await jobLine(page, 'certificate').getByRole('link', { name: 'File it' }).click();
   await expect(page.locator('#folder-compliance_certificate')).toBeInViewport();
   await page.locator('#folder-compliance_certificate input[type=file]').setInputFiles(file('certificate-of-compliance.pdf', pdf('certificate for Cleo'), 'application/pdf'));
   await expect(page.locator('#folder-compliance_certificate').getByText('certificate-of-compliance.pdf')).toBeVisible();
 
   // ---- nothing is open any more: the job leaves the desk
   await openTab(page, 'Overview');
-  await expect(page.locator('#job').getByText('All settled')).toBeVisible();
-  await expect(todo(page)).toHaveCount(0);
+  await expect(job.getByText('All settled')).toBeVisible();
+  await expect(job.getByText(/^\d+ to do$/)).toHaveCount(0);
   await page.goto('/work');
   await expect(page.getByRole('heading', { name: 'To do now' })).toBeVisible();
   await expect(row(page.locator('main'), 'Cleo Closing')).toHaveCount(0);

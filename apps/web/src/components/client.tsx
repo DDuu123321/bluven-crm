@@ -24,19 +24,21 @@ const SAID = 'crm:said';
  * dialog, and its words with it: without this, a step that went through looks the same as a
  * dialog that was closed without sending.
  */
-export function sayOnPage(message: string): void {
-  window.dispatchEvent(new CustomEvent(SAID, { detail: message }));
+export function sayOnPage(message: string, refused = false): void {
+  window.dispatchEvent(new CustomEvent(SAID, { detail: { text: message, refused } }));
 }
 
 /** Where those words appear. Once, in the frame of the app. */
 export function SaidOnPage() {
-  const [said, setSaid] = useState<{ at: number; text: string } | null>(null);
+  const [said, setSaid] = useState<{ at: number; text: string; refused: boolean } | null>(null);
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const on = (e: Event) => {
-      setSaid({ at: Date.now(), text: String((e as CustomEvent<string>).detail) });
+      const { text, refused } = (e as CustomEvent<{ text: string; refused: boolean }>).detail;
+      setSaid({ at: Date.now(), text, refused });
       clearTimeout(timer);
-      timer = setTimeout(() => setSaid(null), 7000);
+      // A refusal stays longer: it has to be read, and there is nothing else on the page that repeats it.
+      timer = setTimeout(() => setSaid(null), refused ? 12000 : 7000);
     };
     window.addEventListener(SAID, on);
     return () => {
@@ -47,9 +49,16 @@ export function SaidOnPage() {
   if (!said) return null;
   return (
     <div className="pointer-events-none fixed inset-x-0 top-16 z-40 flex justify-center px-4">
-      <div key={said.at} role="status" className="pointer-events-auto flex max-w-xl items-start gap-3 rounded-lg bg-emerald-50 px-4 py-2.5 text-sm font-medium text-emerald-800 shadow-lg ring-1 ring-emerald-200 ring-inset">
+      <div
+        key={said.at}
+        role={said.refused ? 'alert' : 'status'}
+        className={cx(
+          'pointer-events-auto flex max-w-xl items-start gap-3 rounded-lg px-4 py-2.5 text-sm font-medium shadow-lg ring-1 ring-inset',
+          said.refused ? 'bg-red-50 text-red-800 ring-red-200' : 'bg-emerald-50 text-emerald-800 ring-emerald-200',
+        )}
+      >
         <span>{said.text}</span>
-        <button type="button" aria-label={t('Dismiss')} className="-mr-1 rounded px-1 text-emerald-700/70 hover:text-emerald-900" onClick={() => setSaid(null)}>
+        <button type="button" aria-label={t('Dismiss')} className={cx('-mr-1 rounded px-1', said.refused ? 'text-red-700/70 hover:text-red-900' : 'text-emerald-700/70 hover:text-emerald-900')} onClick={() => setSaid(null)}>
           ×
         </button>
       </div>
@@ -255,7 +264,8 @@ export function Modal({
       <dialog
         ref={ref}
         aria-labelledby={titleId}
-        className="text-left whitespace-normal" // whatever the table cell it is opened from says of its own text
+        // Whatever the table cell it is opened from says of its own text, and whether or not the menu it is opened from still shows.
+        className="pointer-events-auto visible text-left whitespace-normal"
         onPointerDown={(e) => {
           pressedBeside.current = e.target === ref.current;
         }}
@@ -298,6 +308,7 @@ export function ActionButton({
   title,
   workName,
   saysOnPage,
+  inMenu,
 }: {
   action: () => Promise<ActionResult>;
   children: ReactNode;
@@ -310,18 +321,20 @@ export function ActionButton({
   workName?: string;
   /** For a button that goes away with what it did: what it says is said on the page, where it stays to be read. */
   saysOnPage?: boolean;
+  /** For a button in a menu, which closes when it is pressed: a refusal is said on the page too. */
+  inMenu?: boolean;
 }) {
   const router = useRouter();
   const [pending, start] = useWaiting(workName);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   return (
-    <span className="inline-flex flex-col items-start gap-1">
+    <span className={inMenu ? 'block' : 'inline-flex flex-col items-start gap-1'}>
       <button
         type="button"
         title={title}
         disabled={pending}
-        className={cx(buttonClass(variant, size), className)}
+        className={inMenu ? cx(MENU_ITEM, className) : cx(buttonClass(variant, size), className)}
         onClick={() => {
           if (confirm && !window.confirm(confirm)) return;
           setError(null);
@@ -333,11 +346,13 @@ export function ActionButton({
             } catch {
               result = NETWORK_ERROR;
             }
-            if (!result.ok) setError(refusalWords(result));
-            else if (result.redirectTo) {
+            if (!result.ok) {
+              if (inMenu) sayOnPage(t(refusalWords(result)), true);
+              else setError(refusalWords(result));
+            } else if (result.redirectTo) {
               if (stillHere()) router.push(result.redirectTo);
             } else if (result.message) {
-              if (saysOnPage) sayOnPage(result.message);
+              if (saysOnPage || inMenu) sayOnPage(result.message);
               else setDone(result.message);
             }
           });
@@ -367,4 +382,74 @@ export function ActionButton({
 function refusalWords(result: Extract<ActionResult, { ok: false }>): string {
   const fields = [...new Set(Object.values(result.fieldErrors ?? {}).filter(Boolean))];
   return fields.length > 0 ? fields.join(' ') : result.error;
+}
+
+/** How an entry of a menu looks: a full line to press, whether it is a button, a link or the button of a window. */
+export const MENU_ITEM = 'flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm whitespace-nowrap text-slate-700 hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50';
+export const MENU_ITEM_DANGER = 'flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm whitespace-nowrap text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50';
+
+/**
+ * The steps that are rarely taken, behind one button: what takes a step back, what gives the
+ * record away, what ends it. The entries are rendered by the server and passed in: buttons, links,
+ * and the buttons of windows. They stay on the page while the menu is closed, only out of sight, so
+ * that a window opened from the menu stays open when the menu closes behind it.
+ */
+export function MoreMenu({
+  label,
+  children,
+  words,
+  align = 'right',
+  size,
+}: {
+  /** What the button and what it opens are called. It is what the button says, unless `words` says it shorter. */
+  label: string;
+  children: ReactNode;
+  /** Shorter words on the button, where the page around it says what the menu is about: "More" on a line of its own subject. The label has to begin with them. */
+  words?: string;
+  align?: 'left' | 'right';
+  size?: ButtonSize;
+}) {
+  const [open, setOpen] = useState(false);
+  const panel = useId();
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    // A click anywhere else closes the menu. A window opened from it belongs to it.
+    const away = (e: PointerEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('pointerdown', away);
+    document.addEventListener('keydown', key);
+    return () => {
+      document.removeEventListener('pointerdown', away);
+      document.removeEventListener('keydown', key);
+    };
+  }, [open]);
+  return (
+    <div ref={ref} className="relative inline-block">
+      <button type="button" aria-expanded={open} aria-controls={panel} aria-label={words ? label : undefined} className={buttonClass('secondary', size)} onClick={() => setOpen((was) => !was)}>
+        {words ?? label}
+        <svg aria-hidden viewBox="0 0 20 20" className={cx('text-slate-400 transition-transform', size === 'sm' ? '-mr-0.5 size-3.5' : 'size-4', open && 'rotate-180')} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M5.5 7.5 10 12l4.5-4.5" />
+        </svg>
+      </button>
+      {/* A group of buttons that opens and closes: it is walked with Tab like the rest of the page, so it is not called a menu. */}
+      <div
+        id={panel}
+        role="group"
+        aria-label={label}
+        className={cx('absolute z-30 mt-1.5 min-w-52 rounded-lg border border-slate-200 bg-surface p-1 shadow-lg', align === 'right' ? 'right-0' : 'left-0', !open && 'pointer-events-none invisible')}
+        onClick={(e) => {
+          // Choosing an entry closes the menu. What is pressed inside a window that was opened from it does not.
+          const pressed = e.target as HTMLElement;
+          if (!pressed.closest('dialog') && pressed.closest('button, a')) setOpen(false);
+        }}
+      >
+        {children}
+      </div>
+    </div>
+  );
 }

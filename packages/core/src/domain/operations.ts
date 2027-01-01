@@ -289,6 +289,85 @@ export function opsTodo(facts: OpsTodoFacts): OpsTodo[] {
   }
 }
 
+/**
+ * A job seen as the lines that run side by side on it: the goods, the approval, the platform for
+ * the certificates, the delivery and the installation; then, once it is installed, the rebate, the
+ * certificate of compliance and the balance. They stand in the order the list of things to do asks
+ * for them, so that the first line with something to do is the first thing the workbench names.
+ */
+export const JOB_TRACK_KEYS = ['goods', 'ca', 'stc', 'delivery', 'install', 'rebate', 'certificate', 'balance'] as const;
+export type JobTrackKey = (typeof JOB_TRACK_KEYS)[number];
+
+/**
+ * How a line stands, as a light: LATE and NOW are for operations to do, LATE first; WAITING is for
+ * somebody else or for the goods; DONE is settled; LATER has nothing to do on it, because it is
+ * not its turn yet or because the job does not have it.
+ */
+export type TrackLight = 'LATE' | 'NOW' | 'WAITING' | 'DONE' | 'LATER';
+
+export interface JobTrack {
+  key: JobTrackKey;
+  light: TrackLight;
+  /** What the list of things to do says about this line, what is urgent first. */
+  todo: OpsTodo[];
+}
+
+/** The line each thing to do belongs to. An e-mail that did not go out is about the customer, not about a line. */
+export const TRACK_OF_TODO: Record<OpsTodoKey, JobTrackKey | null> = {
+  notice: null,
+  list: 'goods',
+  purchase: 'goods',
+  ca: 'ca',
+  stc: 'stc',
+  delivery: 'delivery',
+  installer: 'install',
+  installDate: 'install',
+  confirmDate: 'install',
+  tellDates: 'install',
+  jobDone: 'install',
+  certificate: 'certificate',
+  rebate: 'rebate',
+  balance: 'balance',
+};
+
+export interface JobTrackFacts {
+  stage: OpsTodoFacts['stage'];
+  /** What is arranged for the job, each with whether it is settled. */
+  items: readonly OpsItem[];
+  /** What there is to do and what is waited for, as the list of things to do has it. */
+  todo: readonly OpsTodo[];
+  rebate: { applies: boolean; received: boolean };
+  certificateOnFile: boolean;
+}
+
+/**
+ * The lines of a job, each with its light. Nothing is decided here that the list of things to do
+ * has not decided: a line with something on that list shows the most pressing of it, and one
+ * without is either settled or not on yet.
+ */
+export function jobTracks(facts: JobTrackFacts): JobTrack[] {
+  const { stage, items, rebate } = facts;
+  const done = (key: OpsItemKey): boolean => !!items.find((i) => i.key === key)?.done;
+  const installed = stage !== 'IN_PROGRESS';
+  const settled: Record<JobTrackKey, boolean> = {
+    goods: done('purchase'),
+    ca: done('ca'),
+    stc: done('stc'),
+    delivery: done('delivery'),
+    // Before the day: booked, with somebody to do it, and the customer has agreed.
+    install: installed || (done('installer') && done('installDate')),
+    certificate: installed && facts.certificateOnFile,
+    rebate: installed && rebate.applies && rebate.received,
+    balance: stage === 'COMPLETED',
+  };
+  const lightOf = { URGENT: 'LATE', NOW: 'NOW', WAITING: 'WAITING' } as const;
+  return JOB_TRACK_KEYS.map((key) => {
+    // The list comes with what is urgent first, so the first entry of a line is its most pressing.
+    const todo = facts.todo.filter((i) => TRACK_OF_TODO[i.key] === key);
+    return { key, light: todo[0] ? lightOf[todo[0].state] : settled[key] ? 'DONE' : 'LATER', todo };
+  });
+}
+
 /** The automatic e-mails to the customer, in the order they go out. */
 export const NOTICE_KINDS = ['WELCOME', 'SCHEDULE', 'JOB_DONE', 'INVOICE'] as const;
 export type NoticeKind = (typeof NOTICE_KINDS)[number];

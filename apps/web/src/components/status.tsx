@@ -53,34 +53,42 @@ export function StatusCell({ status, extra }: { status: OrderStatus; extra?: Rea
   );
 }
 
-/** The milestones of an order as a line, with the day each was reached, and under it where the order stands now. */
+/**
+ * The milestones of an order as a line of evenly spaced steps, each with the day it was reached,
+ * and under the line where the order stands now and whose move it is.
+ */
 export function MilestoneLine({ status, milestones }: { status: OrderStatus; milestones: MilestoneStep[] }) {
+  const late = statusTone(status) === 'red';
   return (
-    <div className="space-y-2.5">
-      <ol className="flex flex-wrap items-center gap-y-2 text-xs" aria-label={t('Order progress')}>
-        {milestones.map((step, i) => {
-          const done = step.state === 'DONE';
-          const here = step.state === 'NEXT';
-          return (
-            <li key={step.key} className="flex items-center" aria-current={here ? 'step' : undefined}>
-              <span
-                className={cx(
-                  'flex items-center gap-1.5 rounded-full px-2.5 py-1 font-medium',
-                  here && (statusTone(status) === 'red' ? 'bg-red-600 text-white shadow-button' : 'bg-brand-600 text-white shadow-button'),
-                  done && 'bg-brand-50 text-brand-700',
-                  !here && !done && 'text-slate-400 ring-1 ring-slate-200 ring-inset',
-                )}
-              >
-                {done ? <Check aria-hidden className="size-3" strokeWidth={2.5} /> : here ? <span aria-hidden className="size-1.5 rounded-full bg-sun-400" /> : <span aria-hidden className="tabular-nums opacity-70">{i + 1}</span>}
-                {t(step.label)}
-                {done && step.at && <span className="font-normal opacity-75">{fmtDate(step.at)}</span>}
-              </span>
-              {i < milestones.length - 1 && <span aria-hidden className={cx('mx-1 h-px w-3 sm:w-5', done ? 'bg-brand-300' : 'bg-slate-200')} />}
-            </li>
-          );
-        })}
-      </ol>
-      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+    <div>
+      <div className="overflow-x-auto">
+        <ol className="flex min-w-[36rem] px-1 pt-1" aria-label={t('Order progress')}>
+          {milestones.map((step, i) => {
+            const done = step.state === 'DONE';
+            const here = step.state === 'NEXT';
+            return (
+              <li key={step.key} className="relative flex min-w-0 flex-1 flex-col items-center text-center" aria-current={here ? 'step' : undefined}>
+                {/* The stretch from the step before: drawn through once this step is reached. */}
+                {i > 0 && <span aria-hidden className={cx('absolute top-3 right-1/2 -left-1/2 h-0.5 -translate-y-1/2', done || here ? (here && late ? 'bg-red-500' : 'bg-brand-500') : 'bg-slate-200')} />}
+                <span
+                  className={cx(
+                    // Above the stretch that starts behind it and leads on to the next step.
+                    'relative z-10 flex size-6 items-center justify-center rounded-full text-[11px] font-semibold tabular-nums',
+                    done && 'bg-brand-600 text-white',
+                    here && (late ? 'bg-surface ring-2 ring-red-600 ring-inset' : 'bg-surface ring-2 ring-brand-600 ring-inset'),
+                    !done && !here && 'bg-surface text-slate-400 ring-1 ring-slate-300 ring-inset',
+                  )}
+                >
+                  {done ? <Check aria-hidden className="size-3.5" strokeWidth={3} /> : here ? <span aria-hidden className={cx('size-2 rounded-full', late ? 'bg-red-600' : 'bg-brand-600')} /> : <span aria-hidden>{i + 1}</span>}
+                </span>
+                <span className={cx('mt-1.5 max-w-full truncate px-1 text-xs font-medium', here ? (late ? 'text-red-700' : 'text-brand-700') : done ? 'text-slate-800' : 'text-slate-400')}>{t(step.label)}</span>
+                {done && step.at && <span className="max-w-full truncate px-1 text-[11px] leading-snug text-slate-400">{fmtDate(step.at)}</span>}
+              </li>
+            );
+          })}
+        </ol>
+      </div>
+      <p className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-slate-100 pt-3 text-sm">
         <span className="text-slate-500">{t('Now:')}</span>
         <StatusChip status={status} />
         {status.detail && <span className={status.late ? 'font-medium text-red-600' : 'text-slate-700'}>{retell(status.detail)}</span>}

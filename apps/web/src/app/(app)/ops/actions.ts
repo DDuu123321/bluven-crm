@@ -114,16 +114,19 @@ export async function undoAcceptanceAction(orderId: string): Promise<ActionResul
 export async function updateOpsJobAction(orderId: string, formData: FormData): Promise<ActionResult> {
   if (!validArgs(orderId, formData)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
+    // Each window sends its own fields: what a form does not have stays as it is on record.
+    const text = (name: string) => (formData.has(name) ? str(formData, name) : undefined);
+    const day = (name: string) => (formData.has(name) ? dateOnly(formData, name) : undefined);
     await updateOpsJob(ctx, {
       orderId,
-      caStatus: str(formData, 'caStatus'),
-      caReference: str(formData, 'caReference'),
-      stcPlatform: str(formData, 'stcPlatform'),
-      stcReference: str(formData, 'stcReference'),
-      installerId: str(formData, 'installerId'),
-      installDate: dateOnly(formData, 'installDate'),
-      deliveryMode: str(formData, 'deliveryMode'),
-      deliveryEta: dateOnly(formData, 'deliveryEta'),
+      caStatus: text('caStatus'),
+      caReference: text('caReference'),
+      stcPlatform: text('stcPlatform'),
+      stcReference: text('stcReference'),
+      installerId: text('installerId'),
+      installDate: day('installDate'),
+      deliveryMode: text('deliveryMode'),
+      deliveryEta: day('deliveryEta'),
     });
     return { message: 'Saved.' };
   });

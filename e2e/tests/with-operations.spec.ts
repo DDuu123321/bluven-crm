@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { E2E } from '../env';
-import { expectSaid, expectStage, readMailboxes, runScript, sentByCrm, shot, signIn, writeMessage } from './helpers';
+import { expectSaid, expectStage, jobLine, readMailboxes, runScript, sentByCrm, shot, signIn, writeMessage } from './helpers';
 
 // What operations does with the customer while an order is theirs: the welcome a customer gets
 // can differ by state, operations connect a mailbox of their own, write from the order and read
@@ -156,8 +156,11 @@ test('the customer’s answer arrives on the order, and operations answer it fro
 test('accepting the order wrote the job’s list from the quote, and operations check it', async ({ browser }) => {
   const { context, page } = await signIn(browser, 'ops');
   await page.goto(orderUrl);
-  await expect(page.getByLabel('Installer')).toBeDisabled();
-  await page.locator('#todo').getByRole('link', { name: 'Check the list against the quote' }).click();
+  // Until the list is checked nobody is booked: the line of the installation says so, and has no button yet.
+  await expect(jobLine(page, 'install').getByText('Booked once the goods are here')).toBeVisible();
+  await expect(jobLine(page, 'install').getByRole('button')).toHaveCount(0);
+  await expect(jobLine(page, 'goods').getByText('Check the list against the quote')).toBeVisible();
+  await jobLine(page, 'goods').getByRole('link', { name: 'Goods & cost' }).click();
 
   // The list is what the quote lists, to be checked before anything is ordered or booked.
   const list = page.locator('section').filter({ has: page.getByRole('heading', { name: 'What the customer bought', exact: true }) });

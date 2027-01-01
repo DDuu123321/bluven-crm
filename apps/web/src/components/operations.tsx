@@ -351,7 +351,7 @@ export function AfterInstallation({ view, extra }: { view: OperationsView; extra
             t('No rebate on this job')
           ) : rebate.appliedAt ? (
             <span key="r" className="flex flex-wrap items-center gap-2">
-              {[t('Applied for on {date}', { date: fmtDate(rebate.appliedAt) }), rebate.amountCents !== null ? formatCents(rebate.amountCents) : null, rebate.method ? t(REBATE_METHOD_LABEL[rebate.method].toLowerCase()) : null].filter(Boolean).join(' · ')}
+              {[t('Applied for on {date}', { date: fmtDate(rebate.appliedAt) }), rebate.amountCents !== null ? formatCents(rebate.amountCents) : null, rebate.method ? t(REBATE_METHOD_LABEL[rebate.method]).toLowerCase() : null].filter(Boolean).join(' · ')}
               {rebate.receivedAt ? <Badge tone="green">{t('Received {date}', { date: fmtDate(rebate.receivedAt) })}</Badge> : <Badge>{t('Not received yet')}</Badge>}
             </span>
           ) : (

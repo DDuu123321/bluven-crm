@@ -1,11 +1,12 @@
 import { notFound } from 'next/navigation';
-import { can, getOrderStanding, getOrderTimeline, isManager, isWithOperations, orderNews, type Ctx } from '@bluven/core';
+import { MapPin, Phone, Send, Sun, UserRound } from 'lucide-react';
+import { can, formatKw, formatKwh, getOrderStanding, getOrderTimeline, isManager, isWithOperations, orderNews, type Ctx } from '@bluven/core';
 import { t } from '#i18n';
 import { ActionButton } from '@/components/client';
 import { NewsAlert } from '@/components/customer-news';
 import { MilestoneLine, StatusChip } from '@/components/status';
 import { Timeline } from '@/components/timeline';
-import { Alert, Card, CardHeader, PageHeader, Tabs } from '@/components/ui';
+import { Alert, Card, CardHeader, RecordHeader, Tabs } from '@/components/ui';
 import { fmtDateTime } from '@/lib/fmt';
 import { one } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
@@ -41,25 +42,29 @@ export default async function OpsOrderPage({ params, searchParams }: { params: P
   // What the customer sent that this person was told about and has not looked at. Being here is looking at it.
   const [newsOf, standing] = await Promise.all([orderNews(ctx, [order.id]), getOrderStanding(ctx, order.id)]);
   const news = newsOf.get(order.id);
+  // What was sold, in a few words: the size of the system and of its battery.
+  const sold = snap.quote ? [formatKw(snap.quote.dcWatts), snap.quote.storageWh ? t('{power} battery', { power: formatKwh(snap.quote.storageWh) }) : ''].filter(Boolean).join(' + ') : '';
 
   return (
     <>
-      <PageHeader
+      <RecordHeader
         back={{ href: arranging ? '/ops?tab=jobs' : installed ? '/ops?tab=installed' : order.stage === 'COMPLETED' ? '/ops?tab=closed' : '/ops', label: t('Operations') }}
-        title={
-          <span className="flex flex-wrap items-center gap-3">
-            {snap.customer.name}
-            <span className="text-sm font-normal text-slate-500">{order.orderNo}</span>
-            <StatusChip status={standing.status} />
-          </span>
-        }
-        description={[snap.property.address, ...snap.customer.phones, t('Salesperson: {name}', { name: snap.owner?.name ?? t('unassigned') }), ...(pending ? [t('Submission {version}, pushed {date}', { version: latest.version, date: fmtDateTime(latest.pushedAt) })] : [])].join(' · ')}
+        title={snap.customer.name}
+        code={order.orderNo}
+        status={<StatusChip status={standing.status} />}
+        facts={[
+          { icon: <MapPin />, label: t('Address'), text: snap.property.address },
+          ...(snap.customer.phones.length > 0 ? [{ icon: <Phone />, label: t('Phone'), text: snap.customer.phones.join(t(', ')) }] : []),
+          { icon: <UserRound />, label: t('Salesperson'), named: true, text: t('Salesperson: {name}', { name: snap.owner?.name ?? t('unassigned') }) },
+          ...(sold ? [{ icon: <Sun />, label: t('System|solar'), text: sold }] : []),
+          ...(pending ? [{ icon: <Send />, label: t('Submission'), named: true, text: t('Submission {version}, pushed {date}', { version: latest.version, date: fmtDateTime(latest.pushedAt) }) }] : []),
+        ]}
         actions={<Decisions o={o} />}
       />
 
       <div className="mb-4 space-y-2">
         {/* The same line the salesperson reads on their page of the order: how far it is, and whose move it is. */}
-        <Card className="px-4 py-3">
+        <Card className="px-5 py-4">
           <MilestoneLine status={standing.status} milestones={standing.milestones} />
         </Card>
         <NewsAlert news={news} mailHref={tab === 'email' ? undefined : `${base}?tab=email#mail`} />

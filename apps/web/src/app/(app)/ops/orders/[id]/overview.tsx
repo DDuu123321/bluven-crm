@@ -3,52 +3,45 @@ import { t } from '#i18n';
 import { ActionForm, FieldError, FormMessage, SubmitButton } from '@/components/client';
 import { OpsNotes } from '@/components/operations';
 import { RequestsCard } from '@/components/requests';
-import { Card, CardBody, CardHeader, Label, Textarea } from '@/components/ui';
+import { Card, CardBody, CardHeader, Label, Textarea, cx } from '@/components/ui';
 import { fmtDateTime, sentences } from '@/lib/fmt';
 import { addOpsNoteAction } from '../../actions';
-import { AfterCard } from './after';
 import { OpsBrief, SalesNotesCard, SoldCard } from './customer';
-import { JobCard } from './job';
 import type { OpsOrder } from './order';
 import { QuoteToAccept, quoteReaderFor } from './quote';
-import { TodoCard } from './todo';
+import { JobRecordCard, TracksCard } from './tracks';
 
 /**
- * The first section. Before the order is accepted: what the decision is made by. After that: what
- * there is to do now, and the job itself.
+ * The first section. Before the order is accepted: what the decision is made by. After that: the
+ * job as its lines, each with what is to do on it, and beside them what was written about it.
  */
 export async function OverviewTab({ o, base }: { o: OpsOrder; base: string }) {
   const { ctx, order, latest, view, active, pending, deciding } = o;
   // Before they accept, what the quote lists. The assistant reads it soon after the push, and again when asked.
   const [quote, reader, listStands] = pending ? await Promise.all([latestQuoteReading(ctx.db, order.id), quoteReaderFor(ctx, order.id), acceptedBefore(ctx.db, latest.id)]) : [null, undefined, false];
   const requests = await requestsOf(ctx, { orderId: order.id });
-  // On a closed job the line above the sections says when.
+  // The job is the reader's to arrange while the order is with operations. Otherwise it is there to read.
+  const theirs = !!view && active && latest.decision === 'ACCEPTED' && view.tracks.length > 0;
   const accepted = latest.decidedBy ? t('Accepted {date} by {name}.', { date: fmtDateTime(latest.decidedAt), name: latest.decidedBy.name }) : t('Accepted {date}.', { date: fmtDateTime(latest.decidedAt) });
   return (
-    <>
-      {view && active && latest.decision === 'ACCEPTED' && (order.stage !== 'COMPLETED' || view.todo.length > 0) && (
-        <TodoCard view={view} base={base} description={order.stage === 'COMPLETED' ? undefined : sentences(accepted, order.stage === 'IN_PROGRESS' ? '' : t('The job was done {date}.', { date: fmtDateTime(order.jobDoneAt) }))} />
-      )}
-      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-        <div className="space-y-4">
-          {pending && (quote || reader) && <QuoteToAccept reading={quote} reader={reader} hasList={!!view && view.supply.lines.length > 0} listStands={listStands} />}
-          {deciding && <SoldCard o={o} />}
-          {/* After the installation, what follows it comes before what was arranged for it. */}
-          {view?.jobDoneAt && <AfterCard o={o} view={view} />}
-          {view && <JobCard o={o} view={view} />}
-        </div>
-        <div className="space-y-4">
-          {deciding && (
-            <>
-              <OpsBrief o={o} />
-              <SalesNotesCard o={o} />
-            </>
-          )}
-          {requests.length > 0 && <RequestsCard requests={requests} />}
-          {view && <NotesCard o={o} view={view} />}
-        </div>
+    <div className={cx('grid grid-cols-1 items-start gap-4', deciding ? 'lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]' : 'xl:grid-cols-[minmax(0,5fr)_minmax(0,2fr)]')}>
+      <div className="min-w-0 space-y-4">
+        {pending && (quote || reader) && <QuoteToAccept reading={quote} reader={reader} hasList={!!view && view.supply.lines.length > 0} listStands={listStands} />}
+        {deciding && <SoldCard o={o} />}
+        {view && theirs && <TracksCard o={o} view={view} base={base} description={sentences(accepted, order.stage === 'IN_PROGRESS' ? '' : t('The job was done {date}.', { date: fmtDateTime(order.jobDoneAt) }))} />}
+        {view && !theirs && <JobRecordCard view={view} />}
       </div>
-    </>
+      <div className="min-w-0 space-y-4">
+        {deciding && (
+          <>
+            <OpsBrief o={o} />
+            <SalesNotesCard o={o} />
+          </>
+        )}
+        {requests.length > 0 && <RequestsCard requests={requests} />}
+        {view && <NotesCard o={o} view={view} />}
+      </div>
+    </div>
   );
 }
 

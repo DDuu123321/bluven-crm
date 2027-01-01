@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_IDLE_THRESHOLDS,
+  OPS_TODO_KEYS,
   ORDER_STAGES,
   STAGE_HINT,
   STAGE_LABEL,
+  TRACK_OF_TODO,
   addWorkingDays,
   canCancel,
   canHold,
@@ -14,6 +16,7 @@ import {
   isActiveOrder,
   isOpenOrder,
   isSalesEditableStage,
+  jobTracks,
   opsItems,
   opsTodo,
   stageStepIndex,
@@ -364,6 +367,83 @@ describe('what operations has to do now', () => {
     expect(says({ ...done, stage: 'COMPLETED', notSent: ['JOB_DONE'] })).not.toContain('URGENT notice');
     // The invoice is for finance to send again.
     expect(says({ ...done, notSent: ['INVOICE'] })).not.toContain('URGENT notice');
+  });
+
+  describe('the same job as lines with a light each', () => {
+    /** The lights in the order of the lines: goods, approval, platform, delivery, installation, rebate, certificate, balance. */
+    const lights = (f: Partial<OpsTodoFacts>) => {
+      const all = { ...facts, ...f };
+      return jobTracks({ stage: all.stage, items: opsItems({ ...all.job, closed: all.stage === 'IN_PROGRESS' ? null : 'DONE' }), todo: opsTodo(all), rebate: all.rebate, certificateOnFile: all.balance.certificateOnFile }).map((t) => t.light);
+    };
+
+    it('has every line of the job whatever the job is at, in the order the things to do are asked in', () => {
+      for (const stage of ['IN_PROGRESS', 'INSTALLED', 'COMPLETED'] as const) {
+        expect(jobTracks({ stage, items: opsItems(job), todo: opsTodo({ ...facts, stage }), rebate: facts.rebate, certificateOnFile: false }).map((t) => t.key)).toEqual(['goods', 'ca', 'stc', 'delivery', 'install', 'rebate', 'certificate', 'balance']);
+      }
+      // Every thing to do has its line, except the e-mail that did not go out: that one is about the customer.
+      expect(OPS_TODO_KEYS.filter((k) => TRACK_OF_TODO[k] === null)).toEqual(['notice']);
+      // Read line by line, what is to do now comes in the order of the list. So the first line with something
+      // to do is the first thing the workbench names for the job, before the installation and after it.
+      const inLines = (f: Partial<OpsTodoFacts>) => {
+        const all = { ...facts, ...f };
+        const todo = opsTodo(all);
+        const lines = jobTracks({ stage: all.stage, items: opsItems(all.job), todo, rebate: all.rebate, certificateOnFile: all.balance.certificateOnFile });
+        return { lines: lines.flatMap((t) => t.todo.filter((i) => i.state === 'NOW').map((i) => i.key)), list: todo.filter((i) => i.state === 'NOW').map((i) => i.key) };
+      };
+      const before = inLines({});
+      expect(before.list).toEqual(['purchase', 'ca', 'stc', 'delivery']);
+      expect(before.lines).toEqual(before.list);
+      const booking = inLines({ job: { ...job, supply: goods({ ordered: 10, arrived: 10 }) } });
+      expect(booking.list).toEqual(['ca', 'stc', 'delivery', 'installer', 'installDate']);
+      expect(booking.lines).toEqual(booking.list);
+      const after = inLines({ stage: 'INSTALLED', job: { ...job, installerName: '' } });
+      expect(after.list).toEqual(['ca', 'stc', 'installer', 'rebate', 'certificate']);
+      expect(after.lines).toEqual(after.list);
+    });
+
+    it('is amber where there is something to do, blue where somebody else is waited for, and grey where it is not the line’s turn', () => {
+      // A new job: the goods, the approval, the platform and the delivery are to do; the installation waits for the goods.
+      expect(lights({})).toEqual(['NOW', 'NOW', 'NOW', 'NOW', 'WAITING', 'LATER', 'LATER', 'LATER']);
+      expect(lights({ job: { ...job, caStatus: 'APPLIED', stcPlatform: 'formbay', deliveryMode: 'PICKUP', supply: goods({ ordered: 10 }) } })).toEqual(['WAITING', 'WAITING', 'DONE', 'DONE', 'WAITING', 'LATER', 'LATER', 'LATER']);
+      // Everything is here: the installation is to be booked.
+      expect(lights({ job: { ...settled, installerName: '', installDate: null, installDateConfirmed: false } })).toEqual(['DONE', 'DONE', 'DONE', 'DONE', 'NOW', 'LATER', 'LATER', 'LATER']);
+      // Booked, and the customer is being asked by e-mail: their answer is waited for.
+      expect(lights({ job: { ...settled, installDateConfirmed: false }, datesEmail: 'SENT' })).toEqual(['DONE', 'DONE', 'DONE', 'DONE', 'WAITING', 'LATER', 'LATER', 'LATER']);
+      // Booked and agreed, before the day: the line is settled for now.
+      expect(lights({ job: settled })).toEqual(['DONE', 'DONE', 'DONE', 'DONE', 'DONE', 'LATER', 'LATER', 'LATER']);
+    });
+
+    it('turns red where something is overdue, and shows the most pressing thing of a line', () => {
+      // On the day a date nobody confirmed is urgent, and so is the line, though marking the job as done is only due.
+      const onTheDay = { job: { ...settled, installDateConfirmed: false }, today: day('2027-01-12') };
+      expect(lights(onTheDay)[4]).toBe('LATE');
+      expect(jobTracks({ stage: 'IN_PROGRESS', items: opsItems(onTheDay.job), todo: opsTodo({ ...facts, ...onTheDay }), rebate: facts.rebate, certificateOnFile: false })[4]!.todo.map((i) => i.key)).toEqual(['confirmDate', 'jobDone']);
+      expect(lights({ job: settled, today: day('2027-01-12') })[4]).toBe('NOW');
+      expect(lights({ job: settled, today: day('2027-01-13') })[4]).toBe('LATE');
+    });
+
+    it('goes on with the rebate, the certificate and the balance once the job is installed', () => {
+      const after = { stage: 'INSTALLED', job: settled, today: day('2027-01-13') } as const;
+      const rebate = { ...facts.rebate, dueOn: day('2027-01-14') };
+      expect(lights({ ...after, rebate })).toEqual(['DONE', 'DONE', 'DONE', 'DONE', 'DONE', 'NOW', 'NOW', 'WAITING']);
+      expect(lights({ ...after, rebate, today: day('2027-01-14') })[5]).toBe('LATE');
+      // A job without a rebate has nothing on that line, and it is not shown as done either.
+      expect(lights({ ...after, rebate: { ...rebate, applies: false } })[5]).toBe('LATER');
+      const asked = { ...facts.balance, certificateOnFile: true, dueOn: day('2027-01-20') };
+      expect(lights({ ...after, rebate: { ...rebate, applied: true }, balance: asked })).toEqual(['DONE', 'DONE', 'DONE', 'DONE', 'DONE', 'WAITING', 'DONE', 'WAITING']);
+      expect(lights({ ...after, rebate: { ...rebate, applied: true, received: true }, balance: { ...asked, paidSaid: true } })).toEqual(['DONE', 'DONE', 'DONE', 'DONE', 'DONE', 'DONE', 'DONE', 'LATE']);
+      // What nobody recorded before the installation: the approval and the platform stay to do, the delivery is history.
+      expect(lights({ ...after, job: { ...settled, caStatus: 'TODO', stcPlatform: null, deliveryMode: null }, rebate }).slice(0, 5)).toEqual(['DONE', 'NOW', 'NOW', 'LATER', 'DONE']);
+    });
+
+    it('keeps what a closed job still owes alight, and the balance green', () => {
+      const closed = { stage: 'COMPLETED', job: settled, today: day('2027-02-01') } as const;
+      const paid = { ...facts.balance, certificateOnFile: true };
+      expect(lights({ ...closed, rebate: { ...facts.rebate, applied: true, received: true }, balance: paid })).toEqual(['DONE', 'DONE', 'DONE', 'DONE', 'DONE', 'DONE', 'DONE', 'DONE']);
+      expect(lights({ ...closed, rebate: { ...facts.rebate, applied: true }, balance: facts.balance })).toEqual(['DONE', 'DONE', 'DONE', 'DONE', 'DONE', 'WAITING', 'NOW', 'DONE']);
+      // Nobody noted who did the installation: that is still asked for.
+      expect(lights({ ...closed, job: { ...settled, installerName: '' }, rebate: { ...facts.rebate, applies: false }, balance: paid })).toEqual(['DONE', 'DONE', 'DONE', 'DONE', 'NOW', 'LATER', 'DONE', 'DONE']);
+    });
   });
 });
 

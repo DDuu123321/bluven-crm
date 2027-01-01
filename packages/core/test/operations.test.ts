@@ -119,7 +119,7 @@ describe('after a job is done', () => {
     at('2026-11-24T23:00:00Z');
     expect(await remind()).toEqual({ rebateReminders: 0, balanceReminders: 1, balancesToSales: 0 });
     expect(await db.notification.findFirstOrThrow({ where: { userId: w.fin.id, type: 'ops.balance_due' } })).toMatchObject({ title: 'BLV-2026-00001: the balance falls due on 26 Nov 2026', href: '/finance?tab=final' });
-    expect(await db.notification.findFirstOrThrow({ where: { userId: w.ops.id, type: 'ops.balance_due' } })).toMatchObject({ href: `/ops/orders/${orderId}#after` });
+    expect(await db.notification.findFirstOrThrow({ where: { userId: w.ops.id, type: 'ops.balance_due' } })).toMatchObject({ href: `/ops/orders/${orderId}#job-item-balance` });
     expect(await count(w.sam.id, 'ops.balance_due')).toBe(0);
     expect(await remind()).toEqual({ rebateReminders: 0, balanceReminders: 0, balancesToSales: 0 });
 
@@ -431,6 +431,51 @@ describe('the list of electricians', () => {
     await updateInstaller(ops, { installerId: sue.id, name: 'Sue Sparks', isActive: true });
     await expect(updateInstaller(ops, { installerId: sue.id, name: 'JOE VOLT', isActive: true })).rejects.toMatchObject({ fieldErrors: { name: expect.any(String) } });
     expect(await db.auditLog.count({ where: { action: { startsWith: 'installer.' } } })).toBe(4);
+  });
+});
+
+describe('the record of a job', () => {
+  it('is saved line by line: what a save does not send stays as it is on record', async () => {
+    const ops = as(w.ops, w.clock);
+    const { orderId } = await orderAt(w, 'ACCEPTED');
+    await goodsFromStock(orderId);
+    const view = async () => (await getOperationsView(ops, orderId))!;
+    const lights = async () => (await view()).tracks.map((t) => `${t.key} ${t.light}`);
+    const written = () => db.activity.count({ where: { orderId, summary: 'Operations updated the job' } });
+    expect(await lights()).toEqual(['goods DONE', 'ca NOW', 'stc NOW', 'delivery NOW', 'install NOW', 'rebate LATER', 'certificate LATER', 'balance LATER']);
+
+    // Each line is saved from its own window, with its own fields.
+    await updateOpsJob(ops, { orderId, caStatus: 'APPLIED', caReference: 'AUS-1' });
+    await updateOpsJob(ops, { orderId, stcPlatform: 'formbay', stcReference: 'FB-9' });
+    await updateOpsJob(ops, { orderId, deliveryMode: 'DELIVERY', deliveryEta: parseDateOnly('2026-12-10') });
+    await updateOpsJob(ops, { orderId, installerId: joe });
+    await updateOpsJob(ops, { orderId, installDate: parseDateOnly('2026-12-12') });
+    expect((await view()).job).toMatchObject({ caStatus: 'APPLIED', caReference: 'AUS-1', stcPlatform: 'formbay', stcReference: 'FB-9', deliveryMode: 'DELIVERY', deliveryEta: parseDateOnly('2026-12-10'), installerId: joe, installDate: parseDateOnly('2026-12-12') });
+    expect(await lights()).toEqual(['goods DONE', 'ca WAITING', 'stc DONE', 'delivery DONE', 'install NOW', 'rebate LATER', 'certificate LATER', 'balance LATER']);
+    expect(await written()).toBe(5);
+    // The timeline names the line that changed, and no other.
+    await updateOpsJob(ops, { orderId, caStatus: 'APPROVED' });
+    expect((await db.activity.findFirstOrThrow({ where: { orderId, summary: 'Operations updated the job' }, orderBy: { id: 'desc' } })).body).toBe('Connection approval: Approved (AUS-1)');
+
+    // A save that sends nothing, or what is on record already, changes nothing and writes nothing down.
+    await updateOpsJob(ops, { orderId });
+    await updateOpsJob(ops, { orderId, stcPlatform: 'formbay' });
+    expect(await written()).toBe(6);
+    // A job number goes with its platform, and a day of arrival with a delivery.
+    await updateOpsJob(ops, { orderId, stcPlatform: '' });
+    await updateOpsJob(ops, { orderId, deliveryMode: 'PICKUP' });
+    expect((await view()).job).toMatchObject({ stcPlatform: null, stcReference: '', deliveryMode: 'PICKUP', deliveryEta: null, caStatus: 'APPROVED', caReference: 'AUS-1', installerId: joe });
+    // What is sent is checked as before.
+    await expect(updateOpsJob(ops, { orderId, caStatus: 'MAYBE' })).rejects.toMatchObject({ fieldErrors: { caStatus: expect.any(String) } });
+    await expect(updateOpsJob(ops, { orderId, stcReference: 'x'.repeat(101) })).rejects.toMatchObject({ fieldErrors: { stcReference: expect.any(String) } });
+
+    // The customer agrees, and the line of the installation is settled until its day.
+    await confirmInstallDate(ops, { orderId, confirmed: true });
+    expect((await lights())[4]).toBe('install DONE');
+    // A day that moves is to be agreed again, whichever window moved it.
+    await updateOpsJob(ops, { orderId, installDate: parseDateOnly('2026-12-14') });
+    expect((await view()).installDateConfirmedAt).toBeNull();
+    expect((await lights())[4]).toBe('install NOW');
   });
 });
 

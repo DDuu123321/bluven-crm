@@ -103,8 +103,8 @@ test('an order tells its story in Chinese, and leaves the customer’s words and
   await page.getByRole('row').filter({ hasText: 'Ava Assist' }).getByRole('link', { name: '打开' }).click();
   await expect(page.getByRole('heading', { name: 'Ava Assist' })).toBeVisible();
   expect(await english(page)).toEqual([]);
-  // What there is to do comes from the services, in English.
-  await expect(page.locator('#todo').getByRole('link', { name: '申请并网' })).toBeVisible();
+  // What there is to do on a line comes from the services, in English.
+  await expect(page.locator('#job-item-ca').getByText('申请并网', { exact: true })).toBeVisible();
   await shot(page, '28-chinese-order');
 
   const section = async (name: string) => {

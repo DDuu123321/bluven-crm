@@ -114,6 +114,66 @@ export function PageHeader({ title, description, actions, back }: { title: React
   );
 }
 
+/**
+ * The top of a record's page, the same for every kind of record: what it is called, its number
+ * and where it stands; under that a few facts that say which one it is; and to the right the one
+ * step that moves it on, with the rarer steps behind a menu.
+ */
+export function RecordHeader({
+  back,
+  title,
+  code,
+  status,
+  facts,
+  actions,
+}: {
+  back?: { href: string; label: string };
+  title: ReactNode;
+  /** The record's number. */
+  code?: string;
+  /** Where it stands, as a chip. */
+  status?: ReactNode;
+  /**
+   * What says which record this is: where, who, what. Each with a small picture and, for whoever
+   * cannot see it, its name, unless the text names itself ("Salesperson: …").
+   */
+  facts?: { icon: ReactNode; label: string; text: ReactNode; named?: boolean }[];
+  actions?: ReactNode;
+}) {
+  return (
+    <header className="mb-5">
+      {back && (
+        <Link href={back.href} className="mb-2 inline-block text-xs font-medium text-slate-500 transition-colors hover:text-slate-900">
+          ← {back.label}
+        </Link>
+      )}
+      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 md:flex-nowrap">
+        <div className="min-w-0 flex-1">
+          <h1 className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[26px] leading-tight font-semibold tracking-[-0.02em] text-slate-900">
+            {title}
+            {code && <span className="text-sm font-normal tracking-normal text-slate-500 tabular-nums">{code}</span>}
+            {status}
+          </h1>
+          {facts && facts.length > 0 && (
+            <ul className="mt-2.5 flex flex-wrap gap-x-5 gap-y-1.5 text-sm text-slate-600">
+              {facts.map((f) => (
+                <li key={f.label} className="flex min-w-0 items-center gap-1.5" title={f.label}>
+                  <span aria-hidden className="shrink-0 text-slate-400 [&>svg]:size-4">
+                    {f.icon}
+                  </span>
+                  {!f.named && <span className="sr-only">{f.label}: </span>}
+                  <span className="min-w-0">{f.text}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
+      </div>
+    </header>
+  );
+}
+
 export function Card({ children, className, id }: { children: ReactNode; className?: string; id?: string }) {
   return (
     <section id={id} className={cx('scroll-mt-20 rounded-xl border border-slate-200/80 bg-surface shadow-card', className)}>

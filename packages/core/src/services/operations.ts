@@ -21,6 +21,7 @@ import {
   fullName,
   installKinds,
   isWithOperations,
+  jobTracks,
   opsItems,
   opsTodo,
   overBooked,
@@ -29,6 +30,7 @@ import {
   supplyState,
   todayDateOnly,
   workingDaysBetween,
+  type JobTrack,
   type OpsItem,
   type OverBooked,
   type JobOver,
@@ -86,19 +88,24 @@ export async function lockForOperations(tx: Tx, orderId: string, stages: OrderSt
 // The record of what has been arranged
 // ---------------------------------------------------------------------------
 
+/**
+ * What operations records about a job. Every field can be left out: what is left out stays as
+ * it is on record. So the approval, the platform, the delivery and the booking are each saved
+ * from their own place, and two people who change different things at once both keep theirs.
+ */
 export interface OpsJobInput {
   orderId: string;
-  caStatus: string;
-  caReference: string;
+  caStatus?: string;
+  caReference?: string;
   /** Empty: not assigned yet. */
-  stcPlatform: string;
-  stcReference: string;
+  stcPlatform?: string;
+  stcReference?: string;
   /** An electrician from the list. Empty: nobody chosen yet. */
-  installerId: string;
-  installDate: Date | null;
+  installerId?: string;
+  installDate?: Date | null;
   /** Empty: not arranged yet. */
-  deliveryMode: string;
-  deliveryEta: Date | null;
+  deliveryMode?: string;
+  deliveryEta?: Date | null;
 }
 
 const JOB_FIELDS = ['caStatus', 'caReference', 'stcPlatform', 'stcReference', 'installerId', 'installDate', 'deliveryMode', 'deliveryEta'] as const;
@@ -138,38 +145,49 @@ const waitField = (supply: JobSupply | null, then: string): string => (listFirst
 
 /**
  * Saves what operations has arranged for the job. The items stand side by side and saving
- * changes only what is different, with one order among them: the electrician and the
- * installation date wait until everything the job needs has arrived. A date that moves has to
- * be agreed with the customer again.
+ * changes only what was sent and is different, with one order among them: the electrician and
+ * the installation date wait until everything the job needs has arrived. A date that moves has
+ * to be agreed with the customer again.
  */
 export async function updateOpsJob(ctx: Ctx, input: OpsJobInput): Promise<void> {
   const actor = requireOps(ctx);
   const errors = new FieldErrors();
   const oneOf = <T extends string>(list: readonly T[], value: string): T | null => ((list as readonly string[]).includes(value) ? (value as T) : null);
-  const caStatus = oneOf(CA_STATUSES, input.caStatus);
-  if (!caStatus) errors.add('caStatus', 'Choose how the connection approval stands.');
-  const stcPlatform = input.stcPlatform ? oneOf(STC_PLATFORMS, input.stcPlatform) : null;
-  if (input.stcPlatform && !stcPlatform) errors.add('stcPlatform', 'Choose a platform.');
-  const deliveryMode = input.deliveryMode ? oneOf(DELIVERY_MODES, input.deliveryMode) : null;
-  if (input.deliveryMode && !deliveryMode) errors.add('deliveryMode', 'Choose how the equipment gets to the site.');
   const short = (field: string, value: string, max: number): string => {
     const text = value.trim();
     if (text.length > max) errors.add(field, `Use at most ${max} characters.`);
     return text;
   };
-  const next: JobFields = {
-    caStatus: caStatus ?? 'TODO',
-    caReference: short('caReference', input.caReference, 100),
-    stcPlatform,
-    stcReference: stcPlatform ? short('stcReference', input.stcReference, 100) : '',
-    installerId: input.installerId || null,
-    installDate: input.installDate,
-    deliveryMode,
-    // A day of arrival only means something for a delivery.
-    deliveryEta: deliveryMode === 'DELIVERY' ? input.deliveryEta : null,
-  };
+  // Only what was sent is looked at, and only that is changed.
+  const sent: Partial<JobFields> = {};
+  if (input.caStatus !== undefined) {
+    const caStatus = oneOf(CA_STATUSES, input.caStatus);
+    if (!caStatus) errors.add('caStatus', 'Choose how the connection approval stands.');
+    sent.caStatus = caStatus ?? 'TODO';
+  }
+  if (input.caReference !== undefined) sent.caReference = short('caReference', input.caReference, 100);
+  if (input.stcPlatform !== undefined) {
+    const stcPlatform = input.stcPlatform ? oneOf(STC_PLATFORMS, input.stcPlatform) : null;
+    if (input.stcPlatform && !stcPlatform) errors.add('stcPlatform', 'Choose a platform.');
+    sent.stcPlatform = stcPlatform;
+  }
+  if (input.stcReference !== undefined) sent.stcReference = short('stcReference', input.stcReference, 100);
+  if (input.installerId !== undefined) sent.installerId = input.installerId || null;
+  if (input.installDate !== undefined) sent.installDate = input.installDate;
+  if (input.deliveryMode !== undefined) {
+    const deliveryMode = input.deliveryMode ? oneOf(DELIVERY_MODES, input.deliveryMode) : null;
+    if (input.deliveryMode && !deliveryMode) errors.add('deliveryMode', 'Choose how the equipment gets to the site.');
+    sent.deliveryMode = deliveryMode;
+  }
+  if (input.deliveryEta !== undefined) sent.deliveryEta = input.deliveryEta;
   errors.throwIfAny();
-  await inTx(ctx.db, (tx) => saveJobFields(tx, ctx, actor, input.orderId, () => next));
+  await inTx(ctx.db, (tx) =>
+    saveJobFields(tx, ctx, actor, input.orderId, (before) => {
+      const next = { ...before, ...sent };
+      // A job number belongs to its platform, and a day of arrival only means something for a delivery.
+      return { ...next, stcReference: next.stcPlatform ? next.stcReference : '', deliveryEta: next.deliveryMode === 'DELIVERY' ? next.deliveryEta : null };
+    }),
+  );
 }
 
 /**
@@ -288,17 +306,7 @@ export async function addInstallerToJob(ctx: Ctx, input: { orderId: string } & I
   const supply = await supplyOfJob(ctx.db, job);
   if (order.stage === 'IN_PROGRESS' && waitsForGoods(supply)) throw new ConflictError(waitField(supply, 'Book the electrician'));
   const installer = await createInstaller(ctx, input);
-  await updateOpsJob(ctx, {
-    orderId: order.id,
-    caStatus: job.caStatus,
-    caReference: job.caReference,
-    stcPlatform: job.stcPlatform ?? '',
-    stcReference: job.stcReference,
-    installerId: installer.id,
-    installDate: job.installDate,
-    deliveryMode: job.deliveryMode ?? '',
-    deliveryEta: job.deliveryEta,
-  });
+  await updateOpsJob(ctx, { orderId: order.id, installerId: installer.id });
 }
 
 /** A note by operations about the job, for everyone who can see the order. */
@@ -709,7 +717,7 @@ async function tellAccounts(tx: Tx, ctx: Ctx, order: Pick<OrderState, 'id'>, n: 
   const finance = await userIdsWithRoles(tx, ['FINANCE']);
   const ops = (await userIdsWithRoles(tx, ['OPS'])).filter((id) => !finance.includes(id));
   await notifyUsers(tx, ctx, finance, { ...n, href: '/finance?tab=final', orderId: order.id });
-  await notifyUsers(tx, ctx, ops, { ...n, href: `/ops/orders/${order.id}#after`, orderId: order.id });
+  await notifyUsers(tx, ctx, ops, { ...n, href: `/ops/orders/${order.id}#job-item-balance`, orderId: order.id });
 }
 
 /**
@@ -1058,6 +1066,8 @@ export interface OperationsView {
   items: OpsItem[];
   /** What there is to do now, and what is being waited for. Empty while the order is not with operations. */
   todo: OpsTodo[];
+  /** The same as the lines of the job, each with its light. Empty while the order is not with operations. */
+  tracks: JobTrack[];
   job: JobFields;
   acceptedAt: Date | null;
   jobDoneAt: Date | null;
@@ -1204,10 +1214,12 @@ export async function getOperationsView(ctx: Ctx, orderId: string): Promise<Oper
   });
   const { datesEmail, scheduleUpToDate } = datesEmailOf(notices, job, settings.notices.SCHEDULE.enabled);
   const hasCertificate = await certificateOnFile(ctx.db, order.id);
+  const todo = jobTodo({ order: { stage: order.stage, sideState: order.sideState, jobDoneAt: row.jobDoneAt, hasRebate: row.hasRebate }, job, supply: supply.supply, notices, certificateOnFile: hasCertificate }, settings, nowOf(ctx));
   return {
     stage: order.stage,
     items,
-    todo: jobTodo({ order: { stage: order.stage, sideState: order.sideState, jobDoneAt: row.jobDoneAt, hasRebate: row.hasRebate }, job, supply: supply.supply, notices, certificateOnFile: hasCertificate }, settings, nowOf(ctx)),
+    todo,
+    tracks: order.sideState === 'NONE' && isWithOperations(order.stage) ? jobTracks({ stage: order.stage, items, todo, rebate: { applies, received: !!job.rebateReceivedAt }, certificateOnFile: hasCertificate }) : [],
     job: Object.fromEntries(JOB_FIELDS.map((f) => [f, job[f]])) as JobFields,
     acceptedAt: row.handedOverAt,
     jobDoneAt: row.jobDoneAt,
@@ -1502,7 +1514,7 @@ export async function runOperationsReminders(base: Ctx | Db): Promise<Operations
         const name = `${order.customer.firstName} ${order.customer.lastName}`.trim();
         if (rebateApplies(order.hasRebate) && !job.rebateAppliedAt && !job.rebateRemindedAt && passed >= settings.rebateReminderDays) {
           await tx.opsJob.update({ where: { orderId: id }, data: { rebateRemindedAt: now } });
-          await notifyRoles(tx, ctx, ['OPS'], { type: 'ops.rebate_due', title: `${order.orderNo}: apply for the rebate`, body: `The job for ${name} was done on ${formatDateOnly(todayDateOnly(order.jobDoneAt, timeZone))}.`, href: `/ops/orders/${id}#after`, orderId: id });
+          await notifyRoles(tx, ctx, ['OPS'], { type: 'ops.rebate_due', title: `${order.orderNo}: apply for the rebate`, body: `The job for ${name} was done on ${formatDateOnly(todayDateOnly(order.jobDoneAt, timeZone))}.`, href: `/ops/orders/${id}#job-item-rebate`, orderId: id });
           result.rebateReminders++;
         }
         // The balance: the customer was asked when the job was done. Nothing is done for one that is paid, said to be paid, or with the salesperson already.

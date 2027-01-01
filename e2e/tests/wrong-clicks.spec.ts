@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { E2E } from '../env';
-import { expectNothingCutOff, expectSaid, expectStage, openTab, runScript, shot, signIn, state } from './helpers';
+import { expectNothingCutOff, expectSaid, expectStage, jobLine, openMore, openTab, runScript, shot, signIn, state } from './helpers';
 
 // A click on the wrong order, or on the wrong button: every step that moves an order on is taken
 // back where it was taken, by whoever took it. The salesperson withdraws a push and restores an
@@ -105,10 +105,13 @@ test('operations take a refusal back, and an acceptance with the welcome that ha
   await page.goto(`/ops/orders/${orderId}?tab=email`);
   await expect(notices(page).getByText('On its way')).toBeVisible();
   await expect(notices(page).getByText(/^Goes out .+\. Until then the step it follows can be taken back, and it does not go\./)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Not accepted after all' })).toBeVisible();
+  // What takes a step back is rarely needed: it stands behind "More", out of the way of the step that follows.
+  await expect(page.getByRole('button', { name: 'Not accepted after all' })).toBeHidden();
+  const back = await openMore(page);
+  await expect(back.getByRole('button', { name: 'Not accepted after all' })).toBeVisible();
   await shot(page, '76-acceptance-can-be-taken-back');
   yes(page);
-  await page.getByRole('button', { name: 'Not accepted after all' }).click();
+  await back.getByRole('button', { name: 'Not accepted after all' }).click();
   await expectSaid(page, 'The acceptance is taken back. The welcome e-mail had not gone out, and does not go.');
   await expectStage(page, 'Pushed to Ops');
   // The welcome is held back for good: nobody can send it from here.
@@ -144,10 +147,11 @@ test('operations take "job done" back, and a cancellation, and finance a refund 
   await done.getByRole('button', { name: 'Job done' }).click();
   await expectSaid(page, 'The job is marked as done.');
   await expectStage(page, 'Installed, balance due');
-  await expect(page.getByRole('button', { name: 'Not done after all' })).toBeVisible();
+  const undo = await openMore(page);
+  await expect(undo.getByRole('button', { name: 'Not done after all' })).toBeVisible();
   await shot(page, '77-job-done-can-be-taken-back');
   yes(page);
-  await page.getByRole('button', { name: 'Not done after all' }).click();
+  await undo.getByRole('button', { name: 'Not done after all' }).click();
   await expectSaid(page, 'The job is open again. The thank-you e-mail had not gone out, and does not go.');
   await expectStage(page, 'List to check');
   await expect(page.getByRole('button', { name: 'Job done' })).toBeVisible();
@@ -155,7 +159,7 @@ test('operations take "job done" back, and a cancellation, and finance a refund 
   await expect(notices(page).getByText('The job was marked as not done after all before this went out.')).toBeVisible();
 
   // ---- cancelled by mistake
-  await page.getByRole('button', { name: 'Cancel order' }).click();
+  await (await openMore(page)).getByRole('button', { name: 'Cancel order' }).click();
   const cancel = page.getByRole('dialog');
   await cancel.getByLabel('Why is the order being cancelled?').fill('Cancelled the wrong job.');
   await cancel.getByLabel('Deposit refund').selectOption({ label: 'Refund to be paid (finance will be notified)' });
@@ -280,16 +284,17 @@ test('the salesperson restores an order they marked as lost', async ({ browser }
   const { context, page } = await signIn(browser, 'alex');
   await page.getByRole('link', { name: 'Lena Lost' }).click();
   await page.waitForURL(/\/orders\/ord_/);
-  await page.getByRole('button', { name: 'Mark as lost' }).click();
+  // Giving an order up is not a step of every day: it stands behind "More", with putting it on hold and where the customer came from.
+  await (await openMore(page)).getByRole('button', { name: 'Mark as lost' }).click();
   const lost = page.getByRole('dialog');
   await lost.getByLabel('Reason').selectOption({ index: 1 });
   await lost.getByRole('button', { name: 'Mark as lost' }).click();
   await expect(page.getByText(/^Lost: /)).toBeVisible();
-  // It was the wrong order: whoever marked it puts it back, without waiting for a manager.
+  // It was the wrong order: whoever marked it puts it back, without waiting for a manager. That is the one step of a lost order, and stands in the open.
   await page.getByRole('button', { name: 'Restore' }).click();
   await expectSaid(page, 'The order is open again.');
   await expect(page.getByText(/^Lost: /)).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Mark as lost' })).toBeVisible();
+  await expect((await openMore(page)).getByRole('button', { name: 'Mark as lost' })).toBeVisible();
   await context.close();
 });
 
@@ -385,8 +390,8 @@ test('a job that is done no longer says what is to order', async ({ browser }) =
   await shot(page, '82-done-job-goods-settled');
   // Nor is ordering among what is left to do.
   await page.goto(`/ops/orders/${orderId}`);
-  await expect(page.locator('#todo')).toContainText('File the certificate of compliance');
-  await expect(page.locator('#todo')).not.toContainText('Order the goods');
+  await expect(jobLine(page, 'certificate')).toContainText('File the certificate of compliance');
+  await expect(page.locator('#job')).not.toContainText('Order the goods');
   await context.close();
 
   // A manager reads the same on the order: the goods are settled, not open.

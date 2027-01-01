@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import type { ReactNode } from 'react';
+import { MapPin, Megaphone, UserRound } from 'lucide-react';
 import {
   NotFoundError,
   REFUND_LABEL,
@@ -31,11 +32,11 @@ import {
 } from '@bluven/core';
 import { rich, t } from '#i18n';
 import { ClaimLead } from '@/components/claim-lead';
-import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
+import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, MENU_ITEM, MENU_ITEM_DANGER, Modal, MoreMenu, SubmitButton } from '@/components/client';
 import { NewsAlert } from '@/components/customer-news';
 import { OrderPricing } from '@/components/order-pricing';
 import { MilestoneLine, ProgressSummary, StatusChip } from '@/components/status';
-import { Alert, Badge, Card, EmptyState, Input, Label, LinkButton, PageHeader, Select, Tabs, Textarea, cx } from '@/components/ui';
+import { Alert, Badge, Card, EmptyState, Input, Label, LinkButton, RecordHeader, Select, Tabs, Textarea, cx } from '@/components/ui';
 import { fmtDate, fmtDateTime, formatDateOnly, inputDate, sentenceGap } from '@/lib/fmt';
 import { one, withParams } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
@@ -112,32 +113,26 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
   const openStep = staff && !opened && Boolean(order.ownerId) && order.sideState === 'NONE';
   const nextStep = staff && opened && order.sideState === 'NONE' && isSalesEditableStage(order.stage) && order.stage !== 'RETURNED' && order.stage !== 'NEW';
   const balanceStep = order.stage === 'INSTALLED' && order.sideState === 'NONE' && progress.job !== null && balanceIsWithSales(progress.job);
+  // Whether anything stands behind "More": giving the order to somebody else, where the customer came from, and the ways an order is set aside.
+  const rare = (manager && !!order.ownerId) || (opened && editable) || canHold(stateInput).ok || canMarkLost(stateInput).ok || (canCancel(stateInput).ok && (!withOps || manager));
 
   return (
     <>
-      <PageHeader
+      <RecordHeader
         back={{ href: order.ownerId || !manager ? '/orders' : '/orders/unassigned', label: order.ownerId || !manager ? t('Orders') : t('Unassigned leads') }}
-        title={
-          <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            {fullName(order.customer)}
-            <span className="text-sm font-normal text-slate-500">{order.orderNo}</span>
-            <StatusChip status={progress.status} />
-          </span>
-        }
-        description={
-          <>
-            {[
-              formatAddress(order.property) || t('No address yet'),
-              order.owner ? t('Salesperson: {name}', { name: order.owner.name }) : t('Unassigned'),
-              t('Lead source: {source}', { source: order.leadOrigin ? `${t(order.leadOrigin.label)}${order.leadOriginNote ? ` (${order.leadOriginNote})` : ''}` : opened ? t('not recorded') : t('asked for when the job is opened') }),
-            ].join(' · ')}
-          </>
-        }
+        title={fullName(order.customer)}
+        code={order.orderNo}
+        status={<StatusChip status={progress.status} />}
+        facts={[
+          { icon: <MapPin />, label: t('Address'), text: formatAddress(order.property) || t('No address yet') },
+          { icon: <UserRound />, label: t('Salesperson'), named: !!order.owner, text: order.owner ? t('Salesperson: {name}', { name: order.owner.name }) : t('Unassigned') },
+          { icon: <Megaphone />, label: t('Lead source'), named: true, text: t('Lead source: {source}', { source: order.leadOrigin ? `${t(order.leadOrigin.label)}${order.leadOriginNote ? ` (${order.leadOriginNote})` : ''}` : opened ? t('not recorded') : t('asked for when the job is opened') }) },
+        ]}
         actions={
           staff && (
             <>
-              {manager && (
-                <Modal trigger={order.ownerId ? t('Reassign') : t('Assign')} title={order.ownerId ? t('Reassign this order') : t('Assign this lead')} variant={order.ownerId ? 'secondary' : 'primary'} size={order.ownerId ? 'sm' : 'md'}>
+              {manager && !order.ownerId && (
+                <Modal trigger={t('Assign')} title={t('Assign this lead')} variant="primary">
                   <ActionForm action={assignOneAction.bind(null, order.id)} className="space-y-4">
                     {!order.ownerId && <input type="hidden" name="fromPool" value="1" />}
                     <div>
@@ -166,38 +161,6 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
                 </Modal>
               )}
               {claimable && <ClaimLead id={order.id} name={fullName(order.customer)} opened={opened} origins={origins} variant="secondary" size="md" />}
-              {opened && editable && (
-                <Modal trigger={order.leadOrigin ? t('Lead source') : t('Record the lead source')} title={t('Where this customer came from')} description={t('Partners are paid by this. Correct it when it turns out to be wrong.')} size="sm">
-                  <ActionForm action={leadOriginAction.bind(null, order.id)} className="space-y-4">
-                    <div>
-                      <Label htmlFor="origin-id">{t('Lead source')}</Label>
-                      <Select id="origin-id" name="leadOriginId" required defaultValue={origins.some((o) => o.id === order.leadOriginId) ? (order.leadOriginId ?? '') : ''}>
-                        <option value="" disabled>
-                          {t('Choose where the customer came from')}
-                        </option>
-                        {origins.map((o) => (
-                          <option key={o.id} value={o.id}>
-                            {t(o.label)}
-                          </option>
-                        ))}
-                      </Select>
-                      <FieldError name="leadOriginId" />
-                    </div>
-                    <div>
-                      <Label htmlFor="origin-note" optional>
-                        {t('Who exactly')}
-                      </Label>
-                      <Input id="origin-note" name="leadOriginNote" maxLength={200} defaultValue={order.leadOriginNote} placeholder={t('The partner, or the person who referred them')} />
-                      <FieldError name="leadOriginNote" />
-                    </div>
-                    <FormMessage />
-                    <div className="flex justify-end gap-2">
-                      <CancelButton />
-                      <SubmitButton>{t('Save')}</SubmitButton>
-                    </div>
-                  </ActionForm>
-                </Modal>
-              )}
               {order.sideState === 'ON_HOLD' && <ActionButton action={resumeAction.bind(null, order.id)}>{t('Take off hold')}</ActionButton>}
               {order.sideState === 'LOST' && staff && (
                 <ActionButton saysOnPage action={restoreLostAction.bind(null, order.id)}>
@@ -214,87 +177,153 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
                   {t('Take the cancellation back')}
                 </ActionButton>
               )}
-              {canHold(stateInput).ok && (
-                <Modal trigger={t('Put on hold')} title={t('Put this order on hold')} description={t('For a customer who asks to be contacted later. Idle reminders pause until the date you set.')} size="sm">
-                  <ActionForm action={holdAction.bind(null, order.id)} className="space-y-4">
-                    <div>
-                      <Label htmlFor="hold-until">{t('Follow up on')}</Label>
-                      <Input id="hold-until" name="until" type="date" required min={tomorrow} className="max-w-48" />
-                      <p className="mt-1 text-xs text-slate-500">{t('On this day the order comes off hold and you get a task to follow up.')}</p>
-                      <FieldError name="until" />
-                    </div>
-                    <div>
-                      <Label htmlFor="hold-note" optional>
-                        {t('Why')}
-                      </Label>
-                      <Textarea id="hold-note" name="note" rows={2} />
-                    </div>
-                    <FormMessage />
-                    <div className="flex justify-end gap-2">
-                      <CancelButton />
-                      <SubmitButton>{t('Put on hold')}</SubmitButton>
-                    </div>
-                  </ActionForm>
-                </Modal>
-              )}
-              {canMarkLost(stateInput).ok && (
-                <Modal trigger={t('Mark as lost')} title={t('Mark this order as lost')} variant="danger" size="sm">
-                  <ActionForm action={markLostAction.bind(null, order.id)} className="space-y-4">
-                    <div>
-                      <Label htmlFor="lost-reason">{t('Reason')}</Label>
-                      <Select id="lost-reason" name="reasonId" required defaultValue="">
-                        <option value="" disabled>
-                          {t('Choose a reason')}
-                        </option>
-                        {lostReasons.map((r) => (
-                          <option key={r.id} value={r.id}>
-                            {t(r.label)}
-                          </option>
-                        ))}
-                      </Select>
-                      <FieldError name="reasonId" />
-                    </div>
-                    <div>
-                      <Label htmlFor="lost-note" optional>
-                        {t('Details')}
-                      </Label>
-                      <Textarea id="lost-note" name="note" rows={3} placeholder={t('Anything worth knowing if the customer comes back')} />
-                    </div>
-                    <FormMessage />
-                    <div className="flex justify-end gap-2">
-                      <CancelButton />
-                      <SubmitButton variant="danger">{t('Mark as lost')}</SubmitButton>
-                    </div>
-                  </ActionForm>
-                </Modal>
-              )}
-              {canCancel(stateInput).ok && (!withOps || manager) && (
-                <Modal trigger={t('Cancel order')} title={t('Cancel this order')} variant="danger" size="sm" description={t('For a customer who pulls out after paying a deposit.')}>
-                  <ActionForm action={cancelOrderAction.bind(null, order.id)} className="space-y-4">
-                    <div>
-                      <Label htmlFor="cancel-note">{t('Why is the order being cancelled?')}</Label>
-                      <Textarea id="cancel-note" name="note" rows={3} required />
-                      <FieldError name="note" />
-                    </div>
-                    <div>
-                      <Label htmlFor="cancel-refund">{t('Deposit refund')}</Label>
-                      <Select id="cancel-refund" name="refundStatus" required defaultValue="">
-                        <option value="" disabled>
-                          {t('Choose')}
-                        </option>
-                        <option value="PENDING">{t('{status} (finance will be notified)', { status: t(REFUND_LABEL.PENDING) })}</option>
-                        <option value="NOT_REQUIRED">{t(REFUND_LABEL.NOT_REQUIRED)}</option>
-                        <option value="REFUNDED">{t(REFUND_LABEL.REFUNDED)}</option>
-                      </Select>
-                      <FieldError name="refundStatus" />
-                    </div>
-                    <FormMessage />
-                    <div className="flex justify-end gap-2">
-                      <CancelButton>{t('Keep the order')}</CancelButton>
-                      <SubmitButton variant="danger">{t('Cancel order')}</SubmitButton>
-                    </div>
-                  </ActionForm>
-                </Modal>
+              {/* What is rarely done to an order, and what ends it, behind one button. */}
+              {rare && (
+                <MoreMenu label={t('More')}>
+                  {manager && order.ownerId && (
+                    <Modal trigger={t('Reassign')} title={t('Reassign this order')} triggerClassName={MENU_ITEM}>
+                      <ActionForm action={assignOneAction.bind(null, order.id)} className="space-y-4">
+                        {!order.ownerId && <input type="hidden" name="fromPool" value="1" />}
+                        <div>
+                          <Label htmlFor="assign-owner">{t('Salesperson')}</Label>
+                          <Select id="assign-owner" name="ownerId" required defaultValue="">
+                            <option value="" disabled>
+                              {t('Choose a salesperson')}
+                            </option>
+                            {salespeople
+                              .filter((s) => s.id !== order.ownerId)
+                              .map((s) => (
+                                <option key={s.id} value={s.id}>
+                                  {t('{name} ({openOrders} open)', { name: s.name, openOrders: s.openOrders })}
+                                </option>
+                              ))}
+                            {order.ownerId && <option value="__pool__">{t('Return to the unassigned pool')}</option>}
+                          </Select>
+                          <FieldError name="ownerId" />
+                        </div>
+                        <FormMessage />
+                        <div className="flex justify-end gap-2">
+                          <CancelButton />
+                          <SubmitButton>{order.ownerId ? t('Reassign') : t('Assign')}</SubmitButton>
+                        </div>
+                      </ActionForm>
+                    </Modal>
+                  )}
+                  {opened && editable && (
+                    <Modal trigger={order.leadOrigin ? t('Lead source') : t('Record the lead source')} title={t('Where this customer came from')} description={t('Partners are paid by this. Correct it when it turns out to be wrong.')} triggerClassName={MENU_ITEM}>
+                      <ActionForm action={leadOriginAction.bind(null, order.id)} className="space-y-4">
+                        <div>
+                          <Label htmlFor="origin-id">{t('Lead source')}</Label>
+                          <Select id="origin-id" name="leadOriginId" required defaultValue={origins.some((o) => o.id === order.leadOriginId) ? (order.leadOriginId ?? '') : ''}>
+                            <option value="" disabled>
+                              {t('Choose where the customer came from')}
+                            </option>
+                            {origins.map((o) => (
+                              <option key={o.id} value={o.id}>
+                                {t(o.label)}
+                              </option>
+                            ))}
+                          </Select>
+                          <FieldError name="leadOriginId" />
+                        </div>
+                        <div>
+                          <Label htmlFor="origin-note" optional>
+                            {t('Who exactly')}
+                          </Label>
+                          <Input id="origin-note" name="leadOriginNote" maxLength={200} defaultValue={order.leadOriginNote} placeholder={t('The partner, or the person who referred them')} />
+                          <FieldError name="leadOriginNote" />
+                        </div>
+                        <FormMessage />
+                        <div className="flex justify-end gap-2">
+                          <CancelButton />
+                          <SubmitButton>{t('Save')}</SubmitButton>
+                        </div>
+                      </ActionForm>
+                    </Modal>
+                  )}
+                  {canHold(stateInput).ok && (
+                    <Modal trigger={t('Put on hold')} title={t('Put this order on hold')} description={t('For a customer who asks to be contacted later. Idle reminders pause until the date you set.')} triggerClassName={MENU_ITEM}>
+                      <ActionForm action={holdAction.bind(null, order.id)} className="space-y-4">
+                        <div>
+                          <Label htmlFor="hold-until">{t('Follow up on')}</Label>
+                          <Input id="hold-until" name="until" type="date" required min={tomorrow} className="max-w-48" />
+                          <p className="mt-1 text-xs text-slate-500">{t('On this day the order comes off hold and you get a task to follow up.')}</p>
+                          <FieldError name="until" />
+                        </div>
+                        <div>
+                          <Label htmlFor="hold-note" optional>
+                            {t('Why')}
+                          </Label>
+                          <Textarea id="hold-note" name="note" rows={2} />
+                        </div>
+                        <FormMessage />
+                        <div className="flex justify-end gap-2">
+                          <CancelButton />
+                          <SubmitButton>{t('Put on hold')}</SubmitButton>
+                        </div>
+                      </ActionForm>
+                    </Modal>
+                  )}
+                  {canMarkLost(stateInput).ok && (
+                    <Modal trigger={t('Mark as lost')} title={t('Mark this order as lost')} triggerClassName={MENU_ITEM_DANGER}>
+                      <ActionForm action={markLostAction.bind(null, order.id)} className="space-y-4">
+                        <div>
+                          <Label htmlFor="lost-reason">{t('Reason')}</Label>
+                          <Select id="lost-reason" name="reasonId" required defaultValue="">
+                            <option value="" disabled>
+                              {t('Choose a reason')}
+                            </option>
+                            {lostReasons.map((r) => (
+                              <option key={r.id} value={r.id}>
+                                {t(r.label)}
+                              </option>
+                            ))}
+                          </Select>
+                          <FieldError name="reasonId" />
+                        </div>
+                        <div>
+                          <Label htmlFor="lost-note" optional>
+                            {t('Details')}
+                          </Label>
+                          <Textarea id="lost-note" name="note" rows={3} placeholder={t('Anything worth knowing if the customer comes back')} />
+                        </div>
+                        <FormMessage />
+                        <div className="flex justify-end gap-2">
+                          <CancelButton />
+                          <SubmitButton variant="danger">{t('Mark as lost')}</SubmitButton>
+                        </div>
+                      </ActionForm>
+                    </Modal>
+                  )}
+                  {canCancel(stateInput).ok && (!withOps || manager) && (
+                    <Modal trigger={t('Cancel order')} title={t('Cancel this order')} triggerClassName={MENU_ITEM_DANGER} description={t('For a customer who pulls out after paying a deposit.')}>
+                      <ActionForm action={cancelOrderAction.bind(null, order.id)} className="space-y-4">
+                        <div>
+                          <Label htmlFor="cancel-note">{t('Why is the order being cancelled?')}</Label>
+                          <Textarea id="cancel-note" name="note" rows={3} required />
+                          <FieldError name="note" />
+                        </div>
+                        <div>
+                          <Label htmlFor="cancel-refund">{t('Deposit refund')}</Label>
+                          <Select id="cancel-refund" name="refundStatus" required defaultValue="">
+                            <option value="" disabled>
+                              {t('Choose')}
+                            </option>
+                            <option value="PENDING">{t('{status} (finance will be notified)', { status: t(REFUND_LABEL.PENDING) })}</option>
+                            <option value="NOT_REQUIRED">{t(REFUND_LABEL.NOT_REQUIRED)}</option>
+                            <option value="REFUNDED">{t(REFUND_LABEL.REFUNDED)}</option>
+                          </Select>
+                          <FieldError name="refundStatus" />
+                        </div>
+                        <FormMessage />
+                        <div className="flex justify-end gap-2">
+                          <CancelButton>{t('Keep the order')}</CancelButton>
+                          <SubmitButton variant="danger">{t('Cancel order')}</SubmitButton>
+                        </div>
+                      </ActionForm>
+                    </Modal>
+                  )}
+                </MoreMenu>
               )}
             </>
           )
@@ -304,7 +333,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
       <div className="mb-4 space-y-2">
         {/* Where the order stands, whose move it is, and under that the step that moves it on: one place to look. */}
         <Card className="overflow-hidden">
-          <div className="px-4 py-3">
+          <div className="px-5 py-4">
             <MilestoneLine status={progress.status} milestones={progress.milestones} />
           </div>
           {openStep && (
@@ -501,7 +530,7 @@ type Job = NonNullable<Awaited<ReturnType<typeof getOrderProgress>>['job']>;
 /** The lower part of the card at the top of an order: the step that moves it on, set off from where the order stands. */
 function NextStep({ tone = 'brand', className, children }: { tone?: 'brand' | 'amber'; className?: string; children: ReactNode }) {
   return (
-    <div id="next" className={cx('border-t px-4 py-3', tone === 'amber' ? 'border-amber-200 bg-amber-50/70' : 'border-brand-100 bg-brand-50/60', className)}>
+    <div id="next" className={cx('border-t px-5 py-3.5', tone === 'amber' ? 'border-amber-200 bg-amber-50/70' : 'border-brand-100 bg-brand-50/60', className)}>
       {children}
     </div>
   );

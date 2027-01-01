@@ -82,7 +82,13 @@ spending alert.
   the job's page, and more than two installations for one electrician on a day are pointed out.
   A job the final payment has closed keeps what is still open on it: the certificate of
   compliance, the rebate, the approval, the platform and the electrician stay on its list and on
-  operations' workbench, and are still recorded on it.
+  operations' workbench, and are still recorded on it. The same day the pages of a record began
+  to follow one pattern, taken from mature systems for trades and solar installers: at the top
+  who and where, with the one step that moves the order on and a "More" for what is rarely done
+  or takes a step back. The job page of operations shows the job as eight lines side by side
+  (goods, approval, platform, delivery, installation, rebate, certificate, balance), each with a
+  light for to do first, to do, waited for, settled or not yet, with what is to do on it and a
+  window of its own that saves that line alone.
 - **Deployed on Railway on 20 December:** in a project of its own, on the Hobby plan, in Southeast
   Asia, from the `main` branch. On the temporary address: the four start-up markers, the first
   admin, sign-in and password change, the audit log with the right visitor address, a lead, uploads

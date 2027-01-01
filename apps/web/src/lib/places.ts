@@ -2,7 +2,7 @@
 // order's own page and the workbench lead to the same place.
 import type { FinanceWorkKey, OpsTodoKey, SalesWorkKey } from '@bluven/core';
 
-/** On the job's page: further down on the first section, or on another one. Null: at the top of the page itself. */
+/** On the job's page: the line of the job a thing is done on, or another section. Null: at the top of the page itself. */
 export const OPS_PLACE: Record<OpsTodoKey, string | null> = {
   notice: '?tab=email#notices',
   list: '?tab=goods#equipment',
@@ -10,14 +10,14 @@ export const OPS_PLACE: Record<OpsTodoKey, string | null> = {
   ca: '#job-item-ca',
   stc: '#job-item-stc',
   delivery: '#job-item-delivery',
-  installer: '#job-item-installer',
-  installDate: '#job-item-date',
-  confirmDate: '#job-dates',
-  tellDates: '#job-dates',
+  installer: '#job-item-install',
+  installDate: '#job-item-install',
+  confirmDate: '#job-item-install',
+  tellDates: '#job-item-install',
   jobDone: null,
-  rebate: '#after',
+  rebate: '#job-item-rebate',
   certificate: '?tab=documents#folder-compliance_certificate',
-  balance: '#after',
+  balance: '#job-item-balance',
 };
 
 /** Operations' page of an order, at the place where a thing is done. An order still to be accepted is decided at the top of it. */

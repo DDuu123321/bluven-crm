@@ -128,6 +128,32 @@ export async function expectSaid(page: Page, words: string | RegExp): Promise<vo
   await expect(page.getByRole('status').filter({ has: page.getByRole('button', { name: 'Dismiss' }) }).getByText(words)).toBeVisible();
 }
 
+/** A refusal of something that was asked for from a menu: said on the page as well, in red, because the menu has closed by then. */
+export async function expectRefused(page: Page, words: string | RegExp): Promise<void> {
+  await expect(page.getByRole('alert').filter({ has: page.getByRole('button', { name: 'Dismiss' }) }).getByText(words)).toBeVisible();
+}
+
+/** Opens what a record page keeps behind a button such as "More": what is rarely done, and what ends or undoes something. Gives back the entries. */
+export async function openMore(page: Page, name = 'More'): Promise<Locator> {
+  await page.getByRole('button', { name, exact: true }).click();
+  const entries = page.getByRole('group', { name, exact: true });
+  await expect(entries).toBeVisible();
+  return entries;
+}
+
+/** The lines of a job on operations' page. Each has a light, what is on record, what is to do on it, and its own window. */
+export type JobLine = 'goods' | 'ca' | 'stc' | 'delivery' | 'install' | 'certificate' | 'rebate' | 'balance';
+export const jobLine = (page: Page, line: JobLine): Locator => page.locator(`#job-item-${line}`);
+
+/** Changes one line of a job from its own window: opened by the button of that name, filled in, saved. The window closes once the save is taken. */
+export async function saveJobLine(page: Page, line: JobLine, opens: string, fill: (window: Locator) => Promise<unknown>): Promise<void> {
+  await jobLine(page, line).getByRole('button', { name: opens, exact: true }).click();
+  const window = page.getByRole('dialog');
+  await fill(window);
+  await window.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(window).toBeHidden();
+}
+
 /**
  * Writes into the message editor of a compose form as a person would: a blank line in `text`
  * starts a new paragraph (Enter), a single line break stays a line break (Shift+Enter).

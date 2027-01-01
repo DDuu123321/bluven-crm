@@ -1,8 +1,7 @@
 import type { ReactNode } from 'react';
-import { Undo2 } from 'lucide-react';
 import { DEPOSIT_METHOD_LABEL, NOTICE_DELAY_MINUTES, REFUND_LABEL, formatCents, type OperationsView } from '@bluven/core';
 import { t } from '#i18n';
-import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
+import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, MENU_ITEM, MENU_ITEM_DANGER, Modal, MoreMenu, SubmitButton } from '@/components/client';
 import { FinalPaymentModal } from '@/components/final-payment';
 import { Alert, Checkbox, Dl, Input, Label, Select, Textarea } from '@/components/ui';
 import { cancelOrderAction } from '../../../orders/[id]/actions';
@@ -10,58 +9,62 @@ import { acceptHandoffAction, markJobDoneAction, markJobNotDoneAction, returnHan
 import type { OpsOrder } from './order';
 
 /**
- * The steps that move the order on, at the top of the page whatever section is open. And, before
- * them and quieter, the step that takes the last one back: a click on the wrong order, or the
- * wrong button, is put right where it was made.
+ * The steps that move the order on, at the top of the page whatever section is open: the one that
+ * is next stands out, and the rarer ones are behind "More". Among those is the step that takes
+ * the last one back: a click on the wrong order, or the wrong button, is put right where it was made.
  */
 export function Decisions({ o }: { o: OpsOrder }) {
   const { order, view, pending, arranging, installed, today } = o;
+  // "Job done" is the next step from the day of the installation on. Before that it is there, and quiet.
+  const dayHasCome = !!view?.todo.some((i) => i.key === 'jobDone');
   return (
     <>
-      {arranging && (
-        <ActionButton
-          variant="ghost"
-          saysOnPage
-          action={undoAcceptanceAction.bind(null, order.id)}
-          confirm={t(
-            'Take the acceptance of {orderNo} back? The order waits for your decision again, under “To accept”. If this acceptance confirmed the deposit, it is unconfirmed again, and a welcome e-mail that has not gone out does not go. What you have arranged on the job stays.',
-            { orderNo: order.orderNo },
-          )}
-        >
-          <Undo2 aria-hidden className="size-4" />
-          {t('Not accepted after all')}
-        </ActionButton>
-      )}
-      {installed && (
-        <ActionButton
-          variant="ghost"
-          saysOnPage
-          action={markJobNotDoneAction.bind(null, order.id)}
-          confirm={t(
-            'Mark {orderNo} as not done after all? The job is being arranged again and its goods are held for it as before. Nothing is asked of the customer: a thank-you e-mail that has not gone out does not go, and the salesperson no longer has a balance to collect.',
-            { orderNo: order.orderNo },
-          )}
-        >
-          <Undo2 aria-hidden className="size-4" />
-          {t('Not done after all')}
-        </ActionButton>
-      )}
-      {(pending || arranging) && <ReturnModal o={o} />}
-      {arranging && <CancelModal o={o} />}
+      {pending && <ReturnModal o={o} />}
       {pending && <AcceptModal o={o} />}
-      {arranging && view && <JobDoneModal o={o} view={view} />}
+      {arranging && view && <JobDoneModal o={o} view={view} variant={dayHasCome ? 'primary' : 'secondary'} />}
       {installed && view && <FinalPaymentModal orderId={order.id} orderNo={order.orderNo} today={today} outlook={o.invoices?.outlook} expectedCents={view.balance.askedCents ?? view.balance.expected.balanceCents} size="md" />}
+      {(arranging || installed) && (
+        <MoreMenu label={t('More')}>
+          {arranging && <ReturnModal o={o} inMenu />}
+          {arranging && (
+            <ActionButton
+              inMenu
+              action={undoAcceptanceAction.bind(null, order.id)}
+              confirm={t(
+                'Take the acceptance of {orderNo} back? The order waits for your decision again, under “To accept”. If this acceptance confirmed the deposit, it is unconfirmed again, and a welcome e-mail that has not gone out does not go. What you have arranged on the job stays.',
+                { orderNo: order.orderNo },
+              )}
+            >
+              {t('Not accepted after all')}
+            </ActionButton>
+          )}
+          {installed && (
+            <ActionButton
+              inMenu
+              action={markJobNotDoneAction.bind(null, order.id)}
+              confirm={t(
+                'Mark {orderNo} as not done after all? The job is being arranged again and its goods are held for it as before. Nothing is asked of the customer: a thank-you e-mail that has not gone out does not go, and the salesperson no longer has a balance to collect.',
+                { orderNo: order.orderNo },
+              )}
+            >
+              {t('Not done after all')}
+            </ActionButton>
+          )}
+          {arranging && <CancelModal o={o} />}
+        </MoreMenu>
+      )}
     </>
   );
 }
 
-function ReturnModal({ o }: { o: OpsOrder }) {
+function ReturnModal({ o, inMenu }: { o: OpsOrder; inMenu?: boolean }) {
   const { order, snap, pending, arranging } = o;
   return (
     <Modal
       trigger={pending ? t('Refuse') : t('Return to sales')}
       title={pending ? t('Refuse this order') : t('Return this order to sales')}
       variant={pending ? 'danger' : 'secondary'}
+      triggerClassName={inMenu ? MENU_ITEM : undefined}
       description={
         arranging
           ? t('For what you cannot settle without the salesperson, for example a customer you cannot reach. What you have arranged is kept, and the order comes back when sales pushes it again.')
@@ -103,7 +106,7 @@ function ReturnModal({ o }: { o: OpsOrder }) {
 function CancelModal({ o }: { o: OpsOrder }) {
   const { order } = o;
   return (
-    <Modal trigger={t('Cancel order')} title={t('Cancel this order')} variant="danger" description={t('For a job that cannot go ahead. The salesperson and the managers are told.')}>
+    <Modal trigger={t('Cancel order')} title={t('Cancel this order')} triggerClassName={MENU_ITEM_DANGER} description={t('For a job that cannot go ahead. The salesperson and the managers are told.')}>
       <ActionForm action={cancelOrderAction.bind(null, order.id)} className="space-y-4">
         <div>
           <Label htmlFor="cancel-note">{t('Why is the order being cancelled?')}</Label>
@@ -197,7 +200,7 @@ function AcceptModal({ o }: { o: OpsOrder }) {
 }
 
 /** The installation is done: what the customer is asked to pay is settled here, as the thank-you e-mail asks for it. */
-function JobDoneModal({ o, view }: { o: OpsOrder; view: OperationsView }) {
+function JobDoneModal({ o, view, variant }: { o: OpsOrder; view: OperationsView; variant: 'primary' | 'secondary' }) {
   const { order, settings } = o;
   const openItems = view.items.filter((i) => !i.done);
   // What is still on order for the job becomes stock when it is marked done. Said before, in case it went to the site unmarked.
@@ -207,7 +210,7 @@ function JobDoneModal({ o, view }: { o: OpsOrder; view: OperationsView }) {
     <Modal
       trigger={t('Job done')}
       title={t('The installation for {orderNo} is done', { orderNo: order.orderNo })}
-      variant="primary"
+      variant={variant}
       description={
         settings.notices.JOB_DONE.enabled
           ? t('The customer is thanked by e-mail and asked for the balance in the same letter, to be paid within {days} working days. It goes out in {minutes} minutes.', { days: settings.balanceDays, minutes: NOTICE_DELAY_MINUTES })

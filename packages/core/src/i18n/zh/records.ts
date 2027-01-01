@@ -1747,7 +1747,7 @@ export const records: Catalogue = {
   'The signature in Zoho Mail holds no text, only pictures. Write it here.': 'Zoho Mail 里的签名没有文字，只有图片。请在这里写。',
   'There is no signature in Zoho Mail. Write it here.': 'Zoho Mail 里没有签名。请在这里写。',
   'This line takes from another warehouse already. Use Change to move it.': '这一行已经从另一个仓库出货。要换仓库，请点“修改”。',
-  'The customer’s answer on the date': '等客户答复安装日期',
+  'The customer’s answer on the date': '客户对安装日期的答复',
   '{date}. The dates e-mail has gone out.': '{date}。日期邮件已经发出。',
   'Tell the customer the delivery has changed': '告诉客户到货安排变了',
   'The dates e-mail they were sent says otherwise.': '发给客户的日期邮件上写的是原来的安排。',

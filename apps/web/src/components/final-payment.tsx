@@ -73,12 +73,32 @@ export function FinalPaymentModal({
 }
 
 /** A wrong amount, day or note on a payment that was confirmed. */
-export function CorrectFinalPaymentModal({ orderId, orderNo, today, amountCents, receivedOn, note, size = 'sm' }: { orderId: string; orderNo: string; today: string; amountCents: number | null; receivedOn: string | undefined; note: string; size?: ButtonSize }) {
+export function CorrectFinalPaymentModal({
+  orderId,
+  orderNo,
+  today,
+  amountCents,
+  receivedOn,
+  note,
+  size = 'sm',
+  triggerClassName,
+}: {
+  orderId: string;
+  orderNo: string;
+  today: string;
+  amountCents: number | null;
+  receivedOn: string | undefined;
+  note: string;
+  size?: ButtonSize;
+  /** For where the window is opened from a menu. */
+  triggerClassName?: string;
+}) {
   return (
     <Modal
       trigger={t('Correct the payment')}
       title={t('Correct the final payment for {orderNo}', { orderNo })}
       size={size}
+      triggerClassName={triggerClassName}
       description={t('For a wrong amount, day or note. The job stays closed, and the invoice’s file is written again with the payment as you enter it.')}
     >
       <ActionForm action={correctFinalPaymentAction.bind(null, orderId)} className="space-y-4">
@@ -94,12 +114,13 @@ export function CorrectFinalPaymentModal({ orderId, orderNo, today, amountCents,
 }
 
 /** A payment that was confirmed by mistake: the job is open again. */
-export function ReopenFinalPaymentModal({ orderId, orderNo, size = 'sm' }: { orderId: string; orderNo: string; size?: ButtonSize }) {
+export function ReopenFinalPaymentModal({ orderId, orderNo, size = 'sm', triggerClassName }: { orderId: string; orderNo: string; size?: ButtonSize; /** For where the window is opened from a menu. */ triggerClassName?: string }) {
   return (
     <Modal
       trigger={t('Take the payment back')}
       title={t('Take back the final payment for {orderNo}', { orderNo })}
       size={size}
+      triggerClassName={triggerClassName}
       description={t('For a payment that was confirmed by mistake. The job is open again and waits for its balance as before. An invoice the CRM made for this payment is voided, and an invoice e-mail that has not gone out is held back.')}
     >
       <ActionForm action={reopenFinalPaymentAction.bind(null, orderId)} className="space-y-4">

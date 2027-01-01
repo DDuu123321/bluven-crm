@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { E2E } from '../env';
-import { expectStage, runScript, shot, signIn, state } from './helpers';
+import { expectStage, openMore, runScript, shot, signIn, state } from './helpers';
 
 // The workbench: the page everybody starts from. On the left what is theirs to do now, each row
 // leading to the place where it is done; on the right what waits for somebody else or for a day;
@@ -121,8 +121,8 @@ test('operations start on the workbench: an order to accept, then what its job a
   await accept.getByRole('button', { name: 'Accept order' }).click();
   await expectStage(page, 'List to check');
 
-  // The job's own page says what there is to do. The workbench says the same, the first thing first.
-  const asked = (await page.locator('#todo ul > li span.font-medium').allInnerTexts()).map((text) => text.split('\n')[0]!.trim());
+  // The job's own page says on its lines what there is to do. The workbench says the same, the first thing first.
+  const asked = (await page.locator('#job [data-todo="NOW"]').allInnerTexts()).map((text) => text.trim());
   expect(asked.length).toBeGreaterThan(1);
   await page.goto('/work');
   const job = row(todo(page), 'Olga Opsdesk');
@@ -350,7 +350,7 @@ test('finance starts on the workbench: a deposit to pay back, at its row among t
   // Operations cancels the job, and the deposit is to be paid back.
   const ops = await signIn(browser, 'ops');
   await ops.page.goto(`/ops/orders/${olgaId}`);
-  await ops.page.getByRole('button', { name: 'Cancel order' }).click();
+  await (await openMore(ops.page)).getByRole('button', { name: 'Cancel order' }).click();
   const cancel = ops.page.getByRole('dialog');
   await cancel.getByLabel('Why is the order being cancelled?').fill('The customer is moving house.');
   await cancel.getByLabel('Deposit refund').selectOption({ label: 'Refund to be paid (finance will be notified)' });
