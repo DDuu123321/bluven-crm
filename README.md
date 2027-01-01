@@ -114,6 +114,10 @@ spending alert.
   each part of a job takes (the median and the longest, for the parts that ended in the chosen
   period), the balances customers still owe with how long each is over, and the rebates that
   have not come in, the closed jobs included. It reads what the orders already record.
+  And so that testing can begin again, an administrator can empty the CRM of its customers and
+  orders while the accounts, the connected mailboxes and the settings stay. That page exists only
+  while `ALLOW_CLEARING_DATA` is set on the server, and the variable goes before the CRM is used
+  for real customers.
 - **Deployed on Railway on 20 December:** in a project of its own, on the Hobby plan, in Southeast
   Asia, from the `main` branch. On the temporary address: the four start-up markers, the first
   admin, sign-in and password change, the audit log with the right visitor address, a lead, uploads
@@ -537,6 +541,7 @@ docker compose up -d --build
 | `MAX_UPLOAD_MB` | Largest single file on the Documents tab. Proposal files, signed copies and deposit proofs go through forms with a fixed limit of 60 MB and ten files per submission | `500` |
 | `SEED_ADMIN_EMAIL`, `SEED_ADMIN_NAME`, `SEED_ADMIN_PASSWORD` | First administrator, created by `pnpm db:seed` when no user exists | none |
 | `RESET_ADMIN_EMAIL`, `RESET_ADMIN_PASSWORD` | For when no administrator can sign in any more: at the next start that administrator is given this temporary password and has to choose a new one. A pair of values works once; remove both afterwards | none |
+| `ALLOW_CLEARING_DATA` | Only while the CRM is being tried out: with `yes`, administrators get the page Administration → Clear the data, which deletes every customer and order with everything recorded on them, so that testing can begin again. Remove it before the CRM is used for real customers | off |
 | `BLUVEN_LEADS_URL`, `BLUVEN_LEADS_KEY` | Collect new leads from the Bluven website's CMS once a minute (`GET /api/crm/leads` there). The key equals `CRM_SYNC_KEY` on the CMS | off |
 | `BLUVEN_LEADS_SINCE` | First run only: also take over leads created since this time, as history | from now |
 | `MAIL_RELAY_URL`, `MAIL_RELAY_KEY` | Send notification emails through an HTTPS relay (the website's `/api/send-mail`). For hosts that block outgoing SMTP; wins over SMTP when both are set | off |

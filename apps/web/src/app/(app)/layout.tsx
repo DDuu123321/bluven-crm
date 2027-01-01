@@ -4,7 +4,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { Plus, Search } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { ROLE_LABEL, can, hasWorkbench, isManager } from '@bluven/core';
+import { ROLE_LABEL, can, hasWorkbench, isManager, mayClearData } from '@bluven/core';
 import { pageLanguage, t } from '#i18n';
 import { AppNav, type NavSection } from '@/components/app-nav';
 import { SaidOnPage } from '@/components/client';
@@ -120,6 +120,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
     ...(can(user, 'admin.pylon') ? [{ href: '/settings/pylon', label: t('Pylon') }] : []),
     ...(isManager(user) ? [{ href: '/settings/email', label: t('Email') }, { href: '/settings/assistant', label: t('AI assistant') }] : []),
     ...(can(user, 'audit.view') ? [{ href: '/audit', label: t('Audit log') }] : []),
+    ...(mayClearData(user) ? [{ href: '/settings/clear-data', label: t('Clear the data') }] : []),
   ];
   if (admin.length > 0) sections.push({ key: 'admin', title: t('Administration'), items: admin });
   // The groups this person folded away, so that the page comes with them folded.

@@ -1,7 +1,7 @@
 // File storage on the local disk, behind a small interface so it can later move to object storage.
 import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { Transform, type Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -79,6 +79,20 @@ export class LocalStorage {
 
   async remove(key: string): Promise<void> {
     await rm(this.absolutePath(key), { force: true });
+  }
+
+  /** The names of the folders directly under a key, or at the top without one. None when there is no such folder. */
+  async folders(key?: string): Promise<string[]> {
+    const entries = await readdir(key ? this.absolutePath(key) : this.root, { withFileTypes: true }).catch((e: NodeJS.ErrnoException) => {
+      if (e.code === 'ENOENT') return [];
+      throw e;
+    });
+    return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+  }
+
+  /** Removes a folder with everything in it. */
+  async removeFolder(key: string): Promise<void> {
+    await rm(this.absolutePath(key), { recursive: true, force: true });
   }
 
   async size(key: string): Promise<number | null> {

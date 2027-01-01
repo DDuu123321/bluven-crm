@@ -10,6 +10,7 @@ import {
   baseSubject,
   can,
   cleanFileName,
+  dataClearedAt,
   detectContentType,
   emailSnippet,
   fullName,
@@ -835,6 +836,16 @@ export async function refreshMailbox(db: Db, account: SyncAccount, api: MailApi,
 }
 
 /**
+ * Nothing older than this is read from the mailbox: from some days before it was connected, or from
+ * when the CRM's data was cleared. What was written before that belonged to what is gone, and an
+ * address that is entered again must not bring it back.
+ */
+export async function mailReadFrom(db: Db, account: Pick<SyncAccount, 'syncFrom'>): Promise<Date> {
+  const clearedAt = await dataClearedAt(db);
+  return clearedAt && clearedAt > account.syncFrom ? clearedAt : account.syncFrom;
+}
+
+/**
  * Reads what is new in one mailbox, within `maxCalls` requests. Folder by folder, newest message
  * first, back to the point reached last time. A folder's progress moves on only when a look at it
  * got all the way there; one that ran out of requests starts from the top again next time, and
@@ -854,7 +865,8 @@ export async function syncMailbox(ctx: Ctx, accountId: string, api: MailApi, opt
   const progress = progressOf(account);
   const problems = problemsOf(account);
   const watermark = await relationWatermark(db, account);
-  const rescanFrom = new Date(Math.max(account.syncFrom.getTime(), now.getTime() - RESCAN_DAYS * DAY_MS));
+  const readFrom = await mailReadFrom(db, account);
+  const rescanFrom = new Date(Math.max(readFrom.getTime(), now.getTime() - RESCAN_DAYS * DAY_MS));
   const internal = await internalAddresses(db);
   const own = new Set(account.addresses);
   const support = supportMailOf(account);
@@ -905,7 +917,7 @@ export async function syncMailbox(ctx: Ctx, accountId: string, api: MailApi, opt
     const state = (progress.folders[folder.id] ??= {});
     const cursor = state.at ? new Date(state.at) : null;
     const rescan = watermark !== (state.matched ?? '') && (!state.rescannedAt || now.getTime() - Date.parse(state.rescannedAt) >= RESCAN_EVERY_MS);
-    const since = !cursor ? account.syncFrom : rescan ? rescanFrom : new Date(Math.max(account.syncFrom.getTime(), cursor.getTime() - OVERLAP_MS));
+    const since = !cursor ? readFrom : rescan ? rescanFrom : new Date(Math.max(readFrom.getTime(), cursor.getTime() - OVERLAP_MS));
     const pageSize = now.getTime() - since.getTime() > DAY_MS ? CATCHUP_PAGE : STEADY_PAGE;
     let newest = cursor;
     let looked = 0;

@@ -4,6 +4,7 @@ import {
   AU_STATES,
   NOTICE_KINDS,
   WAIT_KEYS,
+  clearData,
   createDocumentType,
   createLeadOrigin,
   createLeadSource,
@@ -253,5 +254,15 @@ export async function updateRulesAction(formData: FormData): Promise<ActionResul
       },
     });
     return { message: 'Rules saved.' };
+  });
+}
+
+// ---- starting over
+
+export async function clearDataAction(formData: FormData): Promise<ActionResult> {
+  if (!validArgs(formData)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    const { orders, customers, emails, files } = await clearData(ctx, { word: str(formData, 'word'), lists: bool(formData, 'lists') });
+    return { message: `Cleared. Orders: ${orders}, customers: ${customers}, emails: ${emails}, files: ${files}.` };
   });
 }

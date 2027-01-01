@@ -1,7 +1,7 @@
 import { Readable } from 'node:stream';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { acceptHandoff, assignOrders, confirmCustomerEmail, confirmFinalPayment, createQuote, getConfig, getOrderTimeline, ingestLeads, markJobDone, openSecret, parseDateOnly, pushOrder, resetConfigCache, returnOrdersToPool, systemCtx, updateCustomer, uploadDocument, type Ctx, type Mailbox } from '@bluven/core';
-import { as, docType, lead, makeUser, pdf, png, resetDb, source, stream, testDb } from '../../core/test/helpers';
+import { as, docType, lead, makeUser, pdf, png, resetDb, source, startOver, stream, testDb } from '../../core/test/helpers';
 import { makeWorld, orderAt, type World } from '../../core/test/setup-order';
 import { FakeMail, SAM_MAIL, numbering, who, type FakeMessage } from './fake-mail';
 import {
@@ -482,6 +482,26 @@ describe('reading a mailbox', () => {
     mail.calls = [];
     await run();
     expect(mail.calls.filter((c) => c.startsWith('headers:'))).toEqual([]);
+  });
+
+  it('does not bring back what was written before the data was cleared when the same address is entered again', async () => {
+    await orderAt(w, 'OPENED');
+    await connect();
+    mail.add({ from: JANE, to: [who(SAM_MAIL)], subject: 'From the trial' });
+    expect((await run()).stored).toBe(1);
+    w.clock.advanceMinutes(10);
+    await startOver(w.clock);
+    expect(await db.emailMessage.count()).toBe(0);
+
+    // A new address has recent mail looked through again.
+    w.clock.advanceMinutes(1);
+    const { orderId } = await orderAt(w, 'OPENED');
+    w.clock.advanceMinutes(6);
+    expect((await run()).stored).toBe(0);
+    expect((await checkSender(sam(), { address: JANE.address }, { apiFor: () => mail })).messages).toMatchObject([{ subject: 'From the trial', outcome: 'too-old' }]);
+    mail.add({ from: JANE, to: [who(SAM_MAIL)], subject: 'From now on' });
+    expect((await run()).stored).toBe(1);
+    expect(await db.emailMessage.findMany({ select: { subject: true, orderId: true } })).toEqual([{ subject: 'From now on', orderId }]);
   });
 
   it('switches off a mailbox whose permission was withdrawn, tells its owner, and carries on with the others', async () => {

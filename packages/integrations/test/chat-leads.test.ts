@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ingestLeads, resetConfigCache, systemCtx, type Ctx } from '@bluven/core';
-import { as, makeUser, resetDb, source, testDb, type TestUser } from '../../core/test/helpers';
+import { as, makeUser, resetDb, source, startOver, testDb, type TestUser } from '../../core/test/helpers';
 import { makeWorld, type World } from '../../core/test/setup-order';
 import { FakeMail, SAM_MAIL, numbering, who, type FakeMessage } from './fake-mail';
 import { connectMailbox, getOwnMailbox, isChatEnquiry, lastChatEnquiryAt, readChatEnquiry, syncMailbox, websiteItemToLead } from '../src';
@@ -219,6 +219,22 @@ describe('an enquiry in a connected mailbox', () => {
     expect(await run()).toMatchObject({ leads: 0 });
     expect(mail.made(`content:${before.id}`)).toEqual([]);
     expect((await getOwnMailbox(as(w.sam)))!.address).toBe(SAM_MAIL);
+  });
+
+  it('stays gone once the data was cleared, and comes in from then on', async () => {
+    arrives(enquiry);
+    expect(await run()).toMatchObject({ leads: 1 });
+    // This one is in the mailbox, but the CRM has not looked at it yet.
+    const missed = arrives(enquiryUrgent);
+    w.clock.advanceMinutes(1);
+    await startOver(w.clock);
+    w.clock.advanceMinutes(6);
+    expect(await run()).toMatchObject({ leads: 0 });
+    expect(mail.made(`content:${missed.id}`)).toEqual([]);
+    expect(await orders()).toEqual([]);
+    arrives(enquiryCorrected);
+    expect(await run()).toMatchObject({ leads: 1 });
+    expect(await orders()).toHaveLength(1);
   });
 
   it('waits while leads from the website are switched off', async () => {

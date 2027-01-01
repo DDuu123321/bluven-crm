@@ -4,7 +4,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import sharp from 'sharp';
 import { createDb, loadRootEnv, type Db, type Role } from '@bluven/db';
-import { LocalStorage, ensureReferenceData, hashPassword, newId, setStorage, stageUpload, userCtx, type Ctx, type StagedFile } from '../src';
+import { LocalStorage, clearData, ensureReferenceData, hashPassword, newId, resetConfigCache, setStorage, stageUpload, userCtx, type Ctx, type StagedFile } from '../src';
 
 loadRootEnv();
 
@@ -73,6 +73,18 @@ export async function makeUser(roles: Role[], name?: string): Promise<TestUser> 
 
 export function as(user: TestUser, clock?: Clock): Ctx {
   return userCtx(testDb(), user, { now: clock?.now, ip: '203.0.113.7', userAgent: 'vitest' });
+}
+
+/** Clears the data, as an administrator does where the server permits it. */
+export async function startOver(clock: Clock): Promise<void> {
+  process.env.ALLOW_CLEARING_DATA = 'yes';
+  resetConfigCache();
+  try {
+    await clearData(as(await makeUser(['ADMIN']), clock), { word: 'clear', lists: false });
+  } finally {
+    delete process.env.ALLOW_CLEARING_DATA;
+    resetConfigCache();
+  }
 }
 
 export function stream(content: string | Buffer): Readable {

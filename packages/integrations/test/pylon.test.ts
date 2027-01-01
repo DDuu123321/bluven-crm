@@ -1,7 +1,7 @@
 import { Readable } from 'node:stream';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { archiveContract, cancelOrder, markLost, parseDateOnly, pushOrder, submitDeposit, systemCtx, unlinkPylonProject, type Ctx } from '@bluven/core';
-import { as, makeUser, pdf, resetDb, staged, testDb } from '../../core/test/helpers';
+import { as, makeUser, pdf, resetDb, staged, startOver, testDb } from '../../core/test/helpers';
 import { makeWorld, orderAt, type World } from '../../core/test/setup-order';
 import {
   PylonApiError,
@@ -804,6 +804,35 @@ describe('reading the event list every minute', () => {
     pylon.calls = [];
     expect(await pollPylonEvents(ctx, pylon)).toMatchObject({ added: 0, pages: 1 });
     expect(pylon.calls).toEqual(['events:first']);
+  });
+
+  it('knows the events from before the data was cleared, and does nothing about them any more', async () => {
+    const { orderId } = await orderAt(w, 'QUOTED');
+    const orderNo = (await order(orderId)).orderNo;
+    const pylon = new FakePylon();
+    pylon.projects.set('prj_1', project({ referenceNumber: orderNo }));
+    const paid = event('gateway_payments.created', { purpose: 'deposit', amount: 90_000, currency: 'aud', created_at: new Date(w.clock.current.getTime() - 60_000).toISOString() }, { solar_project: 'prj_1' });
+    pylon.pages = [{ events: [paid.data], next: null }];
+    expect(await pollPylonEvents(ctx, pylon)).toMatchObject({ added: 1 });
+    await processPylonEvents(ctx, pylon);
+    expect(await db.deposit.count({ where: { orderId } })).toBe(1);
+    await startOver(w.clock);
+
+    // Pylon goes on listing it for a month.
+    w.clock.advanceMinutes(1);
+    expect(await pollPylonEvents(ctx, pylon)).toMatchObject({ added: 0 });
+    expect(await reconcilePylonEvents(ctx, pylon)).toMatchObject({ added: 0 });
+    // The next order has a number of its own. Not even when the old project is used for it again
+    // does the money paid in the trial count, and asking for the event again changes nothing.
+    const next = await orderAt(w, 'QUOTED');
+    expect((await order(next.orderId)).orderNo).not.toBe(orderNo);
+    await linkPylonProject(as(w.sam, w.clock), pylon, { orderId: next.orderId, ref: 'https://app.getpylon.com/library/prj_1' });
+    await processPylonEvents(ctx, pylon);
+    await retryPylonEvent(as(await makeUser(['ADMIN']), w.clock), (await stored(paid.data.id)).id);
+    await processPylonEvents(ctx, pylon);
+    expect(await stored(paid.data.id)).toMatchObject({ status: 'IGNORED', orderId: null });
+    expect(await db.deposit.count()).toBe(0);
+    expect((await order(next.orderId)).stage).toBe('PROPOSAL_SENT');
   });
 
   it('clears out old events that never concerned an order', async () => {

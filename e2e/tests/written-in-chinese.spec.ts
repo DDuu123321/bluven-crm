@@ -52,7 +52,7 @@ test('Chinese is chosen on the sign-in page and goes along with the account', as
 });
 
 const PAGES = {
-  admin: ['/dashboard', '/settings/users', '/settings/rules', '/settings/assistant', '/settings/email', '/settings/pylon', '/settings/intake-channels', '/settings/lead-sources', '/settings/lost-reasons', '/settings/checklist', '/settings/email-templates', '/settings/operations', '/settings/company', '/audit'],
+  admin: ['/dashboard', '/settings/users', '/settings/rules', '/settings/assistant', '/settings/email', '/settings/pylon', '/settings/intake-channels', '/settings/lead-sources', '/settings/lost-reasons', '/settings/checklist', '/settings/email-templates', '/settings/operations', '/settings/company', '/audit', '/settings/clear-data'],
   manager: ['/work', '/dashboard', '/orders', '/orders/unassigned', '/orders/new', '/leads/import', '/team', '/tasks', '/costs', '/costs?tab=closed', '/invoices', '/pricing', '/pricing?tab=orders', '/pricing?tab=standard', '/reports/delivery', '/ops/schedule', '/notifications'],
   owner: ['/work', '/work?view=board', '/work?side=sales', '/work?side=ops', '/work?side=ops&view=board', '/work?side=finance', '/orders/unassigned', '/orders/unassigned?tab=history'],
   alex: ['/work', '/dashboard', '/orders', '/orders/unassigned', '/orders/unassigned?q=nobody', '/orders/new', '/tasks', '/notifications', '/account/email', '/account/password'],

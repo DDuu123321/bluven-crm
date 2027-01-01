@@ -2,7 +2,7 @@
 import { NotFoundError, ValidationError, can, fullName, isIgnoredSender, isManager, normalizeEmailAddress, nowOf, requireUser, staffAddresses, type Ctx } from '@bluven/core';
 import { MailApiError, type MailListItem } from '../zoho/client';
 import { MAX_READ_ATTEMPTS, mailApiFor, problemsOf, type MailDeps } from './accounts';
-import { RESCAN_DAYS, domainOf, factsFor, foldersOf, fromTheCompany, internalAddresses, involvedWith, isMachineMail, placeMessage, refreshMailbox, supportMailOf, writerBehind, type MailFolderRef, type SyncAccount } from './sync';
+import { RESCAN_DAYS, domainOf, factsFor, foldersOf, fromTheCompany, internalAddresses, involvedWith, isMachineMail, mailReadFrom, placeMessage, refreshMailbox, supportMailOf, writerBehind, type MailFolderRef, type SyncAccount } from './sync';
 
 /** How many of the newest messages of each folder are looked at. */
 const LOOK_AT = 200;
@@ -65,6 +65,7 @@ export async function checkSender(ctx: Ctx, input: { address: string }, deps: Ma
   const support = supportMailOf(account);
   const facts = await factsFor(db, account, shown.map((f) => f.item));
   const problems = problemsOf(account);
+  const readFrom = await mailReadFrom(db, account);
   /** Whether the person asking works with this customer, and so may be told who it is. */
   const works = async (customerId: string) => isManager(actor) || (await db.customer.count({ where: { id: customerId, ...involvedWith({ id: actor.id, roles: account.user.roles }) } })) > 0;
 
@@ -106,7 +107,7 @@ export async function checkSender(ctx: Ctx, input: { address: string }, deps: Ma
     else if (!ours && !placed) outcome = 'not-on-record';
     else if (!ours && !placed!.viaThread && !placed!.support && account.scope !== 'ALL' && !(await works(placed!.customerId!))) outcome = 'not-yours';
     else if (problem && problem.attempts >= MAX_READ_ATTEMPTS) outcome = 'unreadable';
-    else if (item.time < account.syncFrom || now.getTime() - item.time.getTime() > RESCAN_DAYS * 86_400_000) outcome = 'too-old';
+    else if (item.time < readFrom || now.getTime() - item.time.getTime() > RESCAN_DAYS * 86_400_000) outcome = 'too-old';
     messages.push({ ...at, outcome, error: problem?.error ?? null });
   }
 

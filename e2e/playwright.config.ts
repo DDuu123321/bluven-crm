@@ -59,6 +59,8 @@ export default defineConfig({
         // Nothing is sent in this suite: no worker runs. The pages only need to see that notification e-mail is set up.
         SMTP_URL: 'smtp://127.0.0.1:2525',
         NEXT_TELEMETRY_DISABLED: '1',
+        // An administrator may empty the system, as the last file of the suite does.
+        ALLOW_CLEARING_DATA: 'yes',
         ...zohoEnv,
         ...modelEnv,
       },

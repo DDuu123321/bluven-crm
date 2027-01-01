@@ -2153,4 +2153,12 @@ export const records: Catalogue = {
   '8 to 30 days over': '过期 8 到 30 天',
   'More than 30 days over': '过期 30 天以上',
   'Only operations, finance or a manager can read this.': '只有运营、财务或主管可以查看。',
+  'Clearing the data is not switched on for this server.': '这台服务器没有打开“清空数据”。',
+  'Nothing was cleared.': '什么都没有清掉。',
+  'Type the word exactly as it is shown.': '请照显示的词原样输入。',
+  'Somebody is saving something just now, so nothing was cleared. Please try again in a minute.': '正好有人在保存，所以什么都没有清掉。请过一分钟再试。',
+  'Cleared. Orders: {orders}, customers: {customers}, emails: {emails}, files: {files}.': '已清空：订单 {orders}，客户 {customers}，邮件 {emails}，文件 {files}。',
+  'Cleared all orders and customers': '清空了全部订单和客户',
+  'Cleared all orders and customers, and the lists of suppliers, equipment, warehouses and electricians': '清空了全部订单和客户，以及供应商、设备、仓库和电工名单',
+  'From before the data was cleared.': '清空数据之前的消息。',
 };

@@ -53,3 +53,4 @@ export * from './services/queries';
 export * from './services/news';
 export * from './services/pricing';
 export * from './services/retention';
+export * from './services/clear-data';

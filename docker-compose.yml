@@ -7,6 +7,7 @@ x-app-env: &app-env
   APP_TIMEZONE: ${APP_TIMEZONE:-Australia/Sydney}
   STORAGE_DIR: /data/storage
   MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-500}
+  ALLOW_CLEARING_DATA: ${ALLOW_CLEARING_DATA:-}
   SMTP_URL: ${SMTP_URL:-}
   MAIL_FROM: ${MAIL_FROM:-Bluven CRM <crm@localhost>}
   MAIL_RELAY_URL: ${MAIL_RELAY_URL:-}
@@ -72,6 +73,8 @@ services:
       SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-}
       SEED_ADMIN_NAME: ${SEED_ADMIN_NAME:-Admin}
       SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-}
+      RESET_ADMIN_EMAIL: ${RESET_ADMIN_EMAIL:-}
+      RESET_ADMIN_PASSWORD: ${RESET_ADMIN_PASSWORD:-}
     depends_on:
       db:
         condition: service_healthy

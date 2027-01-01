@@ -42,6 +42,12 @@ export interface AppConfig {
    * gateway in front of the API.
    */
   ai: { provider: AiProvider | null; apiKey: string; model: string; baseUrl: string; problem: string };
+  /**
+   * Whether an administrator may empty the system and start over (see services/clear-data.ts).
+   * For while it is being tried out: off unless it is switched on, and it only permits. Nothing is
+   * cleared because of it until an administrator does so by hand.
+   */
+  allowClearingData: boolean;
 }
 
 /** The services the assistant can use. */
@@ -95,6 +101,9 @@ function assistantSettings(env: NodeJS.ProcessEnv): AppConfig['ai'] {
   return { provider, apiKey: keys[provider], model: model || DEFAULT_AI_MODEL[provider], baseUrl: (baseUrl?.trim() ?? '').replace(/\/+$/, ''), problem: '' };
 }
 
+/** Whether a setting that is either on or off is on. Anything else than one of these words leaves it off. */
+const switchedOn = (value: string | undefined): boolean => ['yes', 'true', 'on', '1'].includes(value?.trim().toLowerCase() ?? '');
+
 let cached: AppConfig | undefined;
 
 export function getConfig(): AppConfig {
@@ -130,6 +139,7 @@ export function getConfig(): AppConfig {
       requestsPerMinute: Number.isFinite(zohoRate) && zohoRate >= 1 ? Math.min(120, Math.floor(zohoRate)) : 24,
     },
     ai: assistantSettings(env),
+    allowClearingData: switchedOn(env.ALLOW_CLEARING_DATA),
   };
   return cached;
 }
