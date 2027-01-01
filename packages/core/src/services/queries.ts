@@ -4,6 +4,7 @@ import { inTx, nowOf, type Ctx, type UserActor } from '../context';
 import { getConfig } from '../config';
 import {
   FINANCE_VISIBLE_DOC_TYPES,
+  FOLLOWING_UP_STAGES,
   NOTIFICATION_KINDS,
   NOTIFICATION_KIND_RULES,
   OPERATIONS_STAGES,
@@ -31,6 +32,7 @@ import { documentsVisibleTo, requireOrderView, timelineVisibleTo } from './order
 import { getHandoffChecklist, type Checklist } from './handoff';
 import { CURRENT_DOCUMENT } from './reference';
 import { getSettings } from './settings';
+import { NEXT_SELECT, ordersToFollowUp } from './status';
 
 function user(ctx: Ctx): UserActor {
   if (ctx.actor.kind !== 'user') throw new ForbiddenError();
@@ -74,7 +76,10 @@ export type OrderListView = (typeof ORDER_VIEWS)[number];
 
 export interface OrderListFilters {
   view?: OrderListView;
-  stage?: OrderStage | null;
+  /** One stage, or the three between opening the job and the deposit together. */
+  stage?: OrderStage | 'FOLLOWING_UP' | null;
+  /** Only orders that are to be followed up today (see ordersToFollowUp). */
+  due?: boolean;
   /** A user id, or "unassigned". Managers only. */
   owner?: string | null;
   sourceId?: string | null;
@@ -98,7 +103,6 @@ const listSelect = {
   returnCount: true,
   onHoldUntil: true,
   openedAt: true,
-  lastStaffActivityAt: true,
   leadCreatedAt: true,
   createdAt: true,
   possibleDuplicateOfId: true,
@@ -117,7 +121,7 @@ const listSelect = {
     },
   },
   property: { select: { addressLine1: true, suburb: true, state: true, postcode: true } },
-  tasks: { where: { status: 'OPEN' as const }, orderBy: { dueAt: 'asc' as const }, take: 1, select: { id: true, kind: true, title: true, notes: true, dueAt: true } },
+  ...NEXT_SELECT,
 } satisfies Prisma.OrderSelect;
 
 export type OrderListRow = Prisma.OrderGetPayload<{ select: typeof listSelect }>;
@@ -224,7 +228,7 @@ export async function listPipelineOrders(ctx: Ctx, filters: OrderListFilters): P
   const actor = user(ctx);
   if (!can(actor, 'orders.work')) throw new ForbiddenError();
   const and: Prisma.OrderWhereInput[] = [pipelineWhere(actor), viewWhere(filters.view ?? 'active')];
-  if (filters.stage) and.push({ stage: filters.stage });
+  if (filters.stage) and.push({ stage: filters.stage === 'FOLLOWING_UP' ? { in: [...FOLLOWING_UP_STAGES] } : filters.stage });
   if (filters.sourceId) and.push({ sourceId: filters.sourceId });
   if (filters.leadOriginId) and.push({ leadOriginId: filters.leadOriginId === 'none' ? null : filters.leadOriginId });
   if (filters.idle) and.push(idleOrdersWhere(filters.idle, (await getSettings(ctx.db)).idle, nowOf(ctx)));
@@ -234,18 +238,19 @@ export async function listPipelineOrders(ctx: Ctx, filters: OrderListFilters): P
     else if ((filters.view ?? 'active') === 'active' && !filters.q) and.push({ ownerId: { not: null } }); // the pool has its own page
   }
   if (filters.q) and.push(searchWhere(filters.q));
+  if (filters.due) and.push({ id: { in: (await ordersToFollowUp(ctx.db, { AND: [...and] }, nowOf(ctx))).map((o) => o.id) } });
   return page(ctx.db, { AND: and }, filters, [{ lastStaffActivityAt: 'desc' }, { id: 'desc' }], (r) => r);
 }
 
-/** How many of the actor's active orders sit in each stage, for the filter chips. */
-export async function pipelineStageCounts(ctx: Ctx, owner?: string | null): Promise<Record<OrderStage, number>> {
+/** How many of the actor's active orders sit in each stage, and how many are to be followed up today, for the filter chips. */
+export async function pipelineCounts(ctx: Ctx, owner?: string | null): Promise<{ stages: Record<OrderStage, number>; due: number }> {
   const actor = user(ctx);
   const and: Prisma.OrderWhereInput[] = [pipelineWhere(actor), viewWhere('active')];
   if (isManager(actor)) and.push(owner === 'unassigned' ? { ownerId: null } : owner ? { ownerId: owner } : { ownerId: { not: null } });
-  const groups = await ctx.db.order.groupBy({ by: ['stage'], where: { AND: and }, _count: { _all: true } });
-  const out = Object.fromEntries(ORDER_STAGES.map((s) => [s, 0])) as Record<OrderStage, number>;
-  for (const g of groups) out[g.stage] = g._count._all;
-  return out;
+  const [groups, due] = await Promise.all([ctx.db.order.groupBy({ by: ['stage'], where: { AND: and }, _count: { _all: true } }), ordersToFollowUp(ctx.db, { AND: and }, nowOf(ctx))]);
+  const stages = Object.fromEntries(ORDER_STAGES.map((s) => [s, 0])) as Record<OrderStage, number>;
+  for (const g of groups) stages[g.stage] = g._count._all;
+  return { stages, due: due.length };
 }
 
 /** The unassigned pool. `history` shows backfilled leads instead of live ones. */
@@ -500,33 +505,8 @@ export async function getOrderHandoff(ctx: Ctx, orderId: string): Promise<{ chec
 }
 
 // ---------------------------------------------------------------------------
-// Tasks and notifications
+// Notifications
 // ---------------------------------------------------------------------------
-
-/** A task counts as the actor's only while they can still see its order (managers see every order). */
-function myTasksWhere(actor: UserActor): Prisma.TaskWhereInput {
-  return { assigneeId: actor.id, ...(isManager(actor) ? {} : { order: { ownerId: actor.id } }) };
-}
-
-export async function listMyTasks(ctx: Ctx, opts: { includeDone?: boolean } = {}) {
-  const actor = user(ctx);
-  return ctx.db.task.findMany({
-    where: { ...myTasksWhere(actor), status: opts.includeDone ? { in: ['OPEN', 'DONE'] } : 'OPEN' },
-    include: { order: { select: { id: true, orderNo: true, customer: { select: { firstName: true, lastName: true } } } } },
-    orderBy: [{ status: 'asc' }, { dueAt: 'asc' }],
-    take: 200,
-  });
-}
-
-export async function openTaskCount(ctx: Ctx): Promise<{ open: number; overdue: number }> {
-  const actor = user(ctx);
-  const now = nowOf(ctx);
-  const [open, overdue] = await Promise.all([
-    ctx.db.task.count({ where: { ...myTasksWhere(actor), status: 'OPEN' } }),
-    ctx.db.task.count({ where: { ...myTasksWhere(actor), status: 'OPEN', dueAt: { lte: now } } }),
-  ]);
-  return { open, overdue };
-}
 
 /** The database form of notificationKind(): which notification types make up one kind. */
 export function notificationKindWhere(kind: NotificationKind): Prisma.NotificationWhereInput {

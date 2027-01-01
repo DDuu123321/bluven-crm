@@ -98,10 +98,11 @@ export async function setIntent(ctx: Ctx, input: { orderId: string; intent: stri
   await inTx(ctx.db, async (tx) => {
     const order = await lockOrderForWork(tx, ctx, input.orderId);
     if (order.sideState === 'ON_HOLD') throw new ConflictError('Take the order off hold first.');
-    if (order.stage !== 'FOLLOW_UP' && order.stage !== 'DESIGN') throw new ConflictError('This can only be changed before a proposal has gone out.');
+    // Once the customer has had a proposal the design is about the next version, and there is no way back to before it.
+    if ((order.stage !== 'FOLLOW_UP' && order.stage !== 'DESIGN') || order.quotedAt) throw new ConflictError('This can only be changed before a proposal has gone out.');
     if ((intent === 'DESIGN') === (order.stage === 'DESIGN')) return;
     await tx.order.update({ where: { id: order.id }, data: { designAt: intent === 'DESIGN' ? nowOf(ctx) : null } });
-    const summary = intent === 'DESIGN' ? 'The customer wants a proposal: design started' : 'Back to following up';
+    const summary = intent === 'DESIGN' ? 'The customer wants a proposal: design started' : 'Back to qualifying';
     await touchStaffActivity(tx, ctx, order);
     await syncOrderStage(tx, ctx, order.id);
     await audit(tx, ctx, {

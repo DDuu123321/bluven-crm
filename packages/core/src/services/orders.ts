@@ -12,6 +12,7 @@ import {
   isWithOperations,
   localDateString,
   orderViewFor,
+  proposalReworked,
   seesCosts,
   seesOperations,
   type OrderAccessFacts,
@@ -299,6 +300,7 @@ export async function syncOrderStage(tx: Tx, ctx: Ctx, orderId: string): Promise
       jobDoneAt: true,
       completedAt: true,
       depositAt: true,
+      quotes: { select: { version: true, createdAt: true, sentAt: true, changesWantedAt: true, isAccepted: true } },
       deposits: { where: { status: { in: ['PENDING', 'CONFIRMED'] } }, orderBy: { submittedAt: 'desc' }, select: { status: true, submittedAt: true } },
       // A submission that was taken back does not count: the one before it says where the order stands.
       handoffs: { where: { decision: { not: 'WITHDRAWN' } }, orderBy: { version: 'desc' }, take: 1, select: { decision: true } },
@@ -310,6 +312,7 @@ export async function syncOrderStage(tx: Tx, ctx: Ctx, orderId: string): Promise
     opened: !!o.openedAt,
     designing: !!o.designAt,
     proposalSent: !!o.quotedAt,
+    proposalReworked: proposalReworked(o.quotes),
     deposit: depositStatuses.includes('CONFIRMED') ? 'CONFIRMED' : depositStatuses.includes('PENDING') ? 'PENDING' : 'NONE',
     handoff: !decision || decision === 'WITHDRAWN' ? 'NONE' : decision,
     jobDone: !!o.jobDoneAt,

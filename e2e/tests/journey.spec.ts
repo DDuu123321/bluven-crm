@@ -121,45 +121,48 @@ test('the salesperson opens the job and works it up to the deposit', async ({ br
   await expect(page.locator('input[type=file]')).toHaveCount(0);
   await page.goto(orderUrl);
 
-  // ---- opening it asks where the customer came from: New -> Following up
+  // ---- opening it asks where the customer came from: New -> Qualifying
   await page.getByLabel('Lead source').selectOption({ label: 'Partner' });
   await page.locator('#open-note').fill('Northside Electrical');
   await page.getByRole('button', { name: 'Open job' }).click();
-  await expectStage(page, 'Following up');
+  await expectStage(page, 'Qualifying');
   // Under the customer's name: where, whose order it is, and where the customer came from.
   const top = page.locator('header').filter({ has: page.locator('h1') });
   await expect(top.getByText('Salesperson: Sam Sales', { exact: true })).toBeVisible();
   await expect(top.getByText('Lead source: Partner (Northside Electrical)', { exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Open this job' })).toHaveCount(0);
-  // Opened, the same place says what moves it on from here, with the one button that does it.
-  await expect(next.getByText('Keep in touch with the customer. When they want a proposal, start the design.')).toBeVisible();
-  await expect(next.getByRole('button')).toHaveText(['The customer wants a proposal']);
+  // Opened, the same place says what is next with the customer and on which day, with one press for each way it can go.
+  await expect(next.getByText('Contact the customer today.')).toBeVisible();
+  await expect(next.getByText('Find out what the customer needs: their bill, photos of the site, and whether they want a proposal.', { exact: false })).toBeVisible();
+  await expect(next.getByRole('group', { name: 'How it went' }).getByRole('button')).toHaveText([/^Could not reach them/, /^Spoke, will talk again/, /^Not now, later/, /^Not going ahead/, /^The customer wants a proposal/]);
   // A field that is empty does not take a row: the empty ones are named in one line.
   const property = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Property', exact: true }) });
   await expect(property.locator('dt')).toHaveText(['Address', 'Type']);
   await expect(property.getByText('Not filled in: NMI, Retailer, Supply, Roof, Storeys, Notes')).toBeVisible();
 
-  // ---- log a call: the customer is being followed up
+  // ---- log a call: the customer was contacted, and the day of the next contact sets itself
   await page.getByRole('radio', { name: 'Call' }).click();
   await page.getByLabel('What happened').fill('Talked through a 6.6 kW system with a battery. Sending a proposal today.');
   await page.getByRole('button', { name: 'Add to timeline' }).click();
   await expect(page.getByText('Outgoing call: spoke with customer')).toBeVisible();
-  await expectStage(page, 'Following up');
+  await expect(page.getByText('Contacted once', { exact: true })).toBeVisible();
+  await expect(next.getByText(/^Contact the customer again on \d+ \w+ \d{4}\.$/)).toBeVisible();
+  await expectStage(page, 'Qualifying');
   // Newest first: the call just logged sits above the assignment that came before it.
   const entries = await page.locator('ol > li p:first-child').allTextContents();
   expect(entries.indexOf('Outgoing call: spoke with customer')).toBeLessThan(entries.indexOf('Assigned to Sam Sales'));
 
-  // ---- a follow-up task
-  await page.getByRole('button', { name: 'Add task' }).click();
-  await page.getByRole('dialog').getByLabel('What needs doing?').fill('Send the proposal');
-  await page.getByRole('dialog').getByRole('button', { name: 'Add task' }).click();
+  // ---- a reminder of one's own
+  await page.getByRole('button', { name: 'Add reminder' }).click();
+  await page.getByRole('dialog').getByLabel('What to remind you of').fill('Send the proposal');
+  await page.getByRole('dialog').getByRole('button', { name: 'Add reminder' }).click();
   await expect(page.getByText('Send the proposal', { exact: true })).toBeVisible();
   await shot(page, '02-order-overview');
 
-  // ---- the customer wants a proposal: Following up -> Design
+  // ---- the customer wants a proposal: Qualifying -> Design
   await next.getByRole('button', { name: 'The customer wants a proposal' }).click();
   await expectStage(page, 'Design');
-  await expect(next.getByText('The customer wants a proposal. Design the system in Pylon and send it to them.')).toBeVisible();
+  await expect(next.getByText('The proposal is being made. Design the system in Pylon and send it to the customer.')).toBeVisible();
   await expect(next.getByRole('link', { name: 'Design and proposal' })).toBeVisible();
 
   // ---- a quote version keeps the stage, sending it moves to Proposal sent
@@ -181,6 +184,9 @@ test('the salesperson opens the job and works it up to the deposit', async ({ br
   await page.getByRole('button', { name: 'Mark as sent' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Mark as sent' }).click();
   await expectStage(page, 'Proposal sent');
+  // With the customer now, and nobody has to remember when to ask again: the first follow-up has its day.
+  await expect(page.getByText('Just sent, waiting for an answer', { exact: true })).toBeVisible();
+  await expect(next.getByText(/^Follow-up 1 on \d+ \w+ \d{4}\.$/)).toBeVisible();
 
   // ---- the deposit needs no contract and nobody's confirmation; the amount is pre-filled from the proposal
   await expect(page.getByLabel('Amount paid ($)')).toHaveValue('1850.00');
@@ -680,11 +686,11 @@ test('operations accepts the order, arranges the job and marks it as done', asyn
 
 test('the salesperson collects the balance, and reads how the job stands without what operations noted', async ({ browser }) => {
   const { context, page } = await signIn(browser, 'sam');
-  // The order is back among the salesperson's own, where it says whose move it is.
+  // The order is back among the salesperson's own, where it says what is theirs to do.
   await page.goto('/orders');
   const mine = page.getByRole('row').filter({ hasText: 'Jane Smith' });
   await expect(mine.getByText('Balance with sales')).toBeVisible();
-  await expect(mine.getByText('Next move: Sales')).toBeVisible();
+  await expect(mine.getByText('Collect the balance from the customer')).toBeVisible();
   await page.getByRole('link', { name: /^Balance to collect/ }).click();
   await expect(page.getByRole('link', { name: 'Jane Smith' })).toBeVisible();
   await shot(page, '65-sales-list-status');

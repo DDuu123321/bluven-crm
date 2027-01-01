@@ -1,6 +1,5 @@
 import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
-import type { ReactNode } from 'react';
 import { MapPin, Megaphone, UserRound } from 'lucide-react';
 import {
   NotFoundError,
@@ -11,12 +10,16 @@ import {
   canEditOrder,
   canHold,
   canMarkLost,
+  dateOnlyString,
   editBlockReason,
+  followUpAheadMax,
   formatAddress,
   formatCents,
   fullName,
+  getConfig,
   getOrderHeader,
   getOrderProgress,
+  getOrderTasks,
   getSettings,
   idleDays,
   isIdleTrackedStage,
@@ -24,10 +27,12 @@ import {
   isOrderStaff,
   isSalesEditableStage,
   isWithOperations,
+  lastFollowUp,
   listSalespeople,
   orderNews,
   seesOperations,
   seesPricing,
+  todayDateOnly,
   type OrderHeader,
 } from '@bluven/core';
 import { rich, t } from '#i18n';
@@ -38,18 +43,22 @@ import { OrderPricing } from '@/components/order-pricing';
 import { ProgressLinesCard } from '@/components/job-lines';
 import { orderRelatedLinks } from '@/components/related';
 import { MilestoneLine, StatusChip } from '@/components/status';
-import { Alert, Badge, Card, EmptyState, Input, Label, LinkButton, RecordHeader, Select, Tabs, Textarea, cx } from '@/components/ui';
+import { Alert, Badge, Card, EmptyState, Input, Label, LinkButton, RecordHeader, Select, Tabs, Textarea } from '@/components/ui';
 import { fmtDate, fmtDateTime, formatDateOnly, inputDate, sentenceGap } from '@/lib/fmt';
 import { one, withParams } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
-import { assignOneAction, cancelOrderAction, dismissDuplicateAction, holdAction, intentAction, leadOriginAction, markLostAction, openJobAction, restoreCancelledAction, restoreLostAction, resumeAction, sayBalancePaidAction, unsayBalancePaidAction } from './actions';
+import { assignOneAction, cancelOrderAction, dismissDuplicateAction, leadOriginAction, openJobAction, restoreCancelledAction, restoreLostAction, resumeAction, sayBalancePaidAction, unsayBalancePaidAction } from './actions';
 import { DealTab } from './deal';
 import { DocumentsTab } from './documents';
 import { EmailTab } from './email';
+import { Designing, FollowingUp } from './following-up';
 import { HandoffTab } from './handoff';
 import { HistoryTab } from './history';
+import { NextStep } from './next-step';
 import { OperationsTab } from './operations';
 import { OverviewTab } from './overview';
+import { DueReminders, remindersDue } from './reminders';
+import { HoldForm, LostForm } from './set-aside';
 
 export const generateMetadata = pageTitle('Order');
 
@@ -98,9 +107,13 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
   const now = new Date();
   const idle = order.ownerId && order.sideState === 'NONE' && isIdleTrackedStage(order.stage) ? Math.floor(idleDays(order.lastStaffActivityAt, now)) : 0;
 
-  const idleThreshold = (await getSettings(ctx.db)).idle.remindOwnerDays;
-  const [progress, related, news, salespeople, lostReasons, origins, lastReturn] = await Promise.all([
+  const [settings, progress, tasks, last, newest, related, news, salespeople, lostReasons, origins, lastReturn] = await Promise.all([
+    getSettings(ctx.db),
     getOrderProgress(ctx, order.id),
+    getOrderTasks(ctx, order.id),
+    // What was said last about following the customer up, and how far the versions of the proposal go.
+    staff ? lastFollowUp(ctx.db, order.id) : Promise.resolve(null),
+    ctx.db.quote.findFirst({ where: { orderId: order.id }, orderBy: { version: 'desc' }, select: { version: true } }),
     orderRelatedLinks(ctx, order.id, 'SALES'),
     // What the customer sent that this person was told about and has not looked at. Being here is looking at it.
     orderNews(ctx, [order.id]).then((found) => found.get(order.id)),
@@ -110,9 +123,11 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
     order.stage === 'RETURNED' ? ctx.db.handoffPackage.findFirst({ where: { orderId: order.id, decision: 'RETURNED' }, orderBy: { version: 'desc' }, include: { decidedBy: { select: { name: true } } } }) : Promise.resolve(null),
   ]);
   const tomorrow = inputDate(new Date(now.getTime() + 86_400_000));
+  const today = todayDateOnly(now, getConfig().timeZone);
+  const { followUp, design } = progress.status;
   // The step that moves the order on, where it is the salesperson's own. It stands on the card at
-  // the top, under the milestones and whose move it is: a lead to open, a stage with one button
-  // that takes the next step, a balance that came to the salesperson to collect.
+  // the top, under the milestones and whose move it is: a lead to open, the customer to follow up
+  // or a proposal to make, an order to push, a balance that came to the salesperson to collect.
   const openStep = staff && !opened && Boolean(order.ownerId) && order.sideState === 'NONE';
   const nextStep = staff && opened && order.sideState === 'NONE' && isSalesEditableStage(order.stage) && order.stage !== 'RETURNED' && order.stage !== 'NEW';
   const balanceStep = order.stage === 'INSTALLED' && order.sideState === 'NONE' && progress.job !== null && balanceIsWithSales(progress.job);
@@ -247,56 +262,12 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
                   )}
                   {canHold(stateInput).ok && (
                     <Modal trigger={t('Put on hold')} title={t('Put this order on hold')} description={t('For a customer who asks to be contacted later. Idle reminders pause until the date you set.')} triggerClassName={MENU_ITEM}>
-                      <ActionForm action={holdAction.bind(null, order.id)} className="space-y-4">
-                        <div>
-                          <Label htmlFor="hold-until">{t('Follow up on')}</Label>
-                          <Input id="hold-until" name="until" type="date" required min={tomorrow} className="max-w-48" />
-                          <p className="mt-1 text-xs text-slate-500">{t('On this day the order comes off hold and you get a task to follow up.')}</p>
-                          <FieldError name="until" />
-                        </div>
-                        <div>
-                          <Label htmlFor="hold-note" optional>
-                            {t('Why')}
-                          </Label>
-                          <Textarea id="hold-note" name="note" rows={2} />
-                        </div>
-                        <FormMessage />
-                        <div className="flex justify-end gap-2">
-                          <CancelButton />
-                          <SubmitButton>{t('Put on hold')}</SubmitButton>
-                        </div>
-                      </ActionForm>
+                      <HoldForm orderId={order.id} id="hold" tomorrow={tomorrow} />
                     </Modal>
                   )}
                   {canMarkLost(stateInput).ok && (
                     <Modal trigger={t('Mark as lost')} title={t('Mark this order as lost')} triggerClassName={MENU_ITEM_DANGER}>
-                      <ActionForm action={markLostAction.bind(null, order.id)} className="space-y-4">
-                        <div>
-                          <Label htmlFor="lost-reason">{t('Reason')}</Label>
-                          <Select id="lost-reason" name="reasonId" required defaultValue="">
-                            <option value="" disabled>
-                              {t('Choose a reason')}
-                            </option>
-                            {lostReasons.map((r) => (
-                              <option key={r.id} value={r.id}>
-                                {t(r.label)}
-                              </option>
-                            ))}
-                          </Select>
-                          <FieldError name="reasonId" />
-                        </div>
-                        <div>
-                          <Label htmlFor="lost-note" optional>
-                            {t('Details')}
-                          </Label>
-                          <Textarea id="lost-note" name="note" rows={3} placeholder={t('Anything worth knowing if the customer comes back')} />
-                        </div>
-                        <FormMessage />
-                        <div className="flex justify-end gap-2">
-                          <CancelButton />
-                          <SubmitButton variant="danger">{t('Mark as lost')}</SubmitButton>
-                        </div>
-                      </ActionForm>
+                      <LostForm orderId={order.id} id="lost" reasons={lostReasons} />
                     </Modal>
                   )}
                   {canCancel(stateInput).ok && (!withOps || manager) && (
@@ -373,36 +344,24 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
               </ActionForm>
             </NextStep>
           )}
-          {nextStep && (
+          {nextStep && followUp && (
+            <FollowingUp
+              orderId={order.id}
+              followUp={followUp}
+              last={last}
+              limits={settings.followUp}
+              days={{ today, tomorrow, last: dateOnlyString(new Date(today.getTime() + followUpAheadMax(settings.idle) * 86_400_000)) }}
+              nextVersion={(newest?.version ?? 0) + 1}
+              lostReasons={lostReasons}
+            />
+          )}
+          {nextStep && design && <Designing orderId={order.id} design={design} last={last} quoted={!!order.quotedAt} />}
+          {nextStep && order.stage === 'DEPOSIT_PAID' && (
             <NextStep className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-              <p className="min-w-0 flex-1 text-sm text-slate-800">{t(STAGE_HINT[order.stage])}</p>
-              <div className="flex flex-wrap gap-2">
-                {order.stage === 'FOLLOW_UP' && (
-                  <ActionButton action={intentAction.bind(null, order.id, 'DESIGN')} variant="primary">
-                    {t('The customer wants a proposal')}
-                  </ActionButton>
-                )}
-                {order.stage === 'DESIGN' && (
-                  <>
-                    <LinkButton href={`${base}?tab=deal`} variant="primary">
-                      {t('Design and proposal')}
-                    </LinkButton>
-                    <ActionButton action={intentAction.bind(null, order.id, 'FOLLOW_UP')}>
-                      {t('Back to following up')}
-                    </ActionButton>
-                  </>
-                )}
-                {order.stage === 'PROPOSAL_SENT' && (
-                  <LinkButton href={`${base}?tab=deal`} variant="primary">
-                    {t('Record the deposit')}
-                  </LinkButton>
-                )}
-                {order.stage === 'DEPOSIT_PAID' && (
-                  <LinkButton href={`${base}?tab=handoff`} variant="primary">
-                    {t('Complete the folder and push')}
-                  </LinkButton>
-                )}
-              </div>
+              <p className="min-w-0 flex-1 text-sm text-slate-800">{t(STAGE_HINT.DEPOSIT_PAID)}</p>
+              <LinkButton href={`${base}?tab=handoff`} variant="primary">
+                {t('Complete the folder and push')}
+              </LinkButton>
             </NextStep>
           )}
           {balanceStep && progress.job && (
@@ -410,6 +369,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
               <BalanceWithSales orderId={order.id} base={base} job={progress.job} staff={staff} />
             </NextStep>
           )}
+          {staff && <DueReminders tasks={remindersDue(tasks, now)} now={now} />}
         </Card>
         <NewsAlert news={news} mailHref={tab === 'email' ? undefined : `${base}?tab=email`} />
         {one(sp.notice) === 'merged' && <Alert tone="blue">{t('This enquiry matched an order that is already in progress, so it was added to this order’s timeline instead of creating a second one.')}</Alert>}
@@ -489,7 +449,8 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
             {order.refundStatus === 'REFUNDED' && <p className="mt-1">{t('The deposit is marked as refunded, so the order stays cancelled. If it was not paid back, finance sets that right first.')}</p>}
           </Alert>
         )}
-        {idle >= idleThreshold && <Alert tone="amber">{t('No activity has been recorded on this order for {idle} days.', { idle })}</Alert>}
+        {/* While the customer is followed up the card above says what is next and since when. */}
+        {idle >= settings.idle.remindOwnerDays && !followUp && <Alert tone="amber">{t('No activity has been recorded on this order for {idle} days.', { idle })}</Alert>}
         {staff && !editable && order.stage !== 'PUSHED' && !withOps && order.sideState === 'NONE' && <Alert tone="slate">{editBlockReason(order)}</Alert>}
       </div>
 
@@ -508,7 +469,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
         ]}
       />
 
-      {tab === 'overview' && <OverviewTab ctx={ctx} header={header} editable={editable} staff={staff} opened={opened} />}
+      {tab === 'overview' && <OverviewTab ctx={ctx} header={header} tasks={tasks} editable={editable} staff={staff} opened={opened} />}
       {tab === 'progress' &&
         showProgress &&
         (progress.job ? (
@@ -530,15 +491,6 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
 }
 
 type Job = NonNullable<Awaited<ReturnType<typeof getOrderProgress>>['job']>;
-
-/** The lower part of the card at the top of an order: the step that moves it on, set off from where the order stands. */
-function NextStep({ tone = 'brand', className, children }: { tone?: 'brand' | 'amber'; className?: string; children: ReactNode }) {
-  return (
-    <div id="next" className={cx('border-t px-5 py-3.5', tone === 'amber' ? 'border-amber-200 bg-amber-50/70' : 'border-brand-100 bg-brand-50/60', className)}>
-      {children}
-    </div>
-  );
-}
 
 /** The balance came to the salesperson, and nobody has said yet that it is paid: theirs to collect. */
 function balanceIsWithSales(job: Job): boolean {

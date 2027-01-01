@@ -18,9 +18,12 @@ import {
   markLost,
   markQuoteNotAccepted,
   markQuoteNotSent,
+  moveFollowUp,
   moveOrderToNewProperty,
   openJob,
   pushOrder,
+  recordChangedProposalSent,
+  recordFollowUp,
   restoreCancelled,
   restoreLost,
   resumeOrder,
@@ -29,6 +32,7 @@ import {
   reuseDocuments,
   setIntent,
   setLeadOrigin,
+  undoFollowUp,
   unlinkPylonProject,
   unsayBalancePaid,
   updateCustomer,
@@ -80,11 +84,52 @@ export async function leadOriginAction(orderId: string, formData: FormData): Pro
   });
 }
 
-/** Ready for a design, or back to following up. */
+/** Ready for a design, or back to finding out what the customer needs. */
 export async function intentAction(orderId: string, intent: string): Promise<ActionResult> {
   if (!validArgs(orderId, intent)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
     await setIntent(ctx, { orderId, intent });
+  });
+}
+
+// ---- following the customer up
+
+/** How it went, with one press. A customer who said yes leads on to the deposit. */
+export async function followUpAction(orderId: string, result: string): Promise<ActionResult> {
+  if (!validArgs(orderId, result)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await recordFollowUp(ctx, { orderId, result });
+    if (result === 'AGREED') return { redirectTo: `/orders/${orderId}?tab=deal` };
+  });
+}
+
+/** How it went, with what the customer said and the day to be in touch again. */
+export async function followUpFormAction(orderId: string, result: string, formData: FormData): Promise<ActionResult> {
+  if (!validArgs(orderId, result, formData)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await recordFollowUp(ctx, { orderId, result, note: str(formData, 'note'), nextOn: dateOnly(formData, 'nextOn') });
+  });
+}
+
+export async function moveFollowUpAction(orderId: string, formData: FormData): Promise<ActionResult> {
+  if (!validArgs(orderId, formData)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await moveFollowUp(ctx, { orderId, nextOn: dateOnly(formData, 'nextOn') });
+  });
+}
+
+export async function undoFollowUpAction(orderId: string, entryId: string): Promise<ActionResult> {
+  if (!validArgs(orderId, entryId)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await undoFollowUp(ctx, { orderId, entryId });
+  });
+}
+
+/** The changed proposal went to the customer outside the CRM, such as from Pylon, under the version they had. */
+export async function changedProposalSentAction(orderId: string): Promise<ActionResult> {
+  if (!validArgs(orderId)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await recordChangedProposalSent(ctx, { orderId });
   });
 }
 

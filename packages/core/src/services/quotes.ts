@@ -2,7 +2,7 @@
 // actually gone to the customer.
 import type { Document, Quote, QuoteSentVia, Tx } from '@bluven/db';
 import { inTx, nowOf, type Ctx } from '../context';
-import { formatCents, formatKw, formatKwh, isManager } from '../domain';
+import { designWork, formatCents, formatKw, formatKwh, isManager } from '../domain';
 import { ConflictError, FieldErrors, ForbiddenError, NotFoundError } from '../errors';
 import { newId } from '../ids';
 import { addActivity } from './activity';
@@ -252,6 +252,52 @@ export async function markQuoteSent(ctx: Ctx, input: { quoteId: string; sentAt?:
 }
 
 /**
+ * The customer wanted changes, and what they were sent afterwards has the same size and price as
+ * before: panels somewhere else on the roof, another inverter. Nothing tells the CRM of a version
+ * then, neither Pylon nor a figure anybody types. This puts the next version on record with the
+ * figures of the last one, as sent now. Taken back like any version that was marked as sent.
+ */
+export async function recordChangedProposalSent(ctx: Ctx, input: { orderId: string }): Promise<{ id: string; version: number }> {
+  return inTx(ctx.db, async (tx) => {
+    const order = await lockOrderForWork(tx, ctx, input.orderId);
+    const versions = await tx.quote.findMany({ where: { orderId: order.id }, orderBy: { version: 'asc' } });
+    const work = designWork(versions);
+    if (order.stage !== 'DESIGN' || !work.again) throw new ConflictError('The order has moved on since this page was opened. Reload the page.');
+    if (work.onRecord) throw new ConflictError(`Version ${work.version} is on record and has not gone to the customer yet. Mark that one as sent.`);
+    const last = versions.at(-1)!;
+    const id = newId('quo');
+    const quote = await tx.quote.create({
+      data: {
+        id,
+        orderId: order.id,
+        version: work.version,
+        title: last.title,
+        pylonDesignId: last.pylonDesignId,
+        dcWatts: last.dcWatts,
+        storageWh: last.storageWh,
+        totalCents: last.totalCents,
+        depositCents: last.depositCents,
+        currency: last.currency,
+        webProposalUrl: last.webProposalUrl,
+        createdById: ctx.actor.kind === 'user' ? ctx.actor.id : null,
+        createdAt: nowOf(ctx),
+      },
+    });
+    await audit(tx, ctx, {
+      action: 'quote.create',
+      entityType: 'Quote',
+      entityId: id,
+      orderId: order.id,
+      customerId: order.customerId,
+      summary: `${order.orderNo}: quote v${quote.version} recorded with the figures of v${last.version}`,
+      after: { version: quote.version, dcWatts: quote.dcWatts, storageWh: quote.storageWh, totalCents: quote.totalCents, depositCents: quote.depositCents },
+    });
+    await markQuoteSentInTx(tx, ctx, order, id, { via: 'MANUAL' });
+    return { id, version: quote.version };
+  });
+}
+
+/**
  * A version was marked as sent by mistake: it has not gone to the customer. Only where a person
  * marked it: one that went out in an e-mail from the CRM, or that Pylon reports as sent or
  * signed, did go, and that cannot be taken back. Not while the customer's acceptance or a signed
@@ -268,7 +314,7 @@ export async function markQuoteNotSent(ctx: Ctx, input: { quoteId: string }): Pr
     if (quote.sentVia === 'PYLON') throw new ConflictError('Pylon reports this proposal as sent to the customer. That is not taken back here.');
     if (quote.contracts.length > 0) throw new ConflictError('The signed copy on record is of this version. Remove the signed copy first.');
     if (quote.isAccepted) throw new ConflictError('This version is marked as the one the customer accepted. Take that back first.');
-    await tx.quote.update({ where: { id: quote.id }, data: { sentAt: null, sentVia: null } });
+    await tx.quote.update({ where: { id: quote.id }, data: { sentAt: null, sentVia: null, changesWantedAt: null } });
     // The order was quoted when its first version went out: now that is the first of the others, or never.
     const first = await tx.quote.findFirst({ where: { orderId: order.id, sentAt: { not: null } }, orderBy: { sentAt: 'asc' }, select: { sentAt: true } });
     await tx.order.update({ where: { id: order.id }, data: { quotedAt: first?.sentAt ?? null } });
@@ -297,17 +343,21 @@ export async function acceptQuote(ctx: Ctx, input: { quoteId: string }): Promise
   await inTx(ctx.db, async (tx) => {
     const order = await lockOrderForWork(tx, ctx, found.orderId, 'Quote');
     await acceptQuoteInTx(tx, ctx, order, found.id);
+    await syncOrderStage(tx, ctx, order.id);
   });
 }
 
-/** Marks one version as the accepted one, inside the caller's transaction (order lock held). */
+/**
+ * Marks one version as the accepted one, inside the caller's transaction (order lock held). What
+ * the customer accepts they no longer want changed. The caller brings the stage up to date.
+ */
 export async function acceptQuoteInTx(tx: Tx, ctx: Ctx, order: OrderState, quoteId: string): Promise<void> {
   const quote = await tx.quote.findFirst({ where: { id: quoteId, orderId: order.id } });
   if (!quote) throw new NotFoundError('Quote not found.');
   if (quote.isAccepted) return;
   const previous = await tx.quote.findFirst({ where: { orderId: order.id, isAccepted: true }, select: { id: true, version: true } });
   await tx.quote.updateMany({ where: { orderId: order.id, isAccepted: true }, data: { isAccepted: false } });
-  await tx.quote.update({ where: { id: quote.id }, data: { isAccepted: true } });
+  await tx.quote.update({ where: { id: quote.id }, data: { isAccepted: true, changesWantedAt: null } });
   await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'QUOTE', summary: `${describe(quote)} marked as the version the customer accepted`, payload: { quoteId: quote.id } });
   await audit(tx, ctx, {
     action: 'quote.accept',
@@ -337,6 +387,7 @@ export async function markQuoteNotAccepted(ctx: Ctx, input: { quoteId: string })
     await tx.quote.update({ where: { id: quote.id }, data: { isAccepted: false } });
     await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'QUOTE', summary: `${describe(quote)} marked as not accepted after all`, payload: { quoteId: quote.id } });
     await touchStaffActivity(tx, ctx, order);
+    await syncOrderStage(tx, ctx, order.id);
     await audit(tx, ctx, {
       action: 'quote.unaccept',
       entityType: 'Quote',
@@ -365,6 +416,8 @@ export async function deleteQuote(ctx: Ctx, input: { quoteId: string }): Promise
     }
     await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'QUOTE', summary: `Quote v${quote.version} deleted` });
     await touchStaffActivity(tx, ctx, order);
+    // A newer version that had not gone out was what the order was at the design for.
+    await syncOrderStage(tx, ctx, order.id);
     await audit(tx, ctx, {
       action: 'quote.delete',
       entityType: 'Quote',
@@ -421,15 +474,17 @@ export interface PylonQuoteData {
 /**
  * Records what a Pylon design currently says. A version the customer has not seen is updated in
  * place; once a version has been sent, changed figures become a new version so the sent one is
- * preserved. The first version tells that the design has started. Must run inside a transaction
- * holding the order lock.
+ * preserved. The first version tells that the design has started, and a new one after the
+ * customer was sent the last that it is being worked on again. A caller that records the version
+ * as sent in the next step says `sentNext`, and the stage is left to that step. Must run inside
+ * a transaction holding the order lock.
  */
 export async function upsertPylonQuote(
   tx: Tx,
   ctx: Ctx,
   order: OrderState,
   data: PylonQuoteData,
-  file?: StagedFile | null,
+  { file, sentNext }: { file?: StagedFile | null; sentNext?: boolean } = {},
 ): Promise<{ quoteId: string; outcome: 'created' | 'updated' | 'new_version' | 'unchanged'; documentId: string | null }> {
   const existing = await tx.quote.findFirst({ where: { orderId: order.id, pylonDesignId: data.pylonDesignId }, orderBy: { version: 'desc' } });
   const figures = { dcWatts: data.dcWatts, storageWh: data.storageWh, totalCents: data.totalCents, depositCents: data.depositCents };
@@ -502,6 +557,6 @@ export async function upsertPylonQuote(
     after: { version, pylonDesignId: data.pylonDesignId, ...figures },
   });
   await markDesignStarted(tx, ctx, order.id);
-  await syncOrderStage(tx, ctx, order.id);
+  if (!sentNext) await syncOrderStage(tx, ctx, order.id);
   return { quoteId: id, outcome: existing ? 'new_version' : 'created', documentId: doc?.id ?? null };
 }

@@ -53,6 +53,40 @@ export default async function RulesPage() {
           </CardBody>
         </Card>
         <Card>
+          <CardHeader
+            title={t('Following customers up')}
+            description={t('A customer who has the proposal and does not answer comes up again by itself, with the number of the follow-up. Counted from the last contact: a call, a letter, or a result that was pressed on the order.')}
+          />
+          <CardBody>
+            <div className="grid gap-4 sm:grid-cols-3">
+              <div>
+                <Label htmlFor="followUpFirstDays">{t('First follow-up, after the proposal went out')}</Label>
+                <div className="flex items-center gap-2">
+                  <Input id="followUpFirstDays" name="followUpFirstDays" inputMode="numeric" defaultValue={settings.followUp.firstDays} className="w-20" />
+                  <span className="text-sm text-slate-500">{t('working days')}</span>
+                </div>
+                <FieldError name="followUpFirstDays" />
+              </div>
+              <div>
+                <Label htmlFor="followUpEveryDays">{t('The next ones, after the last contact')}</Label>
+                <div className="flex items-center gap-2">
+                  <Input id="followUpEveryDays" name="followUpEveryDays" inputMode="numeric" defaultValue={settings.followUp.everyDays} className="w-20" />
+                  <span className="text-sm text-slate-500">{t('working days')}</span>
+                </div>
+                <FieldError name="followUpEveryDays" />
+              </div>
+              <div>
+                <Label htmlFor="followUpDecideAfter">{t('The salesperson decides after')}</Label>
+                <div className="flex items-center gap-2">
+                  <Input id="followUpDecideAfter" name="followUpDecideAfter" inputMode="numeric" defaultValue={settings.followUp.decideAfter} className="w-20" />
+                  <span className="text-sm text-slate-500">{t('follow-ups without a result')}</span>
+                </div>
+                <FieldError name="followUpDecideAfter" />
+              </div>
+            </div>
+          </CardBody>
+        </Card>
+        <Card>
           <CardHeader title={t('Deposit')} description={t('Suggested when sales records a deposit and the proposal does not state one.')} />
           <CardBody>
             <Label htmlFor="defaultDepositPercent">{t('Suggested deposit')}</Label>

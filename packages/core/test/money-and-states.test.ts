@@ -16,6 +16,7 @@ import {
   markLost,
   markQuoteSent,
   openJob,
+  orderStatuses,
   parseDateOnly,
   pushOrder,
   restoreLost,
@@ -315,13 +316,14 @@ describe('lost, on hold and cancelled', () => {
     // The day before: nothing happens.
     w.clock.current = new Date('2026-11-18T22:00:00Z'); // 19 Nov, 9 am in Sydney
     expect(await runHoldExpiry(systemCtx(db, 'System', w.clock.now))).toEqual({ resumed: 0 });
-    // On the day (Sydney time): resumed, with a task and a notification.
+    // On the day (Sydney time): resumed, with a notification. The customer is to be contacted again, and no task says so beside it.
     w.clock.current = new Date('2026-11-19T14:00:00Z'); // 20 Nov, 1 am in Sydney
     expect(await runHoldExpiry(systemCtx(db, 'System', w.clock.now))).toEqual({ resumed: 1 });
     const o = await order(orderId);
     expect(o).toMatchObject({ sideState: 'NONE', onHoldUntil: null, idleLevel: 0 });
     expect(o.lastStaffActivityAt.toISOString()).toBe('2026-11-19T14:00:00.000Z');
-    expect(await db.task.findFirstOrThrow({ where: { orderId, kind: 'HOLD_ENDED' } })).toMatchObject({ assigneeId: w.sam.id, status: 'OPEN' });
+    expect((await orderStatuses(db, [orderId], w.clock.current)).get(orderId)).toMatchObject({ holder: 'SALES', detail: 'Active again since 20 Nov 2026' });
+    expect(await db.task.count({ where: { orderId } })).toBe(0);
     expect(await db.notification.count({ where: { userId: w.sam.id, type: 'order.hold_ended' } })).toBe(1);
     expect(await runHoldExpiry(systemCtx(db, 'System', w.clock.now))).toEqual({ resumed: 0 });
   });

@@ -8,6 +8,7 @@
 // The same rows can be laid out as a board, one column for each milestone of the line.
 // Pure functions, safe for browser code.
 
+import { designTitle, followUpTitle } from './followups';
 import type { OpsTodo } from './operations';
 import { MILESTONES, MILESTONE_LABEL, ORDER_STATUSES, type Milestone, type OrderStatus, type OrderStatusKey } from './status';
 import type { RequestLine, RequestState } from './support';
@@ -28,10 +29,10 @@ export interface WorkAction {
 export const SALES_WORK_KEYS = ['returned', 'answer', 'open', 'task', 'push', 'balance', 'design', 'followUp'] as const;
 export type SalesWorkKey = (typeof SALES_WORK_KEYS)[number];
 
-/** A task on an order, with its day where the business is. */
+/** Something planned on an order, with its day where the business is. */
 export interface PlannedTask {
   title: string;
-  /** MANUAL: somebody wrote it. Anything else: the CRM raised it. */
+  /** MANUAL: a reminder somebody wrote. FOLLOW_UP: the next follow-up, which is no task. Anything else: a task the CRM raised. */
   kind: string;
   dueOn: Date;
 }
@@ -60,63 +61,158 @@ const dateOnly = (d: Date): string => new Intl.DateTimeFormat('en-AU', { day: 'n
 
 /**
  * The first open task of an order that says something the workbench does not say by itself. The
- * CRM raises a task when operations send an order back, when a balance passes to sales and when
- * nothing has been done for long: the status and the idle days say the same, and once is enough.
+ * CRM raises a task when operations send an order back, when a balance passes to sales, when a
+ * hold ends and when nothing has been done for long: the status, the follow-ups and the idle days
+ * say the same, and once is enough.
  */
 export function plannedTask(status: OrderStatus, tasks: readonly PlannedTask[], idle: Idle | null): PlannedTask | null {
-  const saidAlready = (kind: string) => (kind === 'RETURNED' && status.key === 'RETURNED') || (kind === 'BALANCE' && status.key === 'BALANCE_WITH_SALES') || (kind === 'IDLE' && !!idle && idle.tier >= 1);
+  const saidAlready = (kind: string) =>
+    (kind === 'RETURNED' && status.key === 'RETURNED') || (kind === 'BALANCE' && status.key === 'BALANCE_WITH_SALES') || (kind === 'IDLE' && !!idle && idle.tier >= 1) || ((kind === 'IDLE' || kind === 'HOLD_ENDED') && !!status.followUp);
   return tasks.find((task) => !saidAlready(task.kind)) ?? null;
 }
+
+/**
+ * What is planned next on an order: its first task or its next follow-up, whichever comes first.
+ * A reminder runs beside the follow-ups and does not put them off. On the same day it is the one
+ * that is said: somebody wrote it for that day.
+ */
+export function plannedNext(status: OrderStatus, tasks: readonly PlannedTask[], idle: Idle | null): PlannedTask | null {
+  const task = plannedTask(status, tasks, idle);
+  const { followUp } = status;
+  if (!followUp || (task && task.dueOn.getTime() <= followUp.on.getTime())) return task;
+  return { title: followUpTitle(followUp), kind: 'FOLLOW_UP', dueOn: followUp.on };
+}
+
+/** Nothing is left to do on the order by itself: it is finished, or it was given up. */
+const isOver = (status: OrderStatus): boolean => status.key === 'LOST' || status.key === 'CANCELLED' || status.key === 'COMPLETED';
+
+/** The reminder somebody wrote for an order that is over, such as sending the warranty card: the one thing that is still asked of it. */
+const reminderAfterwards = (tasks: readonly PlannedTask[]): PlannedTask | null => tasks.find((task) => task.kind === 'MANUAL') ?? null;
+
+// What there is to do at each step, in the same words on the workbench and in the list of orders.
+const OPEN_THE_JOB = 'Open the job';
+const HAND_OVER = 'Complete the handover and push the order';
+const SORT_OUT = 'Sort out what operations sent back';
+const COLLECT_BALANCE = 'Collect the balance from the customer';
 
 /**
  * What a salesperson has to do on one of their orders now, what is urgent first. Nothing: the
  * order waits, and its status says for whom.
  *
- * The rule: an order is theirs to work on while the next move is theirs and nothing is planned
- * for a later day. A task that has come due, a letter from the customer and an order nothing has
- * been done on for long are theirs to do whoever has the next move. Planning the next step for a
- * later day is how an order leaves the list until that day.
+ * The rule: an order is theirs to work on while the next move is theirs. Where the customer is
+ * followed up, that is from the day of the next follow-up on, and as soon as the customer gets in
+ * touch. A reminder that has come due, a letter that is not read and an order nothing has been
+ * done on for long are theirs to do whoever has the next move. Of an order that is over only the
+ * reminder is left.
  */
 export function salesWork(f: SalesWorkFacts): WorkAction[] {
   const { status, today, idle } = f;
   const out: WorkAction[] = [];
   const add = (key: SalesWorkKey, words: { title: string; detail?: string }, urgent = false) => out.push({ key, urgent, title: words.title, detail: words.detail ?? '' });
-  if (status.key === 'LOST' || status.key === 'CANCELLED' || status.key === 'COMPLETED') return out;
+  const remind = (task: PlannedTask | null) => {
+    if (!task || today < task.dueOn) return;
+    const overdue = today > task.dueOn;
+    out.push({ key: 'task', urgent: overdue, title: task.title, detail: overdue ? `Was due ${dateOnly(task.dueOn)}` : 'Due today', ...(task.kind === 'MANUAL' ? { written: true } : {}) });
+  };
+  if (isOver(status)) {
+    remind(reminderAfterwards(f.tasks));
+    return out;
+  }
 
   const task = plannedTask(status, f.tasks, idle);
   // Nothing done for as long as the reminders allow: said on whatever there is to do, and pressing once the manager has been told.
   const lain = idle && idle.tier >= 1 ? { detail: `Nothing done for ${idle.days} days`, urgent: idle.tier >= 2 } : null;
 
-  if (status.key === 'RETURNED') add('returned', { title: 'Sort out what operations sent back', detail: 'Then push the order again.' }, true);
-  if (f.heardFrom) add('answer', { title: 'Read what the customer wrote' });
-  if (task && today >= task.dueOn) {
-    const overdue = today > task.dueOn;
-    out.push({ key: 'task', urgent: overdue, title: task.title, detail: overdue ? `Was due ${dateOnly(task.dueOn)}` : 'Due today', ...(task.kind === 'MANUAL' ? { written: true } : {}) });
-  }
+  if (status.key === 'RETURNED') add('returned', { title: SORT_OUT, detail: 'Then push the order again.' }, true);
+  // A customer who got in touch waits for an answer, and has waited too long once a day has passed.
+  const { followUp } = status;
+  const unanswered = followUp?.next === 'ANSWER' ? followUp : null;
+  if (f.heardFrom || unanswered) add('answer', { title: f.heardFrom ? 'Read what the customer wrote' : followUpTitle(unanswered!), detail: unanswered ? status.detail : '' }, !!unanswered?.past);
+  remind(task);
   switch (status.key) {
     case 'NEW_LEAD':
-      add('open', { title: 'Open the job', detail: lain?.detail ?? 'A new lead: nobody has worked on it yet.' }, lain?.urgent);
+      add('open', { title: OPEN_THE_JOB, detail: lain?.detail ?? 'A new lead: nobody has worked on it yet.' }, lain?.urgent);
       break;
     case 'TO_HAND_OVER':
-      add('push', { title: 'Complete the handover and push the order to operations', detail: lain?.detail ?? 'The deposit is on record.' }, lain?.urgent);
+      add('push', { title: HAND_OVER, detail: lain?.detail ?? 'The deposit is on record.' }, lain?.urgent);
       break;
     case 'BALANCE_WITH_SALES':
-      add('balance', { title: 'Collect the balance from the customer', detail: status.detail }, status.late);
+      add('balance', { title: COLLECT_BALANCE, detail: status.detail }, status.late);
+      break;
+    case 'DESIGN':
+      // A reminder for a later day takes the design off the list until then, unless nothing has been done for long.
+      if (lain || !task) add('design', { title: designTitle(status.design), detail: lain?.detail ?? (status.detail || 'The customer wants a proposal.') }, lain?.urgent);
       break;
     case 'FOLLOW_UP':
-    case 'DESIGN': {
-      const words = status.key === 'DESIGN' ? { key: 'design' as const, title: 'Finish the design and send the proposal' } : { key: 'followUp' as const, title: 'Follow up with the customer' };
-      if (lain) add(words.key, { title: words.title, detail: lain.detail }, lain.urgent);
-      // The next move is theirs, and no day is set for it.
-      else if (!task) add(words.key, { title: words.title, detail: 'No next step is planned.' });
-      break;
-    }
     case 'PROPOSAL_SENT':
-      // The customer has the proposal. Their silence is waited for, but not for ever.
-      if (lain) add('followUp', { title: 'Follow up with the customer', detail: lain.detail }, lain.urgent);
+      // How long the customer has been silent is in the words of the status. The day is said once it has passed.
+      if (followUp?.due && !unanswered) add('followUp', { title: followUpTitle(followUp), detail: followUp.past ? `${status.detail} · was due ${dateOnly(followUp.on)}` : status.detail }, followUp.past || lain?.urgent);
       break;
   }
   return out.sort((a, b) => Number(b.urgent) - Number(a.urgent));
+}
+
+/** What comes next on an order, for its line in the list of orders. */
+export interface NextStep {
+  title: string;
+  /** The title is somebody's own words, a reminder they wrote: it is shown as written. */
+  written: boolean;
+  /** The day it is for. Null: it is simply next. */
+  on: Date | null;
+  /** That day has come, and it has passed. */
+  due: boolean;
+  past: boolean;
+  /** Somebody else has the move, and this is what is waited for. */
+  waits: boolean;
+}
+
+/** What is waited for while the order is not the salesperson's to work on. */
+const WAITED_FOR: Partial<Record<OrderStatusKey, string>> = {
+  WAITING_FOR_OPERATIONS: 'Waiting for operations to accept',
+  WAITING_FOR_GOODS: 'Waiting for the goods',
+  BOOKED: 'Waiting for the installation day',
+  BALANCE_DUE: 'Waiting for the balance',
+  BALANCE_TO_CHECK: 'Waiting for the balance to be checked',
+  ON_HOLD: 'Comes back by itself on that day',
+};
+
+/** What is to be done at a step that is the salesperson's and has no day of its own. */
+function stepWithoutDay(status: OrderStatus): string | null {
+  switch (status.key) {
+    case 'NEW_LEAD':
+      return OPEN_THE_JOB;
+    case 'DESIGN':
+      return designTitle(status.design);
+    case 'TO_HAND_OVER':
+      return HAND_OVER;
+    case 'RETURNED':
+      return SORT_OUT;
+    case 'BALANCE_WITH_SALES':
+      return COLLECT_BALANCE;
+    default:
+      return null;
+  }
+}
+
+/**
+ * What comes next on an order, and on which day: the same thing the salesperson's workbench says
+ * first, or will say on that day. For an order somebody else has to move it is what is waited
+ * for. Null: nothing comes next, the order is closed.
+ */
+export function nextStep(f: Pick<SalesWorkFacts, 'status' | 'tasks' | 'today' | 'idle'>): NextStep | null {
+  const { status, today } = f;
+  const onDay = (planned: PlannedTask): NextStep => ({ title: planned.title, written: planned.kind === 'MANUAL', on: planned.dueOn, due: today >= planned.dueOn, past: today > planned.dueOn, waits: false });
+  if (isOver(status)) {
+    const reminder = reminderAfterwards(f.tasks);
+    return reminder ? onDay(reminder) : null;
+  }
+  const planned = plannedNext(status, f.tasks, f.idle);
+  if (status.followUp) return onDay(planned!);
+  // A reminder is said once its day has come. At the design it stands in for the step until then, as it does on the workbench.
+  if (planned && (today >= planned.dueOn || status.key === 'DESIGN')) return onDay(planned);
+  const ours = stepWithoutDay(status);
+  const title = ours ?? (status.key === 'DATE_TO_CONFIRM' && status.holder === 'CUSTOMER' ? 'Waiting for the customer to agree to the date' : (WAITED_FOR[status.key] ?? 'Waiting for operations'));
+  return { title, written: false, on: null, due: false, past: false, waits: !ours };
 }
 
 /** What operations has to do for a job now, as the workbench says it: the job's own list, without what is waited for. */
@@ -212,7 +308,7 @@ export interface WorkRow {
   waitingFor: string[];
   /** The customer has written, and this person has not looked yet. */
   heardFrom: boolean;
-  /** The next task that is planned for a later day, for an order that waits. */
+  /** What is planned for a later day, a reminder or a follow-up, for an order that waits. */
   next: PlannedTask | null;
   /** Since when the order has been where it is: for the order of a list, the one that has waited longest first. */
   since: Date;

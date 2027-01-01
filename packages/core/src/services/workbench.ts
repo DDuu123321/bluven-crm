@@ -14,13 +14,10 @@ import {
   financeWork,
   fullName,
   hasRole,
-  idleDays,
-  idleTier,
-  isIdleTrackedStage,
   isManager,
   isWithOperations,
   opsWork,
-  plannedTask,
+  plannedNext,
   salesWork,
   todayDateOnly,
   waitOver,
@@ -42,7 +39,7 @@ import { OPS_JOB_WITH_INSTALLER, jobTodo, jobWaits, type JobNotice } from './ope
 import { CERTIFICATE_DOC_TYPE, CURRENT_DOCUMENT } from './reference';
 import { requestsOfSide, type RequestSide } from './requests';
 import { getSettings } from './settings';
-import { STATUS_SELECT, arrangingOf, statusesOf } from './status';
+import { NEXT_SELECT, STATUS_SELECT, arrangingOf, plansOf, statusesOf } from './status';
 import { goodsAwaited, jobSupplies } from './supply';
 
 function user(ctx: Ctx): UserActor {
@@ -72,6 +69,7 @@ const OPEN: Prisma.OrderWhereInput = { OR: [{ sideState: 'NONE', stage: { not: '
 
 /** More than this many orders are not read for one workbench: it is a page to work from, not a report. */
 const MOST = 1000;
+const DAY_MS = 86_400_000;
 
 const rowOf = (o: RowSource, status: OrderStatus, more: Pick<WorkRow, 'actions' | 'waitingFor' | 'heardFrom' | 'next' | 'since'>): WorkRow => ({
   orderId: o.id,
@@ -183,37 +181,39 @@ export async function opsWorkbench(ctx: Ctx): Promise<Workbench> {
 
 const SALES_SELECT = {
   ...ROW_SELECT,
-  lastStaffActivityAt: true,
+  ...NEXT_SELECT,
   opsJob: { select: { supplyTracked: true, purchaseStatus: true, installerId: true, installDate: true, installDateConfirmedAt: true, deliveryMode: true, deliveryEta: true, balanceAskedCents: true, balanceChaseAskedAt: true, balancePaidSaidAt: true } },
-  // A few, not one: the first may say what the status already says.
-  tasks: { where: { status: 'OPEN' }, orderBy: [{ dueAt: 'asc' }, { id: 'asc' }], take: 5, select: { title: true, kind: true, dueAt: true } },
 } satisfies Prisma.OrderSelect;
+
+/** What an order that waits has planned for a later day: a reminder, or the next follow-up. */
+function plannedLater(status: OrderStatus, { tasks, today, idle }: ReturnType<typeof plansOf>): WorkRow['next'] {
+  const next = plannedNext(status, tasks, idle);
+  return next && today < next.dueOn ? next : null;
+}
 
 /**
  * What a salesperson has in hand: every open order that is theirs, from the new lead to the job
  * whose balance has not come in. What is theirs to do, and the ones that wait for the customer,
- * for operations or for a day that was planned. A manager reads their own orders here too; the
- * whole business is in the overview.
+ * for operations or for a day that was planned. An order that is over comes back for a reminder
+ * they wrote on it, on its day. A manager reads their own orders here too; the whole business is
+ * in the overview.
  */
 export async function salesWorkbench(ctx: Ctx): Promise<Workbench> {
   const actor = user(ctx);
   if (!can(actor, 'orders.work')) throw new ForbiddenError();
   const now = nowOf(ctx);
-  const timeZone = getConfig().timeZone;
-  const today = todayDateOnly(now, timeZone);
-  const orders = await ctx.db.order.findMany({ where: { AND: [{ ownerId: actor.id }, OPEN] }, select: SALES_SELECT, orderBy: [{ id: 'asc' }], take: MOST });
+  // Due today or before, by the calendar of the business. The day itself is looked at below.
+  const reminder: Prisma.OrderWhereInput = { tasks: { some: { status: 'OPEN', kind: 'MANUAL', dueAt: { lt: new Date(now.getTime() + DAY_MS) } } } };
+  const orders = await ctx.db.order.findMany({ where: { AND: [{ ownerId: actor.id }, { OR: [OPEN, reminder] }] }, select: SALES_SELECT, orderBy: [{ id: 'asc' }], take: MOST });
   const [statuses, news, settings, requests] = await Promise.all([statusesOf(ctx.db, orders, now), orderNews(ctx, orders.map((o) => o.id)), getSettings(ctx.db), requestsFor(ctx, 'SALES')]);
   const rows = orders.map((o): WorkRow => {
     const status = statuses.get(o.id)!;
-    const tasks = o.tasks.map((task) => ({ title: task.title, kind: task.kind, dueOn: todayDateOnly(task.dueAt, timeZone) }));
     const heardFrom = news.has(o.id);
-    const idle = o.sideState === 'NONE' && isIdleTrackedStage(o.stage) ? { days: Math.floor(idleDays(o.lastStaffActivityAt, now)), tier: idleTier(o, now, settings.idle) } : null;
-    const actions = salesWork({ status, tasks, today, heardFrom, idle });
-    // A task for a later day is what an order that waits has planned next.
-    const task = plannedTask(status, tasks, idle);
-    return rowOf(o, status, { actions, waitingFor: [], heardFrom, next: task && today < task.dueOn ? task : null, since: o.lastStaffActivityAt });
+    const plans = plansOf(o, now, settings.idle);
+    return rowOf(o, status, { actions: salesWork({ status, heardFrom, ...plans }), waitingFor: [], heardFrom, next: plannedLater(status, plans), since: o.lastStaffActivityAt });
   });
-  return workbenchOf(rows, requests);
+  const over = (i: number) => orders[i]!.sideState !== 'ON_HOLD' && (orders[i]!.sideState !== 'NONE' || orders[i]!.stage === 'COMPLETED');
+  return workbenchOf(rows.filter((r, i) => !over(i) || r.actions.length > 0), requests);
 }
 
 // ---------------------------------------------------------------------------
@@ -335,12 +335,10 @@ export async function businessOverview(ctx: Ctx): Promise<BusinessOverview> {
       if (rebate) why.push({ key: 'rebate', urgent: true, title: 'The rebate has not come in in time', detail: `Applied for on ${dateOnly(rebate.since)}` });
     }
     if (status.key === 'RETURNED') why.push({ key: 'returned', urgent: false, title: 'Sent back by operations', detail: 'With the salesperson, to sort out and push again.' });
-    const tier = idleTier(o, now, settings.idle);
-    const days = Math.floor(idleDays(o.lastStaffActivityAt, now));
-    if (tier >= 2) why.push({ key: 'idle', urgent: tier >= 3, title: 'Nothing has been done for long', detail: `Nothing done for ${days} days` });
+    const plans = plansOf(o, now, settings.idle);
+    if (plans.idle && plans.idle.tier >= 2) why.push({ key: 'idle', urgent: plans.idle.tier >= 3, title: 'Nothing has been done for long', detail: `Nothing done for ${plans.idle.days} days` });
     // What the salesperson has planned for a later day is said on an order that runs as planned.
-    const task = plannedTask(status, o.tasks.map((t) => ({ title: t.title, kind: t.kind, dueOn: todayDateOnly(t.dueAt, timeZone) })), tier >= 1 ? { days, tier } : null);
-    return rowOf(o, status, { actions: why, waitingFor: [], heardFrom: false, next: task && today < task.dueOn ? task : null, since: (status.key === 'RETURNED' ? o.returnedAt : null) ?? o.lastStaffActivityAt });
+    return rowOf(o, status, { actions: why, waitingFor: [], heardFrom: false, next: plannedLater(status, plans), since: (status.key === 'RETURNED' ? o.returnedAt : null) ?? o.lastStaffActivityAt });
   });
   const holders = STATUS_HOLDERS.map((holder) => {
     const held = rows.filter((r) => r.status.holder === holder);

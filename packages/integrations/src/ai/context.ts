@@ -295,7 +295,7 @@ export async function buildOrderContext(db: Db, orderId: string): Promise<OrderC
       [...docCounts.entries()].sort((a, b) => a[1].sort - b[1].sort).map(([label, { n }]) => `${label}: ${n} file${n === 1 ? '' : 's'}`),
     ),
     block(
-      'Open tasks',
+      'Open reminders',
       o.tasks.map((t) => `Due ${formatDateTime(t.dueAt, tz)}: ${t.title}${t.notes ? ` (${t.notes})` : ''}`),
     ),
     block('Notes from the salesperson for operations', [o.handoffNotes || null]),

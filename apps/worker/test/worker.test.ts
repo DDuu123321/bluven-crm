@@ -235,7 +235,7 @@ describe('the daily summary', () => {
     const alex = await makeUser(['SALES'], 'Alex Sales');
     await setDailySummary(as(sam), true);
     await notifyUsers(db, at(noon), [sam.id, alex.id], { type: 'order.assigned', title: 'BLV-2026-00001 has been assigned to you', href: '/orders/ord_1' });
-    await notifyUsers(db, at(noon), [sam.id], { type: 'task.due', title: 'Task due: call Jane back' });
+    await notifyUsers(db, at(noon), [sam.id], { type: 'task.due', title: 'Reminder: call Jane back' });
     await notifyUsers(db, at(noon), [sam.id], { type: 'handoff.returned', title: 'Read already', href: '/orders/ord_2' });
     await db.notification.updateMany({ where: { title: 'Read already' }, data: { readAt: noon } });
 
@@ -250,14 +250,14 @@ describe('the daily summary', () => {
     expect(summary.subject).toBe('Bluven CRM: 2 notifications waiting for you');
     expect(summary.text).toContain('Good morning Sam,');
     expect(summary.text).toContain('Leads & assignments\n- BLV-2026-00001 has been assigned to you');
-    expect(summary.text).toContain('Tasks\n- Task due: call Jane back\n  https://crm.example.com/notifications');
+    expect(summary.text).toContain('Reminders\n- Reminder: call Jane back\n  https://crm.example.com/notifications');
     expect(summary.text).not.toContain('Read already');
-    expect(summary.html).toContain('<strong>Tasks</strong>');
+    expect(summary.html).toContain('<strong>Reminders</strong>');
     const notes = await db.notification.findMany({ where: { userId: sam.id }, orderBy: { title: 'asc' } });
     expect(notes.map((n) => [n.title, n.emailStatus, !!n.summarisedAt])).toEqual([
       ['BLV-2026-00001 has been assigned to you', 'SENT', true],
       ['Read already', 'SKIPPED', false],
-      ['Task due: call Jane back', 'SENT', true],
+      ['Reminder: call Jane back', 'SENT', true],
     ]);
 
     // Once a day: what arrives later the same day waits for the next morning.
@@ -296,7 +296,7 @@ describe('the daily summary', () => {
     expect(await sendDailySummaries(db, afterSeven)).toEqual({ sent: 0, nothingToSay: 0, failed: 0 });
     expect(sent).toHaveLength(0);
 
-    await notifyUsers(db, at(afterSeven), [sam.id], { type: 'task.due', title: 'Task due: send the quote' });
+    await notifyUsers(db, at(afterSeven), [sam.id], { type: 'task.due', title: 'Reminder: send the quote' });
     failNext = 1;
     expect(await sendDailySummaries(db, nextMorning)).toEqual({ sent: 0, nothingToSay: 0, failed: 1 });
     expect((await db.notification.findFirstOrThrow({ where: { userId: sam.id } })).emailStatus).toBe('PENDING');

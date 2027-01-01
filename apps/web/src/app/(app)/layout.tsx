@@ -54,7 +54,6 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
         { href: '/orders', label: isManager(user) ? t('All orders') : t('My orders') },
         ...(can(user, 'dashboard.view') ? [] : [{ href: '/dashboard', label: t('My numbers') }]),
         ...(can(user, 'orders.assign') || can(user, 'leads.claim') ? [{ href: '/orders/unassigned', label: t('Unassigned leads'), countKey: 'unassigned', urgent: true }] : []),
-        { href: '/tasks', label: t('Tasks'), countKey: 'tasks', urgent: true },
         ...(can(user, 'leads.import') ? [{ href: '/leads/import', label: t('Import leads') }] : []),
         ...(can(user, 'orders.assign') ? [{ href: '/team', label: t('Team') }, { href: '/retention', label: t('Documents to review'), countKey: 'retention' }] : []),
       ],

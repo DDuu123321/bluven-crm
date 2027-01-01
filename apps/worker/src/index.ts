@@ -1,8 +1,8 @@
 // The background process. It owns everything that happens without a person clicking:
-// idle reminders, holds that end, task reminders, the reminders after an installation and
+// idle reminders, holds that end, task reminders, the day's follow-ups, the reminders after an installation and
 // before a supplier is to be paid,
 // notification emails, the e-mails to customers and Pylon events.
-import { AI_KEY_VARIABLE, AI_PROVIDER_LABEL, getConfig, hostOf, missingOfPair, purgeExpiredSessions, purgePasswordLinks, runDocumentRetention, runHoldExpiry, runIdleRules, runOperationsReminders, runPurchasingReminders, runTaskReminders, systemCtx } from '@bluven/core';
+import { AI_KEY_VARIABLE, AI_PROVIDER_LABEL, getConfig, hostOf, missingOfPair, purgeExpiredSessions, purgePasswordLinks, runDocumentRetention, runFollowUpReminders, runHoldExpiry, runIdleRules, runOperationsReminders, runPurchasingReminders, runTaskReminders, systemCtx } from '@bluven/core';
 import { getDb } from '@bluven/db';
 import { PylonClient, assistantModel, createPacer, mailApiFactory, pollPylonEvents, processPylonEvents, pullBluvenLeads, purgePylonEvents, reconcilePylonEvents, runAssistantWork, sendCustomerNotices, setAsideCustomerNotices, syncAllMailboxes, zohoSettings } from '@bluven/integrations';
 import { describeMailSetup, sendDailySummaries, sendNotificationEmails } from './mailer';
@@ -65,6 +65,12 @@ const jobs: Job[] = [
     name: 'hold-expiry',
     everyMs: 10 * MINUTE,
     run: async () => some([[(await runHoldExpiry(db)).resumed, 'orders taken off hold']]),
+  },
+  {
+    // Once each working morning: how many customers each salesperson is to follow up today.
+    name: 'follow-ups',
+    everyMs: 10 * MINUTE,
+    run: async () => some([[(await runFollowUpReminders(db)).reminded, 'salespeople told of the day’s follow-ups']]),
   },
   {
     // After a job is done: operations is reminded to apply for the rebate, whoever sees the account is told the day

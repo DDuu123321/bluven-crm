@@ -5,26 +5,35 @@ import { getConfig } from '../config';
 import { nowOf, type Ctx } from '../context';
 import {
   CA_STATUSES,
+  FOLLOWING_UP_STAGES,
   PURCHASE_STATUSES,
+  idleDays,
+  idleTier,
+  isIdleTrackedStage,
   milestoneSteps,
   needAwaited,
   needMissing,
+  nextStep,
   orderStatus,
   rebateApplies,
   supplyState,
   todayDateOnly,
   type CaStatus,
+  type IdleThresholds,
   type JobStatusFacts,
   type JobTrackKey,
   type MilestoneStep,
   type OrderStatus,
+  type SalesWorkFacts,
   type SupplyState,
   type TrackLight,
 } from '../domain';
+import { salesStepsOf } from './followups';
 import { customerAskedForBalance, describeDelivery, getOperationsSettings, listNotices, type OperationsSettings } from './notices';
 import { acceptanceWait, balanceDueOn, dateAnswerWait, datesToldStand, goodsDayWait, jobTracksAtRest, jobTracksOf, type DatesTold } from './operations';
 import { requireOrderView } from './orders';
 import { CERTIFICATE_DOC_TYPE, CURRENT_DOCUMENT } from './reference';
+import { getSettings } from './settings';
 import { goodsAwaited, jobSupplies, type GoodsAwaited, type JobLine } from './supply';
 
 /** What of an order and its job the status is worked out from. */
@@ -89,9 +98,9 @@ export const arrangingOf = (rows: readonly Pick<StatusSource, 'id' | 'stage' | '
 
 /**
  * The status of each of the given orders, as they are read here or as the caller already has
- * them. Jobs that are being arranged cost three more reads, however many there are; a caller
- * that has read what those jobs need, or the deliveries they wait for, hands that over as
- * `supplies` and `awaited`, and saves those reads.
+ * them. Jobs that are being arranged cost three more reads, however many there are, and so do
+ * orders whose customer is followed up; a caller that has read what those jobs need, or the
+ * deliveries they wait for, hands that over as `supplies` and `awaited`, and saves those reads.
  */
 export async function statusesOf(
   db: DbOrTx,
@@ -106,6 +115,7 @@ export async function statusesOf(
   const arranging = arrangingOf(rows);
   supplies ??= arranging.length > 0 ? await jobSupplies(db, arranging) : new Map<string, { supply: Parameters<typeof supplyState>[0] }>();
   awaited ??= await goodsAwaited(db, arranging);
+  const steps = await salesStepsOf(db, rows, now);
   const told = new Map<string, { said: DatesTold; at: Date }>();
   if (arranging.length > 0) {
     // Newest first: the first of an order is the last that went out, or is on its way.
@@ -118,7 +128,7 @@ export async function statusesOf(
       const extras: StatusExtras = { supply: supply ? supplyState(supply) : null, awaited: awaited.get(o.id) ?? null, told: told.get(o.id) ?? null };
       // Only an order that is pushed and on the line waits to be accepted.
       const acceptance = o.stage === 'PUSHED' && o.sideState === 'NONE' ? acceptanceWait(o.pushedAt, settings, timeZone) : null;
-      return [o.id, orderStatus({ stage: o.stage, sideState: o.sideState, assigned: !!o.ownerId, onHoldUntil: o.onHoldUntil, acceptance, job: jobFacts(o, extras, settings, timeZone), today })];
+      return [o.id, orderStatus({ stage: o.stage, sideState: o.sideState, assigned: !!o.ownerId, onHoldUntil: o.onHoldUntil, followUp: steps.get(o.id)?.followUp ?? null, design: steps.get(o.id)?.design ?? null, acceptance, job: jobFacts(o, extras, settings, timeZone), today })];
     }),
   );
 }
@@ -128,6 +138,40 @@ export async function orderStatuses(db: DbOrTx, orderIds: readonly string[], now
   const ids = [...new Set(orderIds)];
   if (ids.length === 0) return new Map();
   return statusesOf(db, await db.order.findMany({ where: { id: { in: ids } }, select: STATUS_SELECT }), now);
+}
+
+/** What of an order, besides its status, says what comes next on it. */
+export const NEXT_SELECT = {
+  lastStaffActivityAt: true,
+  // A few, not one: the first may say what the status already says.
+  tasks: { where: { status: 'OPEN' as const }, orderBy: [{ dueAt: 'asc' as const }, { id: 'asc' as const }], take: 5, select: { title: true, kind: true, dueAt: true } },
+} satisfies Prisma.OrderSelect;
+
+/** What of an order the salesperson's work on it is worked out from: what is planned, and how long nothing has been done. */
+export function plansOf(o: Pick<StatusSource, 'stage' | 'sideState' | 'ownerId'> & Prisma.OrderGetPayload<{ select: typeof NEXT_SELECT }>, now: Date, thresholds: IdleThresholds): Pick<SalesWorkFacts, 'tasks' | 'today' | 'idle'> {
+  const timeZone = getConfig().timeZone;
+  return {
+    today: todayDateOnly(now, timeZone),
+    tasks: o.tasks.map((task) => ({ title: task.title, kind: task.kind, dueOn: todayDateOnly(task.dueAt, timeZone) })),
+    idle: o.sideState === 'NONE' && isIdleTrackedStage(o.stage) ? { days: Math.floor(idleDays(o.lastStaffActivityAt, now)), tier: idleTier(o, now, thresholds) } : null,
+  };
+}
+
+/**
+ * The orders between opening the job and the deposit that somebody is to do something about
+ * today: the follow-up is due, or a reminder is. The number on the list, the list behind it and
+ * the morning's notification all read this.
+ */
+export async function ordersToFollowUp(db: DbOrTx, where: Prisma.OrderWhereInput, now: Date): Promise<{ id: string; orderNo: string; ownerId: string | null }[]> {
+  const orders = await db.order.findMany({
+    where: { AND: [where, { sideState: 'NONE', stage: { in: [...FOLLOWING_UP_STAGES] } }] },
+    select: { ...STATUS_SELECT, ...NEXT_SELECT, orderNo: true },
+    orderBy: [{ id: 'asc' }],
+    take: 5000,
+  });
+  if (orders.length === 0) return [];
+  const [statuses, { idle }] = [await statusesOf(db, orders, now), await getSettings(db)];
+  return orders.filter((o) => nextStep({ status: statuses.get(o.id)!, ...plansOf(o, now, idle) })?.due).map((o) => ({ id: o.id, orderNo: o.orderNo, ownerId: o.ownerId }));
 }
 
 /** Where an order stands: its status, and the milestones it has passed and works towards. */

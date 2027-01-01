@@ -62,25 +62,34 @@ test('a salesperson starts on the workbench: a lead to open, and an order that w
   await page.waitForURL(/\/orders\/ord_\w+$/);
   await page.getByLabel('Lead source').selectOption({ label: 'Partner' });
   await page.getByRole('button', { name: 'Open job' }).click();
-  await expectStage(page, 'Following up');
+  await expectStage(page, 'Qualifying');
 
-  // Opened, the next move is theirs and no day is set for it: it stays in the first list, and says why.
+  // Opened, the customer is to be contacted at once: it stays in the first list, and says so.
   await page.goto('/work');
-  await expect(row(todo(page), 'Wanda Waiting').getByText('Follow up with the customer')).toBeVisible();
-  await expect(row(todo(page), 'Wanda Waiting').getByText('No next step is planned.')).toBeVisible();
+  await expect(row(todo(page), 'Wanda Waiting').getByText('Contact the customer', { exact: true })).toBeVisible();
+  await expect(row(todo(page), 'Wanda Waiting').getByText('Not contacted yet', { exact: true })).toBeVisible();
   await shot(page, '84-workbench-sales');
 
-  // Planning the next step for another day lets the order wait until then.
+  // Having spoken to them lets the order wait until the next contact, whose day sets itself.
   await row(todo(page), 'Wanda Waiting').getByRole('link').click();
-  await page.getByRole('button', { name: 'Add task' }).click();
-  await page.getByRole('dialog').getByLabel('What needs doing?').fill('Call back about the roof');
-  await page.getByRole('dialog').getByRole('button', { name: 'Add task' }).click();
-  await expect(page.getByText('Call back about the roof', { exact: true })).toBeVisible();
+  await page.getByRole('group', { name: 'How it went' }).getByRole('button', { name: /^Spoke, will talk again/ }).click();
+  await page.getByRole('dialog').getByLabel('What they said').fill('Asks her brother about the roof first.');
+  await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByRole('dialog')).toBeHidden();
   await page.goto('/work');
   await expect(row(todo(page), 'Wanda Waiting')).toHaveCount(0);
   const planned = row(waiting(page), 'Wanda Waiting');
+  await expect(planned.getByText(/Planned: Contact the customer again, \d/)).toBeVisible();
+  await expect(planned.getByText('Next move: The customer')).toBeVisible();
+
+  // A reminder of their own runs beside it. What comes first is what is said.
+  await planned.getByRole('link').click();
+  await page.getByRole('button', { name: 'Add reminder' }).click();
+  await page.getByRole('dialog').getByLabel('What to remind you of').fill('Call back about the roof');
+  await page.getByRole('dialog').getByRole('button', { name: 'Add reminder' }).click();
+  await expect(page.getByText('Call back about the roof', { exact: true })).toBeVisible();
+  await page.goto('/work');
   await expect(planned.getByText(/Planned: Call back about the roof, /)).toBeVisible();
-  await expect(planned.getByText('Next move: Sales')).toBeVisible();
 
   // The numbers above the lists count the orders at each step of the line, every step in its
   // place whether an order stands at it or not. A number narrows both lists to its step.
@@ -93,14 +102,14 @@ test('a salesperson starts on the workbench: a lead to open, and an order that w
   await expect(steps.getByRole('link', { name: /^Proposal: / })).toHaveAttribute('aria-current', 'true');
   await expect(row(waiting(page), 'Wanda Waiting')).toBeVisible();
   // Under the step stand its statuses, and one of them narrows the lists further.
-  await strip.getByRole('link', { name: /^Following up/ }).click();
+  await strip.getByRole('link', { name: /^Qualifying/ }).click();
   await expect(page).toHaveURL(/\/work\?status=FOLLOW_UP$/);
-  await expect(strip.getByRole('link', { name: /^Following up/ })).toHaveAttribute('aria-current', 'true');
+  await expect(strip.getByRole('link', { name: /^Qualifying/ })).toHaveAttribute('aria-current', 'true');
   await expect(steps.getByRole('link', { name: /^Proposal: / })).toHaveAttribute('aria-current', 'true');
   await expect(row(waiting(page), 'Wanda Waiting')).toBeVisible();
   const rows = page.locator('#todo li, #waiting li');
   expect(await rows.count()).toBeGreaterThan(0);
-  expect(await rows.count()).toBe(await rows.filter({ hasText: 'Following up' }).count());
+  expect(await rows.count()).toBe(await rows.filter({ hasText: 'Qualifying' }).count());
   await strip.getByRole('link', { name: /^Every status/ }).click();
   await expect(page).toHaveURL(/\/work\?at=PROPOSAL$/);
   await steps.getByRole('link', { name: /^Everything: / }).click();
@@ -177,7 +186,7 @@ test('a manager starts on the overview of the whole business, in English or in C
   await expect(page).toHaveURL(/\/work$/);
   // Whose move the open orders wait for, and the leads nobody has yet.
   const holders = page.getByRole('region', { name: 'Whose move it is' });
-  await expect(holders.getByText('Next move: Sales')).toBeVisible();
+  await expect(holders.getByText('Next move: The customer')).toBeVisible();
   await expect(holders.getByText('Next move: Operations')).toBeVisible();
   await expect(holders.getByRole('link', { name: /Unassigned leads/ })).toHaveAttribute('href', '/orders/unassigned');
   // What needs a look in the first list, everything else in the second, with whose order it is.
@@ -196,10 +205,10 @@ test('a manager starts on the overview of the whole business, in English or in C
   await expect(todo(page).getByRole('heading', { name: /^需要过问/ })).toBeVisible();
   await expect(waiting(page).getByRole('heading', { name: /^按计划进行/ })).toBeVisible();
   const zh = row(waiting(page), 'Wanda Waiting');
-  await expect(zh.getByText('跟进中', { exact: true })).toBeVisible();
-  // What is planned says most about the wait, so it stands next to the status; whose move it is follows in small.
-  await expect(zh.getByText(/^已安排：Call back about the roof，/)).toBeVisible();
-  await expect(zh.getByText('下一步：销售', { exact: true })).toBeVisible();
+  await expect(zh.getByText('了解需求', { exact: true })).toBeVisible();
+  // How the customer stands says most about the wait, so it is next to the status; whose move it is and what is planned follow in small.
+  await expect(zh.getByText('联系过 1 次', { exact: true })).toBeVisible();
+  await expect(zh.getByText(/^下一步：客户 · 已安排：Call back about the roof，/)).toBeVisible();
   await expect(zh.getByText('销售：Alex Sales')).toBeVisible();
   await context.close();
 });
@@ -250,7 +259,7 @@ test('the workbench is a board too: a column for each milestone, the orders in i
   // waits for the day that was planned for it: no dot, and the plan in words.
   const proposal = column(board(alex.page), 'Proposal');
   const wandas = card(proposal, 'Wanda Waiting');
-  await expect(proposal.getByRole('link', { name: /^Following up/ })).toBeVisible();
+  await expect(proposal.getByRole('link', { name: /^Qualifying/ })).toBeVisible();
   await expect(wandas.getByText(/Planned: Call back about the roof, /)).toBeVisible();
   await expect(wandas.getByRole('link')).toHaveAttribute('href', /^\/orders\/ord_\w+$/);
   // An order that is with operations stays on the salesperson's board, further along the line.
@@ -260,10 +269,10 @@ test('the workbench is a board too: a column for each milestone, the orders in i
   await shot(alex.page, '90-workbench-board');
 
   // A status on the board leads to the list of the orders at that status.
-  await proposal.getByRole('link', { name: /^Following up/ }).click();
+  await proposal.getByRole('link', { name: /^Qualifying/ }).click();
   await expect(alex.page).toHaveURL(/\/work\?status=FOLLOW_UP&view=list$/);
   await expect(row(waiting(alex.page), 'Wanda Waiting')).toBeVisible();
-  await expect(alex.page.getByRole('navigation', { name: 'Orders by status' }).getByRole('link', { name: /^Following up/ })).toHaveAttribute('aria-current', 'true');
+  await expect(alex.page.getByRole('navigation', { name: 'Orders by status' }).getByRole('link', { name: /^Qualifying/ })).toHaveAttribute('aria-current', 'true');
 
   // The choice is kept: the workbench comes up as a board again, until the lists are chosen.
   await alex.page.goto('/work');
@@ -311,7 +320,7 @@ test('the workbench is a board too: a column for each milestone, the orders in i
   await expect(page.getByRole('group', { name: '视图' }).getByRole('link', { name: '看板' })).toHaveAttribute('aria-current', 'true');
   const zh = board(page, '按节点排列的订单');
   expect((await columnNames(zh)).slice(0, 6)).toEqual(['方案', '定金', '交接', '货', '安装', '尾款']);
-  await expect(column(zh, '方案').getByRole('link', { name: /^跟进中/ })).toBeVisible();
+  await expect(column(zh, '方案').getByRole('link', { name: /^了解需求/ })).toBeVisible();
   await expect(card(column(zh, '方案'), 'Wanda Waiting').getByText(/已安排：Call back about the roof，/)).toBeVisible();
   await expect(column(zh, '货').getByRole('link', { name: /^清单待核对/ })).toBeVisible();
   await context.close();
@@ -465,13 +474,13 @@ test('the list of orders: a tab for each kind, filters in one row that apply at 
   await expect(listed('Wanda Waiting')).toBeVisible();
   await expect(listed('Olga Opsdesk')).toBeVisible();
 
-  // What matters first stands first: who it is, where the order stands and whose move it is, what comes next.
-  await expect(page.getByRole('columnheader')).toHaveText(['Order', 'Status', 'Next task', 'Last activity', 'Contact', 'Address', 'Salesperson', 'Lead source']);
+  // What matters first stands first: who it is, where the order stands, what comes next and on which day.
+  await expect(page.getByRole('columnheader')).toHaveText(['Order', 'Status', 'Next step', 'Last activity', 'Contact', 'Address', 'Salesperson', 'Lead source']);
   const cell = (n: number) => listed('Wanda Waiting').getByRole('cell').nth(n);
   await expect(cell(0).getByRole('link', { name: 'Wanda Waiting' })).toBeVisible();
-  await expect(cell(1).getByText('Following up', { exact: true })).toBeVisible();
-  await expect(cell(1).getByText('Next move: Sales')).toBeVisible();
-  await expect(cell(2)).toContainText('Call back about the roof');
+  await expect(cell(1).getByText('Qualifying', { exact: true })).toBeVisible();
+  await expect(cell(1).getByText('Contacted once', { exact: true })).toBeVisible();
+  await expect(cell(2)).toHaveText(/^Call back about the roof\d+ \w+ \d{4}$/);
   // The address is on two lines, the street above the suburb, and the source is what the salesperson recorded.
   await expect(cell(5).locator('div')).toHaveText(['1 Bench Rd', 'Ryde NSW 2112']);
   await expect(cell(6)).toHaveText('Alex Sales');

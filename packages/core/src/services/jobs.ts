@@ -2,15 +2,17 @@
 import { openConnection, type Db } from '@bluven/db';
 import { inTx, nowOf, systemCtx, type Ctx } from '../context';
 import { getConfig } from '../config';
-import { evaluateIdle, idleDays, isAutoReturnStage, isIdleTrackedStage, ORDER_STAGES, todayDateOnly } from '../domain';
+import { evaluateIdle, idleDays, isAutoReturnStage, isIdleTrackedStage, isWorkingDay, localDateString, localDateTimeInput, ORDER_STAGES, todayDateOnly, zonedTimeToUtc } from '../domain';
 import { newId } from '../ids';
 import { audit } from './audit';
 import { setOrderOwner } from './assignment';
+import { salesStepsOf } from './followups';
 import { managerIds, notifyUsers } from './notify';
 import { lockOrder, loadOrderState, orderHref } from './orders';
 import { processRetention, purgeDeletedDocuments } from './retention';
 import { getSettings } from './settings';
 import { resumeOrderInTx } from './sidestate';
+import { ordersToFollowUp } from './status';
 
 /**
  * Runs `fn` unless another worker instance already holds the job's lock, and returns null then.
@@ -104,6 +106,9 @@ export async function runIdleRules(base: Ctx | Db): Promise<IdleRunResult> {
         let action = evaluateIdle(order, now, thresholds);
         if (action === 'NONE') return;
         const days = Math.floor(idleDays(order.lastStaffActivityAt, now));
+        // Where the customer is followed up, quiet days are part of the plan until the next contact is due.
+        const followUp = (await salesStepsOf(tx, [order], now)).get(id)?.followUp ?? null;
+        if (action === 'REMIND_OWNER' && followUp && !followUp.due) return;
 
         let lastWarning = false;
         if (action === 'RETURN_TO_POOL') {
@@ -134,8 +139,9 @@ export async function runIdleRules(base: Ctx | Db): Promise<IdleRunResult> {
             orderId: id,
           });
           // Also as a task, so it stays in view after the notification has been read. It closes
-          // itself as soon as anything is recorded on the order.
-          if (!(await tx.task.findFirst({ where: { orderId: id, kind: 'IDLE', status: 'OPEN' }, select: { id: true } }))) {
+          // itself as soon as anything is recorded on the order. A follow-up that is due stays in
+          // view by itself.
+          if (!followUp && !(await tx.task.findFirst({ where: { orderId: id, kind: 'IDLE', status: 'OPEN' }, select: { id: true } }))) {
             await tx.task.create({
               data: { id: newId('tsk'), orderId: id, assigneeId: order.ownerId, title: `No activity for ${days} days: follow up with the customer, or record what happened`, dueAt: now, kind: 'IDLE', remindedAt: now, createdAt: now },
             });
@@ -208,13 +214,59 @@ export async function runTaskReminders(base: Ctx | Db): Promise<{ reminded: numb
         if (claimed.count === 0) return;
         await notifyUsers(tx, ctx, [task.assigneeId], {
           type: 'task.due',
-          title: `Task due: ${task.title}`,
+          title: `Reminder: ${task.title}`,
           body: task.order.orderNo,
           href: orderHref(task.order.id),
           orderId: task.order.id,
         });
         reminded++;
       });
+    }
+    return true;
+  });
+  return { reminded };
+}
+
+/**
+ * The hours of the business day in which its follow-ups are announced. What becomes due later, such
+ * as a lead that was opened or a letter that came in, is no news to anybody by then.
+ */
+const FOLLOW_UPS_FROM = 8;
+const FOLLOW_UPS_UNTIL = 10;
+
+/**
+ * Tells each salesperson in the morning how many of their customers are to be followed up today:
+ * one notification for all of them, in the CRM only, on working days. The workbench and the list
+ * of orders say which they are, and follow every change during the day.
+ */
+export async function runFollowUpReminders(base: Ctx | Db): Promise<{ reminded: number }> {
+  const ctx: Ctx = 'actor' in base ? base : systemCtx(base);
+  let reminded = 0;
+  await withJobLock(ctx.db, 760107, async () => {
+    const now = nowOf(ctx);
+    const timeZone = getConfig().timeZone;
+    const day = localDateString(now, timeZone);
+    const hour = Number(localDateTimeInput(now, timeZone).slice(11, 13));
+    if (!isWorkingDay(todayDateOnly(now, timeZone)) || hour < FOLLOW_UPS_FROM || hour >= FOLLOW_UPS_UNTIL) return true;
+    const [told, people] = [
+      await ctx.db.notification.findMany({ where: { type: 'followup.due', createdAt: { gte: zonedTimeToUtc(day, timeZone)! } }, select: { userId: true }, distinct: ['userId'] }),
+      await ctx.db.user.findMany({ where: { isActive: true, roles: { hasSome: ['SALES', 'MANAGER'] } }, select: { id: true } }),
+    ];
+    const done = new Set(told.map((n) => n.userId));
+    const toTell = people.map((p) => p.id).filter((id) => !done.has(id));
+    if (toTell.length === 0) return true;
+    const due = await ordersToFollowUp(ctx.db, { ownerId: { in: toTell } }, now);
+    for (const userId of toTell) {
+      const theirs = due.filter((o) => o.ownerId === userId);
+      if (theirs.length === 0) continue;
+      await notifyUsers(ctx.db, ctx, [userId], {
+        type: 'followup.due',
+        title: theirs.length === 1 ? '1 order to follow up today' : `${theirs.length} orders to follow up today`,
+        body: theirs.slice(0, 10).map((o) => o.orderNo).join(', '),
+        href: '/orders?due=1',
+        inAppOnly: true,
+      });
+      reminded++;
     }
     return true;
   });

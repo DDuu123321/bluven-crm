@@ -246,6 +246,11 @@ export async function updateRulesAction(formData: FormData): Promise<ActionResul
         remindManagerDays: int(formData, 'remindManagerDays') ?? NaN,
         returnToPoolDays: int(formData, 'returnToPoolDays') ?? NaN,
       },
+      followUp: {
+        firstDays: int(formData, 'followUpFirstDays') ?? NaN,
+        everyDays: int(formData, 'followUpEveryDays') ?? NaN,
+        decideAfter: int(formData, 'followUpDecideAfter') ?? NaN,
+      },
       defaultDepositPercent: Number(str(formData, 'defaultDepositPercent') || 'NaN'),
       retention: {
         years: int(formData, 'retentionYears') ?? NaN,

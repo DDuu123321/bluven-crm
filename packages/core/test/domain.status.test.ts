@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { HOLDER_LABEL, MILESTONES, MILESTONE_LABEL, ORDER_STATUSES, STATUS_HOLDERS, STATUS_LABEL, isOurMove, milestoneSteps, orderStatus, type JobStatusFacts, type MilestoneDays, type StatusFacts, type Wait } from '../src/domain';
+import { HOLDER_LABEL, MILESTONES, MILESTONE_LABEL, ORDER_STATUSES, STATUS_HOLDERS, STATUS_LABEL, isOurMove, designWork, followUpOf, milestoneSteps, orderStatus, type FollowUp, type FollowUpStep, type JobStatusFacts, type MilestoneDays, type StatusFacts, type Wait } from '../src/domain';
 import { createTranslator } from '../src/i18n';
 import { records } from '../src/i18n/records';
 
@@ -22,7 +22,9 @@ const job: JobStatusFacts = {
   balancePaidSaidAt: null,
   balanceNothingDue: false,
 };
-const sale: StatusFacts = { stage: 'FOLLOW_UP', sideState: 'NONE', assigned: true, onHoldUntil: null, acceptance: null, job: null, today };
+/** The follow-ups of a job that was opened, or of a proposal that went out, on this day. Nothing has happened since. */
+const since = (step: FollowUpStep, startedOn: string): FollowUp => followUpOf({ step, from: day(startedOn), startedOn: day(startedOn), ownerSince: null, accepted: false, events: [], today, limits: { firstDays: 2, everyDays: 3, decideAfter: 3 } });
+const sale: StatusFacts = { stage: 'FOLLOW_UP', sideState: 'NONE', assigned: true, onHoldUntil: null, followUp: since('FOLLOW_UP', '2027-01-11'), design: null, acceptance: null, job: null, today };
 const withOps = (over: Partial<JobStatusFacts> = {}, stage: StatusFacts['stage'] = 'IN_PROGRESS'): StatusFacts => ({ ...sale, stage, job: { ...job, ...over } });
 const key = (facts: StatusFacts) => orderStatus(facts).key;
 const wait = (since: string, by: string): Wait => ({ since: day(since), by: day(by) });
@@ -37,12 +39,26 @@ describe('orderStatus', () => {
   it('follows the sale while it is with sales, and says whose move it is', () => {
     expect(orderStatus({ ...sale, stage: 'NEW', assigned: false })).toMatchObject({ key: 'NEW_LEAD', holder: 'SALES', detail: 'Nobody has it yet', leadsTo: 'PROPOSAL' });
     expect(orderStatus({ ...sale, stage: 'NEW' })).toMatchObject({ key: 'NEW_LEAD', detail: 'Not opened yet' });
-    expect(orderStatus(sale)).toMatchObject({ key: 'FOLLOW_UP', holder: 'SALES', leadsTo: 'PROPOSAL' });
-    expect(orderStatus({ ...sale, stage: 'DESIGN' })).toMatchObject({ key: 'DESIGN', holder: 'SALES', leadsTo: 'PROPOSAL' });
-    expect(orderStatus({ ...sale, stage: 'PROPOSAL_SENT' })).toMatchObject({ key: 'PROPOSAL_SENT', holder: 'CUSTOMER', leadsTo: 'DEPOSIT' });
+    expect(orderStatus(sale)).toMatchObject({ key: 'FOLLOW_UP', label: 'Qualifying', holder: 'SALES', detail: 'Not contacted yet', leadsTo: 'PROPOSAL' });
+    expect(orderStatus({ ...sale, stage: 'DESIGN', followUp: null, design: designWork([]) })).toMatchObject({ key: 'DESIGN', holder: 'SALES', detail: '', leadsTo: 'PROPOSAL' });
+    // The customer has the proposal and has time to answer, until the day of the next follow-up comes. The status stays what it is.
+    expect(orderStatus({ ...sale, stage: 'PROPOSAL_SENT', followUp: since('PROPOSAL_SENT', '2027-01-08') })).toMatchObject({ key: 'PROPOSAL_SENT', holder: 'CUSTOMER', detail: 'Just sent, waiting for an answer', leadsTo: 'DEPOSIT' });
+    expect(orderStatus({ ...sale, stage: 'PROPOSAL_SENT', followUp: since('PROPOSAL_SENT', '2027-01-06') })).toMatchObject({ key: 'PROPOSAL_SENT', holder: 'SALES', detail: 'No answer for 5 days', late: false });
     expect(orderStatus({ ...sale, stage: 'DEPOSIT_PAID' })).toMatchObject({ key: 'TO_HAND_OVER', holder: 'SALES', leadsTo: 'HANDOVER' });
     expect(orderStatus({ ...sale, stage: 'PUSHED' })).toMatchObject({ key: 'WAITING_FOR_OPERATIONS', holder: 'OPERATIONS', leadsTo: 'HANDOVER' });
     expect(orderStatus({ ...sale, stage: 'RETURNED' })).toMatchObject({ key: 'RETURNED', holder: 'SALES', leadsTo: 'HANDOVER' });
+  });
+
+  it('says which version is being made when the customer wants the proposal changed', () => {
+    const asked = { version: 1, createdAt: day('2027-01-04'), sentAt: day('2027-01-05'), changesWantedAt: day('2027-01-08'), isAccepted: false };
+    const status = orderStatus({ ...sale, stage: 'DESIGN', followUp: null, design: designWork([asked]) });
+    expect(status).toMatchObject({ key: 'DESIGN', label: 'Design', holder: 'SALES', detail: 'The customer wants changes: version 2', followUp: null });
+    expect(status.design).toMatchObject({ version: 2, again: true, onRecord: false });
+  });
+
+  it('carries how the follow-ups stand only at the steps that have them', () => {
+    expect(orderStatus(sale).followUp).toMatchObject({ next: 'CONTACT', due: true });
+    for (const facts of [{ ...sale, stage: 'DEPOSIT_PAID' }, { ...sale, sideState: 'LOST' }, { ...sale, sideState: 'ON_HOLD' }] satisfies StatusFacts[]) expect(orderStatus(facts).followUp).toBeNull();
   });
 
   it('puts a side state before everything else', () => {

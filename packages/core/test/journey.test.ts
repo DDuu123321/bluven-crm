@@ -29,7 +29,7 @@ import {
   markQuoteSent,
   openJob,
   parseDateOnly,
-  pipelineStageCounts,
+  pipelineCounts,
   pushOrder,
   recordStockCount,
   requireOrderView,
@@ -417,7 +417,7 @@ describe('the journey from a lead to a closed job', () => {
     expect(await db.notification.count({ where: { userId: sam.id, type: 'ops.balance_chase' } })).toBe(2);
     // It is among the orders the salesperson works on, not only in their notifications.
     expect((await listPipelineOrders(as(sam, clock), {})).rows.map((o) => o.id)).toContain(orderId);
-    expect((await pipelineStageCounts(as(sam, clock))).INSTALLED).toBe(1);
+    expect((await pipelineCounts(as(sam, clock))).stages.INSTALLED).toBe(1);
     await uploadDocument(as(ops, clock), { orderId, typeId: (await docType('compliance_certificate')).id, fileName: 'certificate-of-compliance.pdf', body: stream(pdf('certificate')) });
     expect(await db.notification.count({ where: { userId: sam.id, type: 'ops.certificate' } })).toBe(1);
     // The customer tells the salesperson that they have paid: operations and finance are asked to look, and the order leaves the salesperson's list.
@@ -443,10 +443,10 @@ describe('the journey from a lead to a closed job', () => {
     // ---- the timeline tells the story in order
     const stages = (await db.activity.findMany({ where: { orderId, type: 'STAGE_CHANGE' }, orderBy: [{ occurredAt: 'asc' }, { id: 'asc' }] })).map((a) => a.summary.replace('Stage changed from ', ''));
     expect(stages).toEqual([
-      'New to Following up',
-      'Following up to Design',
-      'Design to Following up',
-      'Following up to Design',
+      'New to Qualifying',
+      'Qualifying to Design',
+      'Design to Qualifying',
+      'Qualifying to Design',
       'Design to Proposal sent',
       'Proposal sent to Deposit paid',
       'Deposit paid to Pushed to Ops',

@@ -56,7 +56,7 @@ test('a manager adds an e-mail template and a salesperson writes from it', async
   // Writing to the customer is work on the job, so the job is opened first.
   await page.getByLabel('Lead source').selectOption({ label: 'Referral from a customer' });
   await page.getByRole('button', { name: 'Open job' }).click();
-  await expect(page.locator('h1')).toContainText('Following up');
+  await expect(page.locator('h1')).toContainText('Qualifying');
   await page.goto(`${orderUrl}?tab=email`);
   await page.getByRole('button', { name: 'Write an email' }).click();
   const compose = page.getByRole('dialog');
@@ -186,7 +186,7 @@ test('the report shows twelve months and idle orders by one measure, and exports
   const csv = await (await context.request.get(await page.getByRole('link', { name: 'Export orders (CSV)' }).getAttribute('href').then((h) => h!))).text();
   const lines = csv.replace(/^﻿/, '').trim().split('\r\n');
   expect(lines[0]).toContain('"Order","Customer","Address","Lead source","Lead source note","Came in through","Salesperson","Stage"');
-  expect(lines.some((l) => l.includes('"Rex Retain","4 Archive Ave, Hornsby NSW 2077","Referral from a customer","","Bluven website","Sam Sales","Following up"'))).toBe(true);
+  expect(lines.some((l) => l.includes('"Rex Retain","4 Archive Ave, Hornsby NSW 2077","Referral from a customer","","Bluven website","Sam Sales","Qualifying"'))).toBe(true);
   // The export is on record.
   await page.goto('/audit?action=report.export');
   await expect(page.getByText(/Exported \d+ orders? with enquiries from/).first()).toBeVisible();

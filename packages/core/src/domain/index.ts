@@ -11,6 +11,7 @@ export * from './pricing';
 export * from './quotelist';
 export * from './waits';
 export * from './operations';
+export * from './followups';
 export * from './schedule';
 export * from './permissions';
 export * from './support';

@@ -10,6 +10,7 @@ const TYPE_STYLE: Record<string, { label: string; dot: string }> = {
   MESSAGE: { label: 'Message', dot: 'bg-brand-500' },
   EMAIL_IN: { label: 'Email received', dot: 'bg-brand-500' },
   EMAIL_OUT: { label: 'Email sent', dot: 'bg-brand-500' },
+  FOLLOW_UP: { label: 'Follow-up', dot: 'bg-brand-500' },
   LEAD: { label: 'Enquiry', dot: 'bg-violet-500' },
   ASSIGNMENT: { label: 'Assignment', dot: 'bg-slate-400' },
   STAGE_CHANGE: { label: 'Stage', dot: 'bg-emerald-500' },
@@ -19,12 +20,12 @@ const TYPE_STYLE: Record<string, { label: string; dot: string }> = {
   DEPOSIT: { label: 'Deposit', dot: 'bg-amber-500' },
   HANDOFF: { label: 'Operations', dot: 'bg-amber-500' },
   REQUEST: { label: 'After-sales', dot: 'bg-amber-500' },
-  TASK: { label: 'Task', dot: 'bg-slate-400' },
+  TASK: { label: 'Reminder', dot: 'bg-slate-400' },
   SYSTEM: { label: 'Update', dot: 'bg-slate-400' },
 };
 
 /** Entries whose text is somebody's own words. They are shown as written, in whichever language that was. */
-const WRITTEN_BY_PEOPLE = new Set(['NOTE', 'CALL', 'MEETING', 'MESSAGE', 'EMAIL_IN', 'EMAIL_OUT', 'REQUEST']);
+const WRITTEN_BY_PEOPLE = new Set(['NOTE', 'CALL', 'MEETING', 'MESSAGE', 'EMAIL_IN', 'EMAIL_OUT', 'FOLLOW_UP', 'REQUEST']);
 
 /** An entry, with the number of its order where the page is about more than one. */
 export type StoryEntry = TimelineEntry & { order?: { orderNo: string } | null };

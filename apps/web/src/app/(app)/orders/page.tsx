@@ -2,14 +2,36 @@ import type { ReactNode } from 'react';
 import Form from 'next/form';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { ORDER_STAGES, ORDER_VIEWS, STAGE_LABEL, addressLines, can, fullName, getSettings, idleTier, isManager, isWithOperations, listPipelineOrders, listSalespeople, orderNews, orderStatuses, pipelineStageCounts, type OrderListView, type OrderStage } from '@bluven/core';
-import { t } from '#i18n';
+import {
+  FOLLOWING_UP_STAGES,
+  ORDER_STAGES,
+  ORDER_VIEWS,
+  STAGE_LABEL,
+  addressLines,
+  can,
+  fullName,
+  getSettings,
+  idleTier,
+  isManager,
+  isWithOperations,
+  listPipelineOrders,
+  listSalespeople,
+  nextStep,
+  orderNews,
+  orderStatuses,
+  pipelineCounts,
+  plansOf,
+  type NextStep,
+  type OrderListView,
+  type OrderStage,
+} from '@bluven/core';
+import { retell, t } from '#i18n';
 import { NewsBadge } from '@/components/customer-news';
 import { FilterSearch, FilterSelect } from '@/components/list-filters';
 import { RecordCell } from '@/components/record-cells';
 import { StageBadge, StatusCell, stageDot } from '@/components/status';
 import { Badge, Card, EmptyState, LinkButton, PageHeader, Pagination, Table, Tabs, Td, buttonClass, cx } from '@/components/ui';
-import { fmtDate, fmtDateTime, relativeTime, taskWords } from '@/lib/fmt';
+import { fmtDateTime, formatDateOnly, relativeTime } from '@/lib/fmt';
 import { one, withParams } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
 
@@ -25,6 +47,10 @@ const VIEW_LABEL: Record<OrderListView, string> = {
   all: 'Everything',
 };
 
+/** The stages sales works at, in their order. Three of them are one piece of work, following the customer up, and stand together. */
+const SALES_STAGES: readonly OrderStage[] = ORDER_STAGES.filter((s) => !isWithOperations(s));
+const FIRST_FOLLOWED = SALES_STAGES.indexOf(FOLLOWING_UP_STAGES[0]!);
+
 export default async function OrdersPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const { user, ctx } = await requireSession();
   // Finance and operations have lists of their own; this one is for the people who sell.
@@ -32,19 +58,19 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   const sp = await searchParams;
   const manager = isManager(user);
   const view = (ORDER_VIEWS as readonly string[]).includes(one(sp.view) ?? '') ? (one(sp.view) as OrderListView) : 'active';
-  const stage = (ORDER_STAGES as readonly string[]).includes(one(sp.stage) ?? '') ? (one(sp.stage) as OrderStage) : null;
+  const stage = ([...ORDER_STAGES, 'FOLLOWING_UP'] as readonly string[]).includes(one(sp.stage) ?? '') ? (one(sp.stage) as OrderStage | 'FOLLOWING_UP') : null;
   const owner = manager ? (one(sp.owner) ?? null) : null;
   const sourceId = one(sp.source) ?? null;
   const originId = one(sp.origin) ?? null;
   const q = one(sp.q) ?? '';
   // 1: past the day the salesperson is reminded. 2: past the day the managers are told. 3: past the day an order without a deposit goes back to the pool.
   const idle = (['1', '2', '3'].includes(one(sp.idle) ?? '') ? Number(one(sp.idle)) : null) as 1 | 2 | 3 | null;
-  const idleOnly = idle !== null;
+  const due = one(sp.due) === '1';
   const page = Number(one(sp.page) ?? '1') || 1;
 
   const [result, counts, salespeople, sources, origins, settings] = await Promise.all([
-    listPipelineOrders(ctx, { view, stage, owner, sourceId, leadOriginId: originId, q, idle, page }),
-    pipelineStageCounts(ctx, owner),
+    listPipelineOrders(ctx, { view, stage, owner, sourceId, leadOriginId: originId, q, idle, due, page }),
+    pipelineCounts(ctx, owner),
     manager ? listSalespeople(ctx.db) : Promise.resolve([]),
     ctx.db.leadSource.findMany({ orderBy: { name: 'asc' }, select: { id: true, name: true } }),
     ctx.db.leadOrigin.findMany({ orderBy: [{ sortOrder: 'asc' }, { label: 'asc' }], select: { id: true, label: true, isActive: true } }),
@@ -62,7 +88,15 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
     origin: originId ?? undefined,
     q: q || undefined,
     idle: idle ? String(idle) : undefined,
+    due: due ? '1' : undefined,
   };
+  // A stage, what is due today and what lies idle are one choice: each takes the place of the other.
+  const narrowed = (by: { stage?: string; idle?: string; due?: string }) => withParams('/orders', { ...base, stage: undefined, idle: undefined, due: undefined, ...by, page: undefined });
+  const stageChip = (s: OrderStage) => (
+    <Chip key={s} href={narrowed({ stage: s })} active={stage === s} count={counts.stages[s]} dot={stageDot(s)}>
+      {t(STAGE_LABEL[s])}
+    </Chip>
+  );
   const idleFrom = [settings.idle.remindOwnerDays, settings.idle.remindManagerDays, settings.idle.returnToPoolDays] as const;
 
   return (
@@ -78,7 +112,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
       />
 
       {/* Which orders: one tab for each kind, so that the choice is in sight and not inside a list to open. */}
-      <Tabs current={view} tabs={ORDER_VIEWS.map((v) => ({ key: v, label: t(VIEW_LABEL[v]), href: withParams('/orders', { ...base, view: v === 'active' ? undefined : v, stage: undefined, idle: undefined, page: undefined }) }))} />
+      <Tabs current={view} tabs={ORDER_VIEWS.map((v) => ({ key: v, label: t(VIEW_LABEL[v]), href: withParams('/orders', { ...base, view: v === 'active' ? undefined : v, stage: undefined, idle: undefined, due: undefined, page: undefined }) }))} />
 
       <Card>
         {/* One row of filters. A choice applies at once; the words are searched with Enter or the button. */}
@@ -117,33 +151,40 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
           {view !== 'active' && <input type="hidden" name="view" value={view} />}
           {stage && <input type="hidden" name="stage" value={stage} />}
           {idle && <input type="hidden" name="idle" value={idle} />}
-          {(q || owner || sourceId || originId || stage || idleOnly) && (
+          {due && <input type="hidden" name="due" value="1" />}
+          {(q || owner || sourceId || originId || stage || idle || due) && (
             <Link href={withParams('/orders', { view: base.view })} className="px-1 text-xs text-slate-500 hover:text-slate-800">
               {t('Clear filters')}
             </Link>
           )}
         </Form>
         {view === 'active' && (
-          <div className="flex flex-wrap gap-1.5 border-t border-slate-100 px-4 py-2.5">
-            <Chip href={withParams('/orders', { ...base, stage: undefined, idle: undefined, page: undefined })} active={!stage && !idleOnly}>
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-2.5 border-t border-slate-100 px-4 py-2.5">
+            <Chip href={narrowed({})} active={!stage && !idle && !due}>
               {t('All stages')}
             </Chip>
-            {ORDER_STAGES.filter((s) => !isWithOperations(s)).map((s) => (
-              <Chip key={s} href={withParams('/orders', { ...base, stage: s, idle: undefined, page: undefined })} active={stage === s} count={counts[s]} dot={stageDot(s)}>
-                {t(STAGE_LABEL[s])}
+            {SALES_STAGES.slice(0, FIRST_FOLLOWED).map(stageChip)}
+            <div role="group" aria-label={t('Following up')} className="-my-1 inline-flex flex-wrap items-center gap-1.5 rounded-2xl bg-violet-50 py-1 pr-1 ring-1 ring-violet-600/20 ring-inset max-sm:pl-1">
+              <Chip href={narrowed({ stage: 'FOLLOWING_UP' })} active={stage === 'FOLLOWING_UP'} count={FOLLOWING_UP_STAGES.reduce((n, s) => n + counts.stages[s], 0)} bare>
+                {t('Following up')}
               </Chip>
-            ))}
+              {FOLLOWING_UP_STAGES.map(stageChip)}
+            </div>
+            {SALES_STAGES.slice(FIRST_FOLLOWED + FOLLOWING_UP_STAGES.length).map(stageChip)}
             {/* Installed jobs whose balance is the salesperson's to collect: theirs to work on although operations has the order. */}
-            {(counts.INSTALLED > 0 || stage === 'INSTALLED') && (
-              <Chip href={withParams('/orders', { ...base, stage: 'INSTALLED', idle: undefined, page: undefined })} active={stage === 'INSTALLED'} count={counts.INSTALLED} warn>
+            {(counts.stages.INSTALLED > 0 || stage === 'INSTALLED') && (
+              <Chip href={narrowed({ stage: 'INSTALLED' })} active={stage === 'INSTALLED'} count={counts.stages.INSTALLED} warn>
                 {t('Balance to collect')}
               </Chip>
             )}
-            <Chip href={withParams('/orders', { ...base, stage: undefined, idle: '1', page: undefined })} active={idle === 1} warn>
+            <Chip href={narrowed({ due: '1' })} active={due} count={counts.due} warn={counts.due > 0}>
+              {t('To follow up today')}
+            </Chip>
+            <Chip href={narrowed({ idle: '1' })} active={idle === 1} warn>
               {t('Idle {label}+ days', { label: idleFrom[0] })}
             </Chip>
             {idle !== null && idle > 1 && (
-              <Chip href={withParams('/orders', { ...base, stage: undefined, idle: String(idle), page: undefined })} active warn>
+              <Chip href={narrowed({ idle: String(idle) })} active warn>
                 {t('Idle {label}+ days', { label: idleFrom[idle - 1] })}
               </Chip>
             )}
@@ -164,12 +205,13 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
               <Table
                 dense
                 widths={manager ? ['13%', '19%', '14%', '8%', '11%', '15%', '8%', '12%'] : ['14%', '21%', '15%', '8%', '14%', '16%', '12%']}
-                head={[t('Order'), t('Status'), t('Next task'), t('Last activity'), t('Contact'), t('Address'), ...(manager ? [t('Salesperson')] : []), t('Lead source')]}
+                head={[t('Order'), t('Status'), t('Next step'), t('Last activity'), t('Contact'), t('Address'), ...(manager ? [t('Salesperson')] : []), t('Lead source')]}
               >
                 {result.rows.map((o) => {
                   const [street, locality] = addressLines(o.property);
                   const tier = idleTier(o, now, settings.idle);
-                  const task = o.tasks[0];
+                  const status = statuses.get(o.id);
+                  const next = status ? nextStep({ status, ...plansOf(o, now, settings.idle) }) : null;
                   // Where the customer came from, as the salesperson recorded it. Until it is recorded, the channel the lead arrived through is what is known.
                   const origin = o.leadOrigin ? t(o.leadOrigin.label) : t('Not recorded');
                   const channel = o.leadOrigin ? '' : t('via {name}', { name: t(o.source.name) });
@@ -179,29 +221,17 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
                         <NewsBadge news={news.get(o.id)} />
                       </RecordCell>
                       <Td>
-                        {statuses.get(o.id) ? (
-                          <StatusCell status={statuses.get(o.id)!} extra={o.returnCount > 0 && !isWithOperations(o.stage) ? t('Returned {returnCount}×', { returnCount: o.returnCount }) : undefined} />
+                        {status ? (
+                          <StatusCell status={status} holder={false} extra={o.returnCount > 0 && !isWithOperations(o.stage) ? t('Returned {returnCount}×', { returnCount: o.returnCount }) : undefined} />
                         ) : (
                           <StageBadge stage={o.stage} sideState={o.sideState} />
                         )}
                       </Td>
-                      <Td className="text-slate-600">
-                        {task ? (
-                          <>
-                            <div className="truncate" title={taskWords(task).title}>
-                              {taskWords(task).title}
-                            </div>
-                            <div className={cx('truncate text-xs', task.dueAt <= now ? 'font-medium text-red-600' : 'text-slate-500')}>
-                              {task.dueAt <= now ? t('Overdue') : t('Due')} {fmtDate(task.dueAt)}
-                            </div>
-                          </>
-                        ) : (
-                          <span className="text-slate-300">—</span>
-                        )}
-                      </Td>
+                      <Td>{next ? <ComesNext next={next} /> : <span className="text-slate-300">—</span>}</Td>
                       <Td className="text-slate-600">
                         <div title={fmtDateTime(o.lastStaffActivityAt)}>{relativeTime(o.lastStaffActivityAt, now)}</div>
-                        {tier > 0 && <Badge tone={tier > 1 ? 'red' : 'amber'}>{t('Idle')}</Badge>}
+                        {/* An order whose next follow-up is still to come is not lying idle: its day is set. */}
+                        {tier > 0 && (!status?.followUp || status.followUp.due) && <Badge tone={tier > 1 ? 'red' : 'amber'}>{t('Idle')}</Badge>}
                       </Td>
                       <Td className="text-slate-600">
                         <div className="truncate">{o.customer.phones[0]?.raw}</div>
@@ -259,20 +289,38 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   );
 }
 
-/** A pill that narrows the list. One for a stage carries the dot of the colour the stage has on every chip. */
-function Chip({ href, active, count, warn, dot, children }: { href: string; active: boolean; count?: number; warn?: boolean; dot?: string; children: ReactNode }) {
+/** What is to be done next and on which day, or what is waited for. */
+function ComesNext({ next }: { next: NextStep }) {
+  const title = next.written ? next.title : retell(next.title);
+  return (
+    <>
+      <div className={cx(next.on ? 'truncate' : 'line-clamp-2', next.waits ? 'text-slate-500' : 'text-slate-900')} title={title}>
+        {title}
+      </div>
+      {next.on && (
+        <div className={cx('truncate text-xs', next.past ? 'font-medium text-red-600' : next.due ? 'font-medium text-amber-700' : 'text-slate-500')}>
+          {next.past ? `${t('Overdue')} ${formatDateOnly(next.on)}` : next.due ? t('Today') : formatDateOnly(next.on)}
+        </div>
+      )}
+    </>
+  );
+}
+
+/** A pill that narrows the list. One for a stage carries the dot of the colour the stage has on every chip; a bare one names the group it stands in. */
+function Chip({ href, active, count, warn, dot, bare, children }: { href: string; active: boolean; count?: number; warn?: boolean; dot?: string; bare?: boolean; children: ReactNode }) {
   return (
     <Link
       href={href}
       aria-current={active ? 'true' : undefined}
       className={cx(
-        'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset',
-        active ? 'bg-brand-600 text-white ring-brand-600' : warn ? 'bg-surface text-amber-700 ring-amber-200 hover:bg-amber-50' : 'bg-surface text-slate-600 ring-slate-200 hover:bg-slate-50',
+        'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium',
+        !(bare && !active) && 'ring-1 ring-inset',
+        active ? 'bg-brand-600 text-white ring-brand-600' : bare ? 'text-violet-700 hover:underline' : warn ? 'bg-surface text-amber-700 ring-amber-200 hover:bg-amber-50' : 'bg-surface text-slate-600 ring-slate-200 hover:bg-slate-50',
       )}
     >
       {dot && <span aria-hidden className={cx('size-1.5 shrink-0 rounded-full', active ? 'bg-white/80' : dot)} />}
       {children}
-      {count !== undefined && <span className={cx('tabular-nums', active ? 'text-white/80' : 'text-slate-400')}>{count}</span>}
+      {count !== undefined && <span className={cx('tabular-nums', active ? 'text-white/80' : bare ? 'text-violet-700' : warn ? 'text-amber-700' : 'text-slate-400')}>{count}</span>}
     </Link>
   );
 }

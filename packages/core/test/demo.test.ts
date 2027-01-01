@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { getOperationsView, loadStockBalances, suggestCustomers, supplyStates, userCtx, verifyPassword } from '../src';
+import { getOperationsView, loadStockBalances, orderStatuses, suggestCustomers, supplyStates, userCtx, verifyPassword } from '../src';
 import { DEMO_PASSWORD, DEMO_USERS, createDemoData, samplePdf } from '../src/services/demo';
 import { makeUser, resetDb } from './helpers';
 
@@ -25,8 +25,8 @@ describe('demo data', () => {
     // Two in the pool and one that is assigned and waiting to be opened.
     expect(at('NEW')).toBe(3);
     expect(at('FOLLOW_UP')).toBe(1);
-    expect(at('DESIGN')).toBe(1);
-    expect(at('PROPOSAL_SENT')).toBe(3);
+    expect(at('DESIGN')).toBe(2);
+    expect(at('PROPOSAL_SENT')).toBe(2);
     expect(at('DEPOSIT_PAID')).toBe(2);
     expect(at('PUSHED')).toBe(1);
     expect(at('RETURNED')).toBe(1);
@@ -38,6 +38,17 @@ describe('demo data', () => {
     // Every job that was opened says where its customer came from.
     expect(orders.filter((o) => o.openedAt)).toHaveLength(20);
     expect(orders.every((o) => !o.openedAt === !o.leadOriginId)).toBe(true);
+
+    // Following up is shown from several sides: to be rung again today, two versions in the making, the third time today, and a yes that waits for the deposit.
+    const sales = await db.order.findMany({ where: { stage: { in: ['FOLLOW_UP', 'DESIGN', 'PROPOSAL_SENT'] }, sideState: 'NONE' }, orderBy: { orderNo: 'asc' }, select: { id: true, customer: { select: { lastName: true } } } });
+    const standing = await orderStatuses(db, sales.map((o) => o.id), today);
+    expect(sales.map((o) => [o.customer.lastName, standing.get(o.id)!.detail, standing.get(o.id)!.holder])).toEqual([
+      ['Wilson', 'Contacted once', 'SALES'],
+      ['Roberts', '', 'SALES'],
+      ['Taylor', 'Still thinking · followed up 2 times', 'SALES'],
+      ['Chen', 'Version 2 is not sent yet', 'SALES'],
+      ['Martin', 'Said yes, waiting for the deposit', 'CUSTOMER'],
+    ]);
 
     // What operations works with is there: the record of each accepted job, and the e-mails queued for its customer.
     expect(await db.opsJob.count()).toBe(9);

@@ -365,7 +365,7 @@ async function applySigned(ctx: Ctx, api: PylonApi | null, orderId: string, ev: 
         return { note: `Signed in Pylon, but not applied: ${blocked} The people concerned were told.`, documents: [], declined: true };
       }
 
-      const quote = await upsertPylonQuote(tx, ctx, order, quoteData(design));
+      const quote = await upsertPylonQuote(tx, ctx, order, quoteData(design), { sentNext: true });
       // Signing a web proposal means the customer has seen it.
       await markQuoteSentInTx(tx, ctx, order, quote.quoteId, { sentAt: signedAt, via: 'PYLON' });
       const live = await tx.contract.findFirst({ where: { orderId, voidedAt: null }, select: { id: true, quoteId: true } });
@@ -397,6 +397,7 @@ async function applySigned(ctx: Ctx, api: PylonApi | null, orderId: string, ev: 
       if (!staged) {
         // No signed copy to file. Which version the customer accepted is known all the same.
         await acceptQuoteInTx(tx, ctx, (await loadOrderState(tx, orderId))!, quote.quoteId);
+        await syncOrderStage(tx, ctx, orderId);
         await notifyUsers(tx, ctx, tell, {
           type: 'pylon.accepted',
           title: `${order.orderNo}: the customer accepted the proposal in Pylon`,

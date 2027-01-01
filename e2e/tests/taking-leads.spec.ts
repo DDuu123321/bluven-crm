@@ -54,7 +54,7 @@ test('a salesperson takes a lead by opening the job, and of two the first one ge
   await dialog.getByRole('button', { name: 'Open job' }).click();
   await alex.page.waitForURL(/\/orders\/ord_/);
   await expect(alex.page.locator('h1')).toContainText('Tessa Taken');
-  await expect(alex.page.locator('h1')).toContainText('Following up');
+  await expect(alex.page.locator('h1')).toContainText('Qualifying');
   await expect(alex.page.getByText('0416 222 333').filter({ visible: true }).first()).toBeVisible();
   await expect(alex.page.getByText('8 Quick St', { exact: false }).filter({ visible: true }).first()).toBeVisible();
   await expect(alex.page.getByText('Lead source: Referral from a customer (Jane Smith)', { exact: false }).filter({ visible: true }).first()).toBeVisible();
@@ -117,7 +117,7 @@ test('whoever manages and sells hands leads out and takes them, from the list an
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Lead source').selectOption({ label: 'Bluven website' });
   await dialog.getByRole('button', { name: 'Open job' }).click();
-  await expect(page.locator('h1')).toContainText('Following up');
+  await expect(page.locator('h1')).toContainText('Qualifying');
   await expect(page.getByText('Salesperson: Olive Owner', { exact: false })).toBeVisible();
   await pool(page).click();
   await expect(page.getByText('The pool is empty')).toBeVisible();

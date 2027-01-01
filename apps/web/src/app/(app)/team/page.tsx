@@ -54,7 +54,7 @@ export default async function TeamPage() {
         </Card>
 
         <Card>
-          <CardHeader title={t('Transfer orders')} description={t('Open tasks move with the orders, and both people are notified.')} />
+          <CardHeader title={t('Transfer orders')} description={t('Open reminders move with the orders, and both people are notified.')} />
           <CardBody>
             <ActionForm action={transferAction} className="space-y-4" confirm={t('Transfer these orders now?')}>
               <div>

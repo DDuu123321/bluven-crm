@@ -45,7 +45,7 @@ import {
   type SupplyNeed,
 } from '../src/domain';
 
-const base: StageFacts = { opened: false, designing: false, proposalSent: false, deposit: 'NONE', handoff: 'NONE', jobDone: false, completed: false };
+const base: StageFacts = { opened: false, designing: false, proposalSent: false, proposalReworked: false, deposit: 'NONE', handoff: 'NONE', jobDone: false, completed: false };
 const open: StageFacts = { ...base, opened: true };
 
 describe('deriveStage', () => {
@@ -69,6 +69,16 @@ describe('deriveStage', () => {
     expect(deriveStage({ ...open, deposit: 'PENDING' })).toBe('DEPOSIT_PAID');
     // It does not matter whether operations has confirmed the deposit yet.
     expect(deriveStage({ ...open, deposit: 'CONFIRMED' })).toBe('DEPOSIT_PAID');
+  });
+
+  it('goes back to the design while what the customer was sent is being worked on again', () => {
+    const reworked: StageFacts = { ...open, designing: true, proposalSent: true, proposalReworked: true };
+    expect(deriveStage(reworked)).toBe('DESIGN');
+    // The next version goes out.
+    expect(deriveStage({ ...reworked, proposalReworked: false })).toBe('PROPOSAL_SENT');
+    // Once the deposit is paid it does not matter what was still to be changed.
+    expect(deriveStage({ ...reworked, deposit: 'PENDING' })).toBe('DEPOSIT_PAID');
+    expect(deriveStage({ ...base, proposalSent: true, proposalReworked: true })).toBe('NEW');
   });
 
   it('counts nothing before the job has been opened', () => {

@@ -118,7 +118,7 @@ describe('a task that is ticked as done', () => {
     await setTaskStatus(sam, { taskId: own.id, status: 'OPEN' });
     expect(await db.task.findUniqueOrThrow({ where: { id: own.id } })).toMatchObject({ status: 'OPEN', completedAt: null, completedById: null });
     // The timeline says both, so that nobody wonders where the tick went.
-    expect((await db.activity.findMany({ where: { orderId, type: 'TASK' }, orderBy: [{ occurredAt: 'asc' }, { id: 'asc' }], select: { summary: true } })).map((a) => a.summary)).toEqual(['Completed task: Send the warranty card', 'Task open again: Send the warranty card']);
+    expect((await db.activity.findMany({ where: { orderId, type: 'TASK' }, orderBy: [{ occurredAt: 'asc' }, { id: 'asc' }], select: { summary: true } })).map((a) => a.summary)).toEqual(['Reminder done: Send the warranty card', 'Reminder open again: Send the warranty card']);
 
     // The balance goes to the salesperson, and the final payment closes that task. It is not opened by hand: taking the payment back does that.
     await askForBalance(ops(), { orderId });

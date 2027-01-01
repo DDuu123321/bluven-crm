@@ -1,4 +1,4 @@
-// Manual timeline entries (notes, calls, meetings, messages) and follow-up tasks.
+// Manual timeline entries (notes, calls, meetings, messages) and reminders, which are kept as tasks.
 import type { Tx } from '@bluven/db';
 import { inTx, nowOf, type Ctx } from '../context';
 import { isManager, isOrderStaff } from '../domain';
@@ -151,7 +151,7 @@ export async function createTask(ctx: Ctx, input: CreateTaskInput): Promise<{ id
       entityId: id,
       orderId: order.id,
       customerId: order.customerId,
-      summary: `${order.orderNo}: added task “${title}”`,
+      summary: `${order.orderNo}: added reminder “${title}”`,
       after: { title, dueAt: input.dueAt, assigneeId: order.ownerId },
     });
     return { id };
@@ -182,12 +182,12 @@ export const taskOpensAgainByHand = (task: { status: string; kind: string }): bo
 
 async function loadTaskForStaff(ctx: Ctx, taskId: string) {
   const task = await ctx.db.task.findUnique({ where: { id: taskId } });
-  if (!task) throw new NotFoundError('Task not found.');
+  if (!task) throw new NotFoundError('Reminder not found.');
   const order = await loadOrderState(ctx.db, task.orderId);
-  if (!order) throw new NotFoundError('Task not found.');
+  if (!order) throw new NotFoundError('Reminder not found.');
   if (ctx.actor.kind === 'user') {
     const staff = isOrderStaff(ctx.actor, accessFacts(order));
-    if (!staff) throw isManager(ctx.actor) ? new ForbiddenError() : new NotFoundError('Task not found.');
+    if (!staff) throw isManager(ctx.actor) ? new ForbiddenError() : new NotFoundError('Reminder not found.');
   }
   return task;
 }
@@ -196,13 +196,13 @@ export async function setTaskStatus(ctx: Ctx, input: { taskId: string; status: '
   const task = await loadTaskForStaff(ctx, input.taskId);
   if (task.status === input.status) return;
   // Ticking it would record nothing, and whoever sees the account would never hear that the customer has paid.
-  if (task.kind === 'BALANCE' && input.status === 'DONE') throw new ConflictError('This task is done once the balance is paid. Say on the order that the customer has paid: operations and finance then check the account.');
+  if (task.kind === 'BALANCE' && input.status === 'DONE') throw new ConflictError('This reminder is done once the balance is paid. Say on the order that the customer has paid: operations and finance then check the account.');
   // The payment closed it, and only taking the payment back opens it again. The same holds for the other tasks that follow the order.
   if (input.status === 'OPEN' && task.status === 'DONE' && !taskOpensAgainByHand(task)) {
     throw new ConflictError(
       task.kind === 'BALANCE'
-        ? 'This task was closed when the balance was dealt with. It opens again by itself if the balance is open again.'
-        : 'This task follows the order: it is closed and opened with what happens there, not by hand.',
+        ? 'This reminder was closed when the balance was dealt with. It opens again by itself if the balance is open again.'
+        : 'This reminder follows the order: it is closed and opened with what happens there, not by hand.',
     );
   }
   await inTx(ctx.db, async (tx) => {
@@ -220,18 +220,18 @@ export async function setTaskStatus(ctx: Ctx, input: { taskId: string; status: '
       },
     });
     if (input.status === 'DONE') {
-      await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'TASK', summary: `Completed task: ${task.title}` });
+      await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'TASK', summary: `Reminder done: ${task.title}` });
       await touchStaffActivity(tx, ctx, order);
     }
     // Ticked by mistake: the timeline says that it is open again, as it said that it was done.
-    if (input.status === 'OPEN' && task.status === 'DONE') await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'TASK', summary: `Task open again: ${task.title}` });
+    if (input.status === 'OPEN' && task.status === 'DONE') await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'TASK', summary: `Reminder open again: ${task.title}` });
     await audit(tx, ctx, {
       action: 'task.status',
       entityType: 'Task',
       entityId: task.id,
       orderId: order.id,
       customerId: order.customerId,
-      summary: `${order.orderNo}: task “${task.title}” is now ${input.status.toLowerCase()}`,
+      summary: `${order.orderNo}: reminder “${task.title}” is now ${input.status.toLowerCase()}`,
       before: { status: task.status },
       after: { status: input.status },
     });
@@ -256,7 +256,7 @@ export async function updateTask(ctx: Ctx, input: { taskId: string; title: strin
       entityId: task.id,
       orderId: order.id,
       customerId: order.customerId,
-      summary: `${order.orderNo}: updated task “${title}”`,
+      summary: `${order.orderNo}: updated reminder “${title}”`,
       before: { title: task.title, dueAt: task.dueAt, notes: task.notes },
       after: { title, dueAt: input.dueAt, notes: input.notes.trim() },
     });

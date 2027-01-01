@@ -32,7 +32,7 @@ test('a salesperson connects their own mailbox', async ({ browser }) => {
   // The job is opened first: until then nothing is recorded on the lead or written from it.
   await page.getByLabel('Lead source').selectOption({ label: 'Bluven website' });
   await page.getByRole('button', { name: 'Open job' }).click();
-  await expectStage(page, 'Following up');
+  await expectStage(page, 'Qualifying');
 
   // Without a mailbox the Email tab says so and offers the way to connect one.
   await openTab(page, 'Email');
@@ -88,7 +88,7 @@ test('writes to the customer from the order, with a file of the order attached',
   await expect(page.getByText(SUBJECT).first()).toBeVisible();
   await expect(page.getByText('written in the CRM')).toBeVisible();
   // Writing to the customer is following up: the stage stays where it is.
-  await expectStage(page, 'Following up');
+  await expectStage(page, 'Qualifying');
 
   const sent = await sentByCrm();
   expect(sent).toHaveLength(1);
@@ -403,7 +403,7 @@ test('a quote version gets its file, goes out by e-mail, and is recorded as sent
   await add.getByLabel('Total price').fill('8,400');
   await add.getByLabel('Deposit ($)').fill('840');
   await add.getByRole('button', { name: 'Add version' }).click();
-  await expect(page.getByText('Not sent')).toBeVisible();
+  await expect(page.getByText('Not sent', { exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: 'Attach file' }).click();
   const attach = page.getByRole('dialog');
@@ -411,7 +411,7 @@ test('a quote version gets its file, goes out by e-mail, and is recorded as sent
   await attach.getByRole('button', { name: 'Attach file' }).click();
   await expect(page.getByRole('link', { name: 'Quote - Mia Mailer.pdf' })).toBeVisible();
   // Having a file is not having been sent.
-  await expect(page.getByText('Not sent')).toBeVisible();
+  await expect(page.getByText('Not sent', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Replace file' })).toBeVisible();
 
   // Sent from the Email tab with the file attached: that is what records the version as sent.
@@ -425,7 +425,7 @@ test('a quote version gets its file, goes out by e-mail, and is recorded as sent
   await expect(compose).toBeHidden();
   expect((await sentByCrm()).at(-1)).toMatchObject({ subject: 'Your quote', attachments: ['Quote - Mia Mailer.pdf'] });
   await openTab(page, 'Proposal & deposit');
-  await expect(page.getByText('Not sent')).toHaveCount(0);
+  await expect(page.getByText('Not sent', { exact: true })).toHaveCount(0);
   await expectStage(page, 'Proposal sent');
   await context.close();
 });

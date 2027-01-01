@@ -149,13 +149,13 @@ export function StandingBadge({ status, stage, sideState }: { status: OrderStatu
   return status ? <StatusChip status={status} /> : <StageBadge stage={stage} sideState={sideState} />;
 }
 
-/** The status with what is known beyond it, and whose move it is: for a row of a list. */
-export function StatusCell({ status, extra }: { status: OrderStatus; extra?: ReactNode }) {
+/** The status with what is known beyond it, and whose move it is: for a row of a list. `holder` off where a column beside it says what comes next. */
+export function StatusCell({ status, extra, holder = true }: { status: OrderStatus; extra?: ReactNode; holder?: boolean }) {
   return (
     <div>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
         <StatusChip status={status} />
-        {status.holder !== 'NOBODY' && <span className="text-xs whitespace-nowrap text-slate-400">{t('Next move: {holder}', { holder: t(HOLDER_LABEL[status.holder]) })}</span>}
+        {holder && status.holder !== 'NOBODY' && <span className="text-xs whitespace-nowrap text-slate-400">{t('Next move: {holder}', { holder: t(HOLDER_LABEL[status.holder]) })}</span>}
       </div>
       {(status.detail || extra) && (
         <div className="mt-0.5 text-xs text-slate-500">

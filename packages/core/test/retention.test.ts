@@ -709,7 +709,7 @@ describe('retention settings', () => {
 
     // A form that only knows the older settings leaves retention as it is.
     await updateSettings(as(admin), { idle: { remindOwnerDays: 4, remindManagerDays: 8, returnToPoolDays: 12 }, defaultDepositPercent: 15 });
-    expect(await getSettings(db)).toEqual({ idle: { remindOwnerDays: 4, remindManagerDays: 8, returnToPoolDays: 12 }, defaultDepositPercent: 15, retention: { years: 3, reminderDays: 60, autoDelete: true } });
+    expect(await getSettings(db)).toEqual({ idle: { remindOwnerDays: 4, remindManagerDays: 8, returnToPoolDays: 12 }, defaultDepositPercent: 15, followUp: base.followUp, retention: { years: 3, reminderDays: 60, autoDelete: true } });
   });
 
   it('follows the period and the lead time an admin sets', async () => {

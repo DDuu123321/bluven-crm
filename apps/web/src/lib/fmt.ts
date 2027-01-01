@@ -16,6 +16,8 @@ export const fmtDate = (d: Date | null | undefined) => inPageLanguage(core.forma
 export const fmtDateTime = (d: Date | null | undefined) => inPageLanguage(core.formatDateTime(d, tz()));
 /** A calendar date as entered, such as an installation date: the same day in every time zone. */
 export const formatDateOnly = (d: Date | null | undefined) => inPageLanguage(core.formatDateOnly(d));
+/** The same without its year, for a day that is near: "9 Nov". */
+export const formatDayMonth = (d: Date) => formatDateOnly(d).replace(/ \d{4}$|^\d{4}年/, '');
 /** "3 hours ago" */
 export const relativeTime = (d: Date, now?: Date) => retell(core.relativeTime(d, now));
 /** What stands between two sentences: a space, and nothing in Chinese. */

@@ -2,11 +2,12 @@
 import { Prisma, type RefundStatus, type Tx } from '@bluven/db';
 import { inTx, nowOf, type Ctx } from '../context';
 import { getConfig } from '../config';
-import { can, canCancel, canHold, canMarkLost, canRestore, canResume, formatCents, formatDateOnly, hasRole, isManager, isOrderStaff, isWithOperations, orderViewFor, todayDateOnly } from '../domain';
+import { can, canCancel, canHold, canMarkLost, canRestore, canResume, formatCents, formatDateOnly, hasRole, isFollowUpStep, isManager, isOrderStaff, isWithOperations, orderViewFor, todayDateOnly } from '../domain';
 import { ConflictError, FieldErrors, ForbiddenError, NotFoundError, ValidationError } from '../errors';
 import { newId } from '../ids';
 import { addActivity } from './activity';
 import { audit } from './audit';
+import { beginFollowUpsAgain } from './followups';
 import { itemsOfJob, releaseStockOfCancelledJob, stepRecord, type StepRecord } from './joblist';
 import { itemsToReclaim, lockForReopening, reclaimGoods } from './reopen';
 import { HELD_BY_CANCELLATION, afterNoticeDelay, requeueNotices } from './notices';
@@ -63,11 +64,13 @@ export async function restoreLost(ctx: Ctx, input: { orderId: string }): Promise
     const order = await lockOrderForStaff(tx, ctx, input.orderId);
     ensure(canRestore(order));
     const now = nowOf(ctx);
+    const { lostAt } = await tx.order.findUniqueOrThrow({ where: { id: order.id }, select: { lostAt: true } });
     await tx.order.update({
       where: { id: order.id },
       data: { sideState: 'NONE', lostReasonId: null, lostNote: '', lostAt: null, lastStaffActivityAt: now, idleLevel: 0 },
     });
-    await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'SYSTEM', summary: 'Restored from lost' });
+    const summary = 'Restored from lost';
+    if (!(await beginFollowUpsAgain(tx, ctx, order, lostAt, summary))) await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'SYSTEM', summary });
     await audit(tx, ctx, {
       action: 'order.restore',
       entityType: 'Order',
@@ -133,12 +136,9 @@ export async function resumeOrderInTx(tx: Tx, ctx: Ctx, order: OrderState, autom
     where: { id: order.id },
     data: { sideState: 'NONE', onHoldUntil: null, lastStaffActivityAt: now, idleLevel: 0 },
   });
-  await addActivity(tx, ctx, {
-    customerId: order.customerId,
-    orderId: order.id,
-    type: 'SYSTEM',
-    summary: automatic ? 'Hold ended: the follow-up date has arrived' : 'Taken off hold',
-  });
+  const held = await tx.auditLog.findFirst({ where: { orderId: order.id, action: 'order.hold' }, orderBy: { at: 'desc' }, select: { at: true } });
+  const summary = automatic ? 'Hold ended: the follow-up date has arrived' : 'Taken off hold';
+  if (!(await beginFollowUpsAgain(tx, ctx, order, held?.at ?? null, summary))) await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'SYSTEM', summary });
   await audit(tx, ctx, {
     action: 'order.resume',
     entityType: 'Order',
@@ -150,18 +150,21 @@ export async function resumeOrderInTx(tx: Tx, ctx: Ctx, order: OrderState, autom
     after: { sideState: 'NONE' },
   });
   if (automatic) {
-    await tx.task.create({
-      data: {
-        id: newId('tsk'),
-        orderId: order.id,
-        assigneeId: order.ownerId,
-        title: 'Follow up: the hold period has ended',
-        dueAt: now,
-        kind: 'HOLD_ENDED',
-        remindedAt: now, // the notification below is the reminder
-        createdAt: now,
-      },
-    });
+    // Where the customer is followed up, the next contact is due by itself and needs no task that says so.
+    if (!isFollowUpStep(order.stage)) {
+      await tx.task.create({
+        data: {
+          id: newId('tsk'),
+          orderId: order.id,
+          assigneeId: order.ownerId,
+          title: 'Follow up: the hold period has ended',
+          dueAt: now,
+          kind: 'HOLD_ENDED',
+          remindedAt: now, // the notification below is the reminder
+          createdAt: now,
+        },
+      });
+    }
     const recipients = order.ownerId ? [order.ownerId] : await managerIds(tx);
     await notifyUsers(tx, ctx, recipients, {
       type: 'order.hold_ended',

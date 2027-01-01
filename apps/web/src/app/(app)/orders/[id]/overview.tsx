@@ -9,7 +9,6 @@ import {
   PROPERTY_TYPES,
   TIMELINE_LABEL,
   formatAddress,
-  getOrderTasks,
   getOrderTimeline,
   orderStatuses,
   readFieldSources,
@@ -18,6 +17,7 @@ import {
   type Ctx,
   type LeadDetails,
   type OrderHeader,
+  type getOrderTasks,
 } from '@bluven/core';
 import { assistantConfigured, getOrderBills, getOrderSummary } from '@bluven/integrations';
 import { pageLanguage, t } from '#i18n';
@@ -28,6 +28,7 @@ import { StandingBadge } from '@/components/status';
 import { Timeline } from '@/components/timeline';
 import { Card, CardBody, CardHeader, FilledDl, Input, Label, Select, Textarea, cx } from '@/components/ui';
 import { fmtDateTime, inputDateTime, taskWords } from '@/lib/fmt';
+import { ReminderDay } from './reminders';
 import { completeTaskAction, createTaskAction, reopenTaskAction } from '../../tasks/actions';
 import { balancePaidTaskAction, confirmEmailAction, logActivityAction, movePropertyAction, readBillAction, summariseAction, summaryHintAction, updateCustomerAction, updatePropertyAction, billValueAction } from './actions';
 import { ActivityFields } from './activity-fields';
@@ -43,11 +44,10 @@ function contactFields(values: string[]): string[] {
   return [...values, ...Array<string>(empty).fill('')];
 }
 
-export async function OverviewTab({ ctx, header, editable, staff, opened }: { ctx: Ctx; header: OrderHeader; editable: boolean; staff: boolean; opened: boolean }) {
+export async function OverviewTab({ ctx, header, tasks, editable, staff, opened }: { ctx: Ctx; header: OrderHeader; tasks: Awaited<ReturnType<typeof getOrderTasks>>; editable: boolean; staff: boolean; opened: boolean }) {
   const { order } = header;
-  const [timeline, tasks, summary, bills, requests, siblingStatuses] = await Promise.all([
+  const [timeline, summary, bills, requests, siblingStatuses] = await Promise.all([
     getOrderTimeline(ctx, order.id),
-    getOrderTasks(ctx, order.id),
     getOrderSummary(ctx, order.id, pageLanguage()),
     getOrderBills(ctx, order.id, pageLanguage()),
     requestsOf(ctx, { orderId: order.id }),
@@ -103,18 +103,18 @@ export async function OverviewTab({ ctx, header, editable, staff, opened }: { ct
       <div className="space-y-4">
         <Card>
           <CardHeader
-            title={t('Tasks')}
+            title={t('Reminders')}
             actions={
               staff && (
-                <Modal trigger={t('Add task')} title={t('Add a follow-up task')} size="sm">
+                <Modal trigger={t('Add reminder')} title={t('Add a reminder')} size="sm" description={t('On its day the order comes up on your workbench with it.')}>
                   <ActionForm action={createTaskAction.bind(null, order.id)} className="space-y-4">
                     <div>
-                      <Label htmlFor="task-title">{t('What needs doing?')}</Label>
+                      <Label htmlFor="task-title">{t('What to remind you of')}</Label>
                       <Input id="task-title" name="title" required maxLength={200} placeholder={t('Call back about the battery option')} />
                       <FieldError name="title" />
                     </div>
                     <div>
-                      <Label htmlFor="task-due">{t('Due')}</Label>
+                      <Label htmlFor="task-due">{t('When')}</Label>
                       <Input id="task-due" name="dueAt" type="datetime-local" required defaultValue={tomorrowNine} className="max-w-60" />
                       <FieldError name="dueAt" />
                     </div>
@@ -127,7 +127,7 @@ export async function OverviewTab({ ctx, header, editable, staff, opened }: { ct
                     <FormMessage />
                     <div className="flex justify-end gap-2">
                       <CancelButton />
-                      <SubmitButton>{t('Add task')}</SubmitButton>
+                      <SubmitButton>{t('Add reminder')}</SubmitButton>
                     </div>
                   </ActionForm>
                 </Modal>
@@ -136,7 +136,7 @@ export async function OverviewTab({ ctx, header, editable, staff, opened }: { ct
           />
           {openTasks.length === 0 && doneTasks.length === 0 ? (
             <CardBody>
-              <p className="text-sm text-slate-500">{t('No tasks. Add one to be reminded when it is due.')}</p>
+              <p className="text-sm text-slate-500">{t('None. Add one for what you want to be reminded of on a day.')}</p>
             </CardBody>
           ) : (
             <ul className="divide-y divide-slate-100">
@@ -145,9 +145,7 @@ export async function OverviewTab({ ctx, header, editable, staff, opened }: { ct
                   <div className="min-w-0">
                     <p className="text-sm text-slate-900">{taskWords(task).title}</p>
                     {task.notes && <p className="mt-0.5 text-xs whitespace-pre-wrap text-slate-500">{taskWords(task).notes}</p>}
-                    <p className={cx('mt-0.5 text-xs', task.dueAt <= now ? 'font-medium text-red-600' : 'text-slate-500')}>
-                      {task.dueAt <= now ? t('Overdue since') : t('Due')} {fmtDateTime(task.dueAt)}
-                    </p>
+                    <ReminderDay dueAt={task.dueAt} now={now} />
                   </div>
                   {staff &&
                     (task.kind === 'BALANCE' ? (

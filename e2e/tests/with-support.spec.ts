@@ -130,7 +130,7 @@ test('after-sales reads the whole order, without what it cost and earned', async
   // The conversation is on the order as well.
   await expect(page.getByText(`Email from Jane Smith: ${SUBJECT}`)).toBeVisible();
   const orderId = /ord_\w+/.exec(page.url())![0];
-  for (const closed of ['/costs', '/invoices', '/pricing', '/reports/delivery', '/finance', '/ops', '/ops/purchasing', '/ops/installers', '/orders', '/dashboard', '/tasks', '/team', '/audit', '/settings/users', '/settings/email', `/ops/orders/${orderId}`, `/finance/orders/${orderId}`]) {
+  for (const closed of ['/costs', '/invoices', '/pricing', '/reports/delivery', '/finance', '/ops', '/ops/purchasing', '/ops/installers', '/orders', '/dashboard', '/team', '/audit', '/settings/users', '/settings/email', `/ops/orders/${orderId}`, `/finance/orders/${orderId}`]) {
     expect((await page.goto(closed))!.status(), closed).toBe(404);
   }
   await context.close();

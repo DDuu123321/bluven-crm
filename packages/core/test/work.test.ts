@@ -2,12 +2,17 @@
 // job's own list is told there, what finance has to do about the money of an order, and how the
 // rows are put in order and counted.
 import { describe, expect, it } from 'vitest';
-import { boardOf, financeCounts, financeKindsOf, financeListsOf, financeWork, opsWork, orderStatus, plannedTask, salesWork, workbenchOf, type FinanceWorkFacts, type Idle, type JobStatusFacts, type OpsTodo, type OrderStage, type PlannedTask, type SalesWorkFacts, type StatusFacts, type WorkAction, type WorkRow } from '../src/domain';
+import { boardOf, designWork, financeCounts, financeKindsOf, financeListsOf, financeWork, followUpOf, isFollowUpStep, nextStep, opsWork, orderStatus, plannedNext, plannedTask, salesWork, workbenchOf, type FinanceWorkFacts, type FollowUp, type FollowUpEvent, type FollowUpStep, type Idle, type JobStatusFacts, type OpsTodo, type OrderStage, type PlannedTask, type SalesWorkFacts, type StatusFacts, type WorkAction, type WorkRow } from '../src/domain';
 import { recordsTranslator } from '../src/i18n/records';
 
 const day = (s: string) => new Date(`${s}T00:00:00Z`);
+// A Tuesday.
 const today = day('2026-11-10');
-const status = (stage: OrderStage, more: Partial<StatusFacts> = {}) => orderStatus({ stage, sideState: 'NONE', assigned: true, onHoldUntil: null, acceptance: null, job: null, today, ...more });
+/** How the follow-ups stand of a job that was opened, or of a proposal that went out, on this day, and of what happened since. */
+const since = (step: FollowUpStep, startedOn: string, events: [FollowUpEvent['kind'], string, string?][] = []): FollowUp =>
+  followUpOf({ step, from: day(startedOn), startedOn: day(startedOn), ownerSince: null, accepted: false, events: events.map(([kind, on, nextOn]) => ({ kind, at: new Date(`${on}T10:00:00Z`), day: day(on), nextOn: nextOn ? day(nextOn) : null })), today, limits: { firstDays: 2, everyDays: 3, decideAfter: 3 } });
+/** Opened today, or sent today, unless the facts say otherwise. */
+const status = (stage: OrderStage, more: Partial<StatusFacts> = {}) => orderStatus({ stage, sideState: 'NONE', assigned: true, onHoldUntil: null, followUp: isFollowUpStep(stage) ? since(stage, '2026-11-10') : null, design: stage === 'DESIGN' ? designWork([]) : null, acceptance: null, job: null, today, ...more });
 const job = (more: Partial<JobStatusFacts> = {}): JobStatusFacts => ({
   supply: 'ARRIVED',
   goodsSettled: true,
@@ -38,43 +43,66 @@ describe('what a salesperson has to do on an order', () => {
     expect(said(work('NEW'))).toEqual([['open', 'Open the job', 'A new lead: nobody has worked on it yet.', false]]);
   });
 
-  it('is to follow up while the next move is theirs and no day is set for it', () => {
-    expect(said(work('FOLLOW_UP'))).toEqual([['followUp', 'Follow up with the customer', 'No next step is planned.', false]]);
-    expect(said(work('DESIGN'))).toEqual([['design', 'Finish the design and send the proposal', 'No next step is planned.', false]]);
+  it('is to contact the customer once the job is open, and pressing the day after', () => {
+    expect(said(work('FOLLOW_UP'))).toEqual([['followUp', 'Contact the customer', 'Not contacted yet', false]]);
+    expect(said(work('FOLLOW_UP', { facts: { followUp: since('FOLLOW_UP', '2026-11-09') } }))).toEqual([['followUp', 'Contact the customer', 'Not contacted yet · was due 9 Nov 2026', true]]);
   });
 
-  it('is nothing once the next step is planned for a later day: the order waits until then', () => {
-    const later = [task('Call back about the roof', '2026-11-12')];
-    expect(work('FOLLOW_UP', { tasks: later })).toEqual([]);
-    expect(work('DESIGN', { tasks: later })).toEqual([]);
-    expect(plannedTask(status('FOLLOW_UP'), later, null)).toEqual(later[0]);
+  it('is to make the proposal, and the next version when the customer wants it changed', () => {
+    expect(said(work('DESIGN'))).toEqual([['design', 'Finish the design and send the proposal', 'The customer wants a proposal.', false]]);
+    const asked = { version: 1, createdAt: day('2026-11-02'), sentAt: day('2026-11-03'), changesWantedAt: day('2026-11-09'), isAccepted: false };
+    expect(said(work('DESIGN', { facts: { design: designWork([asked]) } }))).toEqual([['design', 'Finish version 2 and send it to the customer', 'The customer wants changes: version 2', false]]);
+    expect(said(work('DESIGN', { idle: idle(8, 2) }))).toEqual([['design', 'Finish the design and send the proposal', 'Nothing done for 8 days', true]]);
   });
 
-  it('is the task they planned, on its day and after it', () => {
-    expect(work('FOLLOW_UP', { tasks: [task('Call back about the roof', '2026-11-10')] })).toEqual([{ key: 'task', urgent: false, title: 'Call back about the roof', detail: 'Due today', written: true }]);
-    expect(work('FOLLOW_UP', { tasks: [task('Call back about the roof', '2026-11-09')] })).toEqual([{ key: 'task', urgent: true, title: 'Call back about the roof', detail: 'Was due 9 Nov 2026', written: true }]);
-    // A task the CRM raised is told in the language of the page, so it is not marked as somebody's own words.
-    expect(work('FOLLOW_UP', { tasks: [task('Follow up: the hold period has ended', '2026-11-10', 'HOLD_ENDED')] })[0]).toEqual({ key: 'task', urgent: false, title: 'Follow up: the hold period has ended', detail: 'Due today' });
+  it('is nothing while the customer has time to answer, and a follow-up from the day it is due', () => {
+    // Sent yesterday: two working days to answer.
+    const fresh = { followUp: since('PROPOSAL_SENT', '2026-11-09') };
+    expect(work('PROPOSAL_SENT', { facts: fresh })).toEqual([]);
+    expect(plannedNext(status('PROPOSAL_SENT', fresh), [], null)).toEqual({ title: 'Follow-up 1', kind: 'FOLLOW_UP', dueOn: day('2026-11-11') });
+    // Sent on Friday: today is the second working day.
+    expect(said(work('PROPOSAL_SENT', { facts: { followUp: since('PROPOSAL_SENT', '2026-11-06') } }))).toEqual([['followUp', 'Follow-up 1', 'No answer for 4 days', false]]);
+    // Past its day it is pressing, and says which day it was.
+    expect(said(work('PROPOSAL_SENT', { facts: { followUp: since('PROPOSAL_SENT', '2026-11-04') } }))).toEqual([['followUp', 'Follow-up 1', 'No answer for 6 days · was due 6 Nov 2026', true]]);
+    expect(said(work('PROPOSAL_SENT', { facts: { followUp: since('PROPOSAL_SENT', '2026-10-26', [['NO_ANSWER', '2026-10-28'], ['NO_ANSWER', '2026-11-02'], ['NO_ANSWER', '2026-11-05']]) } }))).toEqual([['followUp', 'Decide how to go on', 'No answer for 15 days · followed up 3 times', false]]);
   });
 
-  it('is nothing while the customer has the proposal, until nothing has been done for too long', () => {
-    expect(work('PROPOSAL_SENT')).toEqual([]);
-    expect(said(work('PROPOSAL_SENT', { idle: idle(5, 1) }))).toEqual([['followUp', 'Follow up with the customer', 'Nothing done for 5 days', false]]);
-    // The manager has been told: it is pressing now.
-    expect(said(work('PROPOSAL_SENT', { idle: idle(8, 2) }))).toEqual([['followUp', 'Follow up with the customer', 'Nothing done for 8 days', true]]);
-    // A day planned for later does not excuse an order that has lain for too long.
-    expect(said(work('FOLLOW_UP', { idle: idle(6, 1), tasks: [task('Call back', '2026-11-20')] }))).toEqual([['followUp', 'Follow up with the customer', 'Nothing done for 6 days', false]]);
+  it('is to answer a customer who got in touch, whether or not the letter has been looked at', () => {
+    const wrote = { followUp: since('PROPOSAL_SENT', '2026-11-06', [['WROTE', '2026-11-10']]) };
+    expect(said(work('PROPOSAL_SENT', { facts: wrote, heardFrom: true }))).toEqual([['answer', 'Read what the customer wrote', 'The customer wrote on 10 Nov 2026, not answered yet', false]]);
+    expect(said(work('PROPOSAL_SENT', { facts: wrote }))).toEqual([['answer', 'Answer the customer', 'The customer wrote on 10 Nov 2026, not answered yet', false]]);
+    // Waiting since yesterday: pressing.
+    const waited = { followUp: since('FOLLOW_UP', '2026-11-05', [['RANG', '2026-11-09']]) };
+    expect(said(work('FOLLOW_UP', { facts: waited }))).toEqual([['answer', 'Call the customer back', 'The customer rang on 9 Nov 2026, not called back yet', true]]);
   });
 
-  it('says an order has lain for long once, not also as the task the CRM raised about it', () => {
-    const raised = [task('No activity for 6 days: follow up with the customer, or record what happened', '2026-11-10', 'IDLE')];
-    expect(said(work('FOLLOW_UP', { idle: idle(6, 1), tasks: raised }))).toEqual([['followUp', 'Follow up with the customer', 'Nothing done for 6 days', false]]);
-    expect(said(work('NEW', { idle: idle(9, 2), tasks: raised }))).toEqual([['open', 'Open the job', 'Nothing done for 9 days', true]]);
+  it('is the reminder they wrote, on its day and after it, beside the follow-up that is due', () => {
+    const quiet = { facts: { followUp: since('PROPOSAL_SENT', '2026-11-09') } };
+    expect(work('PROPOSAL_SENT', { ...quiet, tasks: [task('Call back about the roof', '2026-11-10')] })).toEqual([{ key: 'task', urgent: false, title: 'Call back about the roof', detail: 'Due today', written: true }]);
+    expect(work('PROPOSAL_SENT', { ...quiet, tasks: [task('Call back about the roof', '2026-11-09')] })).toEqual([{ key: 'task', urgent: true, title: 'Call back about the roof', detail: 'Was due 9 Nov 2026', written: true }]);
+    expect(said(work('FOLLOW_UP', { tasks: [task('Ask for the switchboard photo', '2026-11-10')] })).map((a) => a[0])).toEqual(['task', 'followUp']);
+    // One for a later day does not put the follow-up off, and is what comes next when it is the earlier of the two.
+    expect(said(work('FOLLOW_UP', { tasks: [task('Call back about the roof', '2026-11-12')] })).map((a) => a[0])).toEqual(['followUp']);
+    expect(plannedNext(status('PROPOSAL_SENT', quiet.facts), [task('Call back about the roof', '2026-11-11')], null)).toEqual(task('Call back about the roof', '2026-11-11'));
+    expect(plannedNext(status('PROPOSAL_SENT', quiet.facts), [task('Call back about the roof', '2026-11-12')], null)?.kind).toBe('FOLLOW_UP');
+    // At the design it takes the order off the list until its day.
+    expect(work('DESIGN', { tasks: [task('The roof plan comes on Thursday', '2026-11-12')] })).toEqual([]);
+  });
+
+  it('says once what the CRM raised a task about', () => {
+    const lain = [task('No activity for 6 days: follow up with the customer, or record what happened', '2026-11-10', 'IDLE')];
+    const ended = [task('Follow up: the hold period has ended', '2026-11-10', 'HOLD_ENDED')];
+    expect(said(work('FOLLOW_UP', { idle: idle(6, 1), tasks: lain })).map((a) => a[0])).toEqual(['followUp']);
+    expect(said(work('FOLLOW_UP', { tasks: ended })).map((a) => a[0])).toEqual(['followUp']);
+    expect(plannedTask(status('FOLLOW_UP'), [...ended, ...lain, task('Call back', '2026-11-12')], idle(0, 0))?.title).toBe('Call back');
+    expect(said(work('NEW', { idle: idle(9, 2), tasks: lain }))).toEqual([['open', 'Open the job', 'Nothing done for 9 days', true]]);
+    // Where the customer is not followed up, the end of the hold is what there is to do. It is told in the language of the page, so it is not marked as somebody's own words.
+    expect(work('DEPOSIT_PAID', { tasks: ended })[0]).toEqual({ key: 'task', urgent: false, title: 'Follow up: the hold period has ended', detail: 'Due today' });
   });
 
   it('is to push the order once the deposit is on record', () => {
-    expect(said(work('DEPOSIT_PAID'))).toEqual([['push', 'Complete the handover and push the order to operations', 'The deposit is on record.', false]]);
-    expect(said(work('DEPOSIT_PAID', { idle: idle(5, 1) }))).toEqual([['push', 'Complete the handover and push the order to operations', 'Nothing done for 5 days', false]]);
+    expect(said(work('DEPOSIT_PAID'))).toEqual([['push', 'Complete the handover and push the order', 'The deposit is on record.', false]]);
+    expect(said(work('DEPOSIT_PAID', { idle: idle(5, 1) }))).toEqual([['push', 'Complete the handover and push the order', 'Nothing done for 5 days', false]]);
   });
 
   it('is first of all to sort out an order operations sent back', () => {
@@ -104,16 +132,72 @@ describe('what a salesperson has to do on an order', () => {
   });
 
   it('is nothing on an order that is closed, lost, cancelled or on hold', () => {
-    const everything = { heardFrom: true, tasks: [task('Call back', '2026-11-01')], idle: idle(20, 3) };
+    const everything = { heardFrom: true, tasks: [task('No activity', '2026-11-01', 'IDLE')], idle: idle(20, 3) };
     expect(work('COMPLETED', everything)).toEqual([]);
     expect(work('FOLLOW_UP', { ...everything, facts: { sideState: 'LOST' } })).toEqual([]);
     expect(work('DEPOSIT_PAID', { ...everything, facts: { sideState: 'CANCELLED' } })).toEqual([]);
     expect(work('FOLLOW_UP', { facts: { sideState: 'ON_HOLD', onHoldUntil: day('2026-12-01') }, idle: null })).toEqual([]);
   });
 
+  it('is the reminder they wrote for an order that is over, from its day on', () => {
+    const everything = { heardFrom: true, tasks: [task('The balance', '2026-11-01', 'BALANCE'), task('Send the warranty card', '2026-11-10')], idle: idle(20, 3) };
+    expect(said(work('COMPLETED', everything))).toEqual([['task', 'Send the warranty card', 'Due today', false]]);
+    expect(said(work('FOLLOW_UP', { ...everything, facts: { sideState: 'LOST' } }))).toEqual([['task', 'Send the warranty card', 'Due today', false]]);
+    expect(work('COMPLETED', { tasks: [task('Send the warranty card', '2026-11-11')] })).toEqual([]);
+  });
+
   it('puts what is pressing first', () => {
     const actions = work('FOLLOW_UP', { heardFrom: true, tasks: [task('Call back', '2026-11-03')] });
-    expect(actions.map((a) => [a.key, a.urgent])).toEqual([['task', true], ['answer', false]]);
+    expect(actions.map((a) => [a.key, a.urgent])).toEqual([['task', true], ['answer', false], ['followUp', false]]);
+  });
+});
+
+describe('what comes next on an order, in the list of orders', () => {
+  const next = (stage: OrderStage, more: Partial<SalesWorkFacts> & { facts?: Partial<StatusFacts> } = {}) => {
+    const { facts, ...rest } = more;
+    const step = nextStep({ status: status(stage, facts), tasks: [], today, idle: { days: 0, tier: 0 }, ...rest });
+    return step && [step.title, step.on?.toISOString().slice(0, 10) ?? null, step.waits ? 'waits' : step.past ? 'past' : step.due ? 'due' : ''];
+  };
+
+  it('is the next follow-up with its day, whether or not it has come', () => {
+    expect(next('FOLLOW_UP')).toEqual(['Contact the customer', '2026-11-10', 'due']);
+    expect(next('PROPOSAL_SENT', { facts: { followUp: since('PROPOSAL_SENT', '2026-11-09') } })).toEqual(['Follow-up 1', '2026-11-11', '']);
+    expect(next('PROPOSAL_SENT', { facts: { followUp: since('PROPOSAL_SENT', '2026-11-04') } })).toEqual(['Follow-up 1', '2026-11-06', 'past']);
+  });
+
+  it('is the reminder somebody wrote, when that comes first', () => {
+    const facts = { followUp: since('PROPOSAL_SENT', '2026-11-09') };
+    expect(next('PROPOSAL_SENT', { facts, tasks: [task('Call back about the roof', '2026-11-10')] })).toEqual(['Call back about the roof', '2026-11-10', 'due']);
+    expect(nextStep({ status: status('PROPOSAL_SENT', facts), tasks: [task('Call back', '2026-11-10')], today, idle: null })?.written).toBe(true);
+    expect(nextStep({ status: status('PROPOSAL_SENT', facts), tasks: [], today, idle: null })?.written).toBe(false);
+    // Where the customer is not followed up, a reminder is said once its day has come. Before that the step is what comes next.
+    expect(next('DEPOSIT_PAID', { tasks: [task('Ask for the photos', '2026-11-12')] })).toEqual(['Complete the handover and push the order', null, '']);
+    expect(next('DEPOSIT_PAID', { tasks: [task('Ask for the photos', '2026-11-10')] })).toEqual(['Ask for the photos', '2026-11-10', 'due']);
+    expect(next('DESIGN', { tasks: [task('The roof plan comes', '2026-11-12')] })).toEqual(['The roof plan comes', '2026-11-12', '']);
+  });
+
+  it('is never empty while the order is open: the step that is theirs, or what is waited for', () => {
+    expect(next('NEW')).toEqual(['Open the job', null, '']);
+    expect(next('DESIGN')).toEqual(['Finish the design and send the proposal', null, '']);
+    expect(next('DEPOSIT_PAID')).toEqual(['Complete the handover and push the order', null, '']);
+    expect(next('RETURNED')).toEqual(['Sort out what operations sent back', null, '']);
+    expect(next('PUSHED', { idle: null })).toEqual(['Waiting for operations to accept', null, 'waits']);
+    expect(next('IN_PROGRESS', { facts: { job: job({ supply: 'TO_ORDER' }) }, idle: null })).toEqual(['Waiting for operations', null, 'waits']);
+    expect(next('IN_PROGRESS', { facts: { job: job({ supply: 'ORDERED' }) }, idle: null })).toEqual(['Waiting for the goods', null, 'waits']);
+    expect(next('IN_PROGRESS', { facts: { job: job({ installDate: day('2026-11-20'), dateAsked: true }) }, idle: null })).toEqual(['Waiting for the customer to agree to the date', null, 'waits']);
+    expect(next('IN_PROGRESS', { facts: { job: job({ installDate: day('2026-11-20'), installDateConfirmed: true }) }, idle: null })).toEqual(['Waiting for the installation day', null, 'waits']);
+    expect(next('INSTALLED', { facts: { job: job({ balanceDueOn: day('2026-11-20') }) }, idle: null })).toEqual(['Waiting for the balance', null, 'waits']);
+    expect(next('INSTALLED', { facts: { job: job({ balanceDueOn: day('2026-11-20'), balanceWithSalesAt: day('2026-11-09') }) }, idle: null })).toEqual(['Collect the balance from the customer', null, '']);
+    expect(next('INSTALLED', { facts: { job: job({ balancePaidSaidAt: day('2026-11-09') }) }, idle: null })).toEqual(['Waiting for the balance to be checked', null, 'waits']);
+    expect(next('FOLLOW_UP', { facts: { sideState: 'ON_HOLD', onHoldUntil: day('2026-12-01') }, idle: null })).toEqual(['Comes back by itself on that day', null, 'waits']);
+  });
+
+  it('is nothing once the order is closed, unless somebody wrote a reminder on it', () => {
+    expect(next('COMPLETED')).toBeNull();
+    expect(next('FOLLOW_UP', { facts: { sideState: 'LOST' } })).toBeNull();
+    expect(next('DEPOSIT_PAID', { facts: { sideState: 'CANCELLED' } })).toBeNull();
+    expect(next('COMPLETED', { tasks: [task('Send the warranty card', '2026-11-20')] })).toEqual(['Send the warranty card', '2026-11-20', '']);
+    expect(next('FOLLOW_UP', { facts: { sideState: 'LOST' }, tasks: [task('No activity', '2026-11-01', 'IDLE')] })).toBeNull();
   });
 });
 
@@ -214,7 +298,7 @@ describe('a workbench', () => {
     // The goods that should have come by now, then the proposal, the goods on their way and the balance.
     expect(bench.waiting.map((r) => r.orderId)).toEqual(['o2', 'o4', 'o3', 'o1']);
     expect(bench.counts).toEqual([
-      { key: 'FOLLOW_UP', label: 'Following up', count: 1, late: 0 },
+      { key: 'FOLLOW_UP', label: 'Qualifying', count: 1, late: 0 },
       { key: 'PROPOSAL_SENT', label: 'Proposal sent', count: 1, late: 0 },
       { key: 'WAITING_FOR_GOODS', label: 'Waiting for goods', count: 2, late: 1 },
       { key: 'BALANCE_DUE', label: 'Installed, balance due', count: 1, late: 0 },
@@ -248,7 +332,7 @@ describe('a workbench', () => {
     // In a column the statuses follow the line. In a status what is pressing comes first, then what is to do, then what waits.
     expect(board[0]!.groups.map((g) => [g.key, g.label, g.rows.map((r) => r.orderId)])).toEqual([
       ['NEW_LEAD', 'New', ['o3']],
-      ['FOLLOW_UP', 'Following up', ['o5', 'o2', 'o4']],
+      ['FOLLOW_UP', 'Qualifying', ['o5', 'o2', 'o4']],
     ]);
     expect(board[2]!.groups).toEqual([]);
     expect(board[4]!.groups.map((g) => [g.key, g.rows.map((r) => r.orderId)])).toEqual([['ON_HOLD', ['o7']]]);
@@ -319,20 +403,32 @@ describe('the words of the workbench in Chinese', () => {
       ...work('NEW'),
       ...work('FOLLOW_UP'),
       ...work('DESIGN'),
-      ...work('PROPOSAL_SENT', { idle: idle(8, 2) }),
+      ...work('DESIGN', { idle: idle(8, 2) }),
+      ...work('PROPOSAL_SENT', { facts: { followUp: since('PROPOSAL_SENT', '2026-11-04') } }),
+      ...work('PROPOSAL_SENT', { facts: { followUp: since('PROPOSAL_SENT', '2026-11-04', [['WROTE', '2026-11-09']]) } }),
       ...work('DEPOSIT_PAID'),
       ...work('RETURNED', { heardFrom: true }),
-      ...work('FOLLOW_UP', { tasks: [task('Follow up: the hold period has ended', '2026-11-09', 'HOLD_ENDED')] }),
-      ...work('FOLLOW_UP', { tasks: [task('Follow up: the hold period has ended', '2026-11-10', 'HOLD_ENDED')] }),
+      ...work('DEPOSIT_PAID', { tasks: [task('Follow up: the hold period has ended', '2026-11-09', 'HOLD_ENDED')] }),
+      ...work('DEPOSIT_PAID', { tasks: [task('Follow up: the hold period has ended', '2026-11-10', 'HOLD_ENDED')] }),
       ...work('INSTALLED', { facts: { job: job({ balanceDueOn: day('2026-11-10'), balanceWithSalesAt: day('2026-11-08') }) }, idle: null }),
     ];
     const words = told.flatMap((a) => [a.title, a.detail]).filter(Boolean);
     expect(words.length).toBeGreaterThan(14);
     // Nothing is left in English but the word the business itself uses for a job.
     expect(words.map((x) => retell(x)).filter((zh) => /[A-Za-z]{2}/.test(zh.replace(/\bjob\b/g, '')))).toEqual([]);
+    expect(retell('No answer for 6 days · was due 6 Nov 2026')).toBe('6 天没回复 · 原定 2026年11月6日办');
     expect(retell('Was due 9 Nov 2026')).toBe('原定 2026年11月9日办');
     expect(retell('Nothing done for 8 days')).toBe('已有 8 天没人动');
-    expect(retell('Complete the handover and push the order to operations')).toBe('补齐交接资料，把订单推送给运营');
+    expect(retell('Complete the handover and push the order')).toBe('补齐资料，推送给运营');
+  });
+
+  it('are there for everything the list of orders says comes next', () => {
+    const jobs: Partial<JobStatusFacts>[] = [{ supply: 'TO_ORDER' }, { supply: 'ORDERED' }, { installDate: day('2026-11-20'), dateAsked: true }, { installDate: day('2026-11-20'), installDateConfirmed: true }];
+    const balances: Partial<JobStatusFacts>[] = [{ balanceDueOn: day('2026-11-20') }, { balanceWithSalesAt: day('2026-11-09') }, { balancePaidSaidAt: day('2026-11-09') }];
+    const statuses = [...(['NEW', 'FOLLOW_UP', 'DESIGN', 'PROPOSAL_SENT', 'DEPOSIT_PAID', 'PUSHED', 'RETURNED'] as const).map((stage) => status(stage)), ...jobs.map((j) => status('IN_PROGRESS', { job: job(j) })), ...balances.map((j) => status('INSTALLED', { job: job(j) })), status('FOLLOW_UP', { sideState: 'ON_HOLD' })];
+    const titles = statuses.map((s) => nextStep({ status: s, tasks: [], today, idle: null })!.title);
+    expect(new Set(titles).size).toBe(15);
+    expect(titles.map((x) => retell(x)).filter((zh) => /[A-Za-z]{2}/.test(zh.replace(/\bjob\b/g, '')))).toEqual([]);
   });
 
   it('are there for everything finance is told to do', () => {

@@ -133,6 +133,8 @@ enum ActivityType {
   SYSTEM
   /// What became of a customer's request: opened, passed on, closed.
   REQUEST
+  /// How following a customer up went, said with one press: no answer, still thinking, wants changes.
+  FOLLOW_UP
 }
 
 enum TaskStatus {
@@ -536,31 +538,33 @@ model Order {
 // ----------------------------------------------------------------------------
 
 model Quote {
-  id             String        @id
-  orderId        String
-  order          Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  version        Int
-  title          String        @default("")
-  pylonDesignId  String?
+  id              String        @id
+  orderId         String
+  order           Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  version         Int
+  title           String        @default("")
+  pylonDesignId   String?
   /// Rated DC output in watts.
-  dcWatts        Int?
+  dcWatts         Int?
   /// Battery storage in watt-hours.
-  storageWh      Int?
-  totalCents     Int?
-  depositCents   Int?
-  currency       String        @default("AUD")
+  storageWh       Int?
+  totalCents      Int?
+  depositCents    Int?
+  currency        String        @default("AUD")
   /// The file that was (or will be) sent to the customer.
-  documentId     String?       @unique
-  document       Document?     @relation(fields: [documentId], references: [id], onDelete: SetNull)
-  webProposalUrl String?
-  sentAt         DateTime?
-  sentVia        QuoteSentVia?
-  isAccepted     Boolean       @default(false)
-  notes          String        @default("")
-  createdById    String?
-  createdBy      User?         @relation(fields: [createdById], references: [id])
-  createdAt      DateTime      @default(now())
-  updatedAt      DateTime      @updatedAt
+  documentId      String?       @unique
+  document        Document?     @relation(fields: [documentId], references: [id], onDelete: SetNull)
+  webProposalUrl  String?
+  sentAt          DateTime?
+  sentVia         QuoteSentVia?
+  /// When the customer, who has this version, asked for changes to it. Null: they did not.
+  changesWantedAt DateTime?
+  isAccepted      Boolean       @default(false)
+  notes           String        @default("")
+  createdById     String?
+  createdBy       User?         @relation(fields: [createdById], references: [id])
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
 
   contracts Contract[]
 

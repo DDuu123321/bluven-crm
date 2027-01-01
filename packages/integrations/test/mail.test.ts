@@ -1,6 +1,6 @@
 import { Readable } from 'node:stream';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { acceptHandoff, assignOrders, confirmCustomerEmail, confirmFinalPayment, createQuote, getConfig, getOrderTimeline, ingestLeads, markJobDone, openSecret, parseDateOnly, pushOrder, resetConfigCache, returnOrdersToPool, systemCtx, updateCustomer, uploadDocument, type Ctx, type Mailbox } from '@bluven/core';
+import { acceptHandoff, assignOrders, confirmCustomerEmail, confirmFinalPayment, createQuote, getConfig, getOrderTimeline, ingestLeads, markJobDone, openSecret, orderStatuses, parseDateOnly, pushOrder, resetConfigCache, returnOrdersToPool, systemCtx, updateCustomer, uploadDocument, type Ctx, type Mailbox } from '@bluven/core';
 import { as, docType, lead, makeUser, pdf, png, resetDb, source, startOver, stream, testDb } from '../../core/test/helpers';
 import { makeWorld, orderAt, type World } from '../../core/test/setup-order';
 import { FakeMail, SAM_MAIL, numbering, who, type FakeMessage } from './fake-mail';
@@ -348,6 +348,33 @@ describe('reading a mailbox', () => {
     w.clock.advanceMinutes(1);
     expect((await run()).stored).toBe(0);
     expect(await db.emailMessage.count()).toBe(2);
+  });
+
+  it('takes the customer’s own words for an answer, and not what a machine sends back', async () => {
+    const { orderId } = await orderAt(w, 'QUOTED');
+    await connect();
+    const minutesAgo = (n: number) => new Date(w.clock.current.getTime() - n * 60_000);
+    const standing = async () => (await orderStatuses(db, [orderId], w.clock.current)).get(orderId)!;
+    const last = () => db.activity.findFirstOrThrow({ where: { orderId, type: 'EMAIL_IN' }, orderBy: { occurredAt: 'desc' } });
+    w.clock.advanceMinutes(60);
+    const ours = mail.add({ folderId: 'f_sent', from: who(SAM_MAIL), to: [JANE], threadId: 't-p', subject: 'Did the proposal arrive?', time: minutesAgo(50) });
+    await run();
+    expect(await standing()).toMatchObject({ key: 'PROPOSAL_SENT', followUp: { next: 'CONTACT', heard: null } });
+
+    // An out-of-office reply, and a report that something of ours was not delivered: the follow-ups go on.
+    mail.add({ from: JANE, to: [who(SAM_MAIL)], subject: 'Automatic reply: Did the proposal arrive?', headers: { 'auto-submitted': ['auto-replied'] }, time: minutesAgo(40) });
+    await run();
+    expect(await last()).toMatchObject({ payload: { automatic: true } });
+    mail.add({ from: who('mailer-daemon@mail.example', 'Mail Delivery System'), to: [who(SAM_MAIL)], threadId: 't-p', subject: 'Undelivered Mail Returned to Sender', inReplyTo: ours.messageIdHeader!, headers: { 'auto-submitted': ['auto-replied'] }, time: minutesAgo(30) });
+    await run();
+    expect(await last()).toMatchObject({ summary: expect.stringContaining('Undelivered Mail'), payload: { automatic: true } });
+    expect(await standing()).toMatchObject({ followUp: { next: 'CONTACT', heard: null } });
+
+    // What the customer writes is for the salesperson to answer, at once.
+    mail.add({ from: JANE, to: [who(SAM_MAIL)], subject: 'Re: Did the proposal arrive?', time: minutesAgo(20) });
+    await run();
+    expect((await last()).payload).not.toHaveProperty('automatic');
+    expect(await standing()).toMatchObject({ holder: 'SALES', followUp: { next: 'ANSWER', due: true, heard: { by: 'letter' } } });
   });
 
   it('treats what the salesperson sent from their own mail program as work on the order', async () => {

@@ -419,7 +419,7 @@ export async function TracksCard({ o, view, base, description }: { o: OpsOrder; 
             <>
               {balance.paidSaidAt && <FinalPaymentModal orderId={order.id} orderNo={order.orderNo} today={o.today} outlook={o.invoices?.outlook} expectedCents={balance.askedCents ?? balance.expected.balanceCents} variant={look('balance')} />}
               {balance.paidSaidAt && (
-                <Modal trigger={t('Payment not arrived')} title={t('The payment has not arrived')} size="sm" description={t('For when you have looked at the account and the money the salesperson spoke of is not there. The balance goes back to the salesperson, with a new task to ask the customer.')}>
+                <Modal trigger={t('Payment not arrived')} title={t('The payment has not arrived')} size="sm" description={t('For when you have looked at the account and the money the salesperson spoke of is not there. The balance goes back to the salesperson, with a new reminder to ask the customer.')}>
                   <ActionForm action={balanceNotArrivedAction.bind(null, order.id)} className="space-y-4">
                     <div>
                       <Label htmlFor="not-arrived-note" optional>
@@ -442,7 +442,7 @@ export async function TracksCard({ o, view, base, description }: { o: OpsOrder; 
                   size="sm"
                   description={
                     balance.withSalesAt
-                      ? t('For when the balance has still not arrived. The salesperson is told again, and their task to collect it stays open.')
+                      ? t('For when the balance has still not arrived. The salesperson is told again, and their reminder to collect it stays open.')
                       : t('The balance goes to the salesperson by itself on {date} if it is not paid by then. Hand it over now only if they should ask the customer earlier.', { date: formatDateOnly(balance.dueOn) })
                   }
                 >
@@ -463,7 +463,7 @@ export async function TracksCard({ o, view, base, description }: { o: OpsOrder; 
               )}
               {balance.canTakeBack && !balance.paidSaidAt && (
                 <MoreMenu label={t('More on the balance')} words={t('More')} size="sm">
-                  <ActionButton inMenu action={takeBalanceBackAction.bind(null, order.id)} confirm={t('Take the balance back from the salesperson? Their task is cancelled, and the customer has until {date} to pay.', { date: formatDateOnly(balance.dueOn) })}>
+                  <ActionButton inMenu action={takeBalanceBackAction.bind(null, order.id)} confirm={t('Take the balance back from the salesperson? Their reminder is cancelled, and the customer has until {date} to pay.', { date: formatDateOnly(balance.dueOn) })}>
                     {t('Take back from sales')}
                   </ActionButton>
                 </MoreMenu>

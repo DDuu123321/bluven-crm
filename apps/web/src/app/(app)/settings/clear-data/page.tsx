@@ -45,7 +45,7 @@ export default async function ClearDataPage() {
                   [t('Files'), held.files],
                 ]}
               />
-              <p className="text-xs leading-relaxed text-slate-500">{t('With everything recorded on them: quotes, deposits, costs, tasks, notifications and what the audit log says about them.')}</p>
+              <p className="text-xs leading-relaxed text-slate-500">{t('With everything recorded on them: quotes, deposits, costs, reminders, notifications and what the audit log says about them.')}</p>
             </CardBody>
           </Card>
           <Card>

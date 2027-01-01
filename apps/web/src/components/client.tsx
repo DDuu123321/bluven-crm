@@ -305,6 +305,7 @@ export function ActionButton({
   size,
   confirm,
   className,
+  triggerClassName,
   title,
   workName,
   saysOnPage,
@@ -316,6 +317,8 @@ export function ActionButton({
   size?: ButtonSize;
   confirm?: string;
   className?: string;
+  /** The whole look of the button, in place of a variant, for one that fills the place it stands in. */
+  triggerClassName?: string;
   title?: string;
   /** For work that takes long: its name, by which the button still says “Working…” when the person comes back to it. */
   workName?: string;
@@ -329,12 +332,12 @@ export function ActionButton({
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   return (
-    <span className={inMenu ? 'block' : 'inline-flex flex-col items-start gap-1'}>
+    <span className={inMenu ? 'block' : triggerClassName ? 'flex h-full flex-col gap-1' : 'inline-flex flex-col items-start gap-1'}>
       <button
         type="button"
         title={title}
         disabled={pending}
-        className={inMenu ? cx(inMenu === 'danger' ? MENU_ITEM_DANGER : MENU_ITEM, className) : cx(buttonClass(variant, size), className)}
+        className={inMenu ? cx(inMenu === 'danger' ? MENU_ITEM_DANGER : MENU_ITEM, className) : (triggerClassName ?? cx(buttonClass(variant, size), className))}
         onClick={() => {
           if (confirm && !window.confirm(confirm)) return;
           setError(null);

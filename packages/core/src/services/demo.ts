@@ -6,13 +6,15 @@
 import { Readable } from 'node:stream';
 import sharp from 'sharp';
 import type { Db, Role } from '@bluven/db';
+import { getConfig } from '../config';
 import { systemCtx, userCtx, type Ctx } from '../context';
-import { parseDateOnly } from '../domain';
+import { parseDateOnly, todayDateOnly } from '../domain';
 import { newId } from '../ids';
 import { assignOrders } from './assignment';
 import { hashPassword } from './auth';
 import { submitDeposit } from './deposits';
 import { stageUpload, uploadDocument } from './documents';
+import { recordFollowUp, type FollowUpPress } from './followups';
 import { acceptHandoff, pushOrder, returnHandoff } from './handoff';
 import { createInstaller } from './installers';
 import { ingestLeads } from './intake';
@@ -123,6 +125,8 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
   const ago = (days: number, hours = 0): Date => new Date(today.getTime() - days * DAY_MS - hours * HOUR_MS);
   const as = (who: DemoUserKey, when: Date): Ctx => userCtx(db, people[who], { now: () => when });
   const dateOnly = (when: Date): Date => parseDateOnly(when.toISOString().slice(0, 10))!;
+  /** The day it is today where the business is. */
+  const businessDay = todayDateOnly(today, getConfig().timeZone);
   type Seller = 'sam' | 'alex';
 
   let received = 0;
@@ -141,6 +145,8 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
     await openJob(as(who, new Date(when.getTime() + HOUR_MS)), { orderId, leadOriginId: origins[origin], note });
   };
   const call = (orderId: string, who: Seller, when: Date, body: string) => logActivity(as(who, when), { orderId, type: 'CALL', body, outcome: 'connected', direction: 'outbound', occurredAt: when });
+  /** What the salesperson says with one press after being in touch. */
+  const followUp = (orderId: string, who: Seller, when: Date, result: FollowUpPress, note = '', nextOn: Date | null = null) => recordFollowUp(as(who, when), { orderId, result, note, nextOn });
   const quote = async (orderId: string, who: Seller, when: Date, q: { title: string; kw: number; kwh: number | null; total: number }, send = true): Promise<string> => {
     const file = await stageUpload(stream(samplePdf(['Proposal', q.title, `$${q.total}.00 including GST`, 'Terms and conditions apply.', 'Sample file from the demo data.'])), 'proposal.pdf');
     const created = await createQuote(as(who, when), { orderId, title: q.title, dcWatts: Math.round(q.kw * 1000), storageWh: q.kwh === null ? null : Math.round(q.kwh * 1000), totalCents: q.total * 100, depositCents: q.total * 10, notes: '', file });
@@ -263,11 +269,11 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
   const noah = await enquiry(ago(0, 6), { firstName: 'Noah', lastName: 'Williams', phone: '0491 570 157', email: 'noah.williams@example.com', address: '9 Harbour Rd', suburb: 'Manly', postcode: '2095', components: ['Battery'], batteryKwh: 13.5, bestTime: 'evening', notes: 'Already have 5 kW of solar from 2019.' });
   await assign(noah, 'sam', ago(0, 5));
 
-  // Opened and being followed up, with a task for tomorrow.
+  // Opened and spoken to once: today is the day to ring again. A reminder of the salesperson's own is there for tomorrow.
   const emma = await enquiry(ago(3, 4), { firstName: 'Emma', lastName: 'Wilson', phone: '0491 570 158', email: 'emma.wilson@example.com', address: '15 Jacaranda St', suburb: 'Parramatta', postcode: '2150', components: ['Solar', 'Battery'], monthlyBill: 350, timeline: '1-month' });
   await take(emma, 'sam', ago(3, 3));
-  await call(emma, 'sam', ago(2, 2), 'Talked through a 6.6 kW system with a battery. She is comparing a few installers and will talk it over with her partner.');
-  await createTask(as('sam', ago(2, 2)), { orderId: emma, title: 'Call Emma back', dueAt: new Date(today.getTime() + DAY_MS) });
+  await followUp(emma, 'sam', ago(2, 2), 'TALKED', 'Talked through a 6.6 kW system with a battery. She is comparing a few installers and will talk it over with her partner.', businessDay);
+  await createTask(as('sam', ago(2, 2)), { orderId: emma, title: 'Send Emma the battery brochure', dueAt: new Date(today.getTime() + DAY_MS) });
 
   // The customer wants a proposal: the system is being designed.
   const isla = await enquiry(ago(4, 2), { firstName: 'Isla', lastName: 'Roberts', phone: '0491 570 222', email: 'isla.roberts@example.com', address: '6 Coachwood Cl', suburb: 'Epping', postcode: '2121', components: ['Solar', 'Battery'], monthlyBill: 460, timeline: 'asap' });
@@ -275,26 +281,28 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
   await call(isla, 'alex', ago(3, 3), 'Knows what she wants: 10 kW and a battery, installed before summer. Photos of the roof and the switchboard are coming by e-mail.');
   await setIntent(as('alex', ago(3, 2)), { orderId: isla, intent: 'DESIGN' });
 
-  // Proposal sent six days ago and quiet since: this is what the idle reminders are for.
-  const jack = await enquiry(ago(9, 5), { firstName: 'Jack', lastName: 'Taylor', phone: '0491 570 159', email: 'jack.taylor@example.com', address: '62 Ironbark Cres', suburb: 'Penrith', postcode: '2750', components: ['Solar', 'Battery'], monthlyBill: 510, timeline: '1-3-months' });
-  await take(jack, 'sam', ago(9, 4), 'advertising');
-  await call(jack, 'sam', ago(8, 3), 'Wants to compare two or three quotes before deciding. Roof faces north, single storey, tile.');
-  await quote(jack, 'sam', ago(6, 6), { title: '10 kW solar with 13.5 kWh battery', kw: 10, kwh: 13.5, total: 21_900 });
+  // Proposal sent ten days ago and followed up twice. He is still thinking, and the third time is today: after that it is for the salesperson to decide.
+  const jack = await enquiry(ago(13, 5), { firstName: 'Jack', lastName: 'Taylor', phone: '0491 570 159', email: 'jack.taylor@example.com', address: '62 Ironbark Cres', suburb: 'Penrith', postcode: '2750', components: ['Solar', 'Battery'], monthlyBill: 510, timeline: '1-3-months' });
+  await take(jack, 'sam', ago(13, 4), 'advertising');
+  await call(jack, 'sam', ago(12, 3), 'Wants to compare two or three quotes before deciding. Roof faces north, single storey, tile.');
+  await quote(jack, 'sam', ago(10, 6), { title: '10 kW solar with 13.5 kWh battery', kw: 10, kwh: 13.5, total: 21_900 });
+  await followUp(jack, 'sam', ago(7, 2), 'NO_ANSWER');
+  await followUp(jack, 'sam', ago(3, 2), 'THINKING', 'Has two other quotes. He likes ours and wants to compare the batteries first.', businessDay);
 
-  // Proposal sent, with a second version being prepared.
+  // The proposal went out and she wants it changed: back at the design, with a second version that has not gone to her yet.
   const mia = await enquiry(ago(5, 2), { firstName: 'Mia', lastName: 'Chen', phone: '0491 570 110', email: 'mia.chen@example.com', address: '3 Lilly Pilly Ct', suburb: 'Castle Hill', postcode: '2154', components: ['Solar'], monthlyBill: 300, timeline: '1-month' });
   await take(mia, 'alex', ago(5, 1));
   await call(mia, 'alex', ago(4, 4), 'Asked for solar only for now, with room to add a battery next year.');
   await quote(mia, 'alex', ago(2, 5), { title: '8 kW solar', kw: 8, kwh: null, total: 8_400 });
-  await logActivity(as('alex', ago(1, 3)), { orderId: mia, type: 'NOTE', body: 'She asked what a 10 kWh battery would add. Preparing a second version.' });
+  await followUp(mia, 'alex', ago(1, 3), 'CHANGES', 'She would like to see it with a 10 kWh battery as well.');
   await quote(mia, 'alex', ago(0, 4), { title: '8 kW solar with 10 kWh battery', kw: 8, kwh: 10, total: 17_200 }, false);
 
   // Said yes yesterday; the deposit is still to come.
   const lucas = await enquiry(ago(8, 1), { firstName: 'Lucas', lastName: 'Martin', phone: '0491 570 313', email: 'lucas.martin@example.com', address: '88 Kookaburra Dr', suburb: 'Campbelltown', postcode: '2560', components: ['Solar', 'Battery'], monthlyBill: 380 });
   await take(lucas, 'alex', ago(8, 0), 'referral', 'His neighbour, William Harris');
-  await call(lucas, 'alex', ago(7, 3), 'Ready to go ahead if the install can happen before Christmas.');
+  await call(lucas, 'alex', ago(7, 3), 'Ready to go ahead if the install can happen within a month.');
   await quote(lucas, 'alex', ago(5, 5), { title: '6.6 kW solar with 10 kWh battery', kw: 6.6, kwh: 10, total: 15_600 });
-  await call(lucas, 'alex', ago(1, 2), 'He accepts the proposal and will transfer the deposit this week.');
+  await followUp(lucas, 'alex', ago(1, 2), 'AGREED', 'He accepts the proposal and will transfer the deposit this week.');
 
   // Deposit paid this morning. The folder is not complete yet.
   const sophie = await enquiry(ago(10, 3), { firstName: 'Sophie', lastName: 'Anderson', phone: '0491 570 737', email: 'sophie.anderson@example.com', address: '21 Bottlebrush Way', suburb: 'Hornsby', postcode: '2077', components: ['Solar', 'Battery'], monthlyBill: 450 });

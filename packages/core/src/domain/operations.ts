@@ -435,6 +435,9 @@ function isWeekend(day: Date): boolean {
   return weekday === 0 || weekday === 6;
 }
 
+/** Whether the business works on this day. A date without a time, as all of these take. */
+export const isWorkingDay = (day: Date): boolean => !isWeekend(day);
+
 /**
  * The day that lies a number of working days after another. Both are dates without a time,
  * written as midnight UTC. Saturdays and Sundays are skipped; public holidays are not.

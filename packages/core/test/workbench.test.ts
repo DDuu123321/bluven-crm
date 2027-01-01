@@ -25,6 +25,7 @@ import {
   parseDateOnly,
   passRequest,
   pendingRefundCount,
+  recordFollowUp,
   returnHandoff,
   salesWorkbench,
   sayBalancePaid,
@@ -34,6 +35,7 @@ import {
   setRebateReceived,
   setRefundStatus,
   setRequestState,
+  setTaskStatus,
   supportWorkbench,
   updateCompanyDetails,
   updateOperationsSettings,
@@ -260,7 +262,7 @@ describe('the workbench of a salesperson', () => {
     // Along the line: the lead to open, the one to follow up, the order to push.
     expect(inTodo(bench)).toEqual([assigned, opened, ready]);
     expect(keys(rowOf(bench, assigned))).toEqual(['open']);
-    expect(rowOf(bench, opened)!.actions).toEqual([{ key: 'followUp', urgent: false, title: 'Follow up with the customer', detail: 'No next step is planned.' }]);
+    expect(rowOf(bench, opened)!.actions).toEqual([{ key: 'followUp', urgent: false, title: 'Contact the customer', detail: 'Not contacted yet' }]);
     expect(keys(rowOf(bench, ready))).toEqual(['push']);
     // The customer has the proposal, operations has the two others.
     expect(inWaiting(bench)).toEqual([quoted, pushed, accepted]);
@@ -269,34 +271,68 @@ describe('the workbench of a salesperson', () => {
     expect(bench.counts.map((c) => [c.key, c.count])).toEqual([['NEW_LEAD', 1], ['FOLLOW_UP', 1], ['PROPOSAL_SENT', 1], ['TO_HAND_OVER', 1], ['WAITING_FOR_OPERATIONS', 1], ['LIST_TO_CHECK', 1]]);
   });
 
-  it('lets an order wait once its next step is planned, and brings it back on the day', async () => {
+  it('lets an order wait until the day of its next step, and brings it back then with what was planned', async () => {
     const opened = await order('OPENED');
-    await createTask(sam(), { orderId: opened, title: 'Call back about the roof', dueAt: new Date('2026-11-13T00:00:00Z') });
+    await recordFollowUp(sam(), { orderId: opened, result: 'TALKED', nextOn: parseDateOnly('2026-11-16') });
+    await createTask(sam(), { orderId: opened, title: 'Ask about the roof', dueAt: new Date('2026-11-13T00:00:00Z') });
     let bench = await salesWorkbench(sam());
     expect(inWaiting(bench)).toEqual([opened]);
-    expect(rowOf(bench, opened)!.next).toEqual({ title: 'Call back about the roof', kind: 'MANUAL', dueOn: parseDateOnly('2026-11-13') });
+    // The first of the two: the reminder they wrote, before the day of the next contact.
+    expect(rowOf(bench, opened)!.next).toEqual({ title: 'Ask about the roof', kind: 'MANUAL', dueOn: parseDateOnly('2026-11-13') });
 
     w.clock.advanceDays(3);
     bench = await salesWorkbench(sam());
     expect(inTodo(bench)).toEqual([opened]);
-    expect(rowOf(bench, opened)!.actions).toEqual([{ key: 'task', urgent: false, title: 'Call back about the roof', detail: 'Due today', written: true }]);
+    expect(rowOf(bench, opened)!.actions).toEqual([{ key: 'task', urgent: false, title: 'Ask about the roof', detail: 'Due today', written: true }]);
     expect(rowOf(bench, opened)!.next).toBeNull();
 
-    w.clock.advanceDays(1);
-    expect(rowOf(await salesWorkbench(sam()), opened)!.actions[0]).toMatchObject({ key: 'task', urgent: true, detail: 'Was due 13 Nov 2026' });
+    w.clock.advanceDays(3);
+    expect(rowOf(await salesWorkbench(sam()), opened)!.actions).toEqual([
+      { key: 'task', urgent: true, title: 'Ask about the roof', detail: 'Was due 13 Nov 2026', written: true },
+      { key: 'followUp', urgent: false, title: 'Contact the customer again', detail: 'Contacted once' },
+    ]);
   });
 
-  it('asks to follow up an order nothing has been done on for too long, whoever has the next move', async () => {
-    const quoted = await order('QUOTED');
-    expect(inWaiting(await salesWorkbench(sam()))).toEqual([quoted]);
-    w.clock.advanceDays(5);
-    expect(rowOf(await salesWorkbench(sam()), quoted)!.actions).toEqual([{ key: 'followUp', urgent: false, title: 'Follow up with the customer', detail: 'Nothing done for 5 days' }]);
-    // From the day the manager is told, it is pressing.
+  it('brings back an order that is over for the reminder they wrote on it, on its day, and nothing else of it', async () => {
+    const done = await order('INSTALLED');
+    const given = await order('OPENED');
+    await confirmFinalPayment(as(w.fin, w.clock), { orderId: done, amountCents: 810_000 });
+    await markLost(sam(), { orderId: given, reasonId: (await db.lostReason.findFirstOrThrow({ orderBy: { sortOrder: 'asc' } })).id });
+    await createTask(sam(), { orderId: done, title: 'Send the warranty card', dueAt: new Date('2026-11-13T00:00:00Z') });
+    await createTask(sam(), { orderId: given, title: 'Ask again once they have moved', dueAt: new Date('2026-11-16T00:00:00Z') });
+    const empty = await salesWorkbench(sam());
+    expect([inTodo(empty), inWaiting(empty)]).toEqual([[], []]);
+
     w.clock.advanceDays(3);
-    expect(rowOf(await salesWorkbench(sam()), quoted)!.actions).toEqual([{ key: 'followUp', urgent: true, title: 'Follow up with the customer', detail: 'Nothing done for 8 days' }]);
-    // Anything recorded on the order starts the count again.
-    await logActivity(sam(), { orderId: quoted, type: 'CALL', body: 'Spoke to the customer: they decide next week.', outcome: 'connected', direction: 'outbound' });
+    const bench = await salesWorkbench(sam());
+    expect([inTodo(bench), inWaiting(bench)]).toEqual([[done], []]);
+    expect(rowOf(bench, done)!.status.key).toBe('COMPLETED');
+    expect(rowOf(bench, done)!.actions).toEqual([{ key: 'task', urgent: false, title: 'Send the warranty card', detail: 'Due today', written: true }]);
+
+    w.clock.advanceDays(3);
+    const later = await salesWorkbench(sam());
+    expect(new Set(inTodo(later))).toEqual(new Set([done, given]));
+    expect(rowOf(later, given)!.status.key).toBe('LOST');
+    // Once it is done the order is out of the way again.
+    await setTaskStatus(sam(), { taskId: (await db.task.findFirstOrThrow({ where: { orderId: done } })).id, status: 'DONE' });
+    expect(inTodo(await salesWorkbench(sam()))).toEqual([given]);
+  });
+
+  it('asks to follow up a proposal that has gone unanswered, and to work on an order nothing has been done on for long', async () => {
+    const quoted = await order('QUOTED');
+    const paid = await order('DEPOSIT_PAID');
     expect(inWaiting(await salesWorkbench(sam()))).toEqual([quoted]);
+    w.clock.advanceDays(2);
+    expect(rowOf(await salesWorkbench(sam()), quoted)!.actions).toEqual([{ key: 'followUp', urgent: false, title: 'Follow-up 1', detail: 'No answer for 2 days' }]);
+    // The day after, it is pressing. So is the other one from the day the manager is told.
+    w.clock.advanceDays(6);
+    expect(rowOf(await salesWorkbench(sam()), quoted)!.actions).toEqual([{ key: 'followUp', urgent: true, title: 'Follow-up 1', detail: 'No answer for 8 days · was due 12 Nov 2026' }]);
+    expect(rowOf(await salesWorkbench(sam()), paid)!.actions).toEqual([{ key: 'push', urgent: true, title: 'Complete the handover and push the order', detail: 'Nothing done for 8 days' }]);
+    // A call that is on record is a follow-up: the order waits until the next one.
+    await logActivity(sam(), { orderId: quoted, type: 'CALL', body: 'Spoke to the customer: they decide next week.', outcome: 'connected', direction: 'outbound' });
+    const bench = await salesWorkbench(sam());
+    expect(inWaiting(bench)).toEqual([quoted]);
+    expect(rowOf(bench, quoted)!.next).toEqual({ title: 'Follow-up 2', kind: 'FOLLOW_UP', dueOn: parseDateOnly('2026-11-23') });
   });
 
   it('puts an order operations sent back first, and says so once', async () => {
@@ -365,10 +401,11 @@ describe('the overview of the managers', () => {
     expect(inTodo(view.bench)).toEqual([back]);
     expect(rowOf(view.bench, back)!.actions).toEqual([{ key: 'returned', urgent: false, title: 'Sent back by operations', detail: 'With the salesperson, to sort out and push again.' }]);
     expect(inWaiting(view.bench)).toEqual([opened, quoted, accepted]);
-    // What the salesperson has planned for a later day is said with the order.
+    // What comes next on a later day is said with the order: the follow-up, or what the salesperson has planned before it.
     expect(rowOf(view.bench, opened)!.next).toBeNull();
-    await createTask(sam(), { orderId: opened, title: 'Call back about the roof', dueAt: new Date('2026-11-13T00:00:00Z') });
-    expect(rowOf((await businessOverview(manager())).bench, opened)!.next).toEqual({ title: 'Call back about the roof', kind: 'MANUAL', dueOn: parseDateOnly('2026-11-13') });
+    expect(rowOf(view.bench, quoted)!.next).toEqual({ title: 'Follow-up 1', kind: 'FOLLOW_UP', dueOn: parseDateOnly('2026-11-12') });
+    await createTask(sam(), { orderId: quoted, title: 'Call back about the roof', dueAt: new Date('2026-11-11T00:00:00Z') });
+    expect(rowOf((await businessOverview(manager())).bench, quoted)!.next).toEqual({ title: 'Call back about the roof', kind: 'MANUAL', dueOn: parseDateOnly('2026-11-11') });
 
     // Eight days on, nothing has been done on the orders sales has: the managers have been told, and see them here.
     w.clock.advanceDays(8);

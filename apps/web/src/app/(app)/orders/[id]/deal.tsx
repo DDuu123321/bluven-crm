@@ -1,4 +1,4 @@
-import { DEPOSIT_METHOD_LABEL, centsToInput, formatAddress, formatCents, formatKw, formatKwh, fullName, getConfig, getOrderDeal, unitsToKiloInput, type Ctx, type OrderHeader } from '@bluven/core';
+import { DEPOSIT_METHOD_LABEL, centsToInput, formatAddress, formatCents, formatKw, formatKwh, fullName, getConfig, getOrderDeal, proposalMeant, unitsToKiloInput, type Ctx, type OrderHeader } from '@bluven/core';
 import { t } from '#i18n';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
 import { Alert, Badge, Card, CardBody, CardHeader, Dl, EmptyState, Input, Label, Select, Table, Td, Textarea, buttonClass, cx } from '@/components/ui';
@@ -67,8 +67,8 @@ export async function DealTab({ ctx, header, editable, staff, manager }: { ctx: 
   const accepted = quotes.find((q) => q.isAccepted);
   const openDeposit = deposits.find((d) => d.status === 'PENDING' || d.status === 'CONFIRMED');
   const pastDeposits = deposits.filter((d) => d.status === 'REJECTED' || d.status === 'WITHDRAWN');
-  // The version the deposit is for: the accepted one, or the only one. With several and none chosen yet, nothing is suggested.
-  const paidFor = accepted ?? (quotes.length === 1 ? quotes[0] : undefined);
+  // Where more than one version can be meant, neither the version nor the amount is suggested.
+  const paidFor = proposalMeant(quotes);
   const suggestedDeposit = paidFor?.depositCents ?? (paidFor?.totalCents ? Math.round((paidFor.totalCents * defaultDepositPercent) / 100) : null);
   const address = formatAddress(order.property);
   const pylonConnected = !!getConfig().pylon.apiToken;
@@ -408,7 +408,7 @@ export async function DealTab({ ctx, header, editable, staff, manager }: { ctx: 
                 {quotes.length > 1 && (
                   <div>
                     <Label htmlFor="deposit-quote">{t('Proposal the customer accepted')}</Label>
-                    <Select id="deposit-quote" name="quoteId" required defaultValue={accepted?.id ?? ''}>
+                    <Select id="deposit-quote" name="quoteId" required defaultValue={paidFor?.id ?? ''}>
                       <option value="" disabled>
                         {t('Choose a version')}
                       </option>

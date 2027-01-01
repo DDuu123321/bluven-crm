@@ -73,7 +73,7 @@ export async function archiveContractInTx(tx: Tx, ctx: Ctx, order: OrderState, i
     },
   });
   await tx.quote.updateMany({ where: { orderId: order.id, isAccepted: true, id: { not: quote.id } }, data: { isAccepted: false } });
-  await tx.quote.update({ where: { id: quote.id }, data: { isAccepted: true } });
+  await tx.quote.update({ where: { id: quote.id }, data: { isAccepted: true, changesWantedAt: null } });
   await tx.order.update({ where: { id: order.id }, data: { signedAt: input.signedOn! } });
 
   const summary = `Signed contract ${live ? 'replaced' : 'archived'} (signed ${formatDateOnly(input.signedOn)}, quote v${quote.version})`;

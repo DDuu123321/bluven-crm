@@ -21,7 +21,7 @@ function Bar({ value, max, tone = 'bg-brand-500' }: { value: number; max: number
 const pct = (part: number, whole: number) => (whole > 0 ? `${Math.round((part / whole) * 100)}%` : '—');
 
 /** Shorter headings for the per-person table, which has one column per stage. */
-const STAGE_COLUMN: Partial<Record<OrderStage, string>> = { FOLLOW_UP: 'Follow-up', PROPOSAL_SENT: 'Proposal', DEPOSIT_PAID: 'Deposit', PUSHED: 'Pushed', RETURNED: 'Returned' };
+const STAGE_COLUMN: Partial<Record<OrderStage, string>> = { PROPOSAL_SENT: 'Proposal', DEPOSIT_PAID: 'Deposit', PUSHED: 'Pushed', RETURNED: 'Returned' };
 
 export default async function DashboardPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const { user, ctx } = await requireSession();

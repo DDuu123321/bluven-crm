@@ -237,11 +237,16 @@ describe('processing events', () => {
     const { markQuoteSent } = await import('@bluven/core');
     await markQuoteSent(as(w.sam, w.clock), { quoteId: v1.id });
 
+    w.clock.advanceMinutes(5);
     pylon.designs.set('des_1', design({ totalCents: 1_700_000 }));
     await recordPylonEvent(db, event('solar_designs.updated', {}, { solar_project: 'prj_1', solar_design: 'des_1' }), w.clock.current);
     await processPylonEvents(ctx, pylon);
     const versions = await db.quote.findMany({ where: { orderId }, orderBy: { version: 'asc' } });
     expect(versions.map((q) => [q.version, q.totalCents, !!q.sentAt])).toEqual([[1, 1_850_000, true], [2, 1_700_000, false]]);
+    // What the customer has is no longer the latest: the order is back at the design until the new version has gone out.
+    expect((await order(orderId)).stage).toBe('DESIGN');
+    await markQuoteSent(as(w.sam, w.clock), { quoteId: versions[1]!.id });
+    expect((await order(orderId)).stage).toBe('PROPOSAL_SENT');
   });
 
   it('keeps the contract sales archived, and asks when the customer then signs another version in Pylon', async () => {
@@ -297,6 +302,22 @@ describe('processing events', () => {
     expect(await db.quote.findFirstOrThrow({ where: { orderId } })).toMatchObject({ isAccepted: true, sentVia: 'PYLON' });
     expect(await db.task.count({ where: { orderId, kind: 'PYLON_ACCEPTED' } })).toBe(0);
     expect(await db.notification.findFirstOrThrow({ where: { userId: w.sam.id, type: 'pylon.accepted' } })).toMatchObject({ body: expect.stringContaining('Record the deposit') });
+  });
+
+  it('leaves the order where it is when the customer signs a version the CRM had not seen', async () => {
+    const { orderId } = await orderAt(w, 'QUOTED');
+    const steps = () => db.activity.count({ where: { orderId, type: 'STAGE_CHANGE' } });
+    const before = await steps();
+    const pylon = new FakePylon();
+    pylon.projects.set('prj_1', project({ referenceNumber: (await order(orderId)).orderNo, isAccepted: true }));
+    pylon.designs.set('des_1', design());
+    w.clock.advanceMinutes(30);
+    await recordPylonEvent(db, event('web_proposals.signed', {}, { solar_project: 'prj_1', solar_design: 'des_1' }), w.clock.current);
+    await processPylonEvents(ctx, pylon);
+    expect(await db.quote.findFirstOrThrow({ where: { orderId }, orderBy: { version: 'desc' } })).toMatchObject({ version: 2, isAccepted: true, sentVia: 'PYLON' });
+    // A proposal was with the customer before and still is: the timeline shows no way back to the design.
+    expect((await order(orderId)).stage).toBe('PROPOSAL_SENT');
+    expect(await steps()).toBe(before);
   });
 
   it('records a gateway payment that arrives before the signature', async () => {

@@ -22,6 +22,7 @@ export * from './services/intake';
 export * from './services/assignment';
 export * from './services/users';
 export * from './services/timeline';
+export * from './services/followups';
 export * from './services/sidestate';
 export * from './services/documents';
 export * from './services/quotes';

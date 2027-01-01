@@ -3,6 +3,7 @@
 // it leads to. Nothing here is stored: it is worked out from the facts of the order and its job.
 // Pure functions, safe for browser code.
 
+import { designWords, followUpWords, type DesignWork, type FollowUp } from './followups';
 import type { SupplyState } from './purchasing';
 import { STAGE_LABEL, type OrderStage, type SideState } from './stages';
 import { waitOver, type Wait } from './waits';
@@ -154,6 +155,10 @@ export interface StatusFacts {
   /** Somebody has the lead. */
   assigned: boolean;
   onHoldUntil: Date | null;
+  /** How the follow-ups stand, while the order is at one of the two steps that have them. Null otherwise. */
+  followUp: FollowUp | null;
+  /** Which version of the proposal is being made, while the order is at the design. Null otherwise. */
+  design: DesignWork | null;
   /** The order is pushed and operations has not decided: since when, and by when they should have. Null otherwise. */
   acceptance: Wait | null;
   /** The job. Null before operations has accepted the order. */
@@ -174,6 +179,10 @@ export interface OrderStatus {
   late: boolean;
   /** Which day that was, in a sentence, for somebody who looks at what is stuck. Empty while it is not late. */
   overdue: string;
+  /** How the follow-ups stand. Null: the order is not at a step that has them. */
+  followUp: FollowUp | null;
+  /** Which version of the proposal is being made. Null: none is. */
+  design: DesignWork | null;
 }
 
 /** Why a status is late, said by what its day was for. */
@@ -191,7 +200,7 @@ const dateOnly = (d: Date): string => new Intl.DateTimeFormat('en-AU', { day: 'n
 /** The one status of an order. */
 export function orderStatus(facts: StatusFacts): OrderStatus {
   const { stage, sideState, job, today } = facts;
-  const is = (key: OrderStatusKey, holder: StatusHolder, detail = '', overdue: string | false = false): OrderStatus => ({ key, label: STATUS_LABEL[key], detail, holder, leadsTo: LEADS_TO[key], late: !!overdue, overdue: overdue || '' });
+  const is = (key: OrderStatusKey, holder: StatusHolder, detail = '', overdue: string | false = false): OrderStatus => ({ key, label: STATUS_LABEL[key], detail, holder, leadsTo: LEADS_TO[key], late: !!overdue, overdue: overdue || '', followUp: null, design: null });
   const passed = (day: Date | null): boolean => !!day && today > day;
   const reached = (day: Date | null): boolean => !!day && today >= day;
 
@@ -203,11 +212,14 @@ export function orderStatus(facts: StatusFacts): OrderStatus {
     case 'NEW':
       return is('NEW_LEAD', 'SALES', facts.assigned ? 'Not opened yet' : 'Nobody has it yet');
     case 'FOLLOW_UP':
-      return is('FOLLOW_UP', 'SALES');
+    case 'PROPOSAL_SENT': {
+      // Until the day of the next follow-up the customer has time to answer. From that day on the move is ours again.
+      const { followUp } = facts;
+      if (!followUp) return is(stage, 'SALES');
+      return { ...is(stage, followUp.due ? 'SALES' : 'CUSTOMER', followUpWords(followUp)), followUp };
+    }
     case 'DESIGN':
-      return is('DESIGN', 'SALES');
-    case 'PROPOSAL_SENT':
-      return is('PROPOSAL_SENT', 'CUSTOMER', 'Waiting for the customer’s answer');
+      return { ...is('DESIGN', 'SALES', facts.design ? designWords(facts.design) : ''), design: facts.design };
     case 'DEPOSIT_PAID':
       return is('TO_HAND_OVER', 'SALES', 'To push to operations');
     case 'PUSHED':

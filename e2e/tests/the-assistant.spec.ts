@@ -76,7 +76,7 @@ test('a summary is written on request, and a detail it found is taken over into 
   // Sam takes the job up: from here on things can be filed on it and written from it.
   await page.getByLabel('Lead source').selectOption({ label: 'Bluven website' });
   await page.getByRole('button', { name: 'Open job' }).click();
-  await expect(page.locator('h1')).toContainText('Following up');
+  await expect(page.locator('h1')).toContainText('Qualifying');
   await context.close();
 });
 

@@ -17,9 +17,12 @@ export type OrderStage = (typeof ORDER_STAGES)[number];
 export const SIDE_STATES = ['NONE', 'LOST', 'ON_HOLD', 'CANCELLED'] as const;
 export type SideState = (typeof SIDE_STATES)[number];
 
+/** The three steps between opening the job and the deposit. Together they are called "Following up". */
+export const FOLLOWING_UP_STAGES: readonly OrderStage[] = ['FOLLOW_UP', 'DESIGN', 'PROPOSAL_SENT'];
+
 export const STAGE_LABEL: Record<OrderStage, string> = {
   NEW: 'New',
-  FOLLOW_UP: 'Following up',
+  FOLLOW_UP: 'Qualifying',
   DESIGN: 'Design',
   PROPOSAL_SENT: 'Proposal sent',
   DEPOSIT_PAID: 'Deposit paid',
@@ -33,9 +36,9 @@ export const STAGE_LABEL: Record<OrderStage, string> = {
 /** What each stage means, in a sentence, for pages that explain where an order stands. While the order is with sales it says what moves it on. */
 export const STAGE_HINT: Record<OrderStage, string> = {
   NEW: 'Nobody has opened this job yet.',
-  FOLLOW_UP: 'Keep in touch with the customer. When they want a proposal, start the design.',
-  DESIGN: 'The customer wants a proposal. Design the system in Pylon and send it to them.',
-  PROPOSAL_SENT: 'The proposal is with the customer. Keep following up until the deposit is paid.',
+  FOLLOW_UP: 'Find out what the customer needs: their bill, photos of the site, and whether they want a proposal.',
+  DESIGN: 'The proposal is being made. Design the system in Pylon and send it to the customer.',
+  PROPOSAL_SENT: 'The customer has the proposal. It stays here until the deposit is paid or they want it changed.',
   DEPOSIT_PAID: 'The deposit is paid. Complete the folder and push the order to operations.',
   PUSHED: 'Waiting for operations to accept the order.',
   RETURNED: 'Operations refused the order or sent it back. See their reason, then push it again.',
@@ -59,6 +62,8 @@ export interface StageFacts {
   designing: boolean;
   /** A proposal has been sent to the customer. */
   proposalSent: boolean;
+  /** What they were sent is being worked on again: see proposalReworked(). */
+  proposalReworked: boolean;
   /** State of the open deposit, if any. Rejected and withdrawn deposits count as NONE. */
   deposit: 'NONE' | 'PENDING' | 'CONFIRMED';
   /** Decision on the most recent handoff package that was not withdrawn. NONE when there is none. */
@@ -87,14 +92,14 @@ export function deriveStage(f: StageFacts): OrderStage {
   // from outside (Pylon knows the order by its number) waits there until someone takes the job up.
   if (!f.opened) return 'NEW';
   if (f.deposit !== 'NONE') return 'DEPOSIT_PAID';
-  if (f.proposalSent) return 'PROPOSAL_SENT';
+  if (f.proposalSent) return f.proposalReworked ? 'DESIGN' : 'PROPOSAL_SENT';
   return f.designing ? 'DESIGN' : 'FOLLOW_UP';
 }
 
 /** Position on the progress tracker. RETURNED shares a step with PUSHED. */
 export const STAGE_STEPS: { key: OrderStage; label: string }[] = [
   { key: 'NEW', label: 'New' },
-  { key: 'FOLLOW_UP', label: 'Following up' },
+  { key: 'FOLLOW_UP', label: 'Qualifying' },
   { key: 'DESIGN', label: 'Design' },
   { key: 'PROPOSAL_SENT', label: 'Proposal sent' },
   { key: 'DEPOSIT_PAID', label: 'Deposit paid' },

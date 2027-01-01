@@ -12,6 +12,7 @@ import {
   returnOrdersToPool,
   runIdleRules,
   runTaskReminders,
+  setIntent,
   setTaskStatus,
   systemCtx,
   transferOrders,
@@ -35,6 +36,7 @@ beforeEach(async () => {
 describe('idle rules', () => {
   it('reminds the salesperson at 5 days, tells the managers at 8, and returns the order to the pool at 10', async () => {
     const { orderId } = await orderAt(w, 'OPENED');
+    await setIntent(as(w.sam, w.clock), { orderId, intent: 'DESIGN' });
     await createTask(as(w.sam, w.clock), { orderId, title: 'Call back', dueAt: new Date('2026-12-30T00:00:00Z') });
 
     w.clock.advanceDays(4.9);
@@ -56,7 +58,7 @@ describe('idle rules', () => {
     expect(await idle()).toEqual({ ownerReminders: 0, managerReminders: 0, returnedToPool: 1 });
     const o = await order(orderId);
     // Back with the managers. It stays an open job: whoever gets it next carries on from where it stood.
-    expect(o).toMatchObject({ ownerId: null, idleLevel: 0, stage: 'FOLLOW_UP' });
+    expect(o).toMatchObject({ ownerId: null, idleLevel: 0, stage: 'DESIGN' });
     expect(o.openedAt).not.toBeNull();
     await expect(requireOrderView(db, as(w.sam), orderId)).rejects.toMatchObject({ code: 'not_found' });
     expect(await count(w.sam.id, 'order.unassigned')).toBe(1);
@@ -180,8 +182,10 @@ describe('idle rules: fairness', () => {
     expect((await order(orderId)).ownerId).toBe(w.sam.id);
   });
 
-  it('puts a task in the salesperson\'s list that closes itself when work is recorded', async () => {
+  it('makes a task for the salesperson that closes itself when work is recorded', async () => {
+    // While the customer is followed up it is the follow-up that stays in view, and no task is made (see following-up.test.ts).
     const { orderId } = await orderAt(w, 'OPENED');
+    await setIntent(as(w.sam, w.clock), { orderId, intent: 'DESIGN' });
     w.clock.advanceDays(5.1);
     await idle();
     const task = await db.task.findFirstOrThrow({ where: { orderId, kind: 'IDLE' } });

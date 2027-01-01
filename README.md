@@ -4,8 +4,10 @@ CRM for Bluven, a residential solar and battery installer. It takes a lead from 
 arrives to the moment the job is closed with the final payment:
 
 lead intake and duplicate detection → a manager assigns the lead, or a salesperson takes it → the
-salesperson opens the job and says where the customer came from → follow-up (timeline, tasks, documents) → design in Pylon and
-proposal by e-mail → deposit → push to operations → operations accept the order (ticking that the
+salesperson opens the job and says where the customer came from → what the customer needs → design in Pylon and
+proposal by e-mail, back to the design when they want it changed (the CRM says on which day each
+customer is to be contacted again, and after three times without a result asks for a decision) →
+deposit → push to operations → operations accept the order (ticking that the
 deposit has arrived) or refuse it, check the list of what the customer bought (read from the quote
 by the assistant), order what the warehouses do not hold (what is free on a shelf is kept for the
 job by the CRM itself), book the electrician and the date once the goods are in, and mark the job as done → the
@@ -119,8 +121,18 @@ spending alert.
   while `ALLOW_CLEARING_DATA` is set on the server, and the variable goes before the CRM is used
   for real customers.
   A photo that a customer pastes into the text of an answer is taken in like an attached file.
-  Zoho does not mention such pictures unless it is asked, so until 1 January they were missing. It
-  has been tried against a stand-in for Zoho, and not been seen with a real mailbox yet.
+  Zoho does not mention such pictures unless it is asked, so until 1 January they were missing.
+  It was seen with a real mailbox the same day.
+  Following a customer up is worked out by the CRM as well. "Following up" is the name of three
+  steps now: finding out what the customer needs (Qualifying, which used to have that name), the
+  design, and the proposal that is out. What the salesperson does after being in touch is one
+  press on how it went: no answer, still thinking, wants changes, not now, not going ahead, said
+  yes. From that and from what is on the timeline the CRM knows how often the customer was
+  followed up and on which day to be in touch again, two working days after a proposal goes out
+  and every three after that, and it asks the salesperson to decide after three times without a
+  result. A letter or a missed call of the customer ends the wait at once. The page of tasks is
+  gone: what is to be done is on the workbench only, the list of orders says the next step of
+  each order with its day, and what a person wants to be reminded of is a reminder on the order.
 - **Deployed on Railway on 20 December:** in a project of its own, on the Hobby plan, in Southeast
   Asia, from the `main` branch. On the temporary address: the four start-up markers, the first
   admin, sign-in and password change, the audit log with the right visitor address, a lead, uploads
@@ -244,7 +256,8 @@ What comes before go-live, who does it, and what to have at hand on the day of t
 
 ```
 apps/web                Next.js 16 application: all pages, Server Actions and the HTTP API
-apps/worker             Background process: idle rules, reminders (tasks, and for operations the
+apps/worker             Background process: idle rules, reminders (what people asked to be reminded
+                        of, each morning the customers to follow up, and for operations the
                         rebate and the balance after a job is done, and paying a supplier on
                         time), the automatic e-mails to
                         customers, notification emails and daily summaries, Pylon events, collecting
@@ -273,6 +286,13 @@ Things worth knowing before changing the code:
   `jobWaits` in `packages/core/src/services/operations.ts` works out when each wait of a job
   began and by when it should have ended, for every page that shows it. A new kind of wait gets a
   limit there, not a date compared somewhere on a page.
+- **When a customer is to be contacted again is derived too.** `followUpOf` in
+  `packages/core/src/domain/followups.ts` works it out from the timeline, the proposals and the
+  working days kept in the rules; `salesStepsOf` in `packages/core/src/services/followups.ts` does
+  it for the orders of a page, and `nextStep` in `packages/core/src/domain/work.ts` gives every
+  order its one line in the list. Nothing is stored for it but what somebody did, so taking a step
+  back corrects the day by itself. A `Task` is a reminder somebody wrote, or one of the few the
+  system sets; a follow-up is never one.
 - **A lead is not a job until its salesperson opens it.** Work on an order (calls and notes, files,
   quotes, the deposit, sending e-mail) goes through `lockOrderForWork`, which requires that;
   correcting the customer's details does not.
@@ -433,8 +453,9 @@ The first start builds the application and takes several minutes. Then open
 | `admin@bluven.demo` | Admin | Users, rules and the integrations |
 
 The sample data is twenty-three orders at different points: two unassigned leads, a lead that is
-assigned and not opened yet, orders being followed up, in design and with a proposal out (one of
-them quiet for six days, so the idle reminder shows), two with a deposit (one ready to push), one
+assigned and not opened yet, five orders being followed up (a customer to ring again today, a
+design to make, a proposal without an answer that is due today for the third time, one the
+customer wants changed, and one who said yes), two with a deposit (one ready to push), one
 pushed and waiting for operations (with what the assistant read from its quote), one that
 operations refused and that is back with its salesperson, and one each lost and on hold.
 Operations have a job at every place a job can be in: one waiting for its battery (its list came

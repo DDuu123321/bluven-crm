@@ -661,6 +661,8 @@ async function storeMessage(ctx: Ctx, api: MailApi, account: SyncAccount, item: 
   const references = parseMessageIds(headers['references']?.join(' '));
   const answers = [...new Set([...(inReplyTo ? [inReplyTo] : []), ...references])];
   const automatic = !web && isAutomatic(headers) && !isFailureReport(item, headers);
+  /** A machine wrote it: an automatic reply, or a report that something we sent did not arrive. The customer has not answered with either. */
+  const byMachine = direction === 'IN' && !web && (automatic || isFailureReport(item, headers));
   const provider = { providerMessageId: item.messageId, providerThreadId: item.threadId ?? item.messageId, providerFolderId: item.folderId };
   if (messageIdHeader) {
     // The same message reached us before: through a colleague's mailbox, or it was written in the CRM.
@@ -762,7 +764,7 @@ async function storeMessage(ctx: Ctx, api: MailApi, account: SyncAccount, item: 
         summary: `${web ? 'Website message from' : direction === 'IN' ? 'Email from' : 'Email to'} ${who}: ${subject || '(no subject)'}`,
         body: shown.slice(0, 4000),
         occurredAt: item.time,
-        payload: { emailId: id, attachments: staged.length, unknownSender },
+        payload: { emailId: id, attachments: staged.length, unknownSender, ...(byMachine ? { automatic: true } : {}) },
         opsSide,
       });
       await tx.emailMessage.create({
