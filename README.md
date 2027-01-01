@@ -227,6 +227,7 @@ What comes before go-live, who does it, and what to have at hand on the day of t
 | [docs/deployment-guide.md](docs/deployment-guide.md) | Whoever installs and runs the system | 中文 |
 | [docs/bluven-lead-forwarding-spec.md](docs/bluven-lead-forwarding-spec.md) | Whoever maintains the Bluven website: how its leads, and what customers send to after-sales, reach the CRM | 中文 |
 | [docs/sales-crm-design.md](docs/sales-crm-design.md) | Developers: design, data model, rules, phases | 中文 |
+| [docs/comparable-systems-research.md](docs/comparable-systems-research.md) | Everyone: what mature job management software, solar platforms and small-business ERPs do along the same way, where this system already matches them, what it lacks and what to avoid; with what has been built since | 中文 |
 | [docs/hotline-research.md](docs/hotline-research.md) | Everyone: connecting the company hotline to the CRM: the research, what was decided on 18 December and what is still open; not built | 中文 |
 | [docs/ringcentral-questions.md](docs/ringcentral-questions.md) | Whoever meets RingCentral: how to introduce the business, every question to ask with the answer hoped for, the answers heard on 21 December and the follow-up e-mail | 中文 |
 | [docs/pricing-rules.md](docs/pricing-rules.md) | Managers and finance: how the pricing calculator works, what the calculation of an order starts from, and what is still to be settled | 中文 |

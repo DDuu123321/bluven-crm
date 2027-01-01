@@ -37,6 +37,11 @@ npm-debug.log*
 e2e/.tmp/
 e2e/screenshots/
 
+# working files of desk research: the notes quote the products' own documentation at length,
+# so they stay out of the repository. A finished report is kept in docs/.
+/reports/
+/research_notes/
+
 # Hidden folders at the top level belong to a tool or an editor on one machine, not to the
 # project. The ones the project itself uses are listed here.
 /.*/
