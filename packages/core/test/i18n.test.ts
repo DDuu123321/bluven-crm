@@ -124,6 +124,18 @@ describe('what the CRM wrote down in English', () => {
     expect(zh.retell('客户说周三再打')).toBe('客户说周三再打');
   });
 
+  it('says what stands for a picture in a letter, and leaves the words of the letter alone', () => {
+    expect(zh.letter('My bill:\n\n[image: bill.jpg]\n\nNew')).toBe('My bill:\n\n[图片：bill.jpg]\n\nNew');
+    expect(zh.letter('[image] and [image: a.png]')).toBe('[图片] and [图片：a.png]');
+    // Shortened in the middle of a name.
+    expect(zh.letter('See [image: IMG_20…')).toBe('See [图片：IMG_20…');
+    expect(zh.letter('An [image] of the [roof], “image: x”')).toBe('An [图片] of the [roof], “image: x”');
+    // What the CRM says of a letter quotes from it.
+    expect(zh.retell('Uploaded Electricity bill: [image: bill.jpg]')).toBe('上传电费账单：[图片：bill.jpg]');
+    expect(zh.retell('[image: bill.jpg]')).toBe('[图片：bill.jpg]');
+    expect([en.letter('[image: bill.jpg]'), en.retell('[image: bill.jpg]')]).toEqual(['[image: bill.jpg]', '[image: bill.jpg]']);
+  });
+
   it('is found quickly, however long it is', () => {
     const long = `${'BLV-2026-00001: job and more, '.repeat(2_000)}end`;
     const start = performance.now();

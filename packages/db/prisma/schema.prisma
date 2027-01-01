@@ -1425,11 +1425,17 @@ model EmailMessage {
   /// Operations' correspondence with the customer: written by operations from the order, sent
   /// for them by the CRM, or read from a mailbox of theirs. The salesperson does not see it.
   opsSide           Boolean         @default(false)
+  /// When the pictures in its text are to be fetched, because they could not be had before. Null
+  /// when there is nothing to do.
+  picturesDueAt     DateTime?
+  /// How often fetching them has failed.
+  picturesTries     Int             @default(0)
   createdAt         DateTime        @default(now())
 
   attachments EmailAttachment[]
 
   @@unique([accountId, providerMessageId])
+  @@index([accountId, picturesDueAt])
   @@index([customerId, sentAt])
   @@index([orderId, sentAt])
   @@index([requestId, sentAt])
@@ -1446,6 +1452,9 @@ model EmailAttachment {
   /// Where the file is kept. Null when it was not downloaded (see skippedReason).
   storageKey           String?
   sha256               String?
+  /// For a picture that stands in the text: what the text calls it by, which can be empty. Null for
+  /// a file that was attached.
+  contentId            String?
   skippedReason        String?
   /// The document it was filed as, or, for a message sent from the CRM, the document that was attached.
   documentId           String?

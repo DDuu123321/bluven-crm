@@ -32,4 +32,7 @@ export const t = (text: string, values?: Values): string => translators[pageLang
 /** A text that was made elsewhere, such as a label or an entry in the database, in the language of the page. */
 export const retell = (text: string): string => translators[pageLanguage()].retell(text);
 
+/** The text of a letter: somebody's own words, and a mark in the language of the page where a picture stands. */
+export const letter = (text: string): string => translators[pageLanguage()].letter(text);
+
 export { rich } from './rich';

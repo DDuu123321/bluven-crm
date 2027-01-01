@@ -132,7 +132,13 @@ export interface Translator {
   t: (text: string, values?: Values) => string;
   /** The translation of a text made elsewhere: an error, a label, or something the CRM wrote into the database. */
   retell: (text: string) => string;
+  /** A letter. Its words are somebody's own and stay as they are; only what the CRM puts in the place of a picture is translated. */
+  letter: (text: string) => string;
 }
+
+/** What stands for a picture in the text of a letter, see pictureMark. Where a text has been shortened it can end in the middle of one. */
+const PICTURE_MARK = /\[image(?:: ([^\]\n]{0,220}?))?(\]|…$)/gm;
+const letterInChinese = (text: string): string => text.replace(PICTURE_MARK, (_mark, name: string | undefined, end: string) => `[图片${name ? `：${name}` : ''}${end}`);
 
 const REMEMBERED = 5_000;
 
@@ -148,7 +154,7 @@ const capital = (text: string): string => text.charAt(0).toUpperCase() + text.sl
  * them, `shown` those the pages say themselves. Only the first are looked for as patterns.
  */
 export function createTranslator(language: Language, stored: Catalogue = {}, ...shown: Catalogue[]): Translator {
-  if (language === 'en') return { language, t: (text, values) => fill(withoutNote(text), values), retell: (text) => text };
+  if (language === 'en') return { language, t: (text, values) => fill(withoutNote(text), values), retell: (text) => text, letter: (text) => text };
   const entries = new Map<string, string>([stored, ...shown].flatMap((catalogue) => Object.entries(catalogue)));
 
   let patterns: Pattern[] | null = null;
@@ -260,5 +266,6 @@ export function createTranslator(language: Language, stored: Catalogue = {}, ...
     return translation === undefined ? fill(withoutNote(text), values) : fillChinese(translation, values);
   };
 
-  return { language, t, retell };
+  // What is said of a letter quotes from it.
+  return { language, t, retell: (text) => letterInChinese(retell(text)), letter: letterInChinese };
 }

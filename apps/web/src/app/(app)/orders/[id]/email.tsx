@@ -1,15 +1,13 @@
 import Link from 'next/link';
 import { CURRENT_DOCUMENT, documentsVisibleTo, fullName, replySubject, type Ctx, type OrderHeader } from '@bluven/core';
 import { NO_FOLDER, assistantConfigured, getOrderMail, getOwnMailbox, getOwnSignature, templatesForOrder, zohoSettings, type EmailAttachmentView, type EmailView } from '@bluven/integrations';
-import { pageLanguage, retell, t } from '#i18n';
+import { letter, pageLanguage, retell, t } from '#i18n';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
-import { senderOf } from '@/components/email-list';
+import { LetterText, PicturePreview, fileSize, senderOf } from '@/components/email-list';
 import { Compose, composeUpload, type ComposeData } from '@/components/mail-compose';
 import { Alert, Badge, Card, CardBody, CardHeader, EmptyState, Input, Label, Select, buttonClass } from '@/components/ui';
 import { fmtDateTime, inputDate, sentenceGap } from '@/lib/fmt';
 import { addSenderAction, archiveAttachmentAction, draftReplyAction, fileAttachmentAction, placeEmailAction, sendEmailAction } from './actions';
-
-const size = (bytes: number): string => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
 
 interface Filing {
   types: { id: string; key: string; label: string }[];
@@ -34,8 +32,6 @@ function suggestionFor(a: EmailAttachmentView, labels: Map<string, string>, fili
 
 function Message({ email, compose, filing, labels }: { email: EmailView; compose: ComposeData | null; filing: Filing | null; labels: Map<string, string> }) {
   const incoming = email.direction === 'IN';
-  const lines = email.bodyText.split('\n');
-  const long = lines.length > 14 || email.bodyText.length > 1200;
   return (
     <li className="px-5 py-4" id={email.id}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
@@ -66,17 +62,7 @@ function Message({ email, compose, filing, labels }: { email: EmailView; compose
         </div>
       )}
 
-      {long ? (
-        <details className="mt-2">
-          <summary className="cursor-pointer text-sm text-slate-800">
-            <span className="whitespace-pre-wrap">{lines.slice(0, 6).join('\n').slice(0, 600)}</span>
-            <span className="ml-1 text-brand-700">{t('… show the whole message')}</span>
-          </summary>
-          <p className="mt-2 text-sm whitespace-pre-wrap text-slate-800">{email.bodyText}</p>
-        </details>
-      ) : (
-        <p className="mt-2 text-sm whitespace-pre-wrap text-slate-800">{email.bodyText || <span className="text-slate-400">{t('(no text)')}</span>}</p>
-      )}
+      <LetterText email={email} />
 
       {email.attachments.length > 0 && (
         <ul className="mt-3 space-y-2">
@@ -84,6 +70,7 @@ function Message({ email, compose, filing, labels }: { email: EmailView; compose
             const suggestion = incoming && !a.documentId ? suggestionFor(a, labels, filing) : null;
             return (
             <li key={a.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-slate-200 px-3 py-2 text-sm">
+              {a.hasPreview && <PicturePreview file={a} />}
               {a.available ? (
                 <a href={`/api/mail/attachments/${a.id}`} target="_blank" rel="noreferrer" className="font-medium text-brand-700 hover:underline">
                   {a.fileName}
@@ -95,7 +82,7 @@ function Message({ email, compose, filing, labels }: { email: EmailView; compose
               ) : (
                 <span className="font-medium text-slate-700">{a.fileName}</span>
               )}
-              <span className="text-xs text-slate-400">{size(a.sizeBytes)}</span>
+              <span className="text-xs text-slate-400">{fileSize(a.sizeBytes)}</span>
               {a.skippedReason && <span className="text-xs text-amber-700">{retell(a.skippedReason)}</span>}
               {a.documentLabel && <Badge tone="green">{incoming ? t('Filed as {documentLabel}', { documentLabel: t(a.documentLabel) }) : t(a.documentLabel)}</Badge>}
               {suggestion && (
@@ -244,7 +231,7 @@ export async function EmailTab({ ctx, header, staff, editable }: { ctx: Ctx; hea
                   <Badge tone={m.direction === 'IN' ? 'blue' : 'slate'}>{m.direction === 'IN' ? t('Received') : t('Sent')}</Badge>
                   <span className="ml-2 font-medium text-slate-900">{m.subject || t('(no subject)')}</span>
                   <span className="ml-2 text-xs text-slate-500">{fmtDateTime(m.sentAt)}</span>
-                  <p className="mt-1 line-clamp-2 text-slate-600">{m.bodyText.slice(0, 300)}</p>
+                  <p className="mt-1 line-clamp-2 text-slate-600">{letter(m.ownText).slice(0, 300)}</p>
                 </div>
                 <ActionButton action={placeEmailAction.bind(null, order.id, m.id)} size="sm">
                   {t('It is about this order')}

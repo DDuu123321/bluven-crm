@@ -250,6 +250,75 @@ test('a reply goes out in the same conversation', async ({ browser }) => {
   await context.close();
 });
 
+test('a photo the customer pastes into an answer is seen on the order, opened and filed', async ({ browser }) => {
+  // An invented bill, photographed.
+  const drawing = await browser.newPage({ viewport: { width: 560, height: 760 }, deviceScaleFactor: 2 });
+  await drawing.setContent(`<body style="margin:0;font:16px Arial,sans-serif;color:#23302f"><div style="box-sizing:border-box;width:560px;height:760px;padding:40px;background:linear-gradient(160deg,#fff,#f0ece4 70%,#dcd6ca)">
+    <div style="display:flex;justify-content:space-between;align-items:baseline;border-bottom:3px solid #1f7a74;padding-bottom:12px"><b style="font-size:28px;color:#1f7a74">Example Energy</b><span>Electricity account</span></div>
+    <p>Mia Mailer<br>5 Letter Ln, Ryde NSW 2112</p><p style="font-size:30px;margin:28px 0 4px">Amount due <b>$412.60</b></p><p>1 August to 31 October 2026 · 92 days · 1,656 kWh</p>
+    <div style="display:flex;align-items:flex-end;gap:14px;height:260px;margin-top:32px;border-bottom:1px solid #8a9695">${[150, 172, 210, 238, 226, 184, 158, 166, 196].map((h) => `<div style="flex:1;height:${h}px;background:linear-gradient(#2c9c93,#1f7a74)"></div>`).join('')}</div><p>Average daily use: 18 kWh</p></div></body>`);
+  const bill = await drawing.screenshot({ type: 'jpeg', quality: 90 });
+  await drawing.context().close();
+  // The answer is nothing but the photo, which stands in the text above the letter it answers.
+  const received = await fetch(`${E2E.zohoUrl}/__test/receive`, {
+    method: 'POST',
+    body: JSON.stringify({
+      from: lead.email,
+      fromName: 'Mia Mailer',
+      subject: `Re: ${SUBJECT}`,
+      inReplyToSubject: SUBJECT,
+      html: `<div dir="ltr"><img src="cid:ii_bill" alt="IMG_2041.jpg" width="414"></div><br><div class="gmail_quote"><div dir="ltr" class="gmail_attr">Sam Sales &lt;${E2E.mailbox}&gt; 于2027年1月1日周五 20:10写道：<br></div><blockquote class="gmail_quote" style="border-left:1px solid #ccc;padding-left:1ex"><p>Hi Mia,</p><p>Here is the roof we talked about. Could you send me a recent electricity bill?</p></blockquote></div>`,
+      attachments: [{ name: 'IMG_2041.jpg', base64: bill.toString('base64'), cid: 'ii_bill' }],
+    }),
+  });
+  expect(received.status).toBe(200);
+  expect(readMailboxes()).toMatchObject({ stored: 1, failed: 0 });
+
+  const { context, page } = await signIn(browser, 'sam');
+  await page.goto(`${orderUrl}?tab=email`);
+  const message = page.locator('li').filter({ hasText: 'IMG_2041.jpg' }).first();
+  await expect(message.getByText('[image: IMG_2041.jpg]', { exact: true })).toBeVisible();
+  const preview = message.getByRole('img', { name: 'IMG_2041.jpg' });
+  await preview.scrollIntoViewIfNeeded();
+  await expect.poll(() => preview.evaluate((img: HTMLImageElement) => img.naturalHeight)).toBe(640);
+  // What they quote underneath is a click away.
+  const quoted = message.getByText('Could you send me a recent electricity bill?');
+  await expect(quoted).toBeHidden();
+  await message.getByText('… show the whole message').click();
+  await expect(quoted).toBeVisible();
+  await message.getByText('Show less of the message').click();
+  await expect(quoted).toBeHidden();
+
+  // The picture opens as it was sent, and stands in its place when the letter is shown with its formatting.
+  const opened = await context.request.get((await message.getByRole('link', { name: 'IMG_2041.jpg' }).first().getAttribute('href'))!);
+  expect([opened.status(), opened.headers()['content-type'], (await opened.body()).equals(bill)]).toEqual([200, 'image/jpeg', true]);
+  const original = await context.newPage();
+  await original.goto((await message.getByRole('link', { name: 'View with original formatting' }).getAttribute('href'))!);
+  await expect.poll(() => original.locator('img').evaluate((img: HTMLImageElement) => [img.naturalWidth, img.width])).toEqual([1120, 414]);
+  await original.close();
+
+  // It is filed like any other file, and the story of the order says that a picture came.
+  await message.getByLabel('Folder for IMG_2041.jpg').selectOption({ label: 'Electricity bill' });
+  await message.getByRole('button', { name: 'File', exact: true }).click();
+  await expect(message.getByText('Filed as Electricity bill')).toBeVisible();
+  await shot(page, '102-photo-in-a-letter');
+  await openTab(page, 'Documents');
+  await expect(folder(page, 'Electricity bill').getByText('IMG_2041.jpg').first()).toBeVisible();
+  await openTab(page, 'Overview');
+  await expect(page.getByText('[image: IMG_2041.jpg]', { exact: true })).toBeVisible();
+  // In Chinese the letter stays as it is, and only what stands for the picture is said in Chinese.
+  await context.addCookies([{ name: 'language', value: 'zh', url: E2E.baseURL }]);
+  await page.goto(`${orderUrl}?tab=email`);
+  await expect(page.getByText('[图片：IMG_2041.jpg]', { exact: true })).toBeVisible();
+  await shot(page, '102-photo-in-a-letter-chinese');
+  // Nobody who does not work on the order sees the picture, large or small.
+  const href = (await page.getByRole('link', { name: 'IMG_2041.jpg' }).first().getAttribute('href'))!;
+  await context.close();
+  const stranger = await signIn(browser, 'alex');
+  for (const address of [href, `${href}/preview`]) expect((await stranger.context.request.get(address)).status()).toBe(404);
+  await stranger.context.close();
+});
+
 test('the correspondence is for the people on the order, and a manager sees who is connected', async ({ browser }) => {
   const alex = await signIn(browser, 'alex');
   expect((await alex.page.goto(`${orderUrl}?tab=email`))!.status()).toBe(404);

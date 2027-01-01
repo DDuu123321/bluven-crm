@@ -84,6 +84,11 @@ export function baseSubject(subject: string): string {
   return s.trim();
 }
 
+/** Whether a subject says that the message passes another one on. What that one holds is then what the sender wants to show. */
+export function isForward(subject: string): boolean {
+  return /^(?:fw|fwd|wg|转发|轉寄)\s*(?:\[\d+\])?\s*[:：]/i.test(subject.trim());
+}
+
 /** The subject for a reply: one "Re: ", however many the conversation has collected. */
 export function replySubject(subject: string): string {
   const base = baseSubject(subject);
@@ -212,14 +217,69 @@ function withLinkTargets(s: string): string {
   return out + s.slice(at);
 }
 
+/** A picture in an HTML message, as its tag gives it. */
+export interface PlacedPicture {
+  /** The whole tag, as written. What names the picture is somewhere in it. */
+  tag: string;
+  /** Where the tag says the picture is. Empty when it does not say. */
+  src: string;
+}
+
+/** The value of an attribute of a tag. Null when the tag does not have it. */
+function attributeOf(tag: string, name: string): string | null {
+  const m = new RegExp(`[\\s"'/]${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]*))`, 'i').exec(tag);
+  return m ? decodeEntities(m[1] ?? m[2] ?? m[3] ?? '').trim() : null;
+}
+
+/** Puts something in the place of the pictures of a message. Those for which `shown` gives null stay as they are. */
+export function replacePictures(html: string, shown: (picture: PlacedPicture, index: number) => string | null): string {
+  const opener = /<img\b/gi;
+  let out = '';
+  let at = 0;
+  let index = 0;
+  for (let m = opener.exec(html); m; m = opener.exec(html)) {
+    const end = tagEndOf(html, m.index);
+    if (end < 0) break;
+    const tag = html.slice(m.index, end + 1);
+    const instead = shown({ tag, src: attributeOf(tag, 'src') ?? '' }, index++);
+    opener.lastIndex = end + 1;
+    if (instead === null) continue;
+    out += html.slice(at, m.index) + instead;
+    at = end + 1;
+  }
+  return out + html.slice(at);
+}
+
+/** The tag of a picture with another source, and everything else about it as it was. */
+export function withSource(tag: string, src: string): string {
+  return `<img src="${escapeHtml(src)}"${tag.slice('<img'.length).replace(/([\s"'/])(?:src|srcset)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]*)/gi, '$1')}`;
+}
+
+/**
+ * What stands in the text of a message where the message has a picture. The CRM stores it in
+ * English, like everything it writes; the pages say it in the language of the reader.
+ */
+export function pictureMark(name: string): string {
+  const shown = name.replace(/\s+/g, ' ').replace(/\[/g, '(').replace(/\]/g, ')').trim();
+  return shown ? `[image: ${shown}]` : '[image]';
+}
+
+/** No more of a message than can be read, without what a mail program does not show. */
+const visiblePart = (html: string): string => withoutHiddenParts(html.slice(0, MAX_HTML_CHARS).replace(/\r\n?/g, '\n'));
+
 /**
  * The readable text of an HTML message: no markup, no styles or scripts, no hidden preview text,
  * paragraphs and line breaks kept. This is what the CRM shows and searches; the HTML itself is
- * only ever displayed inside a sandbox.
+ * only ever displayed inside a sandbox. Pictures leave no trace, unless `pictureText` has
+ * something to put in their place.
  */
-export function htmlToText(html: string): string {
-  let s = html.slice(0, MAX_HTML_CHARS).replace(/\r\n?/g, '\n');
-  s = withLinkTargets(withoutHiddenParts(s));
+export function htmlToText(html: string, pictureText?: (picture: PlacedPicture, index: number) => string): string {
+  const visible = visiblePart(html);
+  return textOfVisible(pictureText ? replacePictures(visible, (picture, index) => ` ${escapeHtml(pictureText(picture, index))} `) : visible);
+}
+
+function textOfVisible(visible: string): string {
+  let s = withLinkTargets(visible);
   // As in withoutTags: what follows the last ">" holds no tag and is left alone.
   const lastTagEnd = s.lastIndexOf('>') + 1;
   let tagged = s.slice(0, lastTagEnd);
@@ -279,32 +339,126 @@ export function emailSnippet(text: string, max = 160): string {
   return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
 }
 
-/**
- * The part of a reply that the sender wrote, without the conversation quoted underneath.
- * Recognises the usual separators; when none is found the whole text is returned.
- */
-export function stripQuotedReply(text: string): string {
+/** Lines that mail programs put between an answer and the message it answers. */
+const QUOTE_LINES = [
+  /^On .{6,300} wrote:$/i,
+  /^-{2,}\s*(?:Original Message|Forwarded message)\s*-{2,}$/i,
+  /^_{10,}$/,
+  /^-{2,}\s*On .+ wrote\s*(?::\s*)?-{2,}$/i,
+  // In Chinese: as Apple Mail has it, as Gmail has it, and as QQ Mail and NetEase do.
+  /^在.{4,200}[写寫]道\s*[:：]$/,
+  /^.{0,200}[于於]\s?\d{4}\s?年.{4,60}[写寫]道\s*[:：]$/,
+  /^-{2,}\s*(?:原始邮件|原邮件|回复的原邮件|原始郵件)\s*-{2,}$/,
+];
+/** The head of the quoted message, which Outlook puts there instead: who it is from, and below that when, to whom and about what. */
+const QUOTE_HEAD = /^(?:From|发件人|寄件者)\s*[:：]\s*\S/i;
+const QUOTE_HEAD_GOES_ON = /^(?:Sent|Date|To|Subject|发送时间|发送日期|日期|时间|收件人|主题|寄件日期|收件者|主旨)\s*[:：]/i;
+
+/** What stands before the quoted conversation: nothing for an answer written below it. Null when nothing is quoted. */
+function beforeQuote(text: string): string | null {
   const lines = text.split('\n');
-  const markers = [
-    /^On .{6,120} wrote:$/i,
-    /^-{2,}\s*(?:Original Message|Forwarded message)\s*-{2,}$/i,
-    /^_{10,}$/,
-    /^From:\s.+$/i,
-    /^-{4,}\s*On .+ wrote\s*-{4,}$/i,
-    /^在.{4,60}写道[:：]$/,
-  ];
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!.trim();
     if (!line) continue;
     const quotedBlock = line.startsWith('>') && lines.slice(i, i + 3).every((l) => !l.trim() || l.trim().startsWith('>'));
-    const fromHeader = /^From:\s/i.test(line) && lines.slice(i + 1, i + 5).some((l) => /^(Sent|Date|To|Subject):\s/i.test(l.trim()));
-    if (quotedBlock || (markers.some((m) => m.test(line)) && (!/^From:\s/i.test(line) || fromHeader))) {
-      const kept = lines.slice(0, i).join('\n').trim();
-      if (kept) return kept;
-      break;
-    }
+    const head = QUOTE_HEAD.test(line) && lines.slice(i + 1, i + 5).some((l) => QUOTE_HEAD_GOES_ON.test(l.trim()));
+    if (quotedBlock || head || QUOTE_LINES.some((m) => m.test(line))) return lines.slice(0, i).join('\n').trim();
   }
-  return text.trim();
+  return null;
+}
+
+/**
+ * The part of a reply that the sender wrote, without the conversation quoted underneath.
+ * Recognises the usual separators; when none is found, or nothing stands before it, the whole
+ * text is returned.
+ */
+export function stripQuotedReply(text: string): string {
+  return beforeQuote(text) || text.trim();
+}
+
+/** A picture in the text of a message, and whose it is. */
+export interface LetterPicture extends PlacedPicture {
+  /** It stands in what the sender wrote, not in the conversation they quote. */
+  own: boolean;
+  /** The shorter side it is shown at, in pixels, when the message says so. */
+  shownSide: number | null;
+}
+
+/** What mail programs call the part of an answer that holds the message it answers. */
+const QUOTE_NAMES = /gmail_quote|yahoo_quoted|zmail_extra|blockquote_zmail|moz-cite-prefix|protonmail_quote|qmbox|appendonsend|divRplyFwdMsg|ms-outlook-mobile-(?:body-separator|reference)|mail-editor-reference-message|isReplyContent/i;
+/** How a block quotation says that it quotes a message. A plain one may be the sender's own text, set in. */
+const QUOTES_A_MESSAGE = /\btype\s*=\s*["']?cite|\bcite\s*=|border-left/i;
+
+/** Where the quoted conversation begins by what the markup says, in whatever language the separator is. -1 when it does not say. */
+function quoteTagAt(s: string): number {
+  const opener = /<(blockquote|div|table|span|p|hr|section|details)\b/gi;
+  for (let m = opener.exec(s); m; m = opener.exec(s)) {
+    const end = tagEndOf(s, m.index);
+    if (end < 0) break;
+    const attributes = s.slice(opener.lastIndex, end);
+    if (QUOTE_NAMES.test(attributes) || (m[1]!.toLowerCase() === 'blockquote' && QUOTES_A_MESSAGE.test(attributes))) return m.index;
+    opener.lastIndex = end + 1;
+  }
+  return -1;
+}
+
+/** The shorter side a picture is shown at, out of what its tag says: width="120", or a style with "width: 120px". */
+function shownSideOf(tag: string): number | null {
+  const sides: number[] = [];
+  for (const name of ['width', 'height']) {
+    const said = attributeOf(tag, name) ?? '';
+    const styled = new RegExp(`[;\\s"'](?:${name})\\s*:\\s*(\\d+(?:\\.\\d+)?)px`, 'i').exec(tag)?.[1];
+    const side = Number(styled ?? (/^\d+(?:\.\d+)?(?:px)?$/i.test(said) ? said.replace(/px$/i, '') : ''));
+    if (side > 0) sides.push(side);
+  }
+  return sides.length ? Math.min(...sides) : null;
+}
+
+/**
+ * The pictures in the text of a message, in their order. An answer carries the pictures of the
+ * messages it quotes along with the sender's own, so each says which it is. Where the sender wrote
+ * nothing before the quote they wrote below it or inside it, and every picture may be theirs.
+ */
+export function picturesIn(html: string): LetterPicture[] {
+  if (!/<img\b/i.test(html)) return [];
+  const found: PlacedPicture[] = [];
+  const mark = (index: number): string => `\uE000${index}\uE001`;
+  const marked = replacePictures(visiblePart(html), (picture, index) => {
+    found.push(picture);
+    return mark(index);
+  });
+  if (!found.length) return [];
+  const quoteAt = quoteTagAt(marked);
+  const before = textOfVisible(quoteAt < 0 ? marked : marked.slice(0, quoteAt));
+  const written = beforeQuote(before) ?? before;
+  const own = new Set(written.match(/\uE000\d+\uE001/g));
+  return found.map((picture, index) => ({ ...picture, own: !written || own.has(mark(index)), shownSide: shownSideOf(picture.tag) }));
+}
+
+/** A picture with a side shorter than this, in pixels, is an icon or a line. */
+export const ICON_SIDE = 50;
+
+/** A picture from the text of a message, measured. */
+export interface PictureFacts {
+  bytes: number;
+  /** Its own size in pixels, when it could be read. */
+  width: number | null;
+  height: number | null;
+  /** The shorter side the message shows it at, when it says. */
+  shownSide: number | null;
+}
+
+/**
+ * What a picture from the text of a message is worth. A photograph or a scan is always kept. A
+ * line, an icon or a picture that only counts who looks never is: "leave". In between are small
+ * pictures, which may be the logo in a signature or a cutting from a bill. A logo comes with every
+ * message and a cutting comes once, so these are kept the first time the sender sends them: "once".
+ */
+export function pictureWorth(p: PictureFacts): 'keep' | 'once' | 'leave' {
+  const side = p.width && p.height ? Math.min(p.width, p.height) : null;
+  if (p.bytes < 4 * 1024 || (side !== null && side < ICON_SIDE)) return 'leave';
+  if (p.bytes < 50 * 1024 || (side !== null && side < 250) || (p.shownSide !== null && p.shownSide < 120)) return 'once';
+  return 'keep';
 }
 
 // ---------------------------------------------------------------------------

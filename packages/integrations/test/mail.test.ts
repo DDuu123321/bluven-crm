@@ -128,7 +128,7 @@ describe('Zoho client', () => {
     const list = await client.listMessages('acc', 'f1', { start: 1, limit: 50 });
     // Text comes HTML-encoded, like the addresses; the entry without an id is counted but not kept.
     expect(list).toEqual({
-      items: [{ messageId: '171', folderId: 'f1', threadId: '170', subject: 'Re: Smith & Sons <quote>', from: { address: 'jane@example.com', name: 'Jane Smith' }, to: [{ name: 'Sam', address: 'sam@bluven.example' }], cc: [], time: new Date(1794300000000), hasAttachment: true, summary: 'Hi "Sam"' }],
+      items: [{ messageId: '171', folderId: 'f1', threadId: '170', subject: 'Re: Smith & Sons <quote>', from: { address: 'jane@example.com', name: 'Jane Smith' }, to: [{ name: 'Sam', address: 'sam@bluven.example' }], cc: [], time: new Date(1794300000000), hasAttachment: true, hasInline: false, summary: 'Hi "Sam"' }],
       received: 2,
     });
     // The first token was refused; the call was repeated once with a fresh one.

@@ -223,7 +223,10 @@ export interface MailListItem {
   cc: Mailbox[];
   /** When the mailbox received it (or, in the sent folder, when it was sent). */
   time: Date;
+  /** Files are attached. Pictures that stand in the text do not count. */
   hasAttachment: boolean;
+  /** Pictures stand in the text. */
+  hasInline?: boolean;
   summary: string;
 }
 
@@ -235,9 +238,13 @@ export interface MailPage {
 }
 
 export interface MailAttachmentInfo {
+  /** Empty for a picture that is known only by what the text calls it. */
   attachmentId: string;
   name: string;
+  /** In bytes. 0 when the provider does not say. */
   size: number;
+  /** For a picture that stands in the text: what the text calls it by, which can be empty. Null for a file that is attached. */
+  contentId: string | null;
 }
 
 export interface UploadedAttachment {
@@ -267,8 +274,9 @@ export interface MailApi {
   getContent(accountId: string, folderId: string, messageId: string): Promise<string>;
   /** Header names in lower case. */
   getHeaders(accountId: string, folderId: string, messageId: string): Promise<Record<string, string[]>>;
-  listAttachments(accountId: string, folderId: string, messageId: string): Promise<MailAttachmentInfo[]>;
-  downloadAttachment(accountId: string, folderId: string, messageId: string, attachmentId: string): Promise<Readable>;
+  /** The files attached to a message, and with `pictures` those that stand in its text as well. */
+  listAttachments(accountId: string, folderId: string, messageId: string, opts?: { pictures?: boolean }): Promise<MailAttachmentInfo[]>;
+  downloadAttachment(accountId: string, folderId: string, messageId: string, file: Pick<MailAttachmentInfo, 'attachmentId' | 'contentId'>): Promise<Readable>;
   uploadAttachment(accountId: string, fileName: string, body: Readable): Promise<UploadedAttachment>;
   /** Returns the provider's id of the sent message, and its Message-ID header, when it tells us. */
   send(accountId: string, mail: OutgoingMail): Promise<{ messageId: string | null; messageIdHeader?: string | null }>;
@@ -309,6 +317,9 @@ function arrivalTime(m: Json, messageId: string | null): number {
   return Number(text(m.sentDateInGMT));
 }
 
+/** A yes the way Zoho writes it in its list: "1" in one field, "true" in another. */
+const yes = (v: unknown): boolean => v === '1' || v === 1 || v === true || v === 'true';
+
 export function parseListItem(data: unknown, listedIn: string | null = null): MailListItem | null {
   const m = obj(data);
   const messageId = text(m.messageId);
@@ -327,7 +338,8 @@ export function parseListItem(data: unknown, listedIn: string | null = null): Ma
     to: parseAddressList(text(m.toAddress)),
     cc: parseAddressList(text(m.ccAddress)),
     time: new Date(ms),
-    hasAttachment: m.hasAttachment === '1' || m.hasAttachment === 1 || m.hasAttachment === true || m.hasAttachment === 'true',
+    hasAttachment: yes(m.hasAttachment),
+    hasInline: yes(m.hasInline),
     summary: decodeEntities(text(m.summary) ?? ''),
   };
 }
@@ -340,6 +352,24 @@ export interface ZohoMailClientOptions {
   timeoutMs?: number;
   /** Waited on before every request. The background reading passes a pacer; a person sending a message does not wait. */
   pace?: () => Promise<void>;
+}
+
+/** The picture in an answer. Null when the answer is empty, or is a message in JSON, as a refusal sent with status 200 is. */
+async function pictureOf(res: Response): Promise<Readable | null> {
+  if (!res.body) return null;
+  const body = Readable.fromWeb(res.body as unknown as NodeWebStream<Uint8Array>);
+  const chunks = body[Symbol.asyncIterator]() as AsyncIterator<Uint8Array>;
+  const first = await chunks.next();
+  if (first.done || first.value[0] === '{'.charCodeAt(0)) {
+    body.destroy();
+    return null;
+  }
+  return Readable.from(
+    (async function* () {
+      yield first.value;
+      yield* { [Symbol.asyncIterator]: () => chunks };
+    })(),
+  );
 }
 
 export class ZohoMailClient implements MailApi {
@@ -468,20 +498,37 @@ export class ZohoMailClient implements MailApi {
     return out;
   }
 
-  async listAttachments(accountId: string, folderId: string, messageId: string): Promise<MailAttachmentInfo[]> {
+  async listAttachments(accountId: string, folderId: string, messageId: string, opts: { pictures?: boolean } = {}): Promise<MailAttachmentInfo[]> {
     const out: MailAttachmentInfo[] = [];
-    // Inline images (signatures, logos) are left out by default, which is what we want.
-    for (const item of arr(obj(await this.data(`${this.messagePath(accountId, folderId, messageId)}/attachmentinfo`)).attachments)) {
-      const a = obj(item);
-      const attachmentId = text(a.attachmentId);
-      const size = Number(a.attachmentSize);
-      if (attachmentId) out.push({ attachmentId, name: text(a.attachmentName) ?? 'attachment', size: Number.isFinite(size) && size >= 0 ? size : 0 });
-    }
+    // Zoho leaves the pictures that stand in the text out of the list unless they are asked for.
+    const listed = obj(await this.data(`${this.messagePath(accountId, folderId, messageId)}/attachmentinfo${opts.pictures ? '?includeInline=true' : ''}`));
+    const add = (items: unknown, inText: boolean) => {
+      for (const item of arr(items)) {
+        const a = obj(item);
+        const attachmentId = text(a.attachmentId);
+        const size = Number(a.attachmentSize);
+        if (!attachmentId || out.some((known) => known.attachmentId === attachmentId)) continue;
+        out.push({ attachmentId, name: text(a.attachmentName) ?? (inText ? 'image' : 'attachment'), size: Number.isFinite(size) && size >= 0 ? size : 0, contentId: inText ? (text(a.cid) ?? '').trim().replace(/^<|>$/g, '') : null });
+      }
+    };
+    add(listed.attachments, false);
+    if (opts.pictures) add(listed.inline, true);
     return out;
   }
 
-  async downloadAttachment(accountId: string, folderId: string, messageId: string, attachmentId: string): Promise<Readable> {
-    const res = await this.request(`${this.messagePath(accountId, folderId, messageId)}/attachments/${encodeURIComponent(attachmentId)}`, { accept: 'application/octet-stream' });
+  async downloadAttachment(accountId: string, folderId: string, messageId: string, file: Pick<MailAttachmentInfo, 'attachmentId' | 'contentId'>): Promise<Readable> {
+    const message = this.messagePath(accountId, folderId, messageId);
+    if (file.contentId) {
+      try {
+        const picture = await pictureOf(await this.request(`${message}/inline?contentId=${encodeURIComponent(file.contentId)}`, { accept: '*/*' }));
+        if (picture) return picture;
+      } catch (e) {
+        // Zoho answered, and it is about this picture only: it has an id among the attachments too.
+        if (!file.attachmentId || !(e instanceof MailApiError) || e.status === null || e.authFailed || e.throttled || e.setupFailed) throw e;
+      }
+    }
+    if (!file.attachmentId) throw new MailApiError('Zoho Mail does not have this picture.', 404, false);
+    const res = await this.request(`${message}/attachments/${encodeURIComponent(file.attachmentId)}`, { accept: 'application/octet-stream' });
     if (!res.body) throw new MailApiError('Zoho Mail sent an empty attachment.', res.status, true);
     return Readable.fromWeb(res.body as unknown as NodeWebStream<Uint8Array>);
   }

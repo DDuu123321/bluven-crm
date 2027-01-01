@@ -118,6 +118,9 @@ spending alert.
   orders while the accounts, the connected mailboxes and the settings stay. That page exists only
   while `ALLOW_CLEARING_DATA` is set on the server, and the variable goes before the CRM is used
   for real customers.
+  A photo that a customer pastes into the text of an answer is taken in like an attached file.
+  Zoho does not mention such pictures unless it is asked, so until 1 January they were missing. It
+  has been tried against a stand-in for Zoho, and not been seen with a real mailbox yet.
 - **Deployed on Railway on 20 December:** in a project of its own, on the Hobby plan, in Southeast
   Asia, from the `main` branch. On the temporary address: the four start-up markers, the first
   admin, sign-in and password change, the audit log with the right visitor address, a lead, uploads
@@ -277,6 +280,10 @@ Things worth knowing before changing the code:
   website, a file, by hand): "intake channel" in the interface. `LeadOrigin` is where the customer
   came from, chosen by the salesperson when opening the job: "lead source" in the interface, and
   what partners are paid by.
+- **A picture in the text of a letter is a file of that letter.** `packages/integrations/src/mail/pictures.ts`
+  finds out which of them came with the letter and which file stands where; what is worth keeping is
+  decided in `packages/core/src/domain/email.ts` (`picturesIn`, `pictureWorth`). A letter never waits
+  for its pictures: what cannot be had yet is fetched later (`EmailMessage.picturesDueAt`).
 - **E-mails that go to customers by themselves** are rows in `CustomerNotice`, written from
   templates an admin keeps and fixed at the moment they are queued. The worker sends them.
 - **A tax invoice is never edited.** `packages/core/src/services/invoices.ts` keeps one live invoice

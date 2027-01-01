@@ -2,8 +2,9 @@
 // what anybody sends to after-sales, or writes to it on the website, opens a request. A new enquiry
 // that the website's chat hands over becomes a lead. Everything else is left where it is and never
 // stored.
-import { Prisma, type Db, type EmailAccount, type EmailDirection } from '@bluven/db';
+import { Prisma, type Db, type EmailAccount, type EmailDirection, type Tx } from '@bluven/db';
 import {
+  ICON_SIDE,
   SOURCE_KEY,
   addActivity,
   announceRequestMail,
@@ -17,6 +18,7 @@ import {
   getConfig,
   getStorage,
   htmlToText,
+  imageSize,
   inTx,
   isActiveOrder,
   isIgnoredSender,
@@ -32,6 +34,7 @@ import {
   orderHref,
   parseMessageIds,
   pickOrder,
+  pictureWorth,
   requestForMail,
   safeExtension,
   stripQuotedReply,
@@ -39,15 +42,18 @@ import {
   systemCtx,
   userCtx,
   userIdsWithRoles,
+  withExtension,
   withJobLock,
   type Ctx,
   type Mailbox,
+  type PictureFacts,
   type Role,
   type TempFile,
 } from '@bluven/core';
 import { takeChatEnquiry } from '../bluven/chat';
-import { MailApiError, type MailApi, type MailFolder, type MailListItem } from '../zoho/client';
+import { MailApiError, type MailApi, type MailAttachmentInfo, type MailFolder, type MailListItem } from '../zoho/client';
 import { FIRST_SYNC_DAYS, MAX_READ_ATTEMPTS, problemsOf, removeOrphanedMailboxes, supportAddressOf, type MailDeps, type ProblemMessage } from './accounts';
+import { lacksPicture, matchPictures, namedInText, picturesOf, textOfLetter, type PictureFile, type PictureInLetter } from './pictures';
 import { answerTo, isChatEnquiry, readWebsiteMail, websiteMailKind, type WebsiteMail } from './website';
 
 export interface MailFolderRef {
@@ -80,8 +86,10 @@ const MAX_CALLS_PER_MAILBOX = 30;
 const CALLS_PER_MESSAGE = 3;
 /** One sender cannot fill the disk: beyond this much in a day, attachments are left in the mailbox. */
 const MAX_STORED_PER_CUSTOMER_PER_DAY = 250 * 1024 * 1024;
-/** An attachment that could not be fetched is tried again this long after the message arrived. */
+/** An attachment that could not be fetched is tried again this long after the message arrived. The pictures of a letter that could not be listed wait as long between two tries. */
 const FETCH_RETRY_AFTER_MS = [5 * 60_000, 30 * 60_000, 3 * 3_600_000];
+/** After this many tries the pictures of a letter are left in the mailbox. A letter says so with this number, also when the mailbox does not have them. */
+export const PICTURES_GIVEN_UP = FETCH_RETRY_AFTER_MS.length + 1;
 /** No new mailbox is started once a round has taken this long; the rest are first in the next round. */
 const ROUND_BUDGET_MS = 8 * 60_000;
 /** A message that keeps failing in a way that could be the service's doing is given up on after this long. */
@@ -136,14 +144,28 @@ function progressOf(account: EmailAccount): Progress {
 
 const stored = (p: Progress): Prisma.InputJsonValue => ({ ...p.folders, __filedTurn: p.filedTurn }) as unknown as Prisma.InputJsonValue;
 
-interface StagedAttachment {
-  name: string;
+interface StagedAttachment extends PictureFile {
   size: number;
   mimeType: string;
   temp: TempFile | null;
   skippedReason: string | null;
   /** Kept when fetching failed in a way that may pass, so it can be tried again. */
   providerAttachmentId: string | null;
+}
+
+/** What became of the files of a letter. */
+interface Staged {
+  files: StagedAttachment[];
+  /** Pictures in the text that are not worth keeping: icons, and a logo that came before. */
+  left: PictureFile[];
+  /** The text has a picture that the mailbox does not list. */
+  missing: boolean;
+}
+
+/** Who a letter is from, as far as it is known. */
+interface Sender {
+  customerId: string | null;
+  address: string;
 }
 
 export interface MailSyncResult {
@@ -269,35 +291,131 @@ const clean = (text: string): string => text.replaceAll('\u0000', '');
 /** Where a message's files are kept. Those of a request stay where they were put when it is matched to a customer. */
 const attachmentKey = (m: { id: string; customerId: string | null }, attachmentId: string, fileName: string): string => `mail/${m.customerId ?? 'unmatched'}/${m.id}/${attachmentId}${safeExtension(fileName)}`;
 
-async function stageAttachments(ctx: Ctx, api: MailApi, account: EmailAccount, item: MailListItem, customerId: string | null): Promise<StagedAttachment[]> {
-  const staged: StagedAttachment[] = [];
+/** The messages that came from one sender. Somebody who is on no record is told by their address. */
+const receivedFrom = (sender: Sender): Prisma.EmailMessageWhereInput => ({ direction: 'IN', ...(sender.customerId ? { customerId: sender.customerId } : { customerId: null, fromAddress: sender.address }) });
+
+/**
+ * What a picture from the text of a letter is worth. One in the conversation they quote came with
+ * an earlier letter, or is ours, unless the customer answers between our lines: there only a
+ * photograph counts, and only when they have not sent it before.
+ */
+function worthOf(picture: PictureFacts, quoted: boolean): ReturnType<typeof pictureWorth> {
+  const worth = pictureWorth(picture);
+  return !quoted ? worth : worth === 'keep' ? 'once' : 'leave';
+}
+
+/** What the text calls a file by, as it is recorded: nothing for one that turns out not to be a picture. Some programs put a PDF into the text. */
+const pictureId = (contentId: string | null, mimeType: string): string | null => (mimeType.startsWith('image/') ? contentId : null);
+
+/** Whether a picture that has been fetched is kept. `others` are the files of the same letter. */
+async function worthKeeping(ctx: Ctx, sender: Sender, picture: { temp: TempFile; mimeType: string; shownSide: number | null; quoted: boolean }, others: readonly StagedAttachment[] = []): Promise<boolean> {
+  const { temp, mimeType, shownSide, quoted } = picture;
+  if (!mimeType.startsWith('image/')) return true;
+  if (others.some((o) => o.temp?.sha256 === temp.sha256)) return false;
+  const size = await imageSize(temp.tempPath, mimeType);
+  const worth = worthOf({ bytes: temp.sizeBytes, width: size?.width ?? null, height: size?.height ?? null, shownSide }, quoted);
+  if (worth !== 'once') return worth === 'keep';
+  return !(await ctx.db.emailAttachment.findFirst({ where: { sha256: temp.sha256, message: receivedFrom(sender) }, select: { id: true } }));
+}
+
+/** Fetches the files of a letter: what is attached, and the pictures in the text that are worth keeping. */
+async function stageAttachments(ctx: Ctx, api: MailApi, account: EmailAccount, item: Pick<MailListItem, 'folderId' | 'messageId'>, sender: Sender, listed: MailAttachmentInfo[], pictures: PictureInLetter[], opts: { picturesOnly?: boolean } = {}): Promise<Staged> {
+  const files: StagedAttachment[] = [];
+  const left: PictureFile[] = [];
+  const match = matchPictures(pictures, listed);
+  // What is attached first, then the sender's own pictures, then those in what they quote.
+  const wanted = listed
+    .filter((info) => info.contentId !== null || !opts.picturesOnly)
+    .map((info) => ({ info, places: pictures.filter((_, at) => match[at] === info) }))
+    .map(({ info, places }) => ({ info, places, quoted: info.contentId !== null && places.length > 0 && !places.some((p) => p.own) }))
+    .sort((a, b) => Number(a.quoted) - Number(b.quoted));
   const max = getConfig().maxUploadBytes;
   // People who are not on record share one allowance: an address costs nothing to make up.
-  const today = await ctx.db.emailAttachment.aggregate({ _sum: { sizeBytes: true }, where: { storageKey: { not: null }, createdAt: { gte: new Date(nowOf(ctx).getTime() - DAY_MS) }, message: { customerId, direction: 'IN' } } });
-  let room = MAX_STORED_PER_CUSTOMER_PER_DAY - (today._sum.sizeBytes ?? 0);
-  for (const info of (await api.listAttachments(account.providerAccountId, item.folderId, item.messageId)).slice(0, MAX_ATTACHMENTS)) {
+  const today = wanted.length ? await ctx.db.emailAttachment.aggregate({ _sum: { sizeBytes: true }, where: { storageKey: { not: null }, createdAt: { gte: new Date(nowOf(ctx).getTime() - DAY_MS) }, message: { customerId: sender.customerId, direction: 'IN' } } }) : null;
+  let room = MAX_STORED_PER_CUSTOMER_PER_DAY - (today?._sum.sizeBytes ?? 0);
+  let looked = 0;
+  let missing = lacksPicture(pictures, match);
+  for (const { info, places, quoted } of wanted) {
+    const inText = info.contentId !== null;
     const name = cleanFileName(clean(info.name));
-    const skip = (skippedReason: string, again = false) => staged.push({ name, size: info.size, mimeType: 'application/octet-stream', temp: null, skippedReason, providerAttachmentId: again ? info.attachmentId : null });
+    const contentId = inText ? clean(info.contentId!) : places.some((p) => p.own) ? '' : null;
+    const shownSide = places.length && places.every((p) => p.shownSide !== null) ? Math.max(...places.map((p) => p.shownSide!)) : null;
+    // In what they quote, the size that the mailbox lists tells an icon and a photograph that came
+    // before. What the sender put in themselves is fetched and looked at, whatever size is listed,
+    // unless the text shows it as an icon too.
+    const toldBySize = inText && info.size > 0 && (quoted || (shownSide !== null && shownSide < ICON_SIDE));
+    if (toldBySize && (worthOf({ bytes: info.size, width: null, height: null, shownSide }, quoted) === 'leave' || (quoted && (await ctx.db.emailAttachment.findFirst({ where: { sizeBytes: info.size, storageKey: { not: null }, message: receivedFrom(sender) }, select: { id: true } }))))) {
+      left.push({ name, contentId });
+      continue;
+    }
+    if (looked++ >= MAX_ATTACHMENTS) break;
+    const skip = (skippedReason: string, again = false) => files.push({ name, size: info.size, mimeType: 'application/octet-stream', temp: null, skippedReason, providerAttachmentId: again ? info.attachmentId : null, contentId });
     if (info.size > max) {
       skip(`Larger than the ${Math.round(max / 1024 / 1024)} MB limit; open it in the mailbox.`);
       continue;
     }
     if (info.size > room) {
       const mb = Math.round(MAX_STORED_PER_CUSTOMER_PER_DAY / 1024 / 1024);
-      skip(customerId ? `This customer has sent more than ${mb} MB of attachments within a day; open it in the mailbox.` : `People who are not on record have sent more than ${mb} MB of attachments within a day; open it in the mailbox.`);
+      skip(sender.customerId ? `This customer has sent more than ${mb} MB of attachments within a day; open it in the mailbox.` : `People who are not on record have sent more than ${mb} MB of attachments within a day; open it in the mailbox.`);
       continue;
     }
     try {
-      const temp = await getStorage().writeTemp(await api.downloadAttachment(account.providerAccountId, item.folderId, item.messageId, info.attachmentId), max);
+      const temp = await getStorage().writeTemp(await api.downloadAttachment(account.providerAccountId, item.folderId, item.messageId, info), max);
+      const mimeType = detectContentType(name, temp.head);
+      if (inText && !(await worthKeeping(ctx, sender, { temp, mimeType, shownSide, quoted }, files))) {
+        await getStorage().discard(temp.tempPath);
+        left.push({ name, contentId });
+        continue;
+      }
       room -= temp.sizeBytes;
-      staged.push({ name, size: temp.sizeBytes, mimeType: detectContentType(name, temp.head), temp, skippedReason: null, providerAttachmentId: null });
+      files.push({ name: contentId === null ? name : withExtension(name, mimeType), size: temp.sizeBytes, mimeType, temp, skippedReason: null, providerAttachmentId: null, contentId: pictureId(contentId, mimeType) });
     } catch (e) {
       // An attachment that will not download must not cost us the message itself.
-      if (e instanceof MailApiError && (e.authFailed || e.throttled || e.setupFailed)) throw e;
+      if (aboutTheService(e)) throw e;
+      if (!info.attachmentId && e instanceof MailApiError && !e.retryable) {
+        // Neither listed nor handed out: nothing is known of it but that the text has it.
+        missing = true;
+        continue;
+      }
       skip('Could not be fetched from the mailbox yet. The CRM will try again; until then, open it in the mailbox.', true);
     }
   }
-  return staged;
+  return { files, left, missing };
+}
+
+/**
+ * The files of a letter, with the pictures in its text when those are given: what the mailbox
+ * lists, and the sender's own pictures that only the text names. When the mailbox cannot list them
+ * just now, the letter does not wait for it: `later` says that its pictures are still to be fetched.
+ */
+async function filesOf(api: MailApi, account: EmailAccount, item: Pick<MailListItem, 'folderId' | 'messageId' | 'hasAttachment'>, pictures: PictureInLetter[] | null): Promise<{ listed: MailAttachmentInfo[]; later: boolean }> {
+  const list = (opts?: { pictures: boolean }) => api.listAttachments(account.providerAccountId, item.folderId, item.messageId, opts);
+  if (!pictures) return { listed: item.hasAttachment ? await list() : [], later: false };
+  let listed: MailAttachmentInfo[];
+  try {
+    listed = await list({ pictures: true });
+  } catch (e) {
+    if (!(e instanceof MailApiError) || aboutTheService(e)) throw e;
+    listed = item.hasAttachment ? await list() : [];
+    if (e.retryable) return { listed, later: true };
+  }
+  return { listed: [...listed, ...namedInText(pictures, listed).map((p) => ({ attachmentId: '', size: 0, ...p }))], later: false };
+}
+
+/** Puts the files of a letter where they are kept, and records them. `committed` takes what has to go again when the rest fails. */
+async function recordFiles(tx: Tx, ctx: Ctx, letter: { id: string; customerId: string | null }, files: readonly StagedAttachment[], committed: string[]): Promise<void> {
+  for (const f of files) {
+    const id = newId('ema');
+    let storageKey: string | null = null;
+    if (f.temp) {
+      storageKey = attachmentKey(letter, id, f.name);
+      await getStorage().commit(f.temp.tempPath, storageKey);
+      committed.push(storageKey);
+    }
+    await tx.emailAttachment.create({
+      data: { id, messageId: letter.id, fileName: f.name, mimeType: f.mimeType, sizeBytes: f.size, storageKey, sha256: f.temp?.sha256 ?? null, contentId: f.contentId, skippedReason: f.skippedReason, providerAttachmentId: f.providerAttachmentId, createdAt: nowOf(ctx) },
+    });
+  }
 }
 
 async function discard(staged: StagedAttachment[], committed: string[] = []): Promise<void> {
@@ -600,10 +718,15 @@ async function storeMessage(ctx: Ctx, api: MailApi, account: SyncAccount, item: 
     requestId = answered?.requestId ?? null;
   }
 
-  const html = web?.html ?? (await api.getContent(account.providerAccountId, item.folderId, item.messageId));
-  const bodyText = clean(web?.text ?? (html ? htmlToText(html.slice(0, MAX_HTML)) : item.summary)).slice(0, MAX_TEXT);
+  const html = (web?.html ?? (await api.getContent(account.providerAccountId, item.folderId, item.messageId))).slice(0, MAX_HTML);
   const subject = clean(item.subject).slice(0, 500);
-  const staged = item.hasAttachment ? await stageAttachments(ctx, api, account, item, placed.customerId) : [];
+  // A photo pasted into the text is as much a file as one attached. What the website passes on has its own pictures only, and what we send has our signature.
+  const pictures = direction === 'IN' && !web ? picturesOf({ subject, html }) : [];
+  const lookForPictures = pictures.some((p) => p.came) || (direction === 'IN' && !web && !!item.hasInline);
+  const { listed, later } = await filesOf(api, account, item, lookForPictures ? pictures : null);
+  const { files: staged, left, missing } = await stageAttachments(ctx, api, account, item, { customerId: placed.customerId, address: item.from?.address ?? '' }, listed, pictures);
+  const textOf = () => (lookForPictures ? textOfLetter({ subject, html }, [...staged, ...left], { shown: (f) => !left.includes(f), unknown: true }) : htmlToText(html));
+  const bodyText = clean(web?.text ?? (html ? textOf() : item.summary)).slice(0, MAX_TEXT);
   const id = newId('eml');
   const committed: string[] = [];
 
@@ -660,7 +783,9 @@ async function storeMessage(ctx: Ctx, api: MailApi, account: SyncAccount, item: 
           ccAddresses: item.cc.map((m) => m.address),
           subject,
           bodyText,
-          bodyHtml: html ? clean(html).slice(0, MAX_HTML) : null,
+          bodyHtml: html ? clean(html) : null,
+          picturesDueAt: later ? new Date(nowOf(ctx).getTime() + FETCH_RETRY_AFTER_MS[0]!) : null,
+          picturesTries: later ? 1 : lookForPictures && missing ? PICTURES_GIVEN_UP : 0,
           sentAt: item.time,
           unknownSender,
           viaWebsite: !!web,
@@ -669,18 +794,7 @@ async function storeMessage(ctx: Ctx, api: MailApi, account: SyncAccount, item: 
           createdAt: nowOf(ctx),
         },
       });
-      for (const s of staged) {
-        const attachmentId = newId('ema');
-        let storageKey: string | null = null;
-        if (s.temp) {
-          storageKey = attachmentKey({ id, customerId }, attachmentId, s.name);
-          await getStorage().commit(s.temp.tempPath, storageKey);
-          committed.push(storageKey);
-        }
-        await tx.emailAttachment.create({
-          data: { id: attachmentId, messageId: id, fileName: s.name, mimeType: s.mimeType, sizeBytes: s.size, storageKey, sha256: s.temp?.sha256 ?? null, skippedReason: s.skippedReason, providerAttachmentId: s.providerAttachmentId, createdAt: nowOf(ctx) },
-        });
-      }
+      await recordFiles(tx, ctx, { id, customerId }, staged, committed);
 
       const recent = isRecent(ctx, item.time);
       if (afterSales) {
@@ -786,7 +900,7 @@ async function retryAttachments(ctx: Ctx, api: MailApi, account: SyncAccount, ca
   const now = nowOf(ctx);
   const waiting = await ctx.db.emailAttachment.findMany({
     where: { storageKey: null, providerAttachmentId: { not: null }, fetchAttempts: { lt: FETCH_RETRY_AFTER_MS.length }, message: { accountId: account.id, providerMessageId: { not: null }, providerFolderId: { not: null } } },
-    include: { message: { select: { id: true, customerId: true, providerMessageId: true, providerFolderId: true, createdAt: true } } },
+    include: { message: { select: { id: true, customerId: true, fromAddress: true, providerMessageId: true, providerFolderId: true, createdAt: true } } },
     orderBy: { createdAt: 'asc' },
     take: 10,
   });
@@ -796,13 +910,21 @@ async function retryAttachments(ctx: Ctx, api: MailApi, account: SyncAccount, ca
     if (now.getTime() - a.message.createdAt.getTime() < FETCH_RETRY_AFTER_MS[a.fetchAttempts]!) continue;
     let temp: TempFile | null = null;
     try {
-      temp = await getStorage().writeTemp(await api.downloadAttachment(account.providerAccountId, a.message.providerFolderId!, a.message.providerMessageId!, a.providerAttachmentId!), getConfig().maxUploadBytes);
-      const storageKey = attachmentKey(a.message, a.id, a.fileName);
+      temp = await getStorage().writeTemp(await api.downloadAttachment(account.providerAccountId, a.message.providerFolderId!, a.message.providerMessageId!, { attachmentId: a.providerAttachmentId!, contentId: a.contentId }), getConfig().maxUploadBytes);
+      const mimeType = detectContentType(a.fileName, temp.head);
+      if (a.contentId !== null && !(await worthKeeping(ctx, { customerId: a.message.customerId, address: a.message.fromAddress }, { temp, mimeType, shownSide: null, quoted: false }))) {
+        // Now that it is here, it is an icon.
+        await getStorage().discard(temp.tempPath);
+        await ctx.db.emailAttachment.deleteMany({ where: { id: a.id, storageKey: null } });
+        continue;
+      }
+      const fileName = a.contentId === null ? a.fileName : withExtension(a.fileName, mimeType);
+      const storageKey = attachmentKey(a.message, a.id, fileName);
       await getStorage().commit(temp.tempPath, storageKey);
       // The assistant set it aside as a file it could not see: now it can.
       await ctx.db.emailAttachment.update({
         where: { id: a.id },
-        data: { storageKey, sha256: temp.sha256, sizeBytes: temp.sizeBytes, mimeType: detectContentType(a.fileName, temp.head), skippedReason: null, providerAttachmentId: null, aiReadAt: null, aiKind: null, aiConfidence: null, aiNote: null },
+        data: { fileName, storageKey, sha256: temp.sha256, sizeBytes: temp.sizeBytes, mimeType, contentId: pictureId(a.contentId, mimeType), skippedReason: null, providerAttachmentId: null, aiReadAt: null, aiKind: null, aiConfidence: null, aiNote: null },
       });
       fetched++;
     } catch (e) {
@@ -813,6 +935,64 @@ async function retryAttachments(ctx: Ctx, api: MailApi, account: SyncAccount, ca
         where: { id: a.id },
         data: { fetchAttempts: { increment: 1 }, ...(last ? { providerAttachmentId: null, skippedReason: 'Could not be fetched from the mailbox; open it there.' } : {}) },
       });
+    }
+  }
+  return fetched;
+}
+
+/**
+ * Fetches the pictures of letters that were stored without them: the mail service did not list
+ * them at the time, or the letter was read before the CRM looked for pictures at all. Nobody is
+ * told again. The letter was announced when it came.
+ */
+async function fetchDuePictures(ctx: Ctx, api: MailApi, account: SyncAccount, callsLeft: () => number): Promise<number> {
+  const now = nowOf(ctx);
+  const due = await ctx.db.emailMessage.findMany({
+    where: { accountId: account.id, picturesDueAt: { lte: now } },
+    orderBy: { picturesDueAt: 'asc' },
+    take: 10,
+    select: { id: true, customerId: true, fromAddress: true, subject: true, bodyHtml: true, providerMessageId: true, providerFolderId: true, picturesDueAt: true, picturesTries: true, _count: { select: { attachments: true } } },
+  });
+  let fetched = 0;
+  for (const m of due) {
+    // Whoever settles it first has dealt with it.
+    const stillDue = { id: m.id, picturesDueAt: m.picturesDueAt };
+    const pictures = picturesOf({ subject: m.subject, html: m.bodyHtml ?? '' });
+    // A letter from before is due because it has a picture, which may be one from the web.
+    if (!m.providerMessageId || !m.providerFolderId || (m.picturesTries === 0 && !pictures.some((p) => p.came))) {
+      await ctx.db.emailMessage.updateMany({ where: stillDue, data: { picturesDueAt: null, picturesTries: 0 } });
+      continue;
+    }
+    if (callsLeft() < 2) break;
+    const item = { messageId: m.providerMessageId, folderId: m.providerFolderId, hasAttachment: false };
+    const notYet = async () => {
+      const tries = m.picturesTries + 1;
+      const wait = FETCH_RETRY_AFTER_MS[tries - 1];
+      await ctx.db.emailMessage.updateMany({ where: stillDue, data: { picturesTries: tries, picturesDueAt: wait ? new Date(now.getTime() + wait) : null } });
+    };
+    let staged: StagedAttachment[] = [];
+    const committed: string[] = [];
+    try {
+      const { listed, later } = await filesOf(api, account, item, pictures);
+      if (later) {
+        await notYet();
+        continue;
+      }
+      // What is attached was fetched with the letter, unless the mailbox said that nothing was.
+      const { files, missing } = await stageAttachments(ctx, api, account, item, { customerId: m.customerId, address: m.fromAddress }, listed, pictures, { picturesOnly: m._count.attachments > 0 });
+      staged = files;
+      const recorded = await inTx(ctx.db, async (tx) => {
+        const { count } = await tx.emailMessage.updateMany({ where: stillDue, data: { picturesDueAt: null, picturesTries: missing ? PICTURES_GIVEN_UP : 0 } });
+        if (count > 0) await recordFiles(tx, ctx, m, files, committed);
+        return count > 0;
+      });
+      if (recorded) fetched += files.filter((f) => f.temp).length;
+      else await discard(files);
+    } catch (e) {
+      await discard(staged, committed);
+      if (aboutTheService(e)) throw e;
+      if (!(e instanceof MailApiError)) console.error(`[mail] the pictures of a message in ${account.address} could not be stored`, e);
+      await notYet();
     }
   }
   return fetched;
@@ -1106,6 +1286,7 @@ export async function syncMailbox(ctx: Ctx, accountId: string, api: MailApi, opt
   }
 
   result.attachments += await retryAttachments(ctx, meter.api, account, callsLeft);
+  result.attachments += await fetchDuePictures(ctx, meter.api, account, callsLeft);
   await db.emailAccount.update({ where: { id: accountId }, data: { cursors: stored(progress), problemMessages: saveProblems() } });
   return result;
 }

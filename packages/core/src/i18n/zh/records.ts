@@ -1327,6 +1327,7 @@ export const records: Catalogue = {
   'Zoho Mail answered {status} for {value}': '请求 {value} 时，Zoho Mail 返回了 {status}',
   'Zoho Mail returned a response that is not JSON.': 'Zoho Mail 返回的内容不是 JSON。',
   'Zoho Mail sent an empty attachment.': 'Zoho Mail 发来的附件是空的。',
+  'Zoho Mail does not have this picture.': 'Zoho Mail 里没有这张图片。',
   'Zoho Mail did not confirm the uploaded attachment.': 'Zoho Mail 没有确认收到上传的附件。',
   'mail relay answered {status}: {value}': '邮件中继返回 {status}：{value}',
   'SMTP_URL is not a valid address. It has the form smtps://user:password@host:465 with nothing after the port, and an @ / ? # : or % in the user name or the password is written as %40 %2F %3F %23 %3A or %25.': 'SMTP_URL 不是有效的地址。格式是 smtps://user:password@host:465，端口后面不能再有内容；用户名或密码里的 @ / ? # : 或 % 要写成 %40 %2F %3F %23 %3A 或 %25。',

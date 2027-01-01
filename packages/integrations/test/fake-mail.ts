@@ -17,7 +17,8 @@ export interface FakeMessage {
   inReplyTo?: string;
   /** Further headers, by their names in lower case. */
   headers?: Record<string, string[]>;
-  attachments: { id: string; name: string; body: Buffer | 'unreachable'; size?: number }[];
+  /** What is attached and, with what the text calls it by as `cid`, what stands in the text. `unlisted`: the mailbox does not mention it. */
+  attachments: { id: string; name: string; body: Buffer | 'unreachable' | 'refused'; size?: number; cid?: string; unlisted?: boolean }[];
 }
 
 /** Messages are numbered across all mailboxes of a test. Set back to 0 before each. */
@@ -49,6 +50,8 @@ export class FakeMail implements MailApi {
   reportSentHeader = false;
   /** Messages whose content the provider will not hand out: for good ("bad"), or for now ("flaky"). */
   broken: Record<string, 'bad' | 'flaky'> = {};
+  /** How it answers when asked for the pictures in the text of a message: it refuses ("bad"), or cannot say now ("flaky"). */
+  pictures: 'listed' | 'bad' | 'flaky' = 'listed';
 
   private check(call: string) {
     this.calls.push(call);
@@ -84,7 +87,7 @@ export class FakeMail implements MailApi {
       .filter((m) => m.folderId === folderId)
       .sort((a, b) => b.time.getTime() - a.time.getTime())
       .slice(opts.start - 1, opts.start - 1 + opts.limit)
-      .map((m) => ({ messageId: m.id, folderId: m.folderId, threadId: m.threadId, subject: m.subject, from: m.from, to: m.to, cc: m.cc, time: m.time, hasAttachment: m.attachments.length > 0, summary: '' }));
+      .map((m) => ({ messageId: m.id, folderId: m.folderId, threadId: m.threadId, subject: m.subject, from: m.from, to: m.to, cc: m.cc, time: m.time, hasAttachment: m.attachments.some((a) => a.cid === undefined), hasInline: m.attachments.some((a) => a.cid !== undefined && !a.unlisted), summary: '' }));
     return { items, received: items.length };
   }
   private find(id: string) {
@@ -101,13 +104,18 @@ export class FakeMail implements MailApi {
     const m = this.find(id);
     return { 'message-id': [`<${m.messageIdHeader}>`], ...(m.inReplyTo ? { 'in-reply-to': [`<${m.inReplyTo}>`], references: [`<${m.inReplyTo}>`] } : {}), ...m.headers };
   }
-  async listAttachments(_a: string, _f: string, id: string): Promise<MailAttachmentInfo[]> {
-    this.check(`attachments:${id}`);
-    return this.find(id).attachments.map((a) => ({ attachmentId: a.id, name: a.name, size: a.size ?? (a.body === 'unreachable' ? 10 : a.body.length) }));
+  async listAttachments(_a: string, _f: string, id: string, opts: { pictures?: boolean } = {}): Promise<MailAttachmentInfo[]> {
+    this.check(`${opts.pictures ? 'pictures' : 'attachments'}:${id}`);
+    if (opts.pictures && this.pictures === 'bad') throw new MailApiError('Zoho Mail answered 400 (EXTRA_PARAM_FOUND)', 400, false);
+    if (opts.pictures && this.pictures === 'flaky') throw new MailApiError('Zoho Mail answered 502', 502, true);
+    return this.find(id)
+      .attachments.filter((a) => !a.unlisted && (opts.pictures || a.cid === undefined))
+      .map((a) => ({ attachmentId: a.id, name: a.name, size: a.size ?? (typeof a.body === 'string' ? 60_000 : a.body.length), contentId: a.cid ?? null }));
   }
-  async downloadAttachment(_a: string, _f: string, id: string, attachmentId: string) {
-    this.check(`download:${attachmentId}`);
-    const a = this.find(id).attachments.find((x) => x.id === attachmentId)!;
+  async downloadAttachment(_a: string, _f: string, id: string, file: Pick<MailAttachmentInfo, 'attachmentId' | 'contentId'>) {
+    this.check(`download:${file.attachmentId || `cid:${file.contentId}`}`);
+    const a = this.find(id).attachments.find((x) => (file.attachmentId ? x.id === file.attachmentId : x.cid === file.contentId));
+    if (!a || a.body === 'refused') throw new MailApiError('Zoho Mail answered 404', 404, false);
     if (a.body === 'unreachable') throw new MailApiError('Zoho Mail answered 500', 500, true);
     return Readable.from([a.body]);
   }

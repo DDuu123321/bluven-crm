@@ -7,6 +7,7 @@ import {
   ForbiddenError,
   INLINE_SAFE_TYPES,
   NotFoundError,
+  THUMBNAIL_TYPES,
   ValidationError,
   actorId,
   addActivity,
@@ -18,6 +19,7 @@ import {
   editBlockReason,
   fullName,
   getStorage,
+  imageForShowing,
   inTx,
   isManager,
   isOrderStaff,
@@ -31,7 +33,9 @@ import {
   nowOf,
   offSalesSide,
   opsMailBlockReason,
+  pictureMark,
   readsOpsSide,
+  replacePictures,
   replySubject,
   requestWho,
   requestsVisibleWhere,
@@ -40,18 +44,23 @@ import {
   requireUser,
   staffAddresses,
   stageUpload,
+  stripQuotedReply,
   syncOrderStage,
   textToHtml,
   touchStaffActivity,
   uploadDocument,
+  withSource,
   type Ctx,
   type OrderState,
+  type PlacedPicture,
   type UserActor,
 } from '@bluven/core';
 import type { Language } from '@bluven/core/i18n';
 import { MailApiError, type MailApi, type UploadedAttachment } from '../zoho/client';
 import { mailApiFor, supportMailboxes, type MailDeps } from './accounts';
 import { MAX_MESSAGE_HTML_CHARS, messageFromEditor } from './html';
+import { matchPictures, textOfLetter } from './pictures';
+import { PICTURES_GIVEN_UP } from './sync';
 
 /** What one message may carry in attachments. Mail systems refuse much more than this. */
 const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
@@ -416,6 +425,8 @@ export interface EmailAttachmentView {
   sizeBytes: number;
   /** Whether the CRM holds the file (received attachments that were fetched). */
   available: boolean;
+  /** A picture the CRM holds, of a kind the pages can show. */
+  hasPreview: boolean;
   skippedReason: string | null;
   /** The order document it was filed as, or was sent from. */
   documentId: string | null;
@@ -440,6 +451,10 @@ export interface EmailView {
   cc: string[];
   sentAt: Date;
   bodyText: string;
+  /** What the sender wrote, without the conversation they quote underneath. */
+  ownText: string;
+  /** Pictures stand in the text that the CRM does not hold: it is still to fetch them ("later"), or could not ("missing"). */
+  pictures: 'later' | 'missing' | null;
   hasHtml: boolean;
   orderId: string | null;
   /** The request it belongs to. */
@@ -467,6 +482,19 @@ const isOperationsOnly = (roles: readonly string[]): boolean => roles.includes('
 const isSupportOnly = (roles: readonly string[]): boolean => roles.includes('SUPPORT') && !roles.includes('OPS') && !roles.includes('SALES') && !roles.includes('MANAGER') && !roles.includes('ADMIN');
 const writerRoles = (m: EmailRow): readonly string[] => m.sentBy?.roles ?? m.account?.user.roles ?? [];
 
+/** The pictures of a message that stand in its text, as far as they are recorded. */
+const picturesIn = (m: EmailRow) => m.attachments.filter((a) => a.contentId !== null).map((a) => ({ name: a.fileName, contentId: a.contentId, file: a }));
+
+/**
+ * The text of a message, and the sender's own part of it. One that was stored before its pictures
+ * were fetched does not say where they stand, and is read again from the message as it came.
+ */
+function textsOf(m: EmailRow): Pick<EmailView, 'bodyText' | 'ownText'> {
+  const pictures = picturesIn(m);
+  const bodyText = m.bodyHtml && pictures.some((p) => !m.bodyText.includes(pictureMark(p.name))) ? textOfLetter({ subject: m.subject, html: m.bodyHtml }, pictures) : m.bodyText;
+  return { bodyText, ownText: stripQuotedReply(bodyText) };
+}
+
 const toView = (m: EmailRow, unconfirmed: ReadonlySet<string> = new Set(), language: Language = 'en'): EmailView => ({
   id: m.id,
   direction: m.direction,
@@ -476,7 +504,8 @@ const toView = (m: EmailRow, unconfirmed: ReadonlySet<string> = new Set(), langu
   to: m.toAddresses,
   cc: m.ccAddresses,
   sentAt: m.sentAt,
-  bodyText: m.bodyText,
+  ...textsOf(m),
+  pictures: m.picturesDueAt && m.accountId ? 'later' : m.picturesDueAt || m.picturesTries >= PICTURES_GIVEN_UP ? 'missing' : null,
   hasHtml: !!m.bodyHtml,
   orderId: m.orderId,
   request: m.request,
@@ -492,6 +521,7 @@ const toView = (m: EmailRow, unconfirmed: ReadonlySet<string> = new Set(), langu
     mimeType: a.mimeType,
     sizeBytes: a.sizeBytes,
     available: !!a.storageKey,
+    hasPreview: !!a.storageKey && THUMBNAIL_TYPES.has(a.mimeType),
     skippedReason: a.skippedReason,
     documentId: a.document && !a.document.deletedAt ? a.documentId : null,
     documentLabel: a.document && !a.document.deletedAt ? a.document.type.label : null,
@@ -602,11 +632,35 @@ async function loadVisibleEmail(ctx: Ctx, emailId: string): Promise<EmailRow & {
   return email;
 }
 
-/** The message as it was received, for display inside a sandbox. Never put this into a page as it is. */
+/** The longest side of a picture in a message shown with its formatting, in pixels: enough to read a photographed bill. */
+const PICTURE_IN_MESSAGE = 1_600;
+
+/**
+ * The message as it was received, for display inside a sandbox. Never put this into a page as it
+ * is. The pictures the CRM holds are written into it: where they stand, the message names a place
+ * in the mailbox, and the sandbox loads nothing.
+ */
 export async function openEmailHtml(ctx: Ctx, emailId: string): Promise<{ subject: string; html: string }> {
   const email = await loadVisibleEmail(ctx, emailId);
   if (!email.bodyHtml) throw new NotFoundError('E-mail not found.');
-  return { subject: email.subject, html: email.bodyHtml };
+  const held = picturesIn(email).filter((p) => p.file.storageKey);
+  if (!held.length) return { subject: email.subject, html: email.bodyHtml };
+  const places: PlacedPicture[] = [];
+  replacePictures(email.bodyHtml, (place) => {
+    places.push(place);
+    return null;
+  });
+  const match = matchPictures(places, held);
+  const shown = new Map<string, string>();
+  for (const { file } of new Set(match.filter((p) => p !== null))) {
+    const picture = await imageForShowing(file.storageKey!, file.mimeType, PICTURE_IN_MESSAGE);
+    if (picture) shown.set(file.id, `data:image/webp;base64,${picture.toString('base64')}`);
+  }
+  const html = replacePictures(email.bodyHtml, ({ tag }, at) => {
+    const source = match[at] && shown.get(match[at].file.id);
+    return source ? withSource(tag, source) : null;
+  });
+  return { subject: email.subject, html };
 }
 
 export interface OpenedAttachment {
@@ -618,7 +672,7 @@ export interface OpenedAttachment {
 }
 
 /** Access to a received attachment, checked and logged like access to any document. */
-export async function openEmailAttachment(ctx: Ctx, input: { attachmentId: string; purpose: 'download' | 'head' }): Promise<OpenedAttachment> {
+export async function openEmailAttachment(ctx: Ctx, input: { attachmentId: string; purpose: 'download' | 'head' | 'preview' }): Promise<OpenedAttachment> {
   const attachment = await ctx.db.emailAttachment.findUnique({ where: { id: input.attachmentId }, include: { message: { select: { id: true, orderId: true, customerId: true, subject: true } } } });
   if (!attachment || !attachment.storageKey) throw new NotFoundError('Attachment not found.');
   await loadVisibleEmail(ctx, attachment.message.id).catch(() => {

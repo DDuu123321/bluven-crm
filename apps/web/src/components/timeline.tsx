@@ -1,5 +1,5 @@
 import { BEST_TIME_LABEL, TIMELINE_LABEL, fullName, type LeadInput, type TimelineEntry } from '@bluven/core';
-import { retell, t } from '#i18n';
+import { letter, retell, t } from '#i18n';
 import { fmtDateTime, relativeTime } from '@/lib/fmt';
 import { EmptyState, cx } from './ui';
 
@@ -112,7 +112,7 @@ export function StoryItem({ entry: e, more = [], now }: { entry: StoryEntry; mor
             ))}
           </ul>
         )}
-        {e.body && <p className="mt-1 text-sm leading-relaxed break-words whitespace-pre-wrap text-slate-700">{WRITTEN_BY_PEOPLE.has(e.type) ? e.body : retell(e.body)}</p>}
+        {e.body && <p className="mt-1 text-sm leading-relaxed break-words whitespace-pre-wrap text-slate-700">{WRITTEN_BY_PEOPLE.has(e.type) ? letter(e.body) : retell(e.body)}</p>}
         {lead && <LeadDetails lead={lead} />}
         <p className="mt-0.5 text-xs text-slate-400">
           {e.order && `${e.order.orderNo} · `}

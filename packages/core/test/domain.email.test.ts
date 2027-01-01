@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { baseSubject, decodeEntities, emailSnippet, htmlToText, normalizeEmailAddress, openSecret, parseAddressList, parseMessageIds, replySubject, sealSecret, stripQuotedReply, textToHtml, withoutOwnSignOff } from '../src';
+import { baseSubject, decodeEntities, emailSnippet, htmlToText, isForward, normalizeEmailAddress, openSecret, parseAddressList, parseMessageIds, pictureMark, pictureWorth, picturesIn, replacePictures, replySubject, sealSecret, stripQuotedReply, textToHtml, withSource, withoutOwnSignOff } from '../src';
 
 describe('addresses', () => {
   it('reads recipient lists the way mail systems write them', () => {
@@ -30,6 +30,11 @@ describe('subjects', () => {
     expect(baseSubject('Regarding the roof')).toBe('Regarding the roof');
     expect(replySubject('Re: RE: Your solar quote')).toBe('Re: Your solar quote');
     expect(replySubject('')).toBe('Re:');
+  });
+
+  it('say whether a message is passed on', () => {
+    expect(['Fwd: My bill', 'FW: bill', '转发：电费单', 'Fwd[2]: bill'].map(isForward)).toEqual([true, true, true, true]);
+    expect(['Re: My bill', 'Forward the bill', 'Re: Fwd: bill', ''].map(isForward)).toEqual([false, false, false, false]);
   });
 });
 
@@ -70,6 +75,116 @@ describe('message bodies', () => {
     expect(stripQuotedReply('From: the roof you can see the sea.\nLovely.')).toBe('From: the roof you can see the sea.\nLovely.');
     expect(stripQuotedReply('> quoted only\n> more')).toBe('> quoted only\n> more');
     expect(emailSnippet('  one\n two   three ', 9)).toBe('one two…');
+  });
+
+  it('knows how mail programs in Chinese and Zoho’s own begin the quoted conversation', () => {
+    const quoted = 'Hi Jane,\nwelcome.';
+    for (const line of [
+      'Sam Sales <sam@bluven.example> 于2027年1月1日周五 20:10写道：',
+      '<sam@bluven.example>于2027年1月1日 周五20:10写道：',
+      'Sam Sales <sam@bluven.example> 於 2027年1月1日 週五 20:10 寫道：',
+      '在 2027年1月1日，下午8:10，Sam Sales <sam@bluven.example> 写道：',
+      '------------------ 原始邮件 ------------------',
+      '---- 回复的原邮件 ----',
+      '---- On Fri, 01 Jan 2027 20:10:03 +1000 Sam Sales <sam@bluven.example> wrote ---',
+      '发件人: Sam Sales\n发送时间: 2027年1月1日 20:10\n收件人: Jane\n主题: Your solar quote',
+    ]) {
+      expect(stripQuotedReply(`请看附图\n\n${line}\n\n${quoted}`), line).toBe('请看附图');
+    }
+    // A sentence with the same words is no such line.
+    for (const words of ['他在信里写道：\n好的', '发件人: 我自己\n好的']) expect(stripQuotedReply(words)).toBe(words);
+  });
+});
+
+/** A picture that came with a message, as Zoho puts it into the text. Invented, like everything here. */
+const placed = (cid: string, name: string, more = ''): string => `<img src="/mail/ImageDisplay?na=100&amp;nmsgId=200&amp;f=${name}&amp;mode=inline&amp;cid=${cid}&amp;"${more}>`;
+
+describe('pictures in the text of a message', () => {
+  const WELCOME = `<p>Hi Jane,</p><p>Welcome to Bluven.</p>${placed('logo-1', 'logo.png')}`;
+  /** What the sender wrote, and the message it answers, as different programs send them. */
+  const ANSWERS: Record<string, (own: string) => string> = {
+    'Gmail in Chinese': (own) => `<div dir="ltr">${own}</div><br><div class="gmail_quote gmail_quote_container"><div dir="ltr" class="gmail_attr">Sam Sales &lt;<a href="mailto:sam@bluven.example">sam@bluven.example</a>&gt; 于2027年1月1日周五 20:10写道：<br></div><blockquote class="gmail_quote" style="margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204)">${WELCOME}</blockquote></div>`,
+    'Gmail in English': (own) => `<div dir="ltr">${own}</div><br><div class="gmail_quote"><div dir="ltr" class="gmail_attr">On Fri, 1 Jan 2027 at 20:10, Sam Sales &lt;sam@bluven.example&gt; wrote:<br></div><blockquote class="gmail_quote">${WELCOME}</blockquote></div>`,
+    'Apple Mail': (own) => `<html><body>${own}<br><blockquote type="cite"><div>On 1 Jan 2027, at 8:10 pm, Sam Sales &lt;sam@bluven.example&gt; wrote:</div><br>${WELCOME}</blockquote></body></html>`,
+    Outlook: (own) => `<div>${own}</div><hr><div id="divRplyFwdMsg"><b>From:</b> Sam Sales<br><b>Sent:</b> Friday, 1 January 2027<br></div><div>${WELCOME}</div>`,
+    'a program whose markup says nothing': (own) => `<div>${own}</div><div>-----Original Message-----</div><div>${WELCOME}</div>`,
+  };
+
+  it('are the sender’s own, or belong to the conversation quoted underneath', () => {
+    for (const [program, letter] of Object.entries(ANSWERS)) {
+      const alone = letter(placed('ii_1', 'bill.jpg', ' alt="bill.jpg" width="414" height="552"'));
+      expect(picturesIn(alone).map((p) => p.own), program).toEqual([true, false]);
+      // With words above, and a second picture below them.
+      expect(picturesIn(letter(`<p>My last two bills.</p>${placed('ii_1', 'a.jpg')}<p>and</p>${placed('ii_2', 'b.jpg')}`)).map((p) => p.own), program).toEqual([true, true, false]);
+      // Only words: the picture is the one we sent.
+      expect(picturesIn(letter('<p>Thanks!</p>')).map((p) => p.own), program).toEqual([false]);
+      // Nothing stands above the quote. They wrote below it or in it, so every picture may be theirs.
+      expect(picturesIn(letter('')).map((p) => p.own), program).toEqual([true]);
+    }
+    // No answer at all, and a quotation that is the sender's own text, set in.
+    expect(picturesIn(`<p>My bill:</p><blockquote style="margin:0 0 0 40px;border:none">${placed('ii_1', 'bill.jpg')}</blockquote>`).map((p) => p.own)).toEqual([true]);
+    expect(picturesIn('<p>No picture at all</p>')).toEqual([]);
+  });
+
+  it('say where they are, and how large they are shown', () => {
+    const html = `<img src='cid:one@mail' width=120 height="48px"><IMG alt="a > b" src="https://pictures.example/b.png?x=1&amp;y=2" style="max-width:90px; width: 300px;height:200.5px"><img data-src="no" src=cid:three><img alt="none">`;
+    expect(picturesIn(html).map(({ src, shownSide }) => [src, shownSide])).toEqual([
+      ['cid:one@mail', 48],
+      ['https://pictures.example/b.png?x=1&y=2', 200.5],
+      ['cid:three', null],
+      ['', null],
+    ]);
+    // A width in percent says nothing in pixels. A picture in a comment or a style is not shown.
+    expect(picturesIn('<!-- <img src="a"> --><style>/* <img src="b"> */</style><img src="c" width="100%">').map(({ src, shownSide }) => [src, shownSide])).toEqual([['c', null]]);
+  });
+
+  it('leave a mark in the readable text when there is something to say, and nothing otherwise', () => {
+    const html = `<p>My bill:</p>${placed('ii_1', 'bill.jpg')}<p>Is that enough?</p><a href="https://pictures.example/roof">${placed('ii_2', 'roof.jpg')}</a>`;
+    expect(htmlToText(html)).toBe('My bill:\n\nIs that enough?');
+    expect(htmlToText(html, (_picture, index) => pictureMark(['bill.jpg', 'roof.jpg'][index]!))).toBe('My bill:\n[image: bill.jpg]\nIs that enough?\n[image: roof.jpg] (https://pictures.example/roof)');
+    expect(htmlToText(html, (_picture, index) => (index ? '' : '[image: <b>&amp;]'))).toContain('[image: <b>&amp;]');
+    expect([pictureMark('bill [1].jpg'), pictureMark(' a\n b.png '), pictureMark('')]).toEqual(['[image: bill (1).jpg]', '[image: a b.png]', '[image]']);
+    // So an answer that is only a picture has a text of its own, and not the message it answers.
+    expect(stripQuotedReply(htmlToText(ANSWERS['Gmail in Chinese']!(placed('ii_1', 'bill.jpg')), (_picture, index) => (index ? '' : pictureMark('bill.jpg'))))).toBe('[image: bill.jpg]');
+  });
+
+  it('can be exchanged for others, with everything else about them as it was', () => {
+    const html = `<p title="<img src=x>">A</p><img width="10" src="/zm/ImageDisplay?a=1" alt="a > b" srcset="x 2x"><p>B</p><img src='cid:two'/>`;
+    const tags: string[] = [];
+    const out = replacePictures(html, ({ tag }, index) => {
+      tags.push(tag);
+      return index === tags.length - 1 && tag.includes('cid:') ? withSource(tag, 'data:image/webp;base64,AA"A') : null;
+    });
+    expect(tags).toHaveLength(3);
+    expect(out).toBe(`<p title="<img src=x>">A</p><img width="10" src="/zm/ImageDisplay?a=1" alt="a > b" srcset="x 2x"><p>B</p><img src="data:image/webp;base64,AA&quot;A" />`);
+    expect(withSource(tags[1]!, 'data:,')).toBe('<img src="data:," width="10"  alt="a > b" >');
+  });
+
+  it('are worth keeping when they can be a photograph, and not when they are an icon', () => {
+    const facts = { bytes: 300_000, width: 1200, height: 1600, shownSide: 414 };
+    expect(pictureWorth(facts)).toBe('keep');
+    expect(pictureWorth({ ...facts, width: null, height: null, shownSide: null })).toBe('keep');
+    // A line, an icon, a picture that counts who looks.
+    expect(pictureWorth({ ...facts, bytes: 900 })).toBe('leave');
+    expect(pictureWorth({ ...facts, height: 40 })).toBe('leave');
+    // What may be a logo, or a cutting from a bill: small in bytes, small in pixels, or shown small.
+    expect([pictureWorth({ ...facts, bytes: 30_000 }), pictureWorth({ ...facts, width: 240 }), pictureWorth({ ...facts, shownSide: 90 })]).toEqual(['once', 'once', 'once']);
+  });
+
+  it('are found in time in proportion to the length of the message, whatever it is missing', () => {
+    const many = (piece: string): string => piece.repeat(Math.floor(400_000 / piece.length));
+    const shapes = [many('<img '), many('<img src="'), many('<img src=a width:'), many('<img src="a.png" style="width: 1">'), `<img ${many('src  ')}>`, `<img ${many(';width:1')}>`, many('<div type= '), `<div ${many('type =')}>${placed('a', 'b')}`, many('<blockquote><img src=a>'), many('<img src=a> wrote'), `<img src=a>${many('于2027年 ')}`];
+    for (const html of shapes) {
+      const started = performance.now();
+      picturesIn(html);
+      replacePictures(html, ({ tag }) => withSource(tag, 'data:,'));
+      expect(performance.now() - started, html.slice(0, 24)).toBeLessThan(1500);
+    }
+    for (const text of [many('于2027年 '), many(`${'于2027年 '.repeat(20)}\n`), `-- On x wrote${many(' ')}x`, many('-- On x wrote '), many('在 \n'), many('From: a\n')]) {
+      const started = performance.now();
+      stripQuotedReply(text);
+      expect(performance.now() - started, text.slice(0, 24)).toBeLessThan(1500);
+    }
   });
 });
 

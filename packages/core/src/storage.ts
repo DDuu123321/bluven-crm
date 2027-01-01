@@ -170,6 +170,14 @@ export function safeExtension(fileName: string): string {
   return m ? m[1]!.toLowerCase() : '';
 }
 
+const TYPE_EXTENSIONS: Readonly<Record<string, string>> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp', 'image/heic': 'heic', 'application/pdf': 'pdf' };
+
+/** A file name without an extension, with the one of its type. A picture pasted into a letter often comes without. */
+export function withExtension(fileName: string, mimeType: string): string {
+  const extension = TYPE_EXTENSIONS[mimeType];
+  return extension && !safeExtension(fileName) ? `${fileName}.${extension}` : fileName;
+}
+
 /** A display name with path separators and control characters removed. */
 export function cleanFileName(fileName: string): string {
   const base = fileName.replace(/^.*[\\/]/, '').replace(/[\u0000-\u001f\u007f]/g, '').trim();

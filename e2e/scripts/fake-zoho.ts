@@ -13,6 +13,8 @@ interface Attachment {
   attachmentId: string;
   attachmentName: string;
   body: Buffer;
+  /** For a picture that stands in the text: what the text calls it by. */
+  cid?: string;
 }
 interface Message {
   messageId: string;
@@ -125,10 +127,13 @@ const server = http.createServer(async (req, res) => {
       return send(200, { address: signingInTo.address });
     }
     if (path === '/__test/receive' && req.method === 'POST') {
-      const input = JSON.parse((await readBody(req)).toString()) as { to?: string; from: string; fromName?: string; subject: string; html: string; inReplyToSubject?: string; replyTo?: string; attachments?: { name: string; base64: string }[] };
+      const input = JSON.parse((await readBody(req)).toString()) as { to?: string; from: string; fromName?: string; subject: string; html: string; inReplyToSubject?: string; replyTo?: string; attachments?: { name: string; base64: string; cid?: string }[] };
       const box = MAILBOXES.find((b) => b.address === input.to) ?? MAILBOXES[0]!;
       const answered = input.inReplyToSubject ? messages.find((m) => m.account === box.account && m.subject === input.inReplyToSubject) : undefined;
       const id = nextId();
+      const files = input.attachments ?? [];
+      // Where the letter says "cid:…", the mailbox gives an address of its own.
+      const html = files.reduce((text, f) => (f.cid ? text.replaceAll(`cid:${f.cid}`, `/mail/ImageDisplay?na=${box.account}&amp;nmsgId=${id}&amp;f=${encodeURIComponent(f.name)}&amp;mode=inline&amp;cid=${encodeURIComponent(f.cid)}&amp;`) : text), input.html);
       messages.push({
         messageId: id,
         account: box.account,
@@ -140,11 +145,11 @@ const server = http.createServer(async (req, res) => {
         to: [box.address],
         cc: [],
         time: Date.now(),
-        html: input.html,
+        html,
         messageIdHeader: `customer-${id}@mail.example`,
         inReplyTo: answered?.messageIdHeader ?? null,
         replyTo: input.replyTo,
-        attachments: (input.attachments ?? []).map((a, i) => ({ attachmentId: `${++seq}${i}`, attachmentName: a.name, body: Buffer.from(a.base64, 'base64') })),
+        attachments: files.map((a, i) => ({ attachmentId: `${++seq}${i}`, attachmentName: a.name, body: Buffer.from(a.base64, 'base64'), cid: a.cid })),
       });
       return send(200, { messageId: id });
     }
@@ -194,7 +199,8 @@ const server = http.createServer(async (req, res) => {
           ccAddress: encode(m.cc),
           receivedTime: String(m.time),
           sentDateInGMT: String(Math.floor(m.time / 1000) * 1000 - SYDNEY_OFFSET_MS),
-          hasAttachment: m.attachments.length ? '1' : '0',
+          hasAttachment: m.attachments.some((a) => !a.cid) ? '1' : '0',
+          hasInline: String(m.attachments.some((a) => a.cid)),
         })),
       );
     }
@@ -230,14 +236,19 @@ const server = http.createServer(async (req, res) => {
       sent.push({ from: body.fromAddress, to: body.toAddress.split(','), cc: body.ccAddress ? body.ccAddress.split(',') : [], subject: body.subject, content: body.content, attachments: files.map((f) => f.name), replyTo: original?.messageId ?? null });
       return ok({ messageId: id, mailId: `<crm-${id}@mail.example>`, subject: body.subject });
     }
-    const one = new RegExp(`^${base}/folders/(\\d+)/messages/(\\d+)/(content|header|attachmentinfo|attachments/(\\d+))$`).exec(path);
+    const one = new RegExp(`^${base}/folders/(\\d+)/messages/(\\d+)/(content|header|attachmentinfo|inline|attachments/(\\d+))$`).exec(path);
     if (one) {
       const message = held.find((m) => m.messageId === one[2] && m.folderId === one[1]);
       if (!message) return send(404, { status: { code: 404 }, data: { errorCode: 'EXTRA_KEY_FOUND_IN_JSON' } });
       if (one[3] === 'content') return ok({ messageId: message.messageId, content: message.html });
       if (one[3] === 'header') return ok({ headerContent: { 'Message-Id': [`<${message.messageIdHeader}>`], ...(message.inReplyTo ? { 'In-Reply-To': [`<${message.inReplyTo}>`], References: [`<${message.inReplyTo}>`] } : {}), ...(message.replyTo ? { 'Reply-To': [message.replyTo] } : {}) } });
-      if (one[3] === 'attachmentinfo') return ok({ attachments: message.attachments.map((a) => ({ attachmentId: a.attachmentId, attachmentName: a.attachmentName, attachmentSize: a.body.length })), messageId: message.messageId });
-      const attachment = message.attachments.find((a) => a.attachmentId === one[4]);
+      if (one[3] === 'attachmentinfo') {
+        const info = (a: Attachment) => ({ attachmentId: a.attachmentId, attachmentName: a.attachmentName, attachmentSize: a.body.length });
+        // The pictures in the text are not mentioned unless they are asked for.
+        const inline = url.searchParams.get('includeInline') === 'true' ? { inline: message.attachments.filter((a) => a.cid).map((a) => ({ ...info(a), cid: a.cid })) } : {};
+        return ok({ attachments: message.attachments.filter((a) => !a.cid).map(info), ...inline, messageId: message.messageId });
+      }
+      const attachment = message.attachments.find((a) => (one[3] === 'inline' ? !!a.cid && a.cid === url.searchParams.get('contentId') : a.attachmentId === one[4]));
       if (!attachment) return send(404, { status: { code: 404 } });
       res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': attachment.body.length });
       return res.end(attachment.body);
