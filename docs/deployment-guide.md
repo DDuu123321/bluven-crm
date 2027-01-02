@@ -1,6 +1,6 @@
 # Bluven CRM 部署与上线指南
 
-版本：v1.26
+版本：v1.27
 日期：2027-01-02
 读者：负责安装、上线和日常维护系统的人
 
@@ -229,7 +229,7 @@ GEMINI_API_KEY=
 7. 试一次上传，确认文件确实存进了磁盘。第一个管理员只有 Admin 和 Manager 两个角色，而线索要派给带 Sales 角色的账号、由它开工之后才能上传文件，所以先给自己加上 Sales：
    1. Administration → Users，在自己那一行点 Edit，勾上 Sales，点 Save。
    2. 点左侧菜单最上面的 New lead，填名字和电话，最下面的 Salesperson 选自己，点 Save lead。
-   3. 打开的线索页上有一栏 Open this job：Lead source 随便选一项，点 Open job。
+   3. 打开的线索页上有一栏 Open this job：手动新建的线索要自己选 Lead source，随便选一项，点 Open job。
    4. 点 Documents，在任意一栏点 Add files 传一张 JPG 或 PNG 照片，确认能看到缩略图。iPhone 默认拍的 HEIC 照片能存进去，但没有缩略图，这一步不要用它。
    5. 回到 Railway，在这次部署右边的 ⋮ 菜单里点 **Redeploy**，等它重新起来，回来看照片还在不在。在，说明文件确实存进了磁盘。不在的话，回 2.3 看磁盘是不是挂在 `/data`。
 
@@ -421,7 +421,7 @@ Usage 页的 **Set Usage Limits** 可以设两种上限，要工作区的管理�
 - **旧的东西不会自己回来。** 清空之前的邮件不再读进来，重新录入同一位客户也一样；网站上取过的询价不再取；清空之前的 Pylon 事件不再处理。清空之后到的照常进来。
 - 清空那一刻已经到了邮箱、CRM 还没读到的信，也算清空之前的，不会进来。所以挑没有客户在联系的时候做。
 - **邮箱、Pylon 和网站后台里的东西都不动。** 清空只动 CRM 自己的数据库和磁盘。旧的测试项目还在 Pylon 里，不想看到的到 Pylon 里删。
-- **编号接着往下走。** 订单号、发票号和售后单号不从头开始，只有到了新的一年才从 00001 数起。CRM 靠订单号认 Pylon 里的项目，旧项目上写着旧号，重新用会认错。
+- **编号接着往下走。** 订单号、发票号和售后单号不从头开始；发票号和售后单号到了新的一年才从 00001 数起。CRM 靠订单号认 Pylon 里的项目，同一位客户的旧项目上写着旧号，重新用会认错。清空之后想从公司真实的编号接着编，由财务在 Order numbers 页填各州的下一个编号。
 - 这和在 Railway 上清空（Wipe）两块磁盘不是一回事。Wipe 之后账号、已连接的邮箱、公司资料、定价和模板都没有了，磁盘的备份也一起删掉，要像第一次部署那样重新来过。
 
 ---
@@ -488,7 +488,11 @@ CRM 用的是哪个地址，从外面看不到，要在 CRM 的 Administration �
 
 2. **确认网站线索已接通。** Administration → Intake channels，见第 4 节。
 
-   **补全线索来源。** Administration → Lead sources（经理也能改）。这是销售开工时必选的"客户从哪里来"，合作方按它结算。默认七项：Bluven website、Partner、Purchased lead、Referral from a customer、Advertising、Called or walked in、Other / not known。可以把每家合作方单独列一项，也可以只留一个 Partner、让销售在旁边的备注里写是哪家。
+   **补全线索来源。** Administration → Lead sources（经理也能改）。这是每张订单上的"客户从哪里来"，合作方按它结算。默认七项：Bluven website、Partner、Purchased lead、Referral from a customer、Advertising、Called or walked in、Other / not known。可以把每家合作方单独列一项，也可以只留一个 Partner、让销售在旁边的备注里写是哪家。
+
+   同一页下面的 **Filled in by itself** 定哪条渠道自动填哪个来源。默认网站来的填 Bluven website，合作方在网站上录入的填 Partner，手动录入和表格导入的由销售开工时选。公司以后改了做法，自己在这里改就行。
+
+   **接上公司的订单编号。** 订单编号是州加四位数字，每个州各自往下数，从 0001 开始。公司已经编到 WA-0043 的，由财务在左边菜单的 Order numbers 里把 WA 的下一个编号填成 44，各州都看一遍。试用期间的订单如果还是 BLV 开头的旧编号，填好之后在同一页按一下统一换掉。
 
 3. **检查交接清单。** Administration → Handoff checklist。默认必填：电费账单、安装位置照片、电表箱照片。地址完整、客户接受的方案、定金付款凭证这三项是内置的，始终必填；签字合同不是必填。可以按需要增减资料类型。
 

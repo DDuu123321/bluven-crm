@@ -1,7 +1,7 @@
 # Bluven 网站 → CRM 线索对接说明
 
-版本：v2.6
-日期：2026-12-25
+版本：v2.7
+日期：2027-01-02
 读者：维护 Bluven 网站（仓库 `Website-Restructuring`）的人
 配套文档：`docs/sales-crm-design.md` 第 5 节和 11.9，`docs/deployment-guide.md` 第 4 节和 7.6
 
@@ -258,8 +258,8 @@ HTTP 200 表示这一批已处理完毕，不代表每条都已接收，请逐�
   "duplicates": 0,
   "failed": 1,
   "results": [
-    { "index": 0, "ok": true,  "status": "created",          "id": "ord_01JCK8Q0V9X3M2N4P5R6S7T8U9", "orderNo": "BLV-2026-00124" },
-    { "index": 1, "ok": true,  "status": "already_received", "id": "ord_01JCK7ZZ1A2B3C4D5E6F7G8H9J", "orderNo": "BLV-2026-00098" },
+    { "index": 0, "ok": true,  "status": "created",          "id": "ord_01JCK8Q0V9X3M2N4P5R6S7T8U9", "orderNo": "NSW-0124" },
+    { "index": 1, "ok": true,  "status": "already_received", "id": "ord_01JCK7ZZ1A2B3C4D5E6F7G8H9J", "orderNo": "WA-0098" },
     { "index": 2, "ok": false, "error": "state: must be one of NSW, VIC, QLD, SA, WA, TAS, ACT, NT" }
   ]
 }
@@ -273,7 +273,7 @@ HTTP 200 表示这一批已处理完毕，不代表每条都已接收，请逐�
 | `results[].ok` | `true` 已处理，`false` 被拒绝 |
 | `results[].status` | 见下表 |
 | `results[].id` | CRM 中该订单的唯一标识。建议 Bluven 保存，便于日后对账 |
-| `results[].orderNo` | CRM 订单号，形如 `BLV-2026-00124`，销售和经理在界面上看到的就是它，便于人工查找 |
+| `results[].orderNo` | CRM 订单号，州在前、后面四位数字，形如 `NSW-0124`，还不知道在哪个州的以 `AU` 开头。销售和经理在界面上看到的就是它，便于人工查找。之后可能会变（补了地址、财务改了编号），对账请用 `id`；用原来的编号在 CRM 里照样搜得到 |
 | `results[].error` | 被拒绝的原因，形如 `"<字段名>: <原因>"`，英文 |
 
 `status` 取值：

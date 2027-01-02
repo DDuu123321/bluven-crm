@@ -174,6 +174,13 @@ spending alert.
     first. A model is chosen by typing, and the catalogue, the stock and the count were laid out
     anew for that many. Whether the live server can reach the regulator's site is to be seen after
     the release; the files can be handed over by hand.
+  - *Lead source and order numbers.* A lead from the website has its lead source filled in, and so
+    has one a partner enters there; for leads typed in or imported the salesperson still chooses.
+    The managers keep the rule on the page of lead sources. An order is numbered by the state of
+    the site, `WA-0043`, each state counting on its own. Finance have a page to say with which
+    number a state goes on, to change one, and to replace the numbers of the kind there was before;
+    an order is still found by every number it had. A project in Pylon that carries the number of
+    an order but belongs to another customer is not taken for that order's.
 - **Deployed on Railway on 20 December:** in a project of its own, on the Hobby plan, in Southeast
   Asia, from the `main` branch. On the temporary address: the four start-up markers, the first
   admin, sign-in and password change, the audit log with the right visitor address, a lead, uploads
@@ -341,8 +348,14 @@ Things worth knowing before changing the code:
   correcting the customer's details does not.
 - **Two things are called a source.** `LeadSource` is the channel a lead arrived through (the
   website, a file, by hand): "intake channel" in the interface. `LeadOrigin` is where the customer
-  came from, chosen by the salesperson when opening the job: "lead source" in the interface, and
-  what partners are paid by.
+  came from: "lead source" in the interface, and what partners are paid by. Which channel fills it
+  in by itself is a rule the company keeps (`packages/core/src/services/origins.ts`); where there is
+  none, the salesperson chooses it when opening the job.
+- **The number of an order can change.** It begins with the state of the site and counts up within
+  it (`WA-0043`), follows the address while the order is with sales, and can be changed by finance
+  (`packages/core/src/services/order-numbers.ts`). What an order was called before stays in
+  `FormerOrderNo`. Look an order up by a number with `findByOrderNo` or `withOrderNo`, never with
+  `orderNo` alone, and keep its id, not its number.
 - **A picture in the text of a letter is a file of that letter.** `packages/integrations/src/mail/pictures.ts`
   finds out which of them came with the letter and which file stands where; what is worth keeping is
   decided in `packages/core/src/domain/email.ts` (`picturesIn`, `pictureWorth`). A letter never waits
