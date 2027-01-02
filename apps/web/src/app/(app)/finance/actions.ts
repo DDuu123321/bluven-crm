@@ -1,7 +1,7 @@
 'use server';
 
 import { refresh } from 'next/cache';
-import { ValidationError, addJobCost, makeInvoice, removeJobCost, sendInvoice, setRefundStatus, updateJobCost, voidInvoice } from '@bluven/core';
+import { ORDER_NO_PREFIXES, ValidationError, addJobCost, makeInvoice, removeJobCost, renumberOldOrders, sendInvoice, setNextOrderNos, setOrderNo, setRefundStatus, updateJobCost, voidInvoice } from '@bluven/core';
 import { INVALID_REQUEST, runAction, validArgs } from '@/lib/action';
 import type { ActionResult } from '@/lib/action-types';
 import { dateOnly, money, str } from '@/lib/form';
@@ -42,6 +42,34 @@ export async function noRefundDueAction(orderId: string): Promise<ActionResult> 
   return runAction(async (ctx) => {
     await setRefundStatus(ctx, { orderId, refundStatus: 'NOT_REQUIRED' });
     return { message: 'Taken off the list: no refund is due.' };
+  });
+}
+
+// ---- the numbers of the orders
+
+/** Gives an order another number, or one it had before again. */
+export async function orderNumberAction(orderId: string, formData: FormData): Promise<ActionResult> {
+  if (!validArgs(orderId, formData)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    const { orderNo } = await setOrderNo(ctx, { orderId, orderNo: str(formData, 'orderNo') });
+    return { message: `The order has the number ${orderNo}.` };
+  });
+}
+
+/** Says with which number each state goes on. */
+export async function nextOrderNumbersAction(formData: FormData): Promise<ActionResult> {
+  if (!validArgs(formData)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await setNextOrderNos(ctx, Object.fromEntries(ORDER_NO_PREFIXES.filter((prefix) => formData.has(`next.${prefix}`)).map((prefix) => [prefix, str(formData, `next.${prefix}`)])));
+    return { message: 'Saved. New orders go on with these numbers.' };
+  });
+}
+
+/** Gives every order that still has a number of the old kind the next one of its state. */
+export async function renumberOldOrdersAction(): Promise<ActionResult> {
+  return runAction(async (ctx) => {
+    const n = await renumberOldOrders(ctx);
+    return { message: n === 1 ? '1 order has a new number.' : `${n} orders have a new number.` };
   });
 }
 

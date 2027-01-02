@@ -51,6 +51,7 @@ export type Capability =
   | 'finance.deposits'
   | 'finance.costs' // enters what a job costs beyond its goods
   | 'finance.invoices' // makes, sends and voids the invoices
+  | 'finance.numbers' // gives an order another number, and says with which number a state goes on
   | 'ops.handoffs'
   | 'customers.view' // the list of customers, as far as their orders are the person's to see
   | 'support.work' // after-sales: every request that comes in, and the customers behind them
@@ -76,6 +77,7 @@ export function can(u: Principal, capability: Capability): boolean {
     case 'finance.deposits':
     case 'finance.costs':
     case 'finance.invoices':
+    case 'finance.numbers':
       return hasRole(u, 'FINANCE');
     case 'ops.handoffs':
       return hasRole(u, 'OPS');

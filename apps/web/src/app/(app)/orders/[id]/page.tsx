@@ -28,6 +28,7 @@ import {
   isOrderStaff,
   isSalesEditableStage,
   isWithOperations,
+  knownOrigins,
   lastFollowUp,
   listSalespeople,
   orderNews,
@@ -40,12 +41,14 @@ import { rich, t } from '#i18n';
 import { ClaimLead } from '@/components/claim-lead';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, MENU_ITEM, MENU_ITEM_DANGER, Modal, MoreMenu, SubmitButton } from '@/components/client';
 import { NewsAlert } from '@/components/customer-news';
+import { formerNumberFacts } from '@/components/order-number';
 import { OrderPricing } from '@/components/order-pricing';
 import { CustomerPageWindow } from '@/components/outside-pages';
 import { ProgressLinesCard } from '@/components/job-lines';
+import { LeadSourceFields } from '@/components/lead-source-fields';
 import { orderRelatedLinks } from '@/components/related';
 import { MilestoneLine, StatusChip } from '@/components/status';
-import { Alert, Badge, Card, EmptyState, Input, Label, LinkButton, RecordHeader, Select, Tabs, Textarea } from '@/components/ui';
+import { Alert, Badge, Card, EmptyState, Input, Label, LinkButton, RecordHeader, Select, Tabs, Textarea, cx } from '@/components/ui';
 import { fmtDate, fmtDateTime, formatDateOnly, inputDate, sentenceGap } from '@/lib/fmt';
 import { one, withParams } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
@@ -112,7 +115,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
   // The customer has a page of their own from the day the order goes to operations.
   const sharesPage = staff && !!order.firstPushedAt && order.sideState !== 'CANCELLED';
 
-  const [settings, progress, tasks, last, newest, related, news, salespeople, lostReasons, origins, lastReturn, folder, customerPage] = await Promise.all([
+  const [settings, progress, tasks, last, newest, related, news, salespeople, lostReasons, origins, originOf, lastReturn, folder, customerPage] = await Promise.all([
     getSettings(ctx.db),
     getOrderProgress(ctx, order.id),
     getOrderTasks(ctx, order.id),
@@ -124,7 +127,8 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
     orderNews(ctx, [order.id]).then((found) => found.get(order.id)),
     manager ? listSalespeople(ctx.db) : Promise.resolve([]),
     staff ? ctx.db.lostReason.findMany({ where: { isActive: true }, orderBy: { sortOrder: 'asc' } }) : Promise.resolve([]),
-    staff ? ctx.db.leadOrigin.findMany({ where: { isActive: true }, orderBy: { sortOrder: 'asc' } }) : Promise.resolve([]),
+    staff ? ctx.db.leadOrigin.findMany({ where: { isActive: true }, orderBy: { sortOrder: 'asc' }, select: { id: true, label: true } }) : Promise.resolve([]),
+    knownOrigins(ctx.db),
     order.stage === 'RETURNED' ? ctx.db.handoffPackage.findFirst({ where: { orderId: order.id, decision: 'RETURNED' }, orderBy: { version: 'desc' }, include: { decidedBy: { select: { name: true } } } }) : Promise.resolve(null),
     // With the deposit paid, all that is left is to push: the card says what operations would miss.
     order.stage === 'DEPOSIT_PAID' ? getHandoffChecklist(ctx.db, order.id) : Promise.resolve(null),
@@ -143,8 +147,12 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
   const openStep = staff && !opened && Boolean(order.ownerId) && order.sideState === 'NONE';
   const nextStep = staff && opened && order.sideState === 'NONE' && isSalesEditableStage(order.stage) && order.stage !== 'RETURNED' && order.stage !== 'NEW';
   const balanceStep = order.stage === 'INSTALLED' && order.sideState === 'NONE' && progress.job !== null && balanceIsWithSales(progress.job);
+  const origin = originOf(order);
+  const originNote = origin && (origin.note || (origin.asksWho && t('which one is not written down')));
+  // While the card below asks to open the job, the lead source is corrected there: one place at a time.
+  const correctable = editable && !openStep && (opened || !!origin);
   // Whether anything stands behind "More": giving the order to somebody else, where the customer came from, and the ways an order is set aside.
-  const rare = (manager && !!order.ownerId) || (opened && editable) || canHold(stateInput).ok || canMarkLost(stateInput).ok || (canCancel(stateInput).ok && (!withOps || manager));
+  const rare = (manager && !!order.ownerId) || correctable || canHold(stateInput).ok || canMarkLost(stateInput).ok || (canCancel(stateInput).ok && (!withOps || manager));
 
   return (
     <>
@@ -156,7 +164,8 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
         facts={[
           { icon: <MapPin />, label: t('Address'), text: formatAddress(order.property) || t('No address yet') },
           { icon: <UserRound />, label: t('Salesperson'), named: !!order.owner, text: order.owner ? t('Salesperson: {name}', { name: order.owner.name }) : t('Unassigned') },
-          { icon: <Megaphone />, label: t('Lead source'), named: true, text: t('Lead source: {source}', { source: order.leadOrigin ? `${t(order.leadOrigin.label)}${order.leadOriginNote ? ` (${order.leadOriginNote})` : ''}` : opened ? t('not recorded') : t('asked for when the job is opened') }) },
+          { icon: <Megaphone />, label: t('Lead source'), named: true, text: t('Lead source: {source}', { source: origin ? `${t(origin.label)}${originNote ? ` (${originNote})` : ''}` : opened ? t('not recorded') : t('asked for when the job is opened') }) },
+          ...formerNumberFacts(order.formerNos),
         ]}
         related={related}
         actions={
@@ -191,7 +200,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
                   </ActionForm>
                 </Modal>
               )}
-              {claimable && <ClaimLead id={order.id} name={fullName(order.customer)} opened={opened} origins={origins} variant="secondary" size="md" />}
+              {claimable && <ClaimLead id={order.id} name={fullName(order.customer)} opened={opened} known={origin} origins={origins} variant="secondary" size="md" />}
               {order.sideState === 'ON_HOLD' && <ActionButton action={resumeAction.bind(null, order.id)}>{t('Take off hold')}</ActionButton>}
               {order.sideState === 'LOST' && staff && (
                 <ActionButton saysOnPage action={restoreLostAction.bind(null, order.id)}>
@@ -241,12 +250,12 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
                       </ActionForm>
                     </Modal>
                   )}
-                  {opened && editable && (
-                    <Modal trigger={order.leadOrigin ? t('Lead source') : t('Record the lead source')} title={t('Where this customer came from')} description={t('Partners are paid by this. Correct it when it turns out to be wrong.')} triggerClassName={MENU_ITEM}>
+                  {correctable && (
+                    <Modal trigger={origin ? t('Lead source') : t('Record the lead source')} title={t('Where this customer came from')} description={t('Partners are paid by this. Correct it when it turns out to be wrong.')} triggerClassName={MENU_ITEM}>
                       <ActionForm action={leadOriginAction.bind(null, order.id)} className="space-y-4">
                         <div>
                           <Label htmlFor="origin-id">{t('Lead source')}</Label>
-                          <Select id="origin-id" name="leadOriginId" required defaultValue={origins.some((o) => o.id === order.leadOriginId) ? (order.leadOriginId ?? '') : ''}>
+                          <Select id="origin-id" name="leadOriginId" required defaultValue={origins.some((o) => o.id === origin?.id) ? origin?.id : ''}>
                             <option value="" disabled>
                               {t('Choose where the customer came from')}
                             </option>
@@ -328,30 +337,16 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
             <NextStep>
               <h2 className="text-sm font-semibold text-slate-900">{t('Open this job')}</h2>
               <p className="mt-0.5 max-w-3xl text-sm text-slate-600">
-                {order.ownerId === user.id ? t('Until it is opened this is only a lead: nothing can be recorded on it. Opening it makes it your job, and asks where the customer came from. Partners are paid by that, so choose with care.') : t('Until it is opened this is only a lead: nothing can be recorded on it. Opening it makes it {name}’s job, and asks where the customer came from. Partners are paid by that, so choose with care.', { name: order.owner?.name ?? t('the salesperson') })}
+                {origin
+                  ? order.ownerId === user.id
+                    ? t('Until it is opened this is only a lead: nothing can be recorded on it. Opening it makes it your job.')
+                    : t('Until it is opened this is only a lead: nothing can be recorded on it. Opening it makes it {name}’s job.', { name: order.owner?.name ?? t('the salesperson') })
+                  : order.ownerId === user.id
+                    ? t('Until it is opened this is only a lead: nothing can be recorded on it. Opening it makes it your job, and asks where the customer came from. Partners are paid by that, so choose with care.')
+                    : t('Until it is opened this is only a lead: nothing can be recorded on it. Opening it makes it {name}’s job, and asks where the customer came from. Partners are paid by that, so choose with care.', { name: order.owner?.name ?? t('the salesperson') })}
               </p>
-              <ActionForm action={openJobAction.bind(null, order.id)} className="mt-3 flex flex-wrap items-end gap-3">
-                <div>
-                  <Label htmlFor="open-origin">{t('Lead source')}</Label>
-                  <Select id="open-origin" name="leadOriginId" required defaultValue="" className="min-w-56">
-                    <option value="" disabled>
-                      {t('Choose where the customer came from')}
-                    </option>
-                    {origins.map((o) => (
-                      <option key={o.id} value={o.id}>
-                        {t(o.label)}
-                      </option>
-                    ))}
-                  </Select>
-                  <FieldError name="leadOriginId" />
-                </div>
-                <div className="min-w-56 flex-1">
-                  <Label htmlFor="open-note" optional>
-                    {t('Who exactly')}
-                  </Label>
-                  <Input id="open-note" name="leadOriginNote" maxLength={200} placeholder={t('The partner, or the person who referred them')} />
-                  <FieldError name="leadOriginNote" />
-                </div>
+              <ActionForm action={openJobAction.bind(null, order.id)} className={cx('mt-3 flex flex-wrap gap-3', origin ? 'items-center' : 'items-end')}>
+                <LeadSourceFields id="open" origins={origins.map((o) => ({ id: o.id, label: t(o.label) }))} known={origin && { ...origin, label: t(origin.label) }} inRow />
                 <SubmitButton>{t('Open job')}</SubmitButton>
                 <FormMessage className="basis-full" />
               </ActionForm>

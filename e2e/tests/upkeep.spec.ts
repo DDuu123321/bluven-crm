@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { E2E } from '../env';
-import { messageText, openTab, runScript, sentByCrm, shot, signIn, state, storyLine, writeMessage } from './helpers';
+import { correctLeadSource, messageText, openTab, runScript, sentByCrm, shot, signIn, state, storyLine, writeMessage } from './helpers';
 
 // What keeps the CRM in order over time: ready-made e-mail texts, everybody's and a person's own,
 // notifications by kind and the daily summary, the report with its export, and what happens to documents when their time is up.
@@ -54,7 +54,7 @@ test('a manager adds an e-mail template and a salesperson writes from it', async
   await page.waitForURL(/\/orders\/ord_/);
   orderUrl = page.url().split('?')[0]!;
   // Writing to the customer is work on the job, so the job is opened first.
-  await page.getByLabel('Lead source').selectOption({ label: 'Referral from a customer' });
+  await correctLeadSource(page, 'Referral from a customer');
   await page.getByRole('button', { name: 'Open job' }).click();
   await expect(page.locator('h1')).toContainText('Qualifying');
   await page.goto(`${orderUrl}?tab=email`);

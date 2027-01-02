@@ -35,9 +35,9 @@ describe('demo data', () => {
     expect(at('COMPLETED')).toBe(2);
     expect(at('PROPOSAL_SENT', 'LOST')).toBe(1);
     expect(at('FOLLOW_UP', 'ON_HOLD')).toBe(1);
-    // Every job that was opened says where its customer came from.
+    // Every one of them says where its customer came from, those that are still to be opened as well: they came through the website.
     expect(orders.filter((o) => o.openedAt)).toHaveLength(23);
-    expect(orders.every((o) => !o.openedAt === !o.leadOriginId)).toBe(true);
+    expect(orders.filter((o) => !o.leadOriginId)).toEqual([]);
 
     // Following up is shown from several sides: to be rung again today, two versions in the making, the third time today, and a yes that waits for the deposit.
     const sales = await db.order.findMany({ where: { stage: { in: ['FOLLOW_UP', 'DESIGN', 'PROPOSAL_SENT'] }, sideState: 'NONE' }, orderBy: { orderNo: 'asc' }, select: { id: true, customer: { select: { lastName: true } } } });

@@ -143,7 +143,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
         <Card className="xl:col-span-2">
           <CardHeader
             title={t('By lead source')}
-            description={t('Where customers came from, as the salesperson recorded it when opening the job. Partners are paid by this. Each column counts by its own date: jobs opened, deposits paid and jobs completed in the period.')}
+            description={t('Where customers came from, as it is recorded on the order. Partners are paid by this. Each column counts by its own date: jobs opened, deposits paid and jobs completed in the period.')}
           />
           {d.byOrigin.length === 0 ? (
             <EmptyState title={t('Nothing in this period')} />

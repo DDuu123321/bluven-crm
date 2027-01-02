@@ -70,8 +70,8 @@ describe('taking a lead from the pool', () => {
     expect(await db.activity.count({ where: { orderId, summary: { startsWith: 'Claimed by' } } })).toBe(1);
   });
 
-  it('asks where the customer came from, and without it the lead stays where it is', async () => {
-    const { orderId } = await orderAt(w, 'NEW');
+  it('asks where a customer from a file came from, and without it the lead stays where it is', async () => {
+    const orderId = (await ingestLeads(as(w.manager, w.clock), [lead()], { sourceId: (await source('csv-import')).id, requireExternalId: true })).results[0]!.id!;
     await expect(claimLead(as(w.sam, w.clock), { orderId, leadOriginId: '' })).rejects.toMatchObject({ fieldErrors: { leadOriginId: expect.any(String) } });
     expect(await order(orderId)).toMatchObject({ ownerId: null, openedAt: null, stage: 'NEW' });
     expect(await listed(w.sam)).toEqual([orderId]);

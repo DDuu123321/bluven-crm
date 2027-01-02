@@ -85,12 +85,12 @@ describe('what the CRM wrote down in English', () => {
 
   it('is told line by line and sentence by sentence when it is put together from several', () => {
     expect(zh.retell('Choose a file. Nothing in the list.')).toBe('请选择文件。清单是空的。');
-    expect(zh.retell('BLV-2026-00001: job opened\nInstallation date: 9 Nov 2026')).toBe('BLV-2026-00001：开工\n安装日期：2026年11月9日');
+    expect(zh.retell('NSW-0001: job opened\nInstallation date: 9 Nov 2026')).toBe('NSW-0001：开工\n安装日期：2026年11月9日');
     expect(zh.retell('Tile, New')).toBe('瓦、新线索');
   });
 
   it('finds the sentence the audit log goes on with in small letters after the number of the order', () => {
-    expect(zh.retell('BLV-2026-00001: deposit of $900.00 received')).toBe('BLV-2026-00001：收到定金 $900.00');
+    expect(zh.retell('NSW-0001: deposit of $900.00 received')).toBe('NSW-0001：收到定金 $900.00');
   });
 
   it('puts together a label and what follows it, and a label with a remark', () => {
@@ -137,7 +137,7 @@ describe('what the CRM wrote down in English', () => {
   });
 
   it('is found quickly, however long it is', () => {
-    const long = `${'BLV-2026-00001: job and more, '.repeat(2_000)}end`;
+    const long = `${'NSW-0001: job and more, '.repeat(2_000)}end`;
     const start = performance.now();
     zh.retell(long);
     expect(performance.now() - start).toBeLessThan(500);

@@ -1387,7 +1387,7 @@ describe('what the assistant used', () => {
     // 3,000 input tokens at $4 and 600 output tokens at $20 per million.
     expect(usage.total.costUsd).toBeCloseTo(0.024, 6);
     expect(usage.automaticLast24h).toBe(0);
-    expect(usage.recentFailures).toEqual([expect.objectContaining({ kind: 'reply', error: '529 overloaded', orderNo: expect.stringMatching(/^BLV-/), automatic: false })]);
+    expect(usage.recentFailures).toEqual([expect.objectContaining({ kind: 'reply', error: '529 overloaded', orderNo: expect.stringMatching(/^NSW-/), automatic: false })]);
 
     // One person cannot run the bill up by hammering a button: sixty requests an hour, then a pause.
     await db.aiRun.createMany({ data: Array.from({ length: 56 }, (_, i) => ({ id: `air_fill_${i}`, kind: 'reply', userId: w.sam.id, model: 'claude-opus-5-5', status: 'OK' as const, createdAt: w.clock.now() })) });

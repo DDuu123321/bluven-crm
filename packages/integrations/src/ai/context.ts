@@ -239,7 +239,7 @@ export async function buildOrderContext(db: Db, orderId: string): Promise<OrderC
       `Stage: ${state}`,
       line('Salesperson', o.owner?.name ?? 'not assigned yet'),
       `Enquiry received: ${formatDateTime(o.leadCreatedAt, tz)} through ${o.source.name}`,
-      // Chosen from our own list by the salesperson; only the remark next to it is free text.
+      // From our own list; only the remark next to it is free text.
       o.leadOrigin ? `Lead source: ${o.leadOrigin.label}${o.leadOriginNote ? ` (${o.leadOriginNote})` : ''}` : null,
       o.sideState === 'LOST' ? line('Marked as lost because', [o.lostReason?.label, o.lostNote].filter(Boolean).join(': ')) : null,
       o.sideState === 'ON_HOLD' ? `On hold until ${formatDateOnly(o.onHoldUntil)}${o.onHoldNote ? `: ${o.onHoldNote}` : ''}` : null,

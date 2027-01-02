@@ -14,6 +14,7 @@ import {
   resetUserPassword,
   revokePreviousIntakeToken,
   rotateIntakeToken,
+  setOriginRules,
   updateCompanyDetails,
   updateDocumentType,
   updateLeadOrigin,
@@ -129,7 +130,7 @@ export async function revokePreviousTokenAction(sourceId: string): Promise<Actio
   });
 }
 
-// ---- lead sources (where a customer came from; chosen when a job is opened)
+// ---- lead sources (where a customer came from; filled in by itself, or chosen when a job is opened)
 
 export async function createLeadOriginAction(formData: FormData): Promise<ActionResult> {
   if (!validArgs(formData)) return INVALID_REQUEST;
@@ -142,6 +143,16 @@ export async function updateLeadOriginAction(originId: string, formData: FormDat
   if (!validArgs(originId, formData)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
     await updateLeadOrigin(ctx, { originId, label: str(formData, 'label'), isActive: bool(formData, 'isActive'), sortOrder: int(formData, 'sortOrder') ?? NaN });
+  });
+}
+
+/** Which lead source is filled in for which way in. An empty choice leaves it to the salesperson. */
+export async function originRulesAction(formData: FormData): Promise<ActionResult> {
+  if (!validArgs(formData)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    const ways = [...formData.keys()].filter((name) => name.startsWith('rule.'));
+    await setOriginRules(ctx, Object.fromEntries(ways.map((name) => [name.slice('rule.'.length), str(formData, name) || null])));
+    return { message: 'Saved.' };
   });
 }
 

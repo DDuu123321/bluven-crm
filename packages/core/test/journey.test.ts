@@ -98,8 +98,8 @@ describe('the journey from a lead to a closed job', () => {
     await expect(uploadDocument(as(sam, clock), { orderId, typeId: (await docType('other')).id, fileName: 'early.pdf', body: stream(pdf('early')) })).rejects.toMatchObject({ code: 'conflict' });
     await expect(createQuote(as(sam, clock), { orderId, title: 'x', dcWatts: 1, storageWh: null, totalCents: 1, depositCents: null, notes: '' })).rejects.toMatchObject({ code: 'conflict' });
 
-    // ---- opening the job: where the customer came from has to be said, and it is said once
-    await expect(openJob(as(sam, clock), { orderId, leadOriginId: '' })).rejects.toMatchObject({ fieldErrors: { leadOriginId: expect.any(String) } });
+    // ---- opening the job: that they came through the website is known. Sam finds that a partner had sent them, and says so.
+    expect(await db.order.findUniqueOrThrow({ where: { id: orderId }, include: { leadOrigin: true } })).toMatchObject({ openedAt: null, leadOrigin: { key: 'bluven_website' } });
     await expect(openJob(as(alex, clock), { orderId, leadOriginId: await website() })).rejects.toMatchObject({ code: 'not_found' });
     clock.advanceMinutes(30);
     await openJob(as(sam, clock), { orderId, leadOriginId: (await leadOrigin('partner')).id, note: 'Alpha Solar' });
@@ -260,7 +260,7 @@ describe('the journey from a lead to a closed job', () => {
     // Nobody has said that the address is the customer's: the welcome is written, and held back with the reason.
     let notices = await listNotices(db, orderId);
     expect(notices).toHaveLength(1);
-    expect(notices[0]).toMatchObject({ kind: 'WELCOME', status: 'SKIPPED', subject: expect.stringMatching(/^Welcome to Bluven: your order BLV-/), note: expect.stringContaining('jane@example.com') });
+    expect(notices[0]).toMatchObject({ kind: 'WELCOME', status: 'SKIPPED', subject: expect.stringMatching(/^Welcome to Bluven: your order NSW-/), note: expect.stringContaining('jane@example.com') });
     expect(notices[0]!.body).toContain('Hi Jane,');
     expect(notices[0]!.body).toContain('12 Sample St, Parramatta NSW 2150');
     // Operations may confirm it on an order of theirs, and send the e-mail after all.

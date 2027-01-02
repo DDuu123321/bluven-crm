@@ -503,4 +503,12 @@ export const client: Catalogue = {
   'Fee on the quote': '报价单上的费用',
   'The customer asked for it': '客户提出的',
   'We suggested it': '我们提出的',
+  'Choose where the customer came from': '选择客户从哪里来',
+  'Who exactly': '具体是谁',
+  'The partner, or the person who referred them': '合作方名称，或介绍客户来的人',
+  'Partners are paid by this. Correct it when it turns out to be wrong.': '给合作方付款以此为准。发现不对时请更正。',
+  'Lead source': '线索来源',
+  'Change the lead source': '修改线索来源',
+  'Which partner': '哪一家合作方',
+  'The name did not come with the customer. Partners are paid by this, so write it down.': '合作方的名字没有跟着客户一起传过来。给合作方付款以此为准，请填上。',
 };

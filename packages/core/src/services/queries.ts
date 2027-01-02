@@ -19,6 +19,7 @@ import {
   isManager,
   normalizePhone,
   notificationKind,
+  orderViewFor,
   zonedTimeToUtc,
   type IdleThresholds,
   type LeadDetails,
@@ -28,8 +29,10 @@ import {
 import { ForbiddenError, NotFoundError } from '../errors';
 import { claimableWhere, poolWhere } from './assignment';
 import { audit } from './audit';
+import { likeOrderNo } from './order-numbers';
 import { documentsVisibleTo, requireOrderView, timelineVisibleTo } from './orders';
 import { getHandoffChecklist, type Checklist } from './handoff';
+import { ORIGIN_SELECT, knownOrigins, type KnownOrigin } from './origins';
 import { AGREED_PRICE, CURRENT_DOCUMENT, NEXT_SELECT } from './reference';
 import { getSettings } from './settings';
 import { ordersToFollowUp } from './status';
@@ -83,7 +86,7 @@ export interface OrderListFilters {
   /** A user id, or "unassigned". Managers only. */
   owner?: string | null;
   sourceId?: string | null;
-  /** A lead source the salesperson chose, or "none" for orders that have none on record. */
+  /** A lead source, or "none" for orders that have none on record. */
   leadOriginId?: string | null;
   q?: string | null;
   /** Only orders that are idle at this tier or beyond (see idleOrdersWhere). */
@@ -102,15 +105,14 @@ const listSelect = {
   idleLevel: true,
   returnCount: true,
   onHoldUntil: true,
-  openedAt: true,
   leadCreatedAt: true,
   createdAt: true,
   possibleDuplicateOfId: true,
   duplicateDismissedAt: true,
   leadDetails: true,
   owner: { select: { id: true, name: true } },
-  source: { select: { id: true, name: true } },
-  leadOrigin: { select: { id: true, label: true } },
+  ...ORIGIN_SELECT,
+  source: { select: { id: true, name: true, key: true } },
   customer: {
     select: {
       id: true,
@@ -195,7 +197,7 @@ export function searchWhere(q: string, opts: { contact?: boolean } = {}): Prisma
     AND: words.map((word): Prisma.OrderWhereInput => {
       const contains = { contains: word, mode: 'insensitive' as const };
       const or: Prisma.OrderWhereInput[] = [
-        { orderNo: contains },
+        likeOrderNo(word),
         { customer: { firstName: contains } },
         { customer: { lastName: contains } },
         { property: { suburb: contains } },
@@ -203,7 +205,8 @@ export function searchWhere(q: string, opts: { contact?: boolean } = {}): Prisma
       ];
       if (contact) or.push({ customer: { emails: { some: { email: contains } } } }, { property: { addressLine1: contains } });
       const digits = digitsOf(word);
-      if (contact && digits.length >= 3) {
+      // "0043" is the end of an order number. No telephone number here begins like that.
+      if (contact && digits.length >= 3 && !/^00\d\d$/.test(word)) {
         // Match however the number was typed: "0412..." finds "+61412...".
         const normalized = normalizePhone(word).normalized.replace(/^\+/, '');
         or.push({ customer: { phones: { some: { normalized: { contains: digits.replace(/^0/, '') } } } } });
@@ -282,6 +285,8 @@ export interface ClaimableLead {
   leadCreatedAt: Date;
   /** Somebody had opened the job before it came back to the pool: the lead source is on record. */
   opened: boolean;
+  /** Where they came from, as far as it is known already. Null: whoever takes the lead is asked. */
+  origin: KnownOrigin | null;
 }
 
 /** The leads a salesperson can take by themselves, the one that has waited longest first. */
@@ -290,6 +295,7 @@ export async function listClaimableLeads(ctx: Ctx, filters: Pick<OrderListFilter
   if (!can(actor, 'leads.claim')) throw new ForbiddenError();
   const and: Prisma.OrderWhereInput[] = [claimableWhere(actor)];
   if (filters.q) and.push(searchWhere(filters.q, { contact: false }));
+  const originOf = await knownOrigins(ctx.db);
   return page(ctx.db, { AND: and }, filters, [{ leadCreatedAt: 'asc' }, { id: 'asc' }], (rows) =>
     rows.map((o) => {
       const details = o.leadDetails as LeadDetails;
@@ -304,6 +310,7 @@ export async function listClaimableLeads(ctx: Ctx, filters: Pick<OrderListFilter
         source: o.source.name,
         leadCreatedAt: o.leadCreatedAt,
         opened: !!o.openedAt,
+        origin: originOf(o),
       };
     }),
   );
@@ -333,7 +340,7 @@ export async function listSalespeople(db: Db): Promise<{ id: string; name: strin
 const detailInclude = {
   owner: { select: { id: true, name: true, email: true } },
   source: { select: { id: true, name: true, key: true } },
-  leadOrigin: { select: { id: true, label: true } },
+  leadOrigin: { select: { id: true, key: true, label: true } },
   openedBy: { select: { name: true } },
   lostReason: { select: { label: true } },
   customer: {
@@ -343,6 +350,8 @@ const detailInclude = {
     },
   },
   property: true,
+  /** The numbers it had before, the latest first. */
+  formerNos: { orderBy: { until: 'desc' as const }, select: { orderNo: true } },
   possibleDuplicateOf: { select: { id: true, orderNo: true, customer: { select: { firstName: true, lastName: true } }, owner: { select: { name: true } } } },
 } satisfies Prisma.OrderInclude;
 
@@ -736,7 +745,7 @@ export interface Dashboard {
   idleDays: [number, number, number];
   /** By the channel a lead arrived through. */
   bySource: { sourceId: string; name: string; leads: number; opened: number; proposals: number; deposits: number; lost: number; avgDaysToDeposit: number | null }[];
-  /** By where the customer came from, as the salesperson recorded it: what partners are paid by. Deposits and their value count by the day the deposit was paid. */
+  /** By where the customer came from, as it is on record: what partners are paid by. Deposits and their value count by the day the deposit was paid. */
   byOrigin: { originId: string | null; label: string; opened: number; deposits: number; depositValueCents: number; completed: number }[];
   bySalesperson: { userId: string; name: string; open: number; stages: Partial<Record<OrderStage, number>>; depositsInRange: number; avgFirstResponseHours: number | null; idle: number; idleLong: number }[];
   lostReasons: { label: string; count: number }[];
@@ -975,6 +984,74 @@ export async function* iterateReportOrders(ctx: Ctx, range: DashboardRange, page
 }
 
 // ---------------------------------------------------------------------------
+// Order numbers
+// ---------------------------------------------------------------------------
+
+/** An order as finance finds it to give it another number: who it is for and where, and nothing to reach the customer by. */
+export interface OrderNumberRow {
+  id: string;
+  orderNo: string;
+  /** The numbers it had before, the latest first. */
+  former: string[];
+  customerName: string;
+  suburb: string;
+  state: string;
+  stage: OrderStage;
+  sideState: SideState;
+  receivedAt: Date;
+  /** Finance has a page for the order: from the deposit on. */
+  opens: boolean;
+}
+
+/** Every order with its number, the newest first. `begins` narrows the list to the numbers that begin with it. */
+export async function listOrderNumbers(ctx: Ctx, filters: { q?: string | null; begins?: string | null; page?: number; pageSize?: number }): Promise<Paged<OrderNumberRow>> {
+  const actor = user(ctx);
+  if (!can(actor, 'finance.numbers')) throw new ForbiddenError();
+  const where: Prisma.OrderWhereInput = { AND: [searchWhere(filters.q ?? '', { contact: false }), filters.begins ? { orderNo: { startsWith: filters.begins } } : {}] };
+  const total = await ctx.db.order.count({ where });
+  const pageSize = Math.min(Math.max(filters.pageSize ?? 25, 1), 100);
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
+  const page = Math.min(Math.max(filters.page ?? 1, 1), pageCount);
+  const rows = await ctx.db.order.findMany({
+    where,
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    skip: (page - 1) * pageSize,
+    take: pageSize,
+    select: {
+      id: true,
+      orderNo: true,
+      formerNos: detailInclude.formerNos,
+      ownerId: true,
+      stage: true,
+      sideState: true,
+      firstPushedAt: true,
+      createdAt: true,
+      customer: { select: { firstName: true, lastName: true } },
+      property: { select: { suburb: true, state: true } },
+      _count: { select: { deposits: true } },
+    },
+  });
+  return {
+    rows: rows.map((o) => ({
+      id: o.id,
+      orderNo: o.orderNo,
+      former: o.formerNos.map((f) => f.orderNo),
+      customerName: fullName(o.customer),
+      suburb: o.property.suburb,
+      state: o.property.state,
+      stage: o.stage,
+      sideState: o.sideState,
+      receivedAt: o.createdAt,
+      opens: orderViewFor(actor, { ownerId: o.ownerId, stage: o.stage, sideState: o.sideState, firstPushedAt: o.firstPushedAt, hasDepositRecord: o._count.deposits > 0 }) !== null,
+    })),
+    total,
+    page,
+    pageSize,
+    pageCount,
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Audit log
 // ---------------------------------------------------------------------------
 
@@ -1012,7 +1089,7 @@ async function auditScope(ctx: Ctx, filters: AuditFilters): Promise<Prisma.Audit
   if (!can(user(ctx), 'audit.view')) throw new ForbiddenError();
   let orderIds: string[] | null = null;
   if (filters.orderNo?.trim()) {
-    const orders = await ctx.db.order.findMany({ where: { orderNo: { contains: filters.orderNo.trim(), mode: 'insensitive' } }, select: { id: true }, take: 50 });
+    const orders = await ctx.db.order.findMany({ where: likeOrderNo(filters.orderNo), select: { id: true }, take: 50 });
     orderIds = orders.map((o) => o.id);
   }
   return auditWhere(filters, orderIds);

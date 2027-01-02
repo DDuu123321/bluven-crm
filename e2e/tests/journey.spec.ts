@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { E2E } from '../env';
-import { chooseModel, expectSaid, expectStage, file, folder, jobLine, logActivity, openMore, openTab, pdf, png, saveJobLine, shot, signIn, state, timeline, wholeStory } from './helpers';
+import { chooseModel, correctLeadSource, expectSaid, expectStage, file, folder, jobLine, logActivity, openMore, openTab, pdf, png, saveJobLine, shot, signIn, state, timeline, wholeStory } from './helpers';
 
 // One lead, followed from the Bluven website all the way to the closed job: opened by the
 // salesperson, proposal, deposit, pushed to operations, installed, final payment.
@@ -55,7 +55,7 @@ test('the Bluven website forwards a lead over the API', async () => {
   const body = await first.json();
   expect(body).toMatchObject({ received: 2, created: 1, failed: 1 });
   expect(body.results[0]).toMatchObject({ ok: true, status: 'created' });
-  expect(body.results[0].orderNo).toMatch(/^BLV-\d{4}-00001$/);
+  expect(body.results[0].orderNo).toMatch(/^NSW-0001$/);
   expect(body.results[1]).toEqual({ index: 1, ok: false, error: 'state: must be one of NSW, VIC, QLD, SA, WA, TAS, ACT, NT' });
   orderNo = body.results[0].orderNo;
 
@@ -121,9 +121,11 @@ test('the salesperson opens the job and works it up to the deposit', async ({ br
   await expect(page.locator('input[type=file]')).toHaveCount(0);
   await page.goto(orderUrl);
 
-  // ---- opening it asks where the customer came from: New -> Qualifying
-  await page.getByLabel('Lead source').selectOption({ label: 'Partner' });
-  await page.locator('#open-note').fill('Northside Electrical');
+  // ---- it came from the website, so its lead source is there. Here it is wrong, and is corrected: New -> Qualifying
+  await expect(next.getByText('Bluven website', { exact: true })).toBeVisible();
+  await expect(next.getByText('Partners are paid by this. Correct it when it turns out to be wrong.')).toBeVisible();
+  await expect(page.getByLabel('Lead source', { exact: true })).toHaveCount(0);
+  await correctLeadSource(page, 'Partner', 'Northside Electrical');
   await page.getByRole('button', { name: 'Open job' }).click();
   await expectStage(page, 'Qualifying');
   // Under the customer's name: where, whose order it is, and where the customer came from.
@@ -1050,7 +1052,7 @@ test('the manager sees the whole story in the dashboard and the audit log', asyn
   const { context, page } = await signIn(browser, 'manager');
   await expect(page.getByText('New leads', { exact: true })).toBeVisible();
   await expect(page.getByRole('cell', { name: 'Bluven website' })).toBeVisible();
-  // Where the customer came from, as the salesperson said when opening the job: what partners are paid by.
+  // Where the customer came from, as it was corrected when the job was opened: what partners are paid by.
   const bySource = page.locator('section').filter({ has: page.getByRole('heading', { name: 'By lead source' }) });
   await expect(bySource.getByRole('row').filter({ hasText: 'Partner' }).getByRole('cell')).toHaveText(['Partner', '1', '1', '$18,500.00', '1']);
   await shot(page, '13-dashboard');
@@ -1107,7 +1109,7 @@ test('Pylon events are accepted only with a valid signature', async ({ browser }
   expect((await send(body, {})).status).toBe(401);
   expect((await send(body, sign(body, 'the-wrong-secret'))).status).toBe(401);
   // A signature for one body does not cover another.
-  expect((await send(body.replace(orderNo, 'BLV-0000-00000'), sign(body, E2E.pylonWebhookSecret))).status).toBe(401);
+  expect((await send(body.replace(orderNo, 'NSW-9999'), sign(body, E2E.pylonWebhookSecret))).status).toBe(401);
 
   // Too large is refused before anything else is looked at.
   expect((await send('x'.repeat(1024 * 1024 + 1), sign('x', E2E.pylonWebhookSecret))).status).toBe(413);

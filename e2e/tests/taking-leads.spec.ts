@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { E2E } from '../env';
-import { openTab, readMailboxes, shot, signIn, state, storyLine, wholeStory } from './helpers';
+import { correctLeadSource, openMore, openTab, readMailboxes, shot, signIn, state, storyLine, wholeStory } from './helpers';
 
 // Leads nobody has yet: salespeople take them by themselves, managers still hand them out, and
 // whoever does both can do either.
@@ -40,16 +40,15 @@ test('a salesperson takes a lead by opening the job, and of two the first one ge
   const sam = await signIn(browser, 'sam');
   await pool(sam.page).click();
   await row(sam.page, 'Tessa Taken').getByRole('button', { name: 'Open job' }).click();
-  await sam.page.getByRole('dialog').getByLabel('Lead source').selectOption({ label: 'Bluven website' });
+  // The website brought the customer, so there is nothing to choose.
+  await expect(sam.page.getByRole('dialog').getByText('Bluven website', { exact: true })).toBeVisible();
+  await expect(sam.page.getByRole('dialog').getByRole('combobox')).toHaveCount(0);
 
-  // Alex is faster. The lead source is asked for as always.
+  // Alex is faster, and knows better where the customer came from.
   await row(alex.page, 'Tessa Taken').getByRole('button', { name: 'Open job' }).click();
   const dialog = alex.page.getByRole('dialog');
   await expect(dialog.getByRole('heading', { name: 'Open the job of Tessa Taken' })).toBeVisible();
-  await dialog.getByRole('button', { name: 'Open job' }).click();
-  await expect(dialog.getByText('Choose where this customer came from.')).toBeVisible();
-  await dialog.getByLabel('Lead source').selectOption({ label: 'Referral from a customer' });
-  await dialog.getByLabel(/Who exactly/).fill('Jane Smith');
+  await correctLeadSource(dialog, 'Referral from a customer', 'Jane Smith');
   await shot(alex.page, '49-take-a-lead');
   await dialog.getByRole('button', { name: 'Open job' }).click();
   await alex.page.waitForURL(/\/orders\/ord_/);
@@ -114,9 +113,7 @@ test('whoever manages and sells hands leads out and takes them, from the list an
   await expect(page.getByText('Assign it to a salesperson, or open the job and it is yours.', { exact: false })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Assign', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Open job' }).click();
-  const dialog = page.getByRole('dialog');
-  await dialog.getByLabel('Lead source').selectOption({ label: 'Bluven website' });
-  await dialog.getByRole('button', { name: 'Open job' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Open job' }).click();
   await expect(page.locator('h1')).toContainText('Qualifying');
   await expect(page.getByText('Salesperson: Olive Owner', { exact: false })).toBeVisible();
   await pool(page).click();
@@ -145,7 +142,6 @@ test('whoever left the website’s chat only an e-mail address comes in by e-mai
   expect(await page.content()).not.toContain('nora@home.example');
   await shot(page, '52-lead-without-a-number');
   await row(page, 'Nora Jane Nash').getByRole('button', { name: 'Open job' }).click();
-  await page.getByRole('dialog').getByLabel('Lead source').selectOption({ label: 'Bluven website' });
   await page.getByRole('dialog').getByRole('button', { name: 'Open job' }).click();
   await page.waitForURL(/\/orders\/ord_/);
   await expect(page.getByRole('link', { name: 'nora@home.example' }).filter({ visible: true }).first()).toBeVisible();
@@ -180,4 +176,51 @@ test('whoever left the website’s chat only an e-mail address comes in by e-mai
   await expect(admin.page.getByText(/Chat visitors who leave an e-mail address .* Last one received /)).toBeVisible();
   await shot(admin.page, '54-intake-channels');
   await admin.context.close();
+});
+
+test('the company says which lead source is filled in by itself, and where nothing is, the salesperson chooses', async ({ browser }) => {
+  const manager = await signIn(browser, 'manager');
+  await manager.page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Administration' }).click();
+  await manager.page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Lead sources' }).click();
+  const card = manager.page.locator('#by-itself');
+  const website = card.getByLabel(/^Bluven website(?!, from partners)/);
+  const chosen = (select: typeof website) => select.evaluate((e) => (e as HTMLSelectElement).selectedOptions[0]!.text);
+  await expect.poll(() => chosen(website)).toBe('Bluven website');
+  await expect.poll(() => chosen(card.getByLabel(/^Bluven website, from partners/))).toBe('Partner');
+  await expect.poll(() => chosen(card.getByLabel(/^Manual entry/))).toBe('The salesperson chooses');
+  await shot(manager.page, '120-lead-source-by-itself');
+  await website.selectOption({ label: 'The salesperson chooses' });
+  await card.getByRole('button', { name: 'Save' }).click();
+  await expect(card.getByText('Saved.')).toBeVisible();
+
+  // It counts from now on: what comes in gets no source, and whoever opens the job has to say it.
+  const late = { externalId: 'take-4', firstName: 'Cleo', lastName: 'Chosen', phone: '0416 888 999', email: 'cleo.chosen@example.com', address: '5 Late Ln', suburb: 'Ryde', state: 'NSW', postcode: '2112' };
+  const res = await fetch(`${E2E.baseURL}/api/intake/leads`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${state().intakeToken}` }, body: JSON.stringify({ leads: [late] }) });
+  expect(res.status).toBe(200);
+  const { context, page } = await signIn(browser, 'alex');
+  await pool(page).click();
+  await row(page, 'Cleo Chosen').getByRole('button', { name: 'Open job' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Open job' }).click();
+  await expect(dialog.getByText('Choose where this customer came from.')).toBeVisible();
+  await dialog.getByLabel('Lead source', { exact: true }).selectOption({ label: 'Referral from a customer' });
+  await dialog.getByRole('button', { name: 'Open job' }).click();
+  await page.waitForURL(/\/orders\/ord_/);
+  await expect(page.getByText('Lead source: Referral from a customer', { exact: false }).filter({ visible: true }).first()).toBeVisible();
+  // Corrected later, behind More.
+  await (await openMore(page)).getByRole('button', { name: 'Lead source' }).click();
+  const correct = page.getByRole('dialog', { name: 'Where this customer came from' });
+  await correct.getByLabel('Lead source', { exact: true }).selectOption({ label: 'Bluven website' });
+  await correct.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByText('Lead source: Bluven website', { exact: true }).filter({ visible: true }).first()).toBeVisible();
+  await context.close();
+
+  await manager.page.reload();
+  await expect.poll(() => chosen(website)).toBe('The salesperson chooses');
+  await website.selectOption({ label: 'Bluven website' });
+  await card.getByRole('button', { name: 'Save' }).click();
+  await expect(card.getByText('Saved.')).toBeVisible();
+  await manager.page.reload();
+  await expect.poll(() => chosen(website)).toBe('Bluven website');
+  await manager.context.close();
 });

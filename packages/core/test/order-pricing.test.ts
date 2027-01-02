@@ -129,7 +129,7 @@ describe('the calculation of an order', () => {
     await saveOrderPricing(on(w.fin), orderId, later.fresh);
     expect(await getOrderPricing(on(w.manager), orderId)).toMatchObject({ inputs: later.fresh, saved: { by: 'Fay Finance' } });
     const log = await db.auditLog.findMany({ where: { action: 'pricing.save' }, orderBy: { id: 'asc' } });
-    expect(log.map((e) => e.summary)).toEqual([expect.stringMatching(/^BLV-\d{4}-\d+: saved the pricing, the customer pays \$9,000\.00$/), expect.stringMatching(/pays \$9,000\.00$/)]);
+    expect(log.map((e) => e.summary)).toEqual([expect.stringMatching(/^NSW-\d{4}: saved the pricing, the customer pays \$9,000\.00$/), expect.stringMatching(/pays \$9,000\.00$/)]);
     // Sales and operations read the order's timeline, so nothing of it is said there.
     expect(JSON.stringify(await getOrderTimeline(on(w.manager), orderId))).not.toMatch(/pricing/i);
   });

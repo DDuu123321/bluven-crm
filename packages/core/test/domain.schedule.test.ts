@@ -15,7 +15,7 @@ const entry = (over: Partial<ScheduleEntry> = {}): ScheduleEntry => ({
   moves: [],
   rebate: null,
   orderId: 'ord_1',
-  orderNo: 'BLV-2026-00001',
+  orderNo: 'NSW-0001',
   customer: 'Jane Smith',
   place: 'Ryde NSW',
   day: day('2026-11-18'),
@@ -48,9 +48,9 @@ describe('the weeks of the calendar', () => {
 
   it('put each installation on its day: by electrician, the ones without one last, and leave out what lies outside', () => {
     const entries = [
-      entry({ orderId: 'a', orderNo: 'BLV-2026-00003', installerId: null, installer: null }),
-      entry({ orderId: 'b', orderNo: 'BLV-2026-00002', installerId: 'ins_sue', installer: 'Sue Spark' }),
-      entry({ orderId: 'c', orderNo: 'BLV-2026-00001' }),
+      entry({ orderId: 'a', orderNo: 'NSW-0003', installerId: null, installer: null }),
+      entry({ orderId: 'b', orderNo: 'NSW-0002', installerId: 'ins_sue', installer: 'Sue Spark' }),
+      entry({ orderId: 'c', orderNo: 'NSW-0001' }),
       entry({ orderId: 'd', day: day('2026-11-08') }),
       entry({ orderId: 'e', day: day('2026-11-23') }),
     ];

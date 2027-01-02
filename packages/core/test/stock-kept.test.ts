@@ -381,9 +381,9 @@ describe('what the CRM writes about kept stock', () => {
     const { retell } = recordsTranslator('zh');
     expect(retell('Kept at Main warehouse: 12 × Helio 440 W panel\nGoods: Still missing')).toBe('在 Main warehouse 留了：12 × Helio 440 W panel\n货：还缺货');
     expect(retell('A count found fewer on the shelf than were held for jobs.\nNo longer kept at Main warehouse: 3 × Helio 440 W panel')).toBe('盘点发现，架上的货比留给工单的少。\n不再在 Main warehouse 留：3 × Helio 440 W panel');
-    expect(retell('BLV-2026-00002: stock kept for it is not there after all')).toBe('BLV-2026-00002：留给它的库存其实不在架上');
-    expect(retell('BLV-2026-00001: nothing of Stratus 13.5 kWh battery is left to order. Look at what is to order again.')).toBe('BLV-2026-00001：Stratus 13.5 kWh battery 已经没有要订的了。请重新看一下要订的货。');
-    expect(retell('BLV-2026-00001: 1 of Stratus 13.5 kWh battery are left to order now, not 2. Look at what is to order again.')).toBe('BLV-2026-00001：Stratus 13.5 kWh battery 现在要订 1 件，不是 2 件。请重新看一下要订的货。');
+    expect(retell('NSW-0002: stock kept for it is not there after all')).toBe('NSW-0002：留给它的库存其实不在架上');
+    expect(retell('NSW-0001: nothing of Stratus 13.5 kWh battery is left to order. Look at what is to order again.')).toBe('NSW-0001：Stratus 13.5 kWh battery 已经没有要订的了。请重新看一下要订的货。');
+    expect(retell('NSW-0001: 1 of Stratus 13.5 kWh battery are left to order now, not 2. Look at what is to order again.')).toBe('NSW-0001：Stratus 13.5 kWh battery 现在要订 1 件，不是 2 件。请重新看一下要订的货。');
     expect(retell('3 items counted. 1 differed from the record, which now reads as counted. Kept for jobs but not on the shelf: 2. Those jobs are told, and what they miss is to order again.')).toBe('盘点了 3 种。1 种和记录不符，记录已改成盘点的数量。留给工单但架上没有的：2 件。已通知这些工单，缺的部分要重新订货。');
     expect(retell('Kept 9 from stock for 2 jobs.')).toBe('已从库存给 2 张工单留了 9 件。');
   });

@@ -51,7 +51,7 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
             <label htmlFor="order" className="mb-1 block text-xs font-medium text-slate-600">
               {t('Order number')}
             </label>
-            <Input id="order" name="order" defaultValue={filters.orderNo ?? ''} placeholder={t('BLV-2026-…')} />
+            <Input id="order" name="order" defaultValue={filters.orderNo ?? ''} placeholder={t('WA-0043')} />
           </div>
           <div>
             <label htmlFor="actor" className="mb-1 block text-xs font-medium text-slate-600">

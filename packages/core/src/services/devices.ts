@@ -269,7 +269,7 @@ export async function searchDevices(ctx: Ctx, filters: DeviceFilters): Promise<P
   const until = Prisma.sql`(d."warrantyFrom" + make_interval(years => COALESCE(d."warrantyYears", e."warrantyYears")))`;
   const found = words.map((word) => {
     const w = like(word);
-    return Prisma.sql`(d."name" ILIKE ${w} OR array_to_string(d."serials", ' ') ILIKE ${w} OR array_to_string(d."replacedSerials", ' ') ILIKE ${w} OR o."orderNo" ILIKE ${w} OR c."firstName" ILIKE ${w} OR c."lastName" ILIKE ${w} OR p."addressLine1" ILIKE ${w} OR p."suburb" ILIKE ${w} OR p."postcode" ILIKE ${w})`;
+    return Prisma.sql`(d."name" ILIKE ${w} OR array_to_string(d."serials", ' ') ILIKE ${w} OR array_to_string(d."replacedSerials", ' ') ILIKE ${w} OR o."orderNo" ILIKE ${w} OR EXISTS (SELECT 1 FROM "FormerOrderNo" n WHERE n."orderId" = o."id" AND n."orderNo" ILIKE ${w}) OR c."firstName" ILIKE ${w} OR c."lastName" ILIKE ${w} OR p."addressLine1" ILIKE ${w} OR p."suburb" ILIKE ${w} OR p."postcode" ILIKE ${w})`;
   });
   const category = (EQUIPMENT_CATEGORIES as readonly string[]).includes(filters.category ?? '') ? filters.category! : null;
   const where = Prisma.join(

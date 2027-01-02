@@ -385,7 +385,8 @@ model LostReason {
 }
 
 /// Where a customer can have come from: the website, a partner, a referral. Managers keep the
-/// list. The salesperson picks one when opening a job, and partners are paid by it.
+/// list, and partners are paid by it. Where the way a lead came in says it, it is filled in by
+/// itself (services/origins.ts). Otherwise the salesperson picks one when opening the job.
 model LeadOrigin {
   id        String  @id
   key       String  @unique
@@ -398,8 +399,11 @@ model LeadOrigin {
 
 model Order {
   id         String     @id
-  /// Human-facing number, e.g. BLV-2026-00123. Also used as the Pylon reference_number.
+  /// Human-facing number, the state first: WA-0043. Also used as the Pylon reference_number. Orders
+  /// from before that rule have one like BLV-2026-00123 until finance has it changed.
   orderNo    String     @unique
+  /// Finance gave the order its number: it does not change with the state of the address any more.
+  orderNoByHand Boolean @default(false)
   customerId String
   customer   Customer   @relation(fields: [customerId], references: [id])
   propertyId String
@@ -423,8 +427,9 @@ model Order {
   possibleDuplicateOf   Order?      @relation("PossibleDuplicate", fields: [possibleDuplicateOfId], references: [id], onDelete: SetNull)
   possibleDuplicates    Order[]     @relation("PossibleDuplicate")
   duplicateDismissedAt  DateTime?
-  /// Where the customer came from, as the salesperson recorded it when opening the job. What
-  /// partners are paid by. `source` above is only the channel the lead arrived through.
+  /// Where the customer came from: filled in by itself for a lead from the website, and recorded
+  /// by the salesperson when opening any other job. What partners are paid by. `source` above is
+  /// only the channel the lead arrived through.
   leadOriginId          String?
   leadOrigin            LeadOrigin? @relation(fields: [leadOriginId], references: [id])
   leadOriginNote        String      @default("")
@@ -523,6 +528,7 @@ model Order {
   devices        InstalledDevice[]
   variations     Variation[]
   links          ShareLink[]
+  formerNos      FormerOrderNo[]
 
   // ---- document retention (counted from the day the order ended)
   /// Set by "Keep for another year": none of this order's documents expires before this moment.
@@ -542,6 +548,19 @@ model Order {
   @@index([createdAt])
   @@index([pylonProjectId])
   @@index([lastStaffActivityAt])
+}
+
+/// A number an order had before the one it has now. Letters, invoices and projects in Pylon carry it,
+/// so the order is still found by it.
+model FormerOrderNo {
+  orderId String
+  order   Order    @relation(fields: [orderId], references: [id])
+  orderNo String
+  /// When the order got another number in its place.
+  until   DateTime
+
+  @@id([orderId, orderNo])
+  @@index([orderNo])
 }
 
 // ----------------------------------------------------------------------------

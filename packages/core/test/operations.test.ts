@@ -91,7 +91,7 @@ describe('after a job is done', () => {
     expect(thanks!.body).toContain('Thank you for choosing Bluven');
     // What the proposal says less the deposit, and five working days from the Thursday: Thursday 26 November.
     expect(thanks!.body).toContain('The remaining balance of $8,100.00 is now due. Please pay it by 26 Nov 2026.');
-    expect(thanks!.body).toContain('give BLV-2026-00001 as the reference');
+    expect(thanks!.body).toContain('give NSW-0001 as the reference');
     expect(await db.opsJob.findUniqueOrThrow({ where: { orderId } })).toMatchObject({ balanceAskedCents: 810_000, balanceChaseAskedAt: null });
     // The salesperson is told as well: the customer may ring them about it.
     expect(await count(w.manager.id, 'ops.job_done')).toBe(1);
@@ -119,7 +119,7 @@ describe('after a job is done', () => {
     // Wednesday, the working day before: whoever sees the account is told to record what has come in. Finance where they find the payments, operations on the job.
     at('2026-11-24T23:00:00Z');
     expect(await remind()).toEqual({ rebateReminders: 0, balanceReminders: 1, balancesToSales: 0 });
-    expect(await db.notification.findFirstOrThrow({ where: { userId: w.fin.id, type: 'ops.balance_due' } })).toMatchObject({ title: 'BLV-2026-00001: the balance falls due on 26 Nov 2026', href: '/finance?tab=final' });
+    expect(await db.notification.findFirstOrThrow({ where: { userId: w.fin.id, type: 'ops.balance_due' } })).toMatchObject({ title: 'NSW-0001: the balance falls due on 26 Nov 2026', href: '/finance?tab=final' });
     expect(await db.notification.findFirstOrThrow({ where: { userId: w.ops.id, type: 'ops.balance_due' } })).toMatchObject({ href: `/ops/orders/${orderId}#job-item-balance` });
     expect(await count(w.sam.id, 'ops.balance_due')).toBe(0);
     expect(await remind()).toEqual({ rebateReminders: 0, balanceReminders: 0, balancesToSales: 0 });
@@ -128,7 +128,7 @@ describe('after a job is done', () => {
     at('2026-11-25T23:00:00Z');
     expect(await remind()).toEqual({ rebateReminders: 0, balanceReminders: 0, balancesToSales: 1 });
     expect(await db.task.findFirstOrThrow({ where: { orderId, kind: 'BALANCE' } })).toMatchObject({ assigneeId: w.sam.id, status: 'OPEN', title: 'Ask the customer for the balance', notes: 'The customer was asked to pay by 26 Nov 2026. No payment has been recorded.' });
-    expect(await db.notification.findFirstOrThrow({ where: { userId: w.sam.id, type: 'ops.balance_chase' } })).toMatchObject({ title: 'BLV-2026-00001: please ask the customer for the balance', body: expect.stringContaining('Jane Smith was asked to pay by 26 Nov 2026'), href: `/orders/${orderId}` });
+    expect(await db.notification.findFirstOrThrow({ where: { userId: w.sam.id, type: 'ops.balance_chase' } })).toMatchObject({ title: 'NSW-0001: please ask the customer for the balance', body: expect.stringContaining('Jane Smith was asked to pay by 26 Nov 2026'), href: `/orders/${orderId}` });
     expect(await db.activity.count({ where: { orderId, summary: 'Balance not paid by its day: handed to sales to collect' } })).toBe(1);
     expect(await remind()).toEqual({ rebateReminders: 0, balanceReminders: 0, balancesToSales: 0 });
     view = (await getOperationsView(as(w.ops, w.clock), orderId))!;
@@ -138,7 +138,7 @@ describe('after a job is done', () => {
     await expect(takeBalanceBack(as(w.ops, w.clock), { orderId })).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('stays with the salesperson') });
     await askForBalance(as(w.ops, w.clock), { orderId, note: 'Nothing in the account this morning.' });
     expect(await db.task.count({ where: { orderId, kind: 'BALANCE' } })).toBe(1);
-    expect(await db.notification.findFirstOrThrow({ where: { userId: w.sam.id, type: 'ops.balance_chase', title: 'BLV-2026-00001: the balance has still not arrived' } })).toMatchObject({ body: 'Nothing in the account this morning.' });
+    expect(await db.notification.findFirstOrThrow({ where: { userId: w.sam.id, type: 'ops.balance_chase', title: 'NSW-0001: the balance has still not arrived' } })).toMatchObject({ body: 'Nothing in the account this morning.' });
     expect(await db.activity.count({ where: { orderId, summary: 'Sales asked again to collect the balance' } })).toBe(1);
 
     // The salesperson does not see the account. Ticking the task would tell nobody, so it is refused; what they can say is that the customer has paid.
@@ -150,7 +150,7 @@ describe('after a job is done', () => {
     const ticking = new Ticking(new Date('2026-11-26T02:00:00Z'));
     await sayBalancePaid(as(w.sam, ticking), { orderId, note: 'Paid by transfer this morning.' });
     expect(await db.task.findUniqueOrThrow({ where: { id: task.id } })).toMatchObject({ status: 'DONE', completedById: w.sam.id });
-    expect(await db.notification.findFirstOrThrow({ where: { userId: w.fin.id, type: 'ops.balance_said_paid' } })).toMatchObject({ title: 'BLV-2026-00001: the customer says the balance is paid', body: 'Paid by transfer this morning.', href: '/finance?tab=final' });
+    expect(await db.notification.findFirstOrThrow({ where: { userId: w.fin.id, type: 'ops.balance_said_paid' } })).toMatchObject({ title: 'NSW-0001: the customer says the balance is paid', body: 'Paid by transfer this morning.', href: '/finance?tab=final' });
     view = (await getOperationsView(as(w.ops, w.clock), orderId))!;
     expect(view.balance).toMatchObject({ paidSaidAt: expect.any(Date), paidSaidBy: 'Sam Sales' });
     expect(view.todo.find((i) => i.key === 'balance')).toMatchObject({ state: 'URGENT', title: 'Check whether the balance has arrived' });
@@ -257,7 +257,7 @@ describe('after a job is done', () => {
     await takeBalanceBack(as(w.fin, w.clock), { orderId });
     expect(await db.task.findFirstOrThrow({ where: { orderId, kind: 'BALANCE' } })).toMatchObject({ status: 'CANCELLED' });
     expect((await getOperationsView(as(w.ops, w.clock), orderId))!.balance).toMatchObject({ withSalesAt: null, canTakeBack: false });
-    expect(await db.notification.findFirstOrThrow({ where: { userId: w.sam.id, title: 'BLV-2026-00001: no need to ask for the balance yet' } })).toMatchObject({ body: expect.stringContaining('until 26 Nov 2026') });
+    expect(await db.notification.findFirstOrThrow({ where: { userId: w.sam.id, title: 'NSW-0001: no need to ask for the balance yet' } })).toMatchObject({ body: expect.stringContaining('until 26 Nov 2026') });
     // On the day it goes to them all the same.
     at('2026-11-25T23:00:00Z');
     expect((await remind()).balancesToSales).toBe(1);
@@ -503,7 +503,7 @@ describe('the certificate of compliance', () => {
     expect(await count(w.sam.id, 'ops.certificate')).toBe(0);
     await uploadDocument(ops, { orderId, typeId: certificate.id, fileName: 'certificate.pdf', body: stream(pdf('certificate')) });
     const note = await db.notification.findFirstOrThrow({ where: { userId: w.sam.id, type: 'ops.certificate' } });
-    expect(note).toMatchObject({ title: 'BLV-2026-00001: the certificate of compliance is on file', href: `/orders/${orderId}?tab=documents#type-compliance_certificate`, emailStatus: 'PENDING' });
+    expect(note).toMatchObject({ title: 'NSW-0001: the certificate of compliance is on file', href: `/orders/${orderId}?tab=documents#type-compliance_certificate`, emailStatus: 'PENDING' });
     expect(note.body).toContain('certificate.pdf');
     // Only the salesperson of the order: it is theirs to pass on.
     expect(await db.notification.count({ where: { type: 'ops.certificate' } })).toBe(1);
@@ -526,7 +526,7 @@ describe('the e-mails to the customer', () => {
     const { orderId } = await orderAt(w, 'ACCEPTED');
     const [welcome] = await listNotices(db, orderId);
     expect(welcome).toMatchObject({ kind: 'WELCOME', status: 'PENDING', toAddress: 'jane@example.com', subject: 'Welcome, Jane' });
-    expect(welcome!.body).toBe('Hi Jane Smith,\n\nYour order BLV-2026-00001 at 12 Sample St, Parramatta NSW 2150 is with us. Sam Sales says hello.');
+    expect(welcome!.body).toBe('Hi Jane Smith,\n\nYour order NSW-0001 at 12 Sample St, Parramatta NSW 2150 is with us. Sam Sales says hello.');
     expect(await db.auditLog.count({ where: { action: 'settings.update', entityId: 'operations' } })).toBe(1);
   });
 
@@ -544,10 +544,10 @@ describe('the e-mails to the customer', () => {
 
     // New South Wales has no text of its own: the general one goes out.
     const nsw = await orderAt(w, 'ACCEPTED');
-    expect((await listNotices(db, nsw.orderId))[0]).toMatchObject({ kind: 'WELCOME', subject: 'Welcome to Bluven: your order BLV-2026-00001' });
+    expect((await listNotices(db, nsw.orderId))[0]).toMatchObject({ kind: 'WELCOME', subject: 'Welcome to Bluven: your order NSW-0001' });
     const vic = await orderAt(w, 'ACCEPTED', { ...second, suburb: 'Geelong', state: 'VIC', postcode: '3220' });
     const [welcome] = await listNotices(db, vic.orderId);
-    expect(welcome).toMatchObject({ kind: 'WELCOME', status: 'PENDING', subject: 'Welcome to Bluven in Victoria', body: 'Hi Jane,\n\nYour order BLV-2026-00002 in Victoria is with us.' });
+    expect(welcome).toMatchObject({ kind: 'WELCOME', status: 'PENDING', subject: 'Welcome to Bluven in Victoria', body: 'Hi Jane,\n\nYour order VIC-0001 in Victoria is with us.' });
 
     // Clearing the text brings the general one back. Switching the welcome off switches it off everywhere.
     await updateOperationsSettings(as(admin), { ...saved, notices: { ...saved.notices, WELCOME: text({ enabled: false }) } });

@@ -38,13 +38,13 @@ describe('notification emails', () => {
 
   it('emails unread notifications after a short grace period, with a link back', async () => {
     const sam = await makeUser(['SALES'], 'Sam Sales');
-    await notifyUsers(db, ctx(), [sam.id], { type: 'order.assigned', title: 'BLV-2026-00001 has been assigned to you', body: 'Jane Smith', href: '/orders/ord_1' });
+    await notifyUsers(db, ctx(), [sam.id], { type: 'order.assigned', title: 'NSW-0001 has been assigned to you', body: 'Jane Smith', href: '/orders/ord_1' });
     // Too fresh: the person may be looking at the app right now.
     expect(await sendNotificationEmails(db, new Date('2026-11-10T01:01:00Z'))).toEqual({ sent: 0, skipped: 0, failed: 0 });
     expect(await sendNotificationEmails(db, later)).toEqual({ sent: 1, skipped: 0, failed: 0 });
     const note = await db.notification.findFirstOrThrow();
     expect(note.emailStatus).toBe('SENT');
-    expect(sent[0]).toMatchObject({ to: { name: 'Sam Sales', address: sam.email }, subject: 'BLV-2026-00001 has been assigned to you' });
+    expect(sent[0]).toMatchObject({ to: { name: 'Sam Sales', address: sam.email }, subject: 'NSW-0001 has been assigned to you' });
     expect(sent[0]!.text).toContain(`https://crm.example.com/notifications/${note.id}`);
     // Nothing is sent twice.
     expect(await sendNotificationEmails(db, later)).toEqual({ sent: 0, skipped: 0, failed: 0 });
@@ -234,7 +234,7 @@ describe('the daily summary', () => {
     const sam = await makeUser(['SALES'], 'Sam Sales');
     const alex = await makeUser(['SALES'], 'Alex Sales');
     await setDailySummary(as(sam), true);
-    await notifyUsers(db, at(noon), [sam.id, alex.id], { type: 'order.assigned', title: 'BLV-2026-00001 has been assigned to you', href: '/orders/ord_1' });
+    await notifyUsers(db, at(noon), [sam.id, alex.id], { type: 'order.assigned', title: 'NSW-0001 has been assigned to you', href: '/orders/ord_1' });
     await notifyUsers(db, at(noon), [sam.id], { type: 'task.due', title: 'Reminder: call Jane back' });
     await notifyUsers(db, at(noon), [sam.id], { type: 'handoff.returned', title: 'Read already', href: '/orders/ord_2' });
     await db.notification.updateMany({ where: { title: 'Read already' }, data: { readAt: noon } });
@@ -249,13 +249,13 @@ describe('the daily summary', () => {
     expect(summary.to.address).toBe(sam.email);
     expect(summary.subject).toBe('Bluven CRM: 2 notifications waiting for you');
     expect(summary.text).toContain('Good morning Sam,');
-    expect(summary.text).toContain('Leads & assignments\n- BLV-2026-00001 has been assigned to you');
+    expect(summary.text).toContain('Leads & assignments\n- NSW-0001 has been assigned to you');
     expect(summary.text).toContain('Reminders\n- Reminder: call Jane back\n  https://crm.example.com/notifications');
     expect(summary.text).not.toContain('Read already');
     expect(summary.html).toContain('<strong>Reminders</strong>');
     const notes = await db.notification.findMany({ where: { userId: sam.id }, orderBy: { title: 'asc' } });
     expect(notes.map((n) => [n.title, n.emailStatus, !!n.summarisedAt])).toEqual([
-      ['BLV-2026-00001 has been assigned to you', 'SENT', true],
+      ['NSW-0001 has been assigned to you', 'SENT', true],
       ['Read already', 'SKIPPED', false],
       ['Reminder: call Jane back', 'SENT', true],
     ]);
@@ -274,19 +274,19 @@ describe('the daily summary', () => {
     const alex = await makeUser(['SALES'], 'Alex Sales');
     await db.user.updateMany({ where: { id: { in: [sam.id, alex.id] } }, data: { language: 'zh' } });
     await setDailySummary(as(sam), true);
-    await notifyUsers(db, at(noon), [sam.id, alex.id], { type: 'order.assigned', title: 'BLV-2026-00001 has been assigned to you', body: 'Jane Smith, 12 Sample St, Parramatta', href: '/orders/ord_1' });
+    await notifyUsers(db, at(noon), [sam.id, alex.id], { type: 'order.assigned', title: 'NSW-0001 has been assigned to you', body: 'Jane Smith, 12 Sample St, Parramatta', href: '/orders/ord_1' });
 
     expect(await sendNotificationEmails(db, new Date(noon.getTime() + 5 * 60_000))).toMatchObject({ sent: 1 });
-    expect(sent[0]).toMatchObject({ to: { address: alex.email }, subject: 'BLV-2026-00001 已分派给你' });
-    expect(sent[0]!.text).toMatch(/^BLV-2026-00001 已分派给你\n\nJane Smith, 12 Sample St, Parramatta\n\n在 Bluven CRM 里打开: https:/);
+    expect(sent[0]).toMatchObject({ to: { address: alex.email }, subject: 'NSW-0001 已分派给你' });
+    expect(sent[0]!.text).toMatch(/^NSW-0001 已分派给你\n\nJane Smith, 12 Sample St, Parramatta\n\n在 Bluven CRM 里打开: https:/);
     expect(sent[0]!.html).toContain('>在 Bluven CRM 里打开</a>');
 
     expect(await sendDailySummaries(db, afterSeven)).toMatchObject({ sent: 1 });
     expect(sent[1]!.subject).toMatch(/^Bluven CRM：.*1/);
     expect(sent[1]!.text).toContain('Sam，早上好：');
-    expect(sent[1]!.text).toContain('线索和分派\n- BLV-2026-00001 已分派给你');
+    expect(sent[1]!.text).toContain('线索和分派\n- NSW-0001 已分派给你');
     // What is stored stays in English, for whoever reads it next.
-    expect((await db.notification.findFirstOrThrow({ where: { userId: sam.id } })).title).toBe('BLV-2026-00001 has been assigned to you');
+    expect((await db.notification.findFirstOrThrow({ where: { userId: sam.id } })).title).toBe('NSW-0001 has been assigned to you');
   });
 
   it('sends nothing when there is nothing unread, and tries again when sending fails', async () => {
@@ -351,12 +351,12 @@ describe('notification emails through the website relay', () => {
   it('hands the message to the relay with the shared key, and records a refusal as a failed attempt', async () => {
     const created = new Date('2026-11-10T01:00:00Z');
     const sam = await makeUser(['SALES'], 'Sam Sales');
-    await notifyUsers(db, systemCtx(db, 'System', () => created), [sam.id], { type: 'order.assigned', title: 'BLV-2026-00009 has been assigned to you', body: 'Jane <Smith>', href: '/orders/ord_9' });
+    await notifyUsers(db, systemCtx(db, 'System', () => created), [sam.id], { type: 'order.assigned', title: 'NSW-0009 has been assigned to you', body: 'Jane <Smith>', href: '/orders/ord_9' });
     expect(await sendNotificationEmails(db, new Date('2026-11-10T01:05:00Z'))).toEqual({ sent: 1, skipped: 0, failed: 0 });
     const note = await db.notification.findFirstOrThrow();
     expect(received).toHaveLength(1);
     expect(received[0]!.key).toBe('relay-key-for-tests');
-    expect(received[0]!.body).toMatchObject({ to: sam.email, subject: 'BLV-2026-00009 has been assigned to you' });
+    expect(received[0]!.body).toMatchObject({ to: sam.email, subject: 'NSW-0009 has been assigned to you' });
     expect(received[0]!.body).not.toHaveProperty('from'); // the relay decides the sender
     expect(received[0]!.body.html).toContain('Jane &lt;Smith&gt;');
     expect(received[0]!.body.html).toContain(`https://crm.bluven.com.au/notifications/${note.id}`);
@@ -600,7 +600,7 @@ describe('notification emails over SMTP', () => {
       const sam = await makeUser(['SALES'], 'Sam Sales');
       await notifyUsers(db, systemCtx(db, 'System', () => created), [sam.id], {
         type: 'handoff.returned',
-        title: 'BLV-2026-00007 was returned by operations',
+        title: 'NSW-0007 was returned by operations',
         body: 'Meter box photo is blurry <retake it>.\nSecond line.',
         href: '/orders/ord_7',
       });
@@ -611,7 +611,7 @@ describe('notification emails over SMTP', () => {
       expect(mail).toMatchObject({ user: 'crm@example.com.au', pass: 'app-pass/word', from: 'crm@example.com.au', to: [sam.email] });
       expect(mail.data).toContain('From: Bluven CRM <crm@example.com.au>');
       expect(mail.data).toContain(`To: Sam Sales <${sam.email}>`);
-      expect(mail.data).toContain('Subject: BLV-2026-00007 was returned by operations');
+      expect(mail.data).toContain('Subject: NSW-0007 was returned by operations');
       const note = await db.notification.findFirstOrThrow();
       expect(note.emailStatus).toBe('SENT');
       // Both the plain-text and the HTML part carry the link; the HTML part escapes the body.

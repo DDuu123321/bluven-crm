@@ -6,27 +6,37 @@ import { ConflictError, FieldErrors, ValidationError } from '../errors';
 import { addActivity } from './activity';
 import { audit } from './audit';
 import { lockOrderForEdit, lockOrderForStaff, lockOrderForWork, syncOrderStage, touchStaffActivity, type OrderState } from './orders';
+import { ORIGIN_SELECT, knownOrigins } from './origins';
 
 export interface LeadOriginInput {
   /** One of the lead sources the managers keep. */
-  leadOriginId: string;
+  leadOriginId?: string;
   /** Who exactly, when the list does not say: the name of the person who referred them, for example. */
   note?: string;
 }
 
-async function requireOrigin(tx: Tx, input: LeadOriginInput): Promise<{ id: string; label: string; note: string }> {
+interface Origin {
+  id: string;
+  label: string;
+  note: string;
+}
+
+/** The lead source that was chosen. Where none was, the one that is known without asking. */
+async function requireOrigin(tx: Tx, input: LeadOriginInput, known: Origin | null = null): Promise<Origin> {
   const errors = new FieldErrors();
   const note = (input.note ?? '').trim();
   if (note.length > 200) errors.add('leadOriginNote', 'Use at most 200 characters.');
-  const origin = input.leadOriginId ? await tx.leadOrigin.findUnique({ where: { id: input.leadOriginId } }) : null;
-  if (!origin || !origin.isActive) errors.add('leadOriginId', 'Choose where this customer came from.');
+  const chosen = input.leadOriginId ? await tx.leadOrigin.findUnique({ where: { id: input.leadOriginId } }) : null;
+  const origin = input.leadOriginId ? (chosen?.isActive ? chosen : null) : known;
+  if (!origin) errors.add('leadOriginId', 'Choose where this customer came from.');
   errors.throwIfAny();
-  return { id: origin!.id, label: origin!.label, note };
+  return { id: origin!.id, label: origin!.label, note: note || (input.leadOriginId ? '' : (known?.note ?? '')) };
 }
 
 /**
  * The salesperson takes the job up. From here on it is theirs to work on and counts as their
- * job, and where the customer came from is on record, which is what partners are paid by.
+ * job, and where the customer came from is on record, which is what partners are paid by. It is
+ * asked for only where it is not known: a lead from the website carries it from the start.
  * Only the order's salesperson or a manager can open it, and only once.
  */
 export async function openJob(ctx: Ctx, input: { orderId: string } & LeadOriginInput): Promise<void> {
@@ -38,7 +48,8 @@ export async function openLockedJob(tx: Tx, ctx: Ctx, order: OrderState, input: 
   if (order.sideState === 'LOST' || order.sideState === 'CANCELLED') throw new ConflictError(`This order is ${order.sideState === 'LOST' ? 'marked as lost' : 'cancelled'}.`);
   if (order.openedAt) throw new ConflictError('This job is already open.');
   if (!order.ownerId) throw new ConflictError('Assign this lead to a salesperson first. The job is opened by whoever it belongs to.');
-  const origin = await requireOrigin(tx, input);
+  const known = (await knownOrigins(tx))(await tx.order.findUniqueOrThrow({ where: { id: order.id }, select: ORIGIN_SELECT }));
+  const origin = await requireOrigin(tx, input, known);
   const now = nowOf(ctx);
   await tx.order.update({
     where: { id: order.id },
@@ -59,11 +70,13 @@ export async function openLockedJob(tx: Tx, ctx: Ctx, order: OrderState, input: 
   });
 }
 
-/** Corrects where the customer came from, or fills it in on an order from before it was asked for. */
+/**
+ * Corrects where the customer came from, also before the job is opened: what was filled in by
+ * itself can be wrong. Or fills it in on an order from before it was asked for.
+ */
 export async function setLeadOrigin(ctx: Ctx, input: { orderId: string } & LeadOriginInput): Promise<void> {
   await inTx(ctx.db, async (tx) => {
     const order = await lockOrderForEdit(tx, ctx, input.orderId);
-    if (!order.openedAt) throw new ConflictError('The lead source is recorded when the job is opened.');
     const origin = await requireOrigin(tx, input);
     const before = await tx.order.findUniqueOrThrow({ where: { id: order.id }, select: { leadOriginId: true, leadOriginNote: true } });
     if (before.leadOriginId === origin.id && before.leadOriginNote === origin.note) return;

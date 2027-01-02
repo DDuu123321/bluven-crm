@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { E2E } from '../env';
-import { expectStage, openMore, runScript, shot, signIn, state } from './helpers';
+import { correctLeadSource, expectStage, openMore, runScript, shot, signIn, state } from './helpers';
 
 // The workbench: the page everybody starts from. First what is theirs to do now, each row
 // leading to the place where it is done; under it what waits for somebody else or for a day;
@@ -60,7 +60,7 @@ test('a salesperson starts on the workbench: a lead to open, and an order that w
   await expect(lead.getByText('New', { exact: true })).toBeVisible();
   await lead.getByRole('link').click();
   await page.waitForURL(/\/orders\/ord_\w+$/);
-  await page.getByLabel('Lead source').selectOption({ label: 'Partner' });
+  await correctLeadSource(page, 'Partner');
   await page.getByRole('button', { name: 'Open job' }).click();
   await expectStage(page, 'Qualifying');
 

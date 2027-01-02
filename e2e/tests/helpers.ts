@@ -147,6 +147,13 @@ export async function expectRefused(page: Page, words: string | RegExp): Promise
   await expect(page.getByRole('alert').filter({ has: page.getByRole('button', { name: 'Dismiss' }) }).getByText(words)).toBeVisible();
 }
 
+/** In the form that opens a job: the lead source that was filled in by itself is wrong, and this is the right one. */
+export async function correctLeadSource(form: Page | Locator, source: string, who?: string): Promise<void> {
+  await form.getByRole('button', { name: 'Change the lead source' }).click();
+  await form.getByLabel('Lead source', { exact: true }).selectOption({ label: source });
+  if (who) await form.getByLabel(/^Who exactly/).fill(who);
+}
+
 /** Opens what a record page keeps behind a button such as "More": what is rarely done, and what ends or undoes something. Gives back the entries. */
 export async function openMore(page: Page, name = 'More'): Promise<Locator> {
   await page.getByRole('button', { name, exact: true }).click();

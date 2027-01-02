@@ -1,7 +1,7 @@
 import { Readable } from 'node:stream';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { Prisma } from '@bluven/db';
-import { archiveContract, cancelOrder, getOperationsView, markLost, parseDateOnly, pushOrder, readFieldSources, submitDeposit, systemCtx, unlinkPylonProject, type Ctx, type DesignPart, type PricedComponent, type PylonComponent } from '@bluven/core';
+import { archiveContract, cancelOrder, getOperationsView, markLost, parseDateOnly, pushOrder, readFieldSources, setOrderNo, submitDeposit, systemCtx, unlinkPylonProject, type Ctx, type DesignPart, type PricedComponent, type PylonComponent } from '@bluven/core';
 import { as, makeUser, pdf, resetDb, staged, startOver, testDb } from '../../core/test/helpers';
 import { makeWorld, orderAt, type World } from '../../core/test/setup-order';
 import {
@@ -31,6 +31,7 @@ import {
   type PylonDesign,
   type PylonProject,
 } from '../src';
+import { customerOfProject } from '../src/pylon/whose';
 
 const db = testDb();
 let w: World;
@@ -497,7 +498,7 @@ describe('events that cannot be applied', () => {
     // The timeline is read by chance: finance and the salesperson are told. Operations has no part in an order that is with sales.
     const told = await db.notification.findMany({ where: { type: 'payment.gateway' } });
     expect(told.map((n) => [n.userId, n.href]).sort()).toEqual([[w.fin.id, '/finance'], [w.sam.id, `/orders/${orderId}`]].sort());
-    expect(told[0]).toMatchObject({ title: 'BLV-2026-00001: a payment of $16,650.00 arrived through Pylon', body: 'It is not marked as a deposit, so nothing was changed by it. Check what it is for.' });
+    expect(told[0]).toMatchObject({ title: 'NSW-0001: a payment of $16,650.00 arrived through Pylon', body: 'It is not marked as a deposit, so nothing was changed by it. Check what it is for.' });
   });
 
   it('tells whoever sees the account when the balance of an installed job is paid through Pylon', async () => {
@@ -513,11 +514,11 @@ describe('events that cannot be applied', () => {
     const told = await db.notification.findMany({ where: { type: 'payment.gateway' } });
     // Each once, where they confirm a final payment or read of it.
     expect(told.map((n) => [n.userId, n.href]).sort()).toEqual([[w.fin.id, `/finance?tab=final#${orderId}`], [w.ops.id, `/ops/orders/${orderId}`], [w.sam.id, `/orders/${orderId}`]].sort());
-    expect(told[0]).toMatchObject({ title: 'BLV-2026-00001: a payment of $8,100.00 arrived through Pylon', body: 'The job waits for its balance. If this is it, confirm the final payment.' });
+    expect(told[0]).toMatchObject({ title: 'NSW-0001: a payment of $8,100.00 arrived through Pylon', body: 'The job waits for its balance. If this is it, confirm the final payment.' });
 
     // Before the job is done it is a second payment beside the deposit: finance lands on the deposit there is.
     const other = await orderAt(w, 'ACCEPTED', { externalId: 'second', phone: '0400 555 666', email: 'second@example.com', address: '2 Other Rd', firstName: 'Bo', lastName: 'Lee' });
-    pylon.projects.set('prj_2', project({ id: 'prj_2', referenceNumber: (await order(other.orderId)).orderNo }));
+    pylon.projects.set('prj_2', project({ id: 'prj_2', referenceNumber: (await order(other.orderId)).orderNo, customerName: 'Bo Lee' }));
     await db.notification.deleteMany();
     await recordPylonEvent(db, event('gateway_payments.created', { purpose: 'deposit', amount: 50_000, currency: 'AUD' }, { solar_project: 'prj_2' }), w.clock.current);
     expect(await processPylonEvents(ctx, pylon)).toMatchObject({ processed: 1 });
@@ -579,6 +580,88 @@ describe('which project belongs to which order', () => {
     expect((await db.quote.findFirstOrThrow({ where: { orderId } })).totalCents).toBe(1_850_000);
   });
 
+  it('leaves a project alone that has the number but is for somebody else, and tells the managers once', async () => {
+    const { orderId } = await orderAt(w, 'OPENED');
+    const orderNo = (await order(orderId)).orderNo;
+    const pylon = new FakePylon();
+    // The company numbered its projects in Pylon the same way before the CRM did.
+    const elsewhere = { customerName: 'Rita Older', customerPhone: '0400 900 900', customerEmail: 'rita@example.com', siteAddress: '8 Early Rd, Penrith, New South Wales, 2750', address: { line1: '8 Early Rd', line2: '', suburb: 'Penrith', state: 'NSW', postcode: '2750' } };
+    pylon.projects.set('prj_9', project({ id: 'prj_9', referenceNumber: orderNo, ...elsewhere }));
+    pylon.designs.set('des_9', design({ id: 'des_9', projectId: 'prj_9' }));
+    const foreign = [
+      event('solar_projects.updated', { project_reference_number: orderNo }, { solar_project: 'prj_9' }),
+      event('solar_designs.created', { project_reference_number: orderNo }, { solar_project: 'prj_9', solar_design: 'des_9' }),
+      event('gateway_payments.created', { purpose: 'deposit', amount: 500_000, project_reference_number: orderNo }, { solar_project: 'prj_9' }),
+    ];
+    for (const e of foreign) await recordPylonEvent(db, e, w.clock.current);
+    expect(await processPylonEvents(ctx, pylon)).toEqual({ processed: 0, ignored: 3, retrying: 0, failed: 0 });
+    expect(await order(orderId)).toMatchObject({ pylonProjectId: null, stage: 'FOLLOW_UP' });
+    expect([await db.quote.count({ where: { orderId } }), await db.deposit.count({ where: { orderId } })]).toEqual([0, 0]);
+    expect(await stored(foreign[0]!.data.id)).toMatchObject({ orderId: null, resultNote: `Pylon project prj_9 has the reference ${orderNo}, but it is for somebody else than the order. Its events are not applied.` });
+    expect((await db.notification.findMany({ where: { type: 'pylon.conflict' } })).map((n) => [n.userId, n.title, n.body])).toEqual([
+      [w.manager.id, `${orderNo}: a Pylon project with this number is for somebody else`, "The project in Pylon is for Rita Older, so it was not linked to the order. If it is the order's all the same, link it on the order by hand."],
+    ]);
+
+    // The order's own project finds it as before, and after that nobody hears of the other one again.
+    pylon.projects.set('prj_1', project({ referenceNumber: orderNo }));
+    await recordPylonEvent(db, event('solar_projects.created', { project_reference_number: orderNo }, { solar_project: 'prj_1' }), w.clock.current);
+    expect(await processPylonEvents(ctx, pylon)).toMatchObject({ processed: 1 });
+    expect((await order(orderId)).pylonProjectId).toBe('prj_1');
+    pylon.projects.set('prj_8', project({ id: 'prj_8', referenceNumber: orderNo, ...elsewhere }));
+    await recordPylonEvent(db, event('solar_projects.updated', { project_reference_number: orderNo }, { solar_project: 'prj_8' }), w.clock.current);
+    expect(await processPylonEvents(ctx, pylon)).toMatchObject({ ignored: 1 });
+    expect(await db.notification.count({ where: { type: 'pylon.conflict' } })).toBe(1);
+  });
+
+  it('links a project of another name by hand, and follows it from then on', async () => {
+    const { orderId } = await orderAt(w, 'OPENED');
+    const orderNo = (await order(orderId)).orderNo;
+    const pylon = new FakePylon();
+    // Jane's partner asked for the design, for the house next door by mistake.
+    pylon.projects.set('prj_1', project({ referenceNumber: orderNo, customerName: 'Peter Parsons', address: { line1: '14 Sample St', line2: '', suburb: 'Parramatta', state: 'NSW', postcode: '2150' } }));
+    pylon.designs.set('des_1', design());
+    await recordPylonEvent(db, event('solar_projects.created', { project_reference_number: orderNo }, { solar_project: 'prj_1' }), w.clock.current);
+    expect(await processPylonEvents(ctx, pylon)).toMatchObject({ ignored: 1 });
+    await linkPylonProject(as(w.sam, w.clock), pylon, { orderId, ref: 'prj_1' });
+    await recordPylonEvent(db, event('solar_designs.created', { project_reference_number: orderNo }, { solar_project: 'prj_1', solar_design: 'des_1' }), w.clock.current);
+    // What had been set aside before is applied as well.
+    expect(await processPylonEvents(ctx, pylon)).toMatchObject({ processed: 2, ignored: 0 });
+    expect(await db.quote.count({ where: { orderId } })).toBe(1);
+  });
+
+  it('finds the order by a number it had before, however it is typed', async () => {
+    const { orderId } = await orderAt(w, 'OPENED');
+    const orderNo = (await order(orderId)).orderNo;
+    await setOrderNo(as(w.fin, w.clock), { orderId, orderNo: 'NSW-0043' });
+    for (const [i, reference] of [orderNo, 'nsw 43'].entries()) {
+      const id = `prj_${i + 1}`;
+      const pylon = new FakePylon();
+      pylon.projects.set(id, project({ id, referenceNumber: reference }));
+      await recordPylonEvent(db, event('solar_projects.created', { project_reference_number: reference }, { solar_project: id }), w.clock.current);
+      expect([reference, await processPylonEvents(ctx, pylon)]).toEqual([reference, expect.objectContaining({ processed: 1 })]);
+      expect((await order(orderId)).pylonProjectId).toBe(id);
+      await unlinkPylonProject(as(w.manager, w.clock), { orderId });
+    }
+  });
+
+  it('tells whose project it is by the name, the telephone number, the e-mail address or the address', () => {
+    const jane = {
+      customer: { firstName: 'Jane', lastName: 'Smith', phones: [{ normalized: '+61412345678' }], emails: [{ email: 'jane@example.com' }] },
+      property: { addressLine1: '12 Sample St', suburb: 'Parramatta', state: 'NSW', postcode: '2150' },
+    };
+    const nothing = { customerName: null, customerPhone: null, customerEmail: null, address: null };
+    const other = { customerName: 'Rita Older', customerPhone: '0400 900 900', customerEmail: 'rita@example.com', address: { line1: '8 Early Rd', line2: '', suburb: 'Penrith', state: 'NSW', postcode: '2750' } };
+    const whose = (over: Partial<PylonProject>) => customerOfProject(jane, { ...other, ...over });
+    expect(whose({})).toBe('OTHER');
+    // One that agrees is enough.
+    for (const over of [{ customerName: 'SMITH, Jane' }, { customerName: 'Mr John & Mrs Jane Smith' }, { customerPhone: '+61 412 345 678' }, { customerEmail: 'Jane@Example.com' }, { address: { line1: '12 Sample Street', line2: '', suburb: 'PARRAMATTA', state: 'NSW', postcode: '2150' } }]) expect([over, whose(over)]).toEqual([over, 'SAME']);
+    // The same surname alone is not the same customer.
+    expect(whose({ customerName: 'Rita Smith' })).toBe('OTHER');
+    expect(customerOfProject(jane, nothing)).toBe('UNKNOWN');
+    expect(customerOfProject(jane, { ...nothing, customerName: 'Rita Older' })).toBe('OTHER');
+    expect(customerOfProject({ customer: { firstName: '', lastName: '', phones: [], emails: [] }, property: { addressLine1: '', suburb: '', state: '', postcode: '' } }, other)).toBe('UNKNOWN');
+  });
+
   it('lets a new project take over when the old one is gone from Pylon, or when a manager unlinks it', async () => {
     const { orderId } = await orderAt(w, 'OPENED');
     const orderNo = (await order(orderId)).orderNo;
@@ -613,7 +696,7 @@ describe('which project belongs to which order', () => {
     const orderNo = (await order(orderId)).orderNo;
     const pylon = new FakePylon();
     // The reference was mistyped in Pylon at first.
-    pylon.projects.set('prj_1', project({ referenceNumber: 'BLV-TYPO' }));
+    pylon.projects.set('prj_1', project({ referenceNumber: 'NSW-TYPO' }));
     pylon.designs.set('des_1', design());
     const early = event('solar_designs.created', {}, { solar_project: 'prj_1', solar_design: 'des_1' });
     await recordPylonEvent(db, early, w.clock.current);
@@ -730,10 +813,19 @@ describe('reading a whole project', () => {
     await recordPylonEvent(db, e, w.clock.current);
     pylon.down = true;
     expect(await processPylonEvents(ctx, pylon)).toMatchObject({ retrying: 1 });
-    // The link is known, the read is still owed.
-    expect(await order(orderId)).toMatchObject({ pylonProjectId: 'prj_1', pylonSyncedAt: null });
+    // Whose project it is cannot be asked, so nothing is linked yet.
+    expect(await order(orderId)).toMatchObject({ pylonProjectId: null, pylonSyncedAt: null });
     pylon.down = false;
     w.clock.advanceMinutes(2);
+    const readDesign = pylon.getSolarDesign.bind(pylon);
+    pylon.getSolarDesign = async () => {
+      throw new PylonApiError('Pylon answered 503 for /v1', 503, true);
+    };
+    expect(await processPylonEvents(ctx, pylon)).toMatchObject({ retrying: 1 });
+    // The link is known, the read is still owed.
+    expect(await order(orderId)).toMatchObject({ pylonProjectId: 'prj_1', pylonSyncedAt: null });
+    pylon.getSolarDesign = readDesign;
+    w.clock.advanceMinutes(10);
     expect(await processPylonEvents(ctx, pylon)).toMatchObject({ processed: 1 });
     expect(await db.quote.count({ where: { orderId } })).toBe(1);
     expect((await order(orderId)).pylonSyncedAt).not.toBeNull();
@@ -1049,12 +1141,12 @@ describe('API client', () => {
       parseProject({
         type: 'solar_projects',
         id: 'rukSigcyTR',
-        attributes: { reference_number: 'BLV-2026-00001', acceptance: { is_accepted: true, manually_sold: false, latest_esignature: true, latest_esignature_pdf_url: 'https://x/y.pdf' } },
+        attributes: { reference_number: 'NSW-0001', acceptance: { is_accepted: true, manually_sold: false, latest_esignature: true, latest_esignature_pdf_url: 'https://x/y.pdf' } },
         relationships: { primary_design: { data: null }, latest_signed_design: { data: { type: 'solar_designs', id: 'des_7' } }, designs: { data: [] } },
       }),
     ).toEqual({
       id: 'rukSigcyTR',
-      referenceNumber: 'BLV-2026-00001',
+      referenceNumber: 'NSW-0001',
       isAccepted: true,
       manuallySold: false,
       hasEsignature: true,
@@ -1064,6 +1156,8 @@ describe('API client', () => {
       designIds: [],
       inAppUrl: 'https://app.getpylon.com/library/rukSigcyTR',
       customerName: null,
+      customerPhone: null,
+      customerEmail: null,
       siteAddress: null,
       address: null,
       site: { nmi: null, retailer: null, phases: null, roofType: null, storeys: null, commercial: false },
@@ -1122,6 +1216,8 @@ describe('API client', () => {
       primaryDesignId: 'des_b',
       designIds: ['des_a', 'des_b'],
       customerName: 'Jane Smith',
+      customerPhone: '0412345678',
+      customerEmail: 'jane.smith@example.com',
       siteAddress: '12 Sample St, Parramatta, New South Wales, 2150',
       // The state is written in full there.
       address: { line1: '12 Sample St', line2: '', suburb: 'Parramatta', state: 'NSW', postcode: '2150' },

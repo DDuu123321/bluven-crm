@@ -78,8 +78,8 @@ describe('a push to operations', () => {
     expect(await db.handoffPackage.findFirstOrThrow({ where: { orderId } })).toMatchObject({ decidedById: w.sam.id, decidedAt: expect.any(Date) });
     expect(await listHandoffs(ops(), 'PENDING')).toHaveLength(0);
     expect(await said(orderId, 'Push to operations withdrawn')).toEqual(['']);
-    expect(await db.auditLog.findFirstOrThrow({ where: { orderId, action: 'handoff.withdraw' } })).toMatchObject({ actorId: w.sam.id, summary: 'BLV-2026-00001: push to operations withdrawn' });
-    expect(await db.notification.findFirstOrThrow({ where: { userId: w.ops.id, type: 'handoff.withdrawn' } })).toMatchObject({ title: 'BLV-2026-00001 was withdrawn by sales', href: `/ops/orders/${orderId}` });
+    expect(await db.auditLog.findFirstOrThrow({ where: { orderId, action: 'handoff.withdraw' } })).toMatchObject({ actorId: w.sam.id, summary: 'NSW-0001: push to operations withdrawn' });
+    expect(await db.notification.findFirstOrThrow({ where: { userId: w.ops.id, type: 'handoff.withdrawn' } })).toMatchObject({ title: 'NSW-0001 was withdrawn by sales', href: `/ops/orders/${orderId}` });
     // There is nothing to take back twice, and nothing for operations to decide.
     await expect(withdrawPush(sam(), { orderId })).rejects.toMatchObject({ code: 'conflict', message: 'This order is not waiting for operations.' });
     await expect(acceptHandoff(ops(), { orderId, depositReceived: true })).rejects.toMatchObject({ code: 'conflict' });
@@ -135,11 +135,11 @@ describe('a refusal, and a return to sales', () => {
     expect(await tasks(orderId, 'RETURNED')).toEqual(['CANCELLED']);
     expect(await said(orderId, 'Refusal taken back by operations')).toEqual(['It had said: Wrong order: I meant the one below.']);
     expect(await db.notification.findFirstOrThrow({ where: { userId: w.sam.id, type: 'handoff.return_undone' } })).toMatchObject({
-      title: 'BLV-2026-00001: operations took the refusal back',
+      title: 'NSW-0001: operations took the refusal back',
       body: 'It was refused by mistake. It waits for operations to accept it: there is nothing for you to sort out.',
     });
     expect(await told(w.manager.id, 'handoff.return_undone')).toBe(1);
-    expect(await db.auditLog.findFirstOrThrow({ where: { orderId, action: 'handoff.return_undone' } })).toMatchObject({ actorId: w.ops.id, summary: 'BLV-2026-00001: refusal taken back by operations' });
+    expect(await db.auditLog.findFirstOrThrow({ where: { orderId, action: 'handoff.return_undone' } })).toMatchObject({ actorId: w.ops.id, summary: 'NSW-0001: refusal taken back by operations' });
     await expect(undoReturn(ops(), { orderId })).rejects.toMatchObject({ code: 'conflict', message: 'This order was not sent back to sales.' });
     // And the order is accepted like any other.
     await acceptHandoff(ops(), { orderId, depositReceived: true });
@@ -169,7 +169,7 @@ describe('a refusal, and a return to sales', () => {
     expect(await tasks(orderId, 'RETURNED')).toEqual(['CANCELLED']);
     expect(await said(orderId, 'Return to sales taken back by operations')).toEqual(['It had said: The customer will only talk to Sam.']);
     expect(await db.notification.findFirstOrThrow({ where: { userId: w.sam.id, type: 'handoff.return_undone' } })).toMatchObject({
-      title: 'BLV-2026-00001: operations took the return back',
+      title: 'NSW-0001: operations took the return back',
       body: 'It came back to you by mistake. Operations goes on with the job: there is nothing for you to sort out.',
     });
     // The job is being arranged again, so the free stock is kept for it.
@@ -205,14 +205,14 @@ describe('an acceptance', () => {
     expect(await listHandoffs(ops(), 'PENDING')).toHaveLength(1);
     // Nobody has vouched for the deposit after all, and finance hears of it.
     expect(await db.deposit.findUniqueOrThrow({ where: { id: depositId! } })).toMatchObject({ status: 'PENDING', receivedAmountCents: null, receivedOn: null, decidedById: null, decidedAt: null });
-    expect(await db.notification.findFirstOrThrow({ where: { userId: w.fin.id, type: 'deposit.unconfirmed' } })).toMatchObject({ title: 'Deposit not confirmed after all: BLV-2026-00001, $900.00', href: `/finance/deposits/${depositId}` });
+    expect(await db.notification.findFirstOrThrow({ where: { userId: w.fin.id, type: 'deposit.unconfirmed' } })).toMatchObject({ title: 'Deposit not confirmed after all: NSW-0001, $900.00', href: `/finance/deposits/${depositId}` });
     expect(await said(orderId, 'Deposit of $900.00 no longer confirmed as received')).toEqual(['It was confirmed with an acceptance that operations took back.']);
     // The welcome is held back, for good: it cannot be sent again from the page.
     expect((await listNotices(db, orderId))[0]).toMatchObject({ kind: 'WELCOME', status: 'SKIPPED', note: WELCOME_TAKEN_BACK, dueAt: null });
     await expect(retryNotice(ops(), { noticeId: welcome!.id })).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('was taken back') });
     expect(await said(orderId, 'Acceptance taken back by operations')).toEqual(['The welcome e-mail had not gone out, and does not go.']);
     expect(await db.notification.findFirstOrThrow({ where: { userId: w.sam.id, type: 'handoff.accept_undone' } })).toMatchObject({
-      title: 'BLV-2026-00001: operations took their acceptance back',
+      title: 'NSW-0001: operations took their acceptance back',
       body: 'It was accepted by mistake and waits for their decision again. The deposit is not confirmed after all.',
     });
     expect(await db.auditLog.count({ where: { orderId, action: { in: ['handoff.accept_undone', 'deposit.unconfirm'] } } })).toBe(2);
@@ -355,7 +355,7 @@ describe('job done', () => {
     await expect(retryNotice(ops(), { noticeId: thanks.id })).rejects.toMatchObject({ code: 'conflict' });
     expect(await said(orderId, 'Job marked as not done after all')).toEqual(['The thank-you e-mail had not gone out, and does not go.']);
     expect(await db.notification.findFirstOrThrow({ where: { userId: w.sam.id, type: 'ops.job_done_undone' } })).toMatchObject({
-      title: 'BLV-2026-00001: the installation is not done after all',
+      title: 'NSW-0001: the installation is not done after all',
       body: 'Operations took it back. Nothing is asked of the customer for now.',
     });
     expect(await db.auditLog.findFirstOrThrow({ where: { orderId, action: 'ops.job_done_undone' } })).toMatchObject({ actorId: w.ops.id });
@@ -547,11 +547,11 @@ describe('a cancellation', () => {
     expect((await db.task.findMany({ where: { orderId, kind: 'MANUAL' } })).map((t) => t.status)).toEqual(['OPEN']);
     // No refund is to be paid, and finance hears of it.
     expect(await listPendingRefunds(as(w.fin, w.clock))).toHaveLength(0);
-    expect(await db.notification.findFirstOrThrow({ where: { userId: w.fin.id, type: 'refund.cancelled' } })).toMatchObject({ title: 'No refund for BLV-2026-00001 after all' });
+    expect(await db.notification.findFirstOrThrow({ where: { userId: w.fin.id, type: 'refund.cancelled' } })).toMatchObject({ title: 'No refund for NSW-0001 after all' });
     expect(await said(orderId, 'Cancellation taken back: the order is open again')).toEqual(['It had said: Clicked on the wrong order.']);
-    expect(await db.auditLog.findFirstOrThrow({ where: { orderId, action: 'order.uncancel' } })).toMatchObject({ actorId: w.sam.id, summary: 'BLV-2026-00001: cancellation taken back' });
+    expect(await db.auditLog.findFirstOrThrow({ where: { orderId, action: 'order.uncancel' } })).toMatchObject({ actorId: w.sam.id, summary: 'NSW-0001: cancellation taken back' });
     // The managers hear of it where they heard of the cancellation.
-    expect(await db.notification.findFirstOrThrow({ where: { userId: w.manager.id, type: 'order.uncancelled' } })).toMatchObject({ title: 'BLV-2026-00001 is open again: its cancellation was taken back' });
+    expect(await db.notification.findFirstOrThrow({ where: { userId: w.manager.id, type: 'order.uncancelled' } })).toMatchObject({ title: 'NSW-0001 is open again: its cancellation was taken back' });
     await expect(restoreCancelled(sam(), { orderId })).rejects.toMatchObject({ code: 'conflict', message: 'This order is not cancelled.' });
     await acceptHandoff(ops(), { orderId, depositReceived: true });
     expect(await order(orderId)).toMatchObject({ stage: 'IN_PROGRESS' });
@@ -660,6 +660,6 @@ describe('a cancellation', () => {
     expect(stock).toBe('On order for the job again: PO PO-2: 2 × Helio 440 W panel\nHeld for the job again: PO PO-1: 4 × Helio 440 W panel at Main warehouse');
     expect(recordsTranslator('zh').retell(stock!)).toBe('已订未到，重新给这张工单：订货单 PO-2：2 × Helio 440 W panel\n重新留给工单：订货单 PO-1：4 × Helio 440 W panel（Main warehouse）');
     // Operations hears that it is open again, with what became of the goods.
-    expect(await db.notification.findFirstOrThrow({ where: { userId: w.ops.id, type: 'handoff.restored', orderId: a } })).toMatchObject({ title: 'BLV-2026-00001 is open again: its cancellation was taken back' });
+    expect(await db.notification.findFirstOrThrow({ where: { userId: w.ops.id, type: 'handoff.restored', orderId: a } })).toMatchObject({ title: 'NSW-0001 is open again: its cancellation was taken back' });
   });
 });

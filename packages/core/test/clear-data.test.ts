@@ -36,6 +36,7 @@ async function everything(): Promise<Ctx> {
   await db.aiRun.create({ data: { id: newId('air'), kind: 'summary', orderId: order.id, model: 'some-model', status: 'OK' } });
   await db.orderSummary.create({ data: { orderId: order.id, content: {}, model: 'some-model', coversUntil: TODAY, generatedAt: TODAY } });
   await db.orderPricing.create({ data: { orderId: order.id, inputs: {}, savedAt: TODAY } });
+  await db.formerOrderNo.create({ data: { orderId: order.id, orderNo: 'BLV-2026-00001', until: TODAY } });
   await db.billReading.create({ data: { id: newId('bil'), documentId: bill.id, orderId: order.id, propertyId: order.propertyId, isBill: true, model: 'some-model' } });
   await db.contract.create({ data: { id: newId('con'), orderId: order.id, documentId: bill.id, signedOn: TODAY, source: 'UPLOAD' } });
   await db.invoice.create({ data: { id: newId('inv'), orderId: order.id, number: 'INV-2026-00001', issuedOn: TODAY, seller: {}, billToName: 'Jane Smith', billToAddress: '', description: '', payableCents: 100, gstCents: 9 } });
@@ -185,7 +186,7 @@ describe('clearing the data', () => {
     expect(await arrive()).toMatchObject({ status: 'already_received' });
     await clearData(as(admin, clock), { word: 'clear', lists: false });
     expect(await arrive()).toMatchObject({ status: 'created' });
-    expect(await db.order.findMany({ select: { orderNo: true } })).toEqual([{ orderNo: 'BLV-2026-00002' }]);
+    expect(await db.order.findMany({ select: { orderNo: true } })).toEqual([{ orderNo: 'NSW-0002' }]);
     expect(await db.customer.count()).toBe(1);
   });
 

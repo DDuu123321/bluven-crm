@@ -14,6 +14,7 @@ import {
   idleTier,
   isManager,
   isWithOperations,
+  knownOrigins,
   listPipelineOrders,
   listSalespeople,
   nextStep,
@@ -68,12 +69,13 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   const due = one(sp.due) === '1';
   const page = Number(one(sp.page) ?? '1') || 1;
 
-  const [result, counts, salespeople, sources, origins, settings] = await Promise.all([
+  const [result, counts, salespeople, sources, origins, originOf, settings] = await Promise.all([
     listPipelineOrders(ctx, { view, stage, owner, sourceId, leadOriginId: originId, q, idle, due, page }),
     pipelineCounts(ctx, owner),
     manager ? listSalespeople(ctx.db) : Promise.resolve([]),
     ctx.db.leadSource.findMany({ orderBy: { name: 'asc' }, select: { id: true, name: true } }),
     ctx.db.leadOrigin.findMany({ orderBy: [{ sortOrder: 'asc' }, { label: 'asc' }], select: { id: true, label: true, isActive: true } }),
+    knownOrigins(ctx.db),
     getSettings(ctx.db),
   ]);
   const now = new Date();
@@ -212,9 +214,10 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
                   const tier = idleTier(o, now, settings.idle);
                   const status = statuses.get(o.id);
                   const next = status ? nextStep({ status, ...plansOf(o, now, settings.idle) }) : null;
-                  // Where the customer came from, as the salesperson recorded it. Until it is recorded, the channel the lead arrived through is what is known.
-                  const origin = o.leadOrigin ? t(o.leadOrigin.label) : t('Not recorded');
-                  const channel = o.leadOrigin ? '' : t('via {name}', { name: t(o.source.name) });
+                  // Where the customer came from. Until that is known, the channel the lead arrived through is what there is.
+                  const known = originOf(o);
+                  const origin = known ? t(known.label) : t('Not recorded');
+                  const channel = known ? '' : t('via {name}', { name: t(o.source.name) });
                   return (
                     <tr key={o.id}>
                       <RecordCell href={`/orders/${o.id}`} name={fullName(o.customer)} code={o.orderNo}>

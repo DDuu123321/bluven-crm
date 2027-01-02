@@ -27,6 +27,7 @@ export * from './support';
 export * from './normalize';
 export * from './address';
 export * from './lead';
+export * from './order-number';
 export * from './format';
 export * from './email';
 export * from './retention';

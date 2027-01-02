@@ -50,15 +50,15 @@ describe('normalizePhone', () => {
 
 describe('identifiersIn', () => {
   it('picks the numbers and addresses out of a text that stand there in full', () => {
-    expect(identifiersIn('Hi, Jane.Smith@Example.com here, order blv-2026-00012. Ring me on 0412 345 678 or +61 (0)2 9123 4567, or jane.smith@example.com')).toEqual({
+    expect(identifiersIn('Hi, Jane.Smith@Example.com here, order wa-0043 (blv-2026-00012 before). Ring me on 0412 345 678 or +61 (0)2 9123 4567, or jane.smith@example.com')).toEqual({
       phones: ['+61412345678', '+61291234567'],
       emails: ['jane.smith@example.com'],
-      orderNos: ['BLV-2026-00012'],
+      orderNos: ['WA-0043', 'BLV-2026-00012'],
     });
   });
 
   it('leaves out what is only a part', () => {
-    for (const text of ['', 'Jane Smith', '0412 345', 'jane@', 'example.com', 'BLV-2026-001', '3 Test Ave 2750']) expect([text, identifiersIn(text)]).toEqual([text, { phones: [], emails: [], orderNos: [] }]);
+    for (const text of ['', 'Jane Smith', '0412 345', 'jane@', 'example.com', 'BLV-2026-001', 'WA-043', 'USA-0043', 'Perth WA 6000', '3 Test Ave 2750']) expect([text, identifiersIn(text)]).toEqual([text, { phones: [], emails: [], orderNos: [] }]);
   });
 });
 

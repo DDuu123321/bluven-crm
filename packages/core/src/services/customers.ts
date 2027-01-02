@@ -6,6 +6,7 @@ import { FieldErrors, ForbiddenError, NotFoundError, ValidationError } from '../
 import { newId } from '../ids';
 import { addActivity } from './activity';
 import { audit, diff } from './audit';
+import { followTheState } from './order-numbers';
 import { accessFacts, loadOrderState, lockOrder, lockOrderForEdit, lockOrderForStaff, type OrderState } from './orders';
 
 export interface UpdateCustomerInput {
@@ -347,6 +348,7 @@ export async function updateProperty(ctx: Ctx, input: { orderId: string; origina
       summary: `${order.orderNo}: updated property details`,
       ...change,
     });
+    await followTheState(tx, ctx, property.id);
   });
 }
 
@@ -472,6 +474,7 @@ export async function setConfirmedAddress(tx: Tx, ctx: Ctx, order: Pick<OrderSta
     ...change,
     meta: { source: from.join('+') },
   });
+  await followTheState(tx, ctx, property.id);
 }
 
 /**
@@ -530,5 +533,6 @@ export async function moveOrderToNewProperty(ctx: Ctx, input: { orderId: string 
       before: { propertyId: old.id, address: formatAddress(old) },
       after: { propertyId, address: formatAddress(f) },
     });
+    await followTheState(tx, ctx, propertyId);
   });
 }

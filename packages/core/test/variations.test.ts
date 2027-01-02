@@ -48,7 +48,7 @@ const changes = async () => (await listVariations(ops(), orderId)).changes;
 const price = () => agreedPrice(db, orderId);
 const input = (over: Partial<VariationInput> = {}): VariationInput => ({ askedBy: 'CUSTOMER', description: 'Two more panels on the garage', lines: [], priceCents: 52_000, ...over });
 const todo = async (key: string) => (await getOperationsView(ops(), orderId))!.todo.find((i) => i.key === key);
-const told = async (userId: string) => (await db.notification.findMany({ where: { userId }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] })).map((n) => n.title.replace(/^BLV-\S+: /, ''));
+const told = async (userId: string) => (await db.notification.findMany({ where: { userId }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] })).map((n) => n.title.replace(/^NSW-\S+: /, ''));
 
 beforeEach(async () => {
   await resetDb();

@@ -32,7 +32,6 @@ test('a salesperson connects their own mailbox', async ({ browser }) => {
   orderUrl = page.url().split('?')[0]!;
 
   // The job is opened first: until then nothing is recorded on the lead or written from it.
-  await page.getByLabel('Lead source').selectOption({ label: 'Bluven website' });
   await page.getByRole('button', { name: 'Open job' }).click();
   await expectStage(page, 'Qualifying');
 

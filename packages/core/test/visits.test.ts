@@ -55,7 +55,7 @@ const customerOf = async (orderId: string) => (await db.order.findUniqueOrThrow(
 const visitsOf = (orderId: string) => listVisits(ops(), { orderId });
 const jobFields = { caStatus: 'TODO', caReference: '', stcPlatform: '', stcReference: '', deliveryMode: 'DELIVERY', deliveryEta: null } as const;
 const book = (orderId: string, installDate: Date | null, installerId: string, moved?: { reason: string; note: string }) => updateOpsJob(ops(), { orderId, ...jobFields, installDate, installerId, moved });
-const told = async (userId: string) => (await db.notification.findMany({ where: { userId }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] })).map((n) => n.title.replace(/^BLV-\S+: /, ''));
+const told = async (userId: string) => (await db.notification.findMany({ where: { userId }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] })).map((n) => n.title.replace(/^NSW-\S+: /, ''));
 
 /** A job whose goods are at the warehouse: a day can be set. */
 async function ready(over: Partial<typeof other> = {}): Promise<string> {

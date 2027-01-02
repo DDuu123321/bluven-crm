@@ -32,8 +32,10 @@ export interface PylonProject {
   designIds: string[];
   /** Where a person opens the project in Pylon. */
   inAppUrl: string;
-  /** For showing a person which project this is before they link it. */
+  /** Who it is for: shown to a person before they link it, and compared with the customer of the order. */
   customerName: string | null;
+  customerPhone?: string | null;
+  customerEmail?: string | null;
   siteAddress: string | null;
   /** The same in its parts. Null when Pylon has no street. */
   address: SiteAddress | null;
@@ -129,6 +131,8 @@ export function parseProject(data: unknown): PylonProject {
     designIds: (Array.isArray(designs) ? designs : []).map((item) => str(obj(item).id)).filter((v): v is string => v !== null),
     inAppUrl: pylonProjectUrl(id),
     customerName: str(obj(a.customer_details).name),
+    customerPhone: str(obj(a.customer_details).phone),
+    customerEmail: str(obj(a.customer_details).email),
     siteAddress: [str(address.line1), str(address.line2), str(address.city), str(address.state), str(address.zip)].filter(Boolean).join(', ') || null,
     address: siteAddressOf({ line1: address.line1, line2: address.line2, suburb: address.city, state: address.state, postcode: typeof address.zip === 'number' ? String(address.zip) : address.zip }),
     site: {

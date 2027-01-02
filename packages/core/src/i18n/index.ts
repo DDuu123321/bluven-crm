@@ -85,7 +85,7 @@ const AS_WRITTEN = new Set(['name', 'other', 'customer', 'person', 'file', 'addr
 /** What a value looks like, where its name says so. "Quote v{version}" is not "Quote v1 marked as accepted". */
 const NUMBER = '\\d[\\d,.]*';
 const LOOKS_LIKE: Readonly<Record<string, string>> = {
-  order: '[A-Z]{2,5}-\\d{4}-\\d+',
+  order: '[A-Z]{2,5}(?:-\\d+){1,2}',
   quantity: '\\d+ × .+?',
   again: '\\d+ × .+?',
   // An item on the quote is not a sentence of its own.
@@ -180,9 +180,9 @@ export function createTranslator(language: Language, stored: Catalogue = {}, ...
     return found;
   };
 
-  /** "BLV-2026-00001: deposit of $900.00 received": the audit log names the order and goes on with a small letter. */
+  /** "WA-0043: deposit of $900.00 received": the audit log names the order and goes on with a small letter. */
   const aboutOrder = (text: string, depth: number): string | null => {
-    const m = /^([A-Z]{2,5}-\d{4}-\d+): (.+)$/.exec(text);
+    const m = /^([A-Z]{2,5}(?:-\d+){1,2}): (.+)$/.exec(text);
     const rest = m ? (whole(capital(m[2]!), depth + 1) ?? whole(m[2]!, depth + 1)) : null;
     return rest === null ? null : `${m![1]}：${rest}`;
   };

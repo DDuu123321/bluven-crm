@@ -72,6 +72,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
         { href: '/invoices', label: t('Invoices'), countKey: 'invoices' },
         { href: '/pricing', label: t('Pricing') },
         { href: '/reports/delivery', label: t('Delivery and collections') },
+        ...(can(user, 'finance.numbers') ? [{ href: '/finance/numbers', label: t('Order numbers') }] : []),
       ],
     });
   }

@@ -5,6 +5,7 @@ import { t } from '#i18n';
 import { ActionButton } from '@/components/client';
 import { NewsAlert } from '@/components/customer-news';
 import { OpenStory } from '@/components/open-story';
+import { formerNumberFacts } from '@/components/order-number';
 import { CustomerPageWindow } from '@/components/outside-pages';
 import { orderRelatedLinks } from '@/components/related';
 import { MilestoneLine, StatusChip } from '@/components/status';
@@ -62,6 +63,7 @@ export default async function OpsOrderPage({ params, searchParams }: { params: P
           { icon: <UserRound />, label: t('Salesperson'), named: true, text: t('Salesperson: {name}', { name: snap.owner?.name ?? t('unassigned') }) },
           ...(sold ? [{ icon: <Sun />, label: t('System|solar'), text: sold }] : []),
           ...(pending ? [{ icon: <Send />, label: t('Submission'), named: true, text: t('Submission {version}, pushed {date}', { version: latest.version, date: fmtDateTime(latest.pushedAt) }) }] : []),
+          ...formerNumberFacts(order.formerNos),
         ]}
         related={related}
         actions={

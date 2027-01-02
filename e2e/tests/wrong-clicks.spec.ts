@@ -55,7 +55,7 @@ test('the salesperson takes a push back, and pushes again when the order is read
 
   await page.goto(`/orders/${orderId}?tab=handoff`);
   await expectStage(page, 'Pushed to Ops');
-  orderNo = (await page.locator('h1').innerText()).match(/BLV-\d{4}-\d+/)![0];
+  orderNo = (await page.locator('h1').innerText()).match(/NSW-\d{4}/)![0];
   await expect(page.getByText('Waiting for operations to accept it.', { exact: false })).toBeVisible();
   await shot(page, '74-push-can-be-withdrawn');
   yes(page);

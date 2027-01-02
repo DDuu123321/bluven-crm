@@ -103,7 +103,7 @@ describe('following a customer up', () => {
     await press(orderId, 'NO_ANSWER');
     expect(await order(orderId)).toMatchObject({ stage: 'FOLLOW_UP', firstContactedAt: w.clock.current, lastStaffActivityAt: w.clock.current });
     expect(await statusOf(orderId)).toMatchObject({ holder: 'CUSTOMER', detail: 'Contacted once · no answer yet' });
-    expect((await db.auditLog.findFirstOrThrow({ where: { orderId, action: 'order.follow_up' } })).summary).toBe('BLV-2026-00001: followed up: no answer');
+    expect((await db.auditLog.findFirstOrThrow({ where: { orderId, action: 'order.follow_up' } })).summary).toBe('NSW-0001: followed up: no answer');
   });
 
   it('takes the day that was agreed with the customer, from tomorrow until the managers would be told', async () => {

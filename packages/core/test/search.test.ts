@@ -44,7 +44,9 @@ describe('searching orders', () => {
     expect(await find('345 George')).toEqual(['Bob']);
     expect(await find('2150')).toEqual(['Jane']);
     expect(await find('cara@example.com')).toEqual(['Cara']);
-    expect(await find('BLV-')).toEqual(['Bob', 'Cara', 'Jane']);
+    expect(await find('NSW-')).toEqual(['Bob', 'Cara', 'Jane']);
+    // Typed from memory, the number is found as well, and its end is not taken for a part of a telephone number.
+    for (const q of ['NSW-0002', 'nsw2', 'nsw 0002', '0002']) expect(await find(q), q).toEqual(['Bob']);
     expect(await find('12 Sample')).toEqual(['Jane']);
     expect(await find('nobody')).toEqual([]);
     // Every word has to match: Jane does not live in Sydney.

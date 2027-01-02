@@ -11,6 +11,7 @@ import { JobLinesCard } from '@/components/job-lines';
 import { SupplyLines } from '@/components/job-goods';
 import { OpsNotes } from '@/components/operations';
 import { OpenStory } from '@/components/open-story';
+import { formerNumberFacts } from '@/components/order-number';
 import { CustomerPageWindow } from '@/components/outside-pages';
 import { orderRelatedLinks } from '@/components/related';
 import { NewRequest, RequestsCard } from '@/components/requests';
@@ -67,6 +68,7 @@ export default async function SupportOrderPage({ params, searchParams }: { param
           { icon: <MapPin />, label: t('Address'), text: snap.property.address },
           ...(order.jobDoneAt ? [{ icon: <CalendarCheck />, label: t('Installed'), named: true, text: t('Installed {date}', { date: fmtDate(order.jobDoneAt) }) }] : []),
           { icon: <UserRound />, label: t('Salesperson'), named: true, text: t('Salesperson: {name}', { name: order.owner?.name ?? t('unassigned') }) },
+          ...formerNumberFacts(order.formerNos),
         ]}
         related={related}
         actions={

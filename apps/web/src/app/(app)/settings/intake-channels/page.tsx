@@ -30,7 +30,7 @@ export default async function IntakeChannelsPage() {
     <>
       <PageHeader
         title={t('Intake channels')}
-        description={t('How leads get into the CRM: from the Bluven website, from other systems, from files and by hand. Systems that send leads automatically each get their own token, so one channel can be switched off without affecting the others. Where a customer heard of Bluven is a different list: the salesperson chooses it from the lead sources when opening the job.')}
+        description={t('How leads get into the CRM: from the Bluven website, from other systems, from files and by hand. Systems that send leads automatically each get their own token, so one channel can be switched off without affecting the others. Where a customer came from is a different list: the managers keep it under Lead sources, and set there which of them a channel fills in by itself.')}
         actions={
           <Modal trigger={t('Add channel')} title={t('Add an intake channel')} variant="primary" size="md">
             <ActionForm action={createLeadSourceAction} className="space-y-4">

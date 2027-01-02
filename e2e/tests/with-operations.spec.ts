@@ -356,7 +356,7 @@ test('what comes onto the shelves is kept for the job that waits, and a person c
   await toTheShelves();
   await counted('4');
   await page.getByRole('button', { name: 'Save the count' }).click();
-  await expect(page.getByText(/^6 are held here for BLV-/)).toBeVisible();
+  await expect(page.getByText(/^6 are held here for NSW-/)).toBeVisible();
   await expect(page.getByText('Or, if none of them went to a customer, tick this and count again.')).toBeVisible();
   // The sentence stands under the item's name and leaves the count where it was: still in sight, to be put right.
   await expect(page.getByRole('textbox', { name: 'Counted: Mono 440W solar panels' })).toBeInViewport();

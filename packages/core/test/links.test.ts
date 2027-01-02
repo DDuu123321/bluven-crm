@@ -70,7 +70,7 @@ const page = async (token: string) => (await readCustomerPage(customer(), token)
 const sheet = async (token: string) => (await readVisitSheet(electrician(), token))!;
 const book = (installDate: string, over: Record<string, unknown> = {}) => updateOpsJob(ops(), { orderId, installDate: day(installDate), installerId: joe, ...over });
 const visitId = async (of = orderId) => (await listVisits(ops(), { orderId: of }))[0]!.id;
-const told = async (userId: string) => (await db.notification.findMany({ where: { userId }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] })).map((n) => n.title.replace(/^BLV-\S+: /, ''));
+const told = async (userId: string) => (await db.notification.findMany({ where: { userId }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] })).map((n) => n.title.replace(/^NSW-\S+: /, ''));
 const upload = async (type: string, fileName: string, body = pdf(fileName)) => uploadDocument(ops(), { orderId, typeId: (await docType(type)).id, fileName, body: stream(body) });
 /** A file the services would not take from anybody by hand, such as an invoice. */
 const fileOf = async (type: string, fileName: string) => {
@@ -156,7 +156,7 @@ describe('what the customer reads', () => {
     await updateOpsJob(ops(), { orderId, caStatus: 'APPLIED', caParty: 'Endeavour Energy', caReference: 'EE-55' });
     const token = await customersPage();
     const p = await page(token);
-    expect(p).toMatchObject({ orderNo: expect.stringMatching(/^BLV-/), firstName: 'Jane', address: '12 Sample St, Parramatta NSW 2150', installed: false, devices: [], visits: [], changes: [], questions: [] });
+    expect(p).toMatchObject({ orderNo: expect.stringMatching(/^NSW-/), firstName: 'Jane', address: '12 Sample St, Parramatta NSW 2150', installed: false, devices: [], visits: [], changes: [], questions: [] });
     expect(p.money).toEqual({ totalCents: 900_000, changesCents: 0, depositCents: 90_000, openCents: 810_000, paid: false, due: false, dueOn: null, account: null });
     expect(p.company).toEqual({ name: 'Sample Solar Pty Ltd', phone: '1300 000 000', email: 'accounts@example.com' });
     expect(p.steps.find((s) => s.state === 'NOW')).toBeDefined();

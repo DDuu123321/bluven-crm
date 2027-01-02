@@ -40,7 +40,6 @@ test('the address that stands in Pylon is put on the order with one press, or co
   const { context, page } = await signIn(browser, 'alex');
   await page.goto('/orders/unassigned');
   await page.getByRole('main').getByRole('listitem').filter({ hasText: 'Sita Street' }).getByRole('button', { name: 'Open job' }).click();
-  await page.getByRole('dialog').getByLabel('Lead source').selectOption({ label: 'Bluven website' });
   await page.getByRole('dialog').getByRole('button', { name: 'Open job' }).click();
   await page.waitForURL(/\/orders\/ord_/);
   const order = page.url().split('?')[0]!;

@@ -40,7 +40,7 @@ describe('lead intake', () => {
     expect(res).toMatchObject({ received: 1, created: 1, alreadyReceived: 0, duplicates: 0, failed: 0 });
     const item = res.results[0]!;
     expect(item).toMatchObject({ index: 0, ok: true, status: 'created' });
-    expect(item.orderNo).toMatch(/^BLV-\d{4}-00001$/);
+    expect(item.orderNo).toMatch(/^NSW-0001$/);
 
     const order = await db.order.findUniqueOrThrow({
       where: { id: item.id! },
@@ -204,7 +204,7 @@ describe('lead intake', () => {
       lead({ externalId: '2', phone: '0411 000 002', email: 'a2@example.com', address: '2 A St' }),
       lead({ externalId: '3', phone: '0411 000 003', email: 'a3@example.com', address: '3 A St' }),
     ]);
-    expect(res.results.map((r) => r.orderNo!.slice(-5))).toEqual(['00001', '00002', '00003']);
+    expect(res.results.map((r) => r.orderNo)).toEqual(['NSW-0001', 'NSW-0002', 'NSW-0003']);
   });
 
   it('takes an e-mail address alone only where that is said to be enough', async () => {

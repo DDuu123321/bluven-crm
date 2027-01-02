@@ -163,7 +163,7 @@ describe('the list of customers', () => {
     const { orderNo } = await db.order.findUniqueOrThrow({ where: { id: c.mia } });
     const lee = (await orderAt(w, 'NEW', { firstName: 'Lee', lastName: 'Landline', phone: '(02) 9123 4567', email: 'lee@example.com' })).orderId;
     const find = async (q: string, who = sue) => names((await listCustomers(as(who, w.clock), { view: 'all', q })).rows);
-    for (const q of ['Mia', 'Mia Miller', 'Newtown', '2042', '9 Example Rd', '0498 765', '765 432', 'mia@', 'example.com', orderNo.slice(0, -1), 'BLV-2026']) expect([q, (await find(q)).includes('Mia Miller')]).toEqual([q, false]);
+    for (const q of ['Mia', 'Mia Miller', 'Newtown', '2042', '9 Example Rd', '0498 765', '765 432', 'mia@', 'example.com', orderNo.slice(0, -1), 'NSW-00']) expect([q, (await find(q)).includes('Mia Miller')]).toEqual([q, false]);
     for (const q of ['0498 765 432', '0498765432', '0498-765-432', '+61 498 765 432', '+61 (0)498 765 432', 'Mia 0498 765 432', ' Mia@Example.com ', orderNo, orderNo.toLowerCase()]) expect([q, await find(q)]).toEqual([q, ['Mia Miller']]);
     for (const q of ['(02) 9123 4567', '9123 4567', '91234567']) expect([q, await find(q)]).toEqual([q, ['Lee Landline']]);
     expect(await find('9123 456')).toEqual([]);

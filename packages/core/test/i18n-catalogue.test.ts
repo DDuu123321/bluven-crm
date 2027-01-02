@@ -67,11 +67,11 @@ describe('the Chinese texts', () => {
       'Invoice INV-2026-00001 written again with what has been paid',
       'Invoice INV-2026-00001 voided: The name was misspelt',
       'This order already has the invoice INV-2026-00001. Say why it is replaced.',
-      'BLV-2026-00001: invoice INV-2026-00001 made, $9,000.00',
-      'BLV-2026-00001: invoice INV-2026-00001 voided (Wrong date)',
-      'BLV-2026-00001: queued the invoice INV-2026-00001 for the customer',
-      'BLV-2026-00001: the invoice did not go out by itself',
-      'BLV-2026-00001: the “Invoice” e-mail to the customer was not sent',
+      'NSW-0001: invoice INV-2026-00001 made, $9,000.00',
+      'NSW-0001: invoice INV-2026-00001 voided (Wrong date)',
+      'NSW-0001: queued the invoice INV-2026-00001 for the customer',
+      'NSW-0001: the invoice did not go out by itself',
+      'NSW-0001: the “Invoice” e-mail to the customer was not sent',
       '“{{invoice_no}}” can only be used in the invoice e-mail.',
       ...Object.values(NOTICE_FIELDS),
     ];
@@ -79,9 +79,9 @@ describe('the Chinese texts', () => {
     expect(written.filter((text) => !/[一-龥]{2}/.test(retell(text).replace('王 伟', '')))).toEqual([]);
     expect(retell(written[4]!)).toBe('登记的付款一共是 $8,900.00，而发票金额是 $9,000.00。请两边都核对一下，再从订单里把发票发出去。');
     // A line that ends like another one, "… sent to the customer", is told by its own words, not by the shorter one's.
-    expect(retell('BLV-2026-00001: the invoice could not be sent to the customer')).toBe('BLV-2026-00001：发票没能发给客户');
-    expect(retell('BLV-2026-00001: the invoice INV-2026-00002 could not be sent to the customer')).toBe('BLV-2026-00001：发票 INV-2026-00002 没能发给客户');
-    expect(retell('BLV-2026-00003: quote v2 sent to the customer')).toBe('BLV-2026-00003：发给客户：报价第 2 版');
+    expect(retell('NSW-0001: the invoice could not be sent to the customer')).toBe('NSW-0001：发票没能发给客户');
+    expect(retell('NSW-0001: the invoice INV-2026-00002 could not be sent to the customer')).toBe('NSW-0001：发票 INV-2026-00002 没能发给客户');
+    expect(retell('NSW-0003: quote v2 sent to the customer')).toBe('NSW-0003：发给客户：报价第 2 版');
     // A corrected number on a purchase order: the equipment keeps its name, even one with a "to" in it.
     expect(retell('Purchase order PO-7: changed 10 × Helio 440 W panel to 15')).toBe('订货单 PO-7：10 × Helio 440 W panel 改为 15 个');
     expect(retell('Changed on PO PO-7: 2 × Roof to inverter cable to 3')).toBe('订货单 PO-7 上改了数量：2 × Roof to inverter cable 改为 3 个');

@@ -1,6 +1,6 @@
 import Form from 'next/form';
 import Link from 'next/link';
-import { can, formatAddress, fullName, listClaimableLeads, listSalespeople, listUnassignedOrders, orderNews, type Ctx, type LeadDetails } from '@bluven/core';
+import { can, formatAddress, fullName, knownOrigins, listClaimableLeads, listSalespeople, listUnassignedOrders, orderNews, type Ctx, type LeadDetails } from '@bluven/core';
 import { notFound } from 'next/navigation';
 import { t } from '#i18n';
 import { ClaimLead } from '@/components/claim-lead';
@@ -25,7 +25,7 @@ export default async function UnassignedPage({ searchParams }: { searchParams: P
     return <LeadsToTake ctx={ctx} q={q} page={page} />;
   }
   const history = one(sp.tab) === 'history';
-  const [result, salespeople, origins] = await Promise.all([listUnassignedOrders(ctx, { history, q, page, pageSize: 50 }), listSalespeople(ctx.db), claims ? leadOrigins(ctx) : []]);
+  const [result, salespeople, origins, originOf] = await Promise.all([listUnassignedOrders(ctx, { history, q, page, pageSize: 50 }), listSalespeople(ctx.db), claims ? leadOrigins(ctx) : [], knownOrigins(ctx.db)]);
   const now = new Date();
   // A lead nobody has yet whose customer wrote or enquired again: the managers are the ones who were told.
   const news = await orderNews(ctx, result.rows.map((o) => o.id));
@@ -85,6 +85,7 @@ export default async function UnassignedPage({ searchParams }: { searchParams: P
             <Table head={['', t('Lead'), t('Contact'), t('Address'), t('Interested in'), t('Came in through'), t('Received|date'), ...(claims ? [''] : [])]}>
               {result.rows.map((o) => {
                 const details = o.leadDetails as LeadDetails;
+                const origin = originOf(o);
                 return (
                   <tr key={o.id} className="hover:bg-slate-50/60">
                     <Td className="w-8">
@@ -111,13 +112,16 @@ export default async function UnassignedPage({ searchParams }: { searchParams: P
                       {details.components?.map((c) => t(c)).join(t(', ')) || <span className="text-slate-300">—</span>}
                       {details.monthlyBill !== undefined && <div className="text-xs text-slate-500">{t('Bill about ${monthlyBill}/month', { monthlyBill: details.monthlyBill })}</div>}
                     </Td>
-                    <Td className="text-slate-600">{t(o.source.name)}</Td>
+                    <Td className="text-slate-600">
+                      {t(o.source.name)}
+                      {origin && origin.label !== o.source.name && <div className="text-xs text-slate-500">{t(origin.label)}</div>}
+                    </Td>
                     <Td className="text-slate-600">
                       <span title={fmtDateTime(o.leadCreatedAt)}>{relativeTime(o.leadCreatedAt, now)}</span>
                     </Td>
                     {claims && (
                       <Td className="text-right">
-                        <ClaimLead id={o.id} name={fullName(o.customer)} opened={!!o.openedAt} origins={origins} variant="secondary" />
+                        <ClaimLead id={o.id} name={fullName(o.customer)} opened={!!o.openedAt} known={origin} origins={origins} variant="secondary" />
                       </Td>
                     )}
                   </tr>
@@ -177,11 +181,11 @@ async function LeadsToTake({ ctx, q, page }: { ctx: Ctx; q: string; page: number
                     {[lead.area, lead.components.map((c) => t(c)).join(t(', ')), lead.monthlyBill !== null && t('Bill about ${monthlyBill}/month', { monthlyBill: lead.monthlyBill }), lead.emailOnly && t('E-mail address only, no phone number')].filter(Boolean).join(' · ')}
                   </p>
                   <p className="mt-0.5 text-xs text-slate-500">
-                    {t(lead.source)} · <span title={fmtDateTime(lead.leadCreatedAt)}>{relativeTime(lead.leadCreatedAt, now)}</span>
+                    {[lead.source, lead.origin && lead.origin.label !== lead.source && lead.origin.label].map((name) => name && t(name)).filter(Boolean).join(' · ')} · <span title={fmtDateTime(lead.leadCreatedAt)}>{relativeTime(lead.leadCreatedAt, now)}</span>
                   </p>
                 </div>
                 <div className="shrink-0">
-                  <ClaimLead id={lead.id} name={lead.name} opened={lead.opened} origins={origins} />
+                  <ClaimLead id={lead.id} name={lead.name} opened={lead.opened} known={lead.origin} origins={origins} />
                 </div>
               </li>
             ))}

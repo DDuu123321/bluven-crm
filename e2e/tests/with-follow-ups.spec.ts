@@ -28,7 +28,6 @@ async function takeLead(page: Page, lead: typeof faye): Promise<string> {
   expect(res.status).toBe(200);
   await page.goto('/orders/unassigned');
   await page.getByRole('main').getByRole('listitem').filter({ hasText: `${lead.firstName} ${lead.lastName}` }).getByRole('button', { name: 'Open job' }).click();
-  await page.getByRole('dialog').getByLabel('Lead source').selectOption({ label: 'Bluven website' });
   await page.getByRole('dialog').getByRole('button', { name: 'Open job' }).click();
   await page.waitForURL(/\/orders\/ord_/);
   return page.url().split('?')[0]!;

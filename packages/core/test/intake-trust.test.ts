@@ -132,7 +132,7 @@ describe('a source that is not one of our own systems', () => {
   it('gets the reference of orders its own leads created', async () => {
     const vendor = await createLeadSource(as(admin), { name: 'Lead vendor', kind: 'EXTERNAL' });
     const res = await ingest([lead({ externalId: 'v-2' })], { sourceId: vendor.id, trusted: false });
-    expect(res.results[0]).toMatchObject({ status: 'created', orderNo: expect.stringMatching(/^BLV-/) });
+    expect(res.results[0]).toMatchObject({ status: 'created', orderNo: expect.stringMatching(/^NSW-/) });
     expect((await ingest([lead({ externalId: 'v-2' })], { sourceId: vendor.id, trusted: false })).results[0]).toMatchObject({ status: 'already_received', id: res.results[0]!.id });
   });
 });

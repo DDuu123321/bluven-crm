@@ -83,7 +83,7 @@ describe('sending the e-mails to customers', () => {
     w.clock.advanceMinutes(1);
     expect(await send()).toEqual({ sent: 1, waiting: 0, stopped: 0 });
     expect(outbox.sent).toHaveLength(1);
-    expect(outbox.sent[0]).toMatchObject({ account: 'acc_olly@bluven.example', from: 'olly@bluven.example', to: ['jane@example.com'], cc: [], subject: 'Welcome to Bluven: your order BLV-2026-00001', attachments: [] });
+    expect(outbox.sent[0]).toMatchObject({ account: 'acc_olly@bluven.example', from: 'olly@bluven.example', to: ['jane@example.com'], cc: [], subject: 'Welcome to Bluven: your order NSW-0001', attachments: [] });
     expect(outbox.sent[0]!.html).toContain('Hi Jane,');
     expect(outbox.sent[0]!.html).toContain('Bluven Operations');
 
@@ -92,8 +92,8 @@ describe('sending the e-mails to customers', () => {
     // On the order like any e-mail operations write: in the correspondence and on the timeline, for operations and the managers.
     expect((await getOrderMail(as(w.sam, w.clock), orderId)).emails).toEqual([]);
     const mail = await getOrderMail(as(w.manager, w.clock), orderId);
-    expect(mail.emails).toEqual([expect.objectContaining({ direction: 'OUT', subject: 'Welcome to Bluven: your order BLV-2026-00001', fromAddress: 'olly@bluven.example', fromName: 'Bluven Operations', to: ['jane@example.com'], sentByName: null })]);
-    expect(await db.activity.findFirstOrThrow({ where: { orderId, type: 'EMAIL_OUT' } })).toMatchObject({ summary: 'Email to Jane Smith: Welcome to Bluven: your order BLV-2026-00001', actorId: null, actorLabel: 'Operations e-mail' });
+    expect(mail.emails).toEqual([expect.objectContaining({ direction: 'OUT', subject: 'Welcome to Bluven: your order NSW-0001', fromAddress: 'olly@bluven.example', fromName: 'Bluven Operations', to: ['jane@example.com'], sentByName: null })]);
+    expect(await db.activity.findFirstOrThrow({ where: { orderId, type: 'EMAIL_OUT' } })).toMatchObject({ summary: 'Email to Jane Smith: Welcome to Bluven: your order NSW-0001', actorId: null, actorLabel: 'Operations e-mail' });
     // It is not the salesperson's work: their clock and their first contact are untouched.
     expect((await db.order.findUniqueOrThrow({ where: { id: orderId } })).firstContactedAt).toBeNull();
     // Nothing is sent twice.
@@ -123,7 +123,7 @@ describe('sending the e-mails to customers', () => {
     expect(outbox.sent[1]).toMatchObject({ from: 'olly@bluven.example', subject: 'Your Bluven installation is complete' });
     // It asks for the balance in the same letter: what is left of the price, by when, and how to pay.
     expect(outbox.sent[1]!.html).toContain('The remaining balance of $8,100.00 is now due. Please pay it by 17 Nov 2026.');
-    expect(outbox.sent[1]!.html).toContain('give BLV-2026-00001 as the reference');
+    expect(outbox.sent[1]!.html).toContain('give NSW-0001 as the reference');
   });
 
   it('sets an e-mail aside, and says why, when there is no mailbox to send it from', async () => {

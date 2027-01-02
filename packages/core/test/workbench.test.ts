@@ -73,7 +73,7 @@ describe('the workbench of operations', () => {
     const bench = await opsWorkbench(ops());
     expect(inTodo(bench)).toEqual([pushed]);
     const row = rowOf(bench, pushed)!;
-    expect(row).toMatchObject({ orderNo: 'BLV-2026-00001', customer: 'Penny Test', place: 'Parramatta NSW', salesperson: 'Sam Sales', heardFrom: false, waitingFor: [] });
+    expect(row).toMatchObject({ orderNo: 'NSW-0001', customer: 'Penny Test', place: 'Parramatta NSW', salesperson: 'Sam Sales', heardFrom: false, waitingFor: [] });
     expect(row.status).toMatchObject({ key: 'WAITING_FOR_OPERATIONS', holder: 'OPERATIONS' });
     expect(row.actions).toEqual([{ key: 'accept', urgent: false, title: 'Accept or refuse the order', detail: 'Check the handover and that the deposit has arrived.' }]);
     expect(bench.counts).toEqual([{ key: 'WAITING_FOR_OPERATIONS', label: 'Pushed to Ops', count: 1, late: 0 }]);
@@ -523,7 +523,7 @@ describe('what customers ask after the sale, on the workbench', () => {
 
     // After-sales has it. Their workbench has no orders at all.
     let now = await asked();
-    expect(now.support.todo).toEqual([{ id, requestNo: 'SR-2026-00001', subject: 'A panel rattles in the wind', who: 'Rita Test', orderNo: 'BLV-2026-00001', line: 'SUPPORT', state: 'OPEN', assignee: null, visit: null }]);
+    expect(now.support.todo).toEqual([{ id, requestNo: 'SR-2026-00001', subject: 'A panel rattles in the wind', who: 'Rita Test', orderNo: 'NSW-0001', line: 'SUPPORT', state: 'OPEN', assignee: null, visit: null }]);
     expect([now.support.waiting, now.ops, now.sam, now.managers]).toEqual([[], nothing, nothing, nothing]);
     expect(await supportWorkbench(support())).toMatchObject({ todo: [], waiting: [], counts: [] });
 

@@ -14,8 +14,10 @@ import {
   createGatewayDeposit,
   designPartsOf,
   editBlockReason,
+  findByOrderNo,
   finishImage,
   formatCents,
+  formatOrderNo,
   getConfig,
   inTx,
   isManager,
@@ -32,6 +34,7 @@ import {
   nowOf,
   orderHref,
   parseDateOnly,
+  parseOrderNo,
   requireWorkableOrder,
   setSourcedPropertyFields,
   stageUpload,
@@ -49,6 +52,7 @@ import {
 } from '@bluven/core';
 import { compareBillsAgain } from '../ai/bills';
 import { PRICED_KINDS, PylonApiError, parsePylonProjectRef, pylonProjectUrl, type PylonApi, type PylonDesign, type PylonProject } from './client';
+import { customerOfProject } from './whose';
 
 type Json = Record<string, unknown>;
 const obj = (v: unknown): Json => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Json) : {});
@@ -132,12 +136,13 @@ class Skip extends Error {
 
 /**
  * Finds the CRM order an event belongs to. A project we already know keeps its order whatever an
- * event says; otherwise the reference number Pylon echoes back (our order number) decides, asked
- * from Pylon when the event does not carry it.
+ * event says; otherwise the reference number Pylon echoes back (our order number, or one the order
+ * had before) decides, asked from Pylon when the event does not carry it.
  *
- * The reference is typed, or passed in a link, by a person. So an order that is already tied to
- * one Pylon project is never handed to a second project that turns up with the same reference:
- * its events are set aside and the managers are told.
+ * The reference is typed, or passed in a link, by a person. So a project whose customer is not the
+ * order's is not taken for the order's, and an order that is already tied to one Pylon project is
+ * never handed to a second project that turns up with the same reference: its events are set aside
+ * and the managers are told.
  */
 async function resolveOrder(ctx: Ctx, api: PylonApi | null, ev: ParsedEvent): Promise<string> {
   if (ev.projectId) {
@@ -151,8 +156,11 @@ async function resolveOrder(ctx: Ctx, api: PylonApi | null, ev: ParsedEvent): Pr
   if (!reference && !ev.referenceKnown && ev.projectId && api) reference = (await api.getSolarProject(ev.projectId)).referenceNumber;
   reference = reference ? reference.trim().toUpperCase() : null;
   if (reference) {
-    const order = await ctx.db.order.findUnique({ where: { orderNo: reference }, select: { id: true, orderNo: true, customerId: true, pylonProjectId: true } });
-    if (order) {
+    const no = parseOrderNo(reference);
+    const found = await findByOrderNo(ctx.db, no ? formatOrderNo(no.prefix, no.count) : reference);
+    if (found) {
+      const order = await ctx.db.order.findUniqueOrThrow({ where: { id: found.id }, select: CLAIMED_ORDER });
+      if (ev.projectId && api) await requireSameCustomer(ctx, api, order, ev.projectId);
       if (ev.projectId && order.pylonProjectId && order.pylonProjectId !== ev.projectId) await settleProjectConflict(ctx, api, order, ev.projectId);
       return order.id;
     }
@@ -160,12 +168,64 @@ async function resolveOrder(ctx: Ctx, api: PylonApi | null, ev: ParsedEvent): Pr
   throw new Skip(reference ? `No CRM order has the number “${reference}”.` : 'This Pylon project is not linked to a CRM order (it has no CRM order number as its reference).');
 }
 
+/** What is read of an order that a project in Pylon claims by its reference. */
+const CLAIMED_ORDER = {
+  id: true,
+  orderNo: true,
+  customerId: true,
+  pylonProjectId: true,
+  customer: { select: { firstName: true, lastName: true, phones: { select: { normalized: true } }, emails: { select: { email: true } } } },
+  property: { select: { addressLine1: true, suburb: true, state: true, postcode: true } },
+} satisfies Prisma.OrderSelect;
+
+type ClaimedOrder = Prisma.OrderGetPayload<{ select: typeof CLAIMED_ORDER }>;
+
+/**
+ * A project that carries the order's number but is for somebody else is left alone: the company has
+ * numbered projects of its own in Pylon. The managers hear of it once, while the order has no project:
+ * it may be the order's all the same, under another name, and can then be linked by hand.
+ */
+async function requireSameCustomer(ctx: Ctx, api: PylonApi, order: ClaimedOrder, projectId: string): Promise<void> {
+  let project: PylonProject;
+  try {
+    project = await api.getSolarProject(projectId);
+  } catch (e) {
+    if (e instanceof PylonApiError && e.status === 404) return; // gone from Pylon: there is nothing to compare with
+    throw e;
+  }
+  if (customerOfProject(order, project) !== 'OTHER') return;
+  const whose = project.customerName ?? project.siteAddress ?? 'another customer';
+  if (!order.pylonProjectId && (await notYetTold(ctx, 'order.pylon_other_customer', order.id, projectId))) {
+    await audit(ctx.db, ctx, {
+      action: 'order.pylon_other_customer',
+      entityType: 'Order',
+      entityId: order.id,
+      orderId: order.id,
+      customerId: order.customerId,
+      summary: `${order.orderNo}: Pylon project ${projectId} has this number too, but it is for somebody else (${whose})`,
+      meta: { claimingProjectId: projectId },
+    });
+    await notifyUsers(ctx.db, ctx, await managerIds(ctx.db), {
+      type: 'pylon.conflict',
+      title: `${order.orderNo}: a Pylon project with this number is for somebody else`,
+      body: `The project in Pylon is for ${whose}, so it was not linked to the order. If it is the order's all the same, link it on the order by hand.`,
+      href: `${orderHref(order.id)}?tab=deal`,
+      orderId: order.id,
+    });
+  }
+  throw new Skip(`Pylon project ${projectId} has the reference ${order.orderNo}, but it is for somebody else than the order. Its events are not applied.`);
+}
+
+/** Whether nothing was written in the log yet about this project and this order. */
+const notYetTold = async (ctx: Ctx, action: string, orderId: string, projectId: string): Promise<boolean> =>
+  !(await ctx.db.auditLog.findFirst({ where: { action, entityType: 'Order', entityId: orderId, summary: { contains: projectId } }, select: { id: true } }));
+
 /**
  * A second Pylon project claims an order that is linked to another one. If the first project no
  * longer exists in Pylon (deleted and made again), the new one takes over. Otherwise the event is
  * set aside; a manager can unlink the order from its project if the change is intended.
  */
-async function settleProjectConflict(ctx: Ctx, api: PylonApi | null, order: { id: string; orderNo: string; customerId: string; pylonProjectId: string | null }, claimant: string): Promise<void> {
+async function settleProjectConflict(ctx: Ctx, api: PylonApi | null, order: ClaimedOrder, claimant: string): Promise<void> {
   if (api && order.pylonProjectId) {
     try {
       await api.getSolarProject(order.pylonProjectId);
@@ -174,8 +234,7 @@ async function settleProjectConflict(ctx: Ctx, api: PylonApi | null, order: { id
       throw e;
     }
   }
-  const told = await ctx.db.auditLog.findFirst({ where: { action: 'order.pylon_conflict', entityType: 'Order', entityId: order.id, summary: { contains: claimant } }, select: { id: true } });
-  if (!told) {
+  if (await notYetTold(ctx, 'order.pylon_conflict', order.id, claimant)) {
     await audit(ctx.db, ctx, {
       action: 'order.pylon_conflict',
       entityType: 'Order',

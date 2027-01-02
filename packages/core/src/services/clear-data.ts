@@ -17,7 +17,7 @@ import { SOURCE_KEY } from './reference';
  * an order has locked that first too, so that the one waits for the other and not each for both.
  */
 export const CLEARED_TABLES = [
-  'Order', 'Customer', 'CustomerEmail', 'CustomerPhone', 'Property', 'LeadReceipt',
+  'Order', 'FormerOrderNo', 'Customer', 'CustomerEmail', 'CustomerPhone', 'Property', 'LeadReceipt',
   'Quote', 'Contract', 'Deposit', 'Document', 'BillReading',
   'Activity', 'Task', 'Notification',
   'HandoffPackage', 'QuoteReading', 'OpsJob', 'JobEquipment', 'JobCost', 'OrderPricing', 'Invoice', 'CustomerNotice',

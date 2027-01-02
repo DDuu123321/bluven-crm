@@ -366,9 +366,6 @@ export async function nextYearlyNo(tx: Tx, now: Date, prefix: string, counter: s
   return `${prefix}-${year}-${String(rows[0]!.value).padStart(5, '0')}`;
 }
 
-/** Allocates the next order number of the current year, e.g. BLV-2026-00123. */
-export const nextOrderNo = (tx: Tx, now: Date): Promise<string> => nextYearlyNo(tx, now, 'BLV', 'orderNo');
-
 /** In-app path of an order page. */
 export function orderHref(orderId: string): string {
   return `/orders/${orderId}`;

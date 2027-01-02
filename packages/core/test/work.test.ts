@@ -271,7 +271,7 @@ describe('a workbench', () => {
   let n = 0;
   const row = (stage: OrderStage, more: { actions?: WorkAction[]; since?: string; facts?: Partial<StatusFacts> } = {}): WorkRow => {
     n++;
-    return { orderId: `o${n}`, orderNo: `BLV-2026-${String(n).padStart(5, '0')}`, customer: `Customer ${n}`, place: 'Parramatta NSW', salesperson: 'Sam Sales', status: status(stage, more.facts), actions: more.actions ?? [], waitingFor: [], heardFrom: false, next: null, since: day(more.since ?? '2026-11-01') };
+    return { orderId: `o${n}`, orderNo: `NSW-${String(n).padStart(4, '0')}`, customer: `Customer ${n}`, place: 'Parramatta NSW', salesperson: 'Sam Sales', status: status(stage, more.facts), actions: more.actions ?? [], waitingFor: [], heardFrom: false, next: null, since: day(more.since ?? '2026-11-01') };
   };
   const act = (urgent = false): WorkAction => ({ key: 'x', urgent, title: 'Something', detail: '' });
 

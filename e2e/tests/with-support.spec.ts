@@ -76,7 +76,7 @@ test('a customer’s e-mail opens a request with the customer and the order, and
   await expect(page.locator('#customer').getByRole('link', { name: '0412 345 678' })).toHaveAttribute('href', 'tel:0412345678');
   // Jane has one order, so there is no doubt which one it is about.
   await expect(page.locator('#orders').getByText('This request is about it')).toBeVisible();
-  orderNo = (await page.locator('#orders').getByRole('link', { name: /^BLV-/ }).textContent())!;
+  orderNo = (await page.locator('#orders').getByRole('link', { name: /^NSW-/ }).textContent())!;
 
   await page.getByRole('button', { name: 'Reply' }).click();
   const dialog = page.getByRole('dialog');

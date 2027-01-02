@@ -238,6 +238,9 @@ export function formatAddress(a: StoredAddress): string {
   return addressLines(a).filter(Boolean).join(', ');
 }
 
+/** "WA-0043", and the older "BLV-2026-00123". Only with the hyphen: "WA 6000" is a state and its postcode. */
+const ORDER_NO = /\b(?:BLV-\d{4}-\d{5}|(?:NSW|VIC|QLD|SA|WA|TAS|ACT|NT|AU)-\d{4,6})\b/gi;
+
 /** The telephone numbers, e-mail addresses and order numbers that stand in full somewhere in a text, in the form they are stored in. */
 export function identifiersIn(text: string): { phones: string[]; emails: string[]; orderNos: string[] } {
   const emails: string[] = [];
@@ -245,7 +248,7 @@ export function identifiersIn(text: string): { phones: string[]; emails: string[
   // Both may hold digits enough for a telephone number, so they are taken out before those are looked for.
   const rest = text
     .replace(/[A-Z0-9._%+'-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)+/gi, (email) => (emails.push(email.toLowerCase()), '\n'))
-    .replace(/BLV-\d{4}-\d{5}/gi, (no) => (orderNos.push(no.toUpperCase()), '\n'));
+    .replace(ORDER_NO, (no) => (orderNos.push(no.toUpperCase()), '\n'));
   const phones = [...rest.matchAll(/\+?\(?\d[\d\s().-]{6,18}\d/g)].map((m) => normalizePhone(m[0])).filter((p) => p.valid);
   return { phones: [...new Set(phones.map((p) => p.normalized))], emails: [...new Set(emails)], orderNos: [...new Set(orderNos)] };
 }

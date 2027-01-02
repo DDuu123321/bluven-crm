@@ -116,7 +116,7 @@ describe('the retention period', () => {
     for (const person of [w.sam, w.manager]) {
       const [reminder, ...more] = await notes(person.id, 'retention.reminder');
       expect(more).toEqual([]);
-      expect(reminder!.title).toMatch(new RegExp(`^BLV-\\d{4}-\\d{5}: 1 document reaches the end of its retention period on ${day(deadline)}$`));
+      expect(reminder!.title).toMatch(new RegExp(`^NSW-\\d{4}: 1 document reaches the end of its retention period on ${day(deadline)}$`));
       expect(reminder!.body).toContain('Jane Smith, lost on');
       expect(reminder!.body).toContain('Keep it for another year, or delete it. Nothing is deleted until someone decides.');
       expect(reminder).toMatchObject({ href: `/orders/${orderId}?tab=documents#retention`, orderId });

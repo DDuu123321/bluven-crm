@@ -244,7 +244,7 @@ describe('a customer writes to after-sales', () => {
 describe('somebody who is not on record writes to after-sales', () => {
   it('opens a request without a customer, and goes on in it', async () => {
     await connect(sue, mail);
-    mail.add({ from: TINA, to: [who(SUPPORT)], threadId: 't-t', subject: 'Battery is beeping', html: '<p>My order is BLV-2026-00001.</p>', attachments: [{ id: 'a1', name: 'photo.pdf', body: pdf('photo') }] });
+    mail.add({ from: TINA, to: [who(SUPPORT)], threadId: 't-t', subject: 'Battery is beeping', html: '<p>My order is NSW-0001.</p>', attachments: [{ id: 'a1', name: 'photo.pdf', body: pdf('photo') }] });
     mail.add({ from: TINA, to: [who(SUPPORT)], threadId: 't-t', subject: 'Re: Battery is beeping', time: minutesAgo(0) });
     await run();
     const [r] = await requests();
@@ -256,7 +256,7 @@ describe('somebody who is not on record writes to after-sales', () => {
     const file = first!.attachments[0]!;
     expect((await db.emailAttachment.findUniqueOrThrow({ where: { id: file.id } })).storageKey).toMatch(/^mail\/unmatched\//);
     expect(await openEmailAttachment(as(sue, w.clock), { attachmentId: file.id, purpose: 'download' })).toMatchObject({ fileName: 'photo.pdf' });
-    expect((await openEmailHtml(as(w.manager), first!.id)).html).toContain('BLV-2026-00001');
+    expect((await openEmailHtml(as(w.manager), first!.id)).html).toContain('NSW-0001');
     await expect(openEmailHtml(as(w.ops), first!.id)).rejects.toMatchObject({ code: 'not_found' });
     await expect(getRequestMail(as(w.sam), r!.id)).rejects.toMatchObject({ code: 'not_found' });
     await passRequest(as(sue, w.clock), { requestId: r!.id, line: 'OPERATIONS' });

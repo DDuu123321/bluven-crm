@@ -56,7 +56,7 @@ const PAGES = {
   manager: ['/work', '/dashboard', '/orders', '/orders/unassigned', '/orders/new', '/leads/import', '/team', '/costs', '/costs?tab=closed', '/invoices', '/pricing', '/pricing?tab=orders', '/pricing?tab=standard', '/reports/delivery', '/ops/schedule', '/notifications'],
   owner: ['/work', '/work?view=board', '/work?side=sales', '/work?side=ops', '/work?side=ops&view=board', '/work?side=finance', '/orders/unassigned', '/orders/unassigned?tab=history'],
   alex: ['/work', '/dashboard', '/orders', '/orders/unassigned', '/orders/unassigned?q=nobody', '/orders/new', '/notifications', '/account/email', '/account/templates', '/account/password'],
-  fin: ['/work', '/finance', '/finance?tab=final', '/finance?tab=closed', '/finance?tab=refunds', '/costs', '/costs?tab=missing', '/costs?tab=closed', '/costs?tab=cancelled', '/invoices', '/invoices?tab=without', '/pricing', '/pricing?tab=orders', '/pricing?tab=standard', '/reports/delivery', '/notifications'],
+  fin: ['/work', '/finance', '/finance?tab=final', '/finance?tab=closed', '/finance?tab=refunds', '/costs', '/costs?tab=missing', '/costs?tab=closed', '/costs?tab=cancelled', '/invoices', '/invoices?tab=without', '/pricing', '/pricing?tab=orders', '/pricing?tab=standard', '/reports/delivery', '/finance/numbers', '/finance/numbers?begins=WA-&q=nobody', '/notifications'],
   support: ['/work', '/support', '/support?list=passed', '/support?list=closed', '/support?q=Jane', '/installed', '/installed?all=1', '/ops/schedule', '/customers', '/customers?view=all', '/customers?q=nobody', '/notifications', '/account/email'],
   ops: ['/work', '/customers', '/support', '/ops', '/ops?tab=jobs', '/ops?tab=installed', '/ops?tab=returned', '/ops?tab=closed', '/ops/installers', '/ops/schedule', '/ops/purchasing', '/ops/purchasing?tab=orders', '/ops/purchasing/new', '/ops/purchasing/equipment', '/ops/purchasing/equipment?only=1&q=panel', '/ops/purchasing/suppliers', '/ops/purchasing/stock', '/ops/purchasing/stock?only=1', '/installed', '/notifications', '/account/email', '/account/templates'],
 } as const;
@@ -185,7 +185,7 @@ test('after-sales reads a request, the customer and the order in Chinese', async
   await page.locator('#customer').getByRole('link', { name: '查看客户' }).click();
   await page.waitForURL(/\/customers\/cus_/);
   expect(await english(page)).toEqual(['Jane Smith']);
-  await page.locator('main').getByRole('link', { name: /^BLV-/ }).first().click();
+  await page.locator('main').getByRole('link', { name: /^NSW-/ }).first().click();
   await page.waitForURL(/\/support\/orders\/ord_/);
   for (const name of ['概览', '发票', '资料', '邮件', '时间线']) {
     const section = page.getByRole('navigation', { name: '分栏' }).getByRole('link', { name, exact: true });

@@ -6,6 +6,7 @@ import { t } from '#i18n';
 import { InvoiceReading } from '@/components/invoices';
 import { JobCostCard } from '@/components/operations';
 import { OrderPricing } from '@/components/order-pricing';
+import { OrderNumberWindow, formerNumberFacts } from '@/components/order-number';
 import { orderRelatedLinks } from '@/components/related';
 import { MilestoneLine, StatusChip } from '@/components/status';
 import { Card, CardBody, CardHeader, Dl, EmptyState, RecordHeader, Tabs } from '@/components/ui';
@@ -51,8 +52,10 @@ export default async function FinanceOrderPage({ params, searchParams }: { param
         facts={[
           ...(formatAddress(order.property) ? [{ icon: <MapPin />, label: t('Address'), text: formatAddress(order.property) }] : []),
           { icon: <UserRound />, label: t('Salesperson'), named: true, text: t('Salesperson: {name}', { name: order.owner?.name ?? t('unassigned') }) },
+          ...formerNumberFacts(order.formerNos),
         ]}
         related={related}
+        actions={can(user, 'finance.numbers') && <OrderNumberWindow orderId={order.id} orderNo={order.orderNo} customerName={fullName(order.customer)} />}
       />
       <Card className="mb-4 px-5 py-4">
         <MilestoneLine status={standing.status} milestones={standing.milestones} />

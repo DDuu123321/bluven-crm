@@ -19,6 +19,7 @@ import {
   type OrderStatus,
 } from '../domain';
 import { ForbiddenError, NotFoundError } from '../errors';
+import { withOrderNo } from './order-numbers';
 import { timelineVisibleTo } from './orders';
 import { TIMELINE_LIMIT, customerOrdersWhere, searchWhere, type Paged, type TimelineEntry } from './queries';
 import { requestsVisibleWhere } from './requests';
@@ -56,7 +57,7 @@ function viewWhere(view: CustomerView): Prisma.OrderWhereInput {
 function listedWhere(actor: UserActor, q?: string | null): Prisma.CustomerWhereInput {
   if (!listsBuyersOnly(actor)) return {};
   const said = identifiersIn(q ?? '');
-  const theirs: Prisma.OrderWhereInput[] = [{ stage: { in: SOLD_STAGES } }, { firstPushedAt: { not: null } }, { orderNo: { in: said.orderNos } }];
+  const theirs: Prisma.OrderWhereInput[] = [{ stage: { in: SOLD_STAGES } }, { firstPushedAt: { not: null } }, withOrderNo(said.orderNos)];
   if (hasRole(actor, 'SALES')) theirs.push({ ownerId: actor.id });
   // Eight digits are a landline number the way it is said on the telephone, without its area code.
   const phones: Prisma.CustomerPhoneWhereInput[] = said.phones.map((number) => ({ normalized: number.length === 8 ? { endsWith: number } : number }));

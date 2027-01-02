@@ -13,6 +13,7 @@ import {
   leadDetailsOf,
   normalizeAddressLine,
   normalizePhone,
+  orderNoPrefixFor,
   parseLead,
   sameCustomerProperty,
   zonedTimeToUtc,
@@ -23,7 +24,9 @@ import { newId } from '../ids';
 import { addActivity } from './activity';
 import { audit } from './audit';
 import { managerIds, notifyUsers } from './notify';
-import { nextOrderNo, orderHref } from './orders';
+import { followTheState, nextOrderNo } from './order-numbers';
+import { orderHref } from './orders';
+import { knownOrigins, type KnownOrigin } from './origins';
 import { SOURCE_KEY } from './reference';
 
 /** Serialises lead intake so two concurrent leads for the same person cannot both create a customer. */
@@ -100,6 +103,8 @@ export async function ingestLeads(ctx: Ctx, rawLeads: unknown[], opts: IngestOpt
 
   const now = nowOf(ctx);
   const summary: IngestSummary = { received: rawLeads.length, created: 0, alreadyReceived: 0, duplicates: 0, failed: 0, results: [] };
+  // Where a customer came from, when the way they came in says it: nobody has to choose it then.
+  const originOf = await knownOrigins(ctx.db);
   let pooled = 0;
 
   for (const [index, raw] of rawLeads.entries()) {
@@ -113,7 +118,8 @@ export async function ingestLeads(ctx: Ctx, rawLeads: unknown[], opts: IngestOpt
     try {
       outcome = await inTx(ctx.db, async (tx) => {
         await tx.$queryRaw(INTAKE_LOCK);
-        return ingestOne(tx, ctx, parsed.lead, source, opts);
+        const known = originOf({ openedAt: null, leadOrigin: null, leadOriginNote: '', source, sourceDetail: parsed.lead.sourceDetail ?? '' });
+        return ingestOne(tx, ctx, parsed.lead, source, known, opts);
       });
     } catch (e) {
       // The database refused this row's data. That is this row's problem alone: report it and go
@@ -199,7 +205,7 @@ function leadAddress(lead: LeadInput) {
   return { line1: lead.address ?? '', suburb: lead.suburb ?? '', postcode: lead.postcode ?? '' };
 }
 
-async function ingestOne(tx: Tx, ctx: Ctx, lead: LeadInput, source: LeadSource, opts: IngestOptions): Promise<Outcome> {
+async function ingestOne(tx: Tx, ctx: Ctx, lead: LeadInput, source: LeadSource, known: KnownOrigin | null, opts: IngestOptions): Promise<Outcome> {
   const now = nowOf(ctx);
   const dryRun = !!opts.dryRun;
   const trusted = opts.trusted !== false;
@@ -292,7 +298,7 @@ async function ingestOne(tx: Tx, ctx: Ctx, lead: LeadInput, source: LeadSource, 
       if (!dryRun) {
         if (trusted) {
           await mergeContactInfo(tx, customerId, lead, phone, typedByStaff);
-          if (fillAddressOnPropertyId) await fillPropertyAddress(tx, fillAddressOnPropertyId, lead);
+          if (fillAddressOnPropertyId) await fillPropertyAddress(tx, ctx, fillAddressOnPropertyId, lead);
         }
         if (wakes) await tx.order.update({ where: { id: duplicateOf.id }, data: { isBackfill: false, lastStaffActivityAt: now, idleLevel: 0 } });
         await addActivity(tx, ctx, {
@@ -395,12 +401,12 @@ async function ingestOne(tx: Tx, ctx: Ctx, lead: LeadInput, source: LeadSource, 
       },
     });
   } else if (fillAddressOnPropertyId) {
-    await fillPropertyAddress(tx, fillAddressOnPropertyId, lead);
+    await fillPropertyAddress(tx, ctx, fillAddressOnPropertyId, lead);
   }
 
   const ownerId = opts.backfill ? null : opts.ownerId !== undefined ? opts.ownerId : defaultOwnerId;
   const orderId = newId('ord');
-  const orderNo = await nextOrderNo(tx, now);
+  const orderNo = await nextOrderNo(tx, orderNoPrefixFor(await tx.property.findUniqueOrThrow({ where: { id: propertyId }, select: { state: true, postcode: true } })));
   const leadCreatedAt = lead.createdAt ?? now;
   await tx.order.create({
     data: {
@@ -412,6 +418,7 @@ async function ingestOne(tx: Tx, ctx: Ctx, lead: LeadInput, source: LeadSource, 
       assignedAt: ownerId ? now : null,
       sourceId: source.id,
       sourceDetail: lead.sourceDetail ?? '',
+      leadOriginId: known?.id ?? null,
       externalLeadId: lead.externalId ?? null,
       leadDetails: leadDetailsOf(lead) as Prisma.InputJsonValue,
       attribution: (lead.attribution ?? {}) as Prisma.InputJsonValue,
@@ -427,6 +434,7 @@ async function ingestOne(tx: Tx, ctx: Ctx, lead: LeadInput, source: LeadSource, 
     orderId,
     type: 'LEAD',
     summary: `Lead received via ${source.name}`,
+    body: known ? `Lead source, filled in by itself: ${known.label}` : '',
     payload: { lead, sourceKey: source.key },
     occurredAt: opts.backfill ? leadCreatedAt : now,
   });
@@ -437,7 +445,7 @@ async function ingestOne(tx: Tx, ctx: Ctx, lead: LeadInput, source: LeadSource, 
     orderId,
     customerId,
     summary: `Created ${orderNo} for ${name} via ${source.name}`,
-    after: { orderNo, customerId, propertyId, ownerId, source: source.key, externalId: lead.externalId ?? null, backfill: !!opts.backfill, possibleDuplicateOfId },
+    after: { orderNo, customerId, propertyId, ownerId, source: source.key, leadOriginId: known?.id ?? null, externalId: lead.externalId ?? null, backfill: !!opts.backfill, possibleDuplicateOfId },
   });
   if (lead.externalId) {
     await tx.leadReceipt.create({
@@ -499,7 +507,7 @@ async function mergeContactInfo(tx: Tx, customerId: string, lead: LeadInput, pho
   }
 }
 
-async function fillPropertyAddress(tx: Tx, propertyId: string, lead: LeadInput): Promise<void> {
+async function fillPropertyAddress(tx: Tx, ctx: Ctx, propertyId: string, lead: LeadInput): Promise<void> {
   const p = await tx.property.findUniqueOrThrow({ where: { id: propertyId } });
   await tx.property.update({
     where: { id: propertyId },
@@ -512,6 +520,7 @@ async function fillPropertyAddress(tx: Tx, propertyId: string, lead: LeadInput):
       addressKey: addressKey({ line1: lead.address ?? '', suburb: lead.suburb || p.suburb, postcode: lead.postcode || p.postcode }),
     },
   });
+  await followTheState(tx, ctx, propertyId);
 }
 
 // ---------------------------------------------------------------------------

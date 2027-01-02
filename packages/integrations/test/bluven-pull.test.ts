@@ -156,11 +156,12 @@ describe('pulling leads from the website', () => {
       { kind: 'assessment', id: 1, createdAt: at(0), firstName: 'Quiz', phone: phone(3), email: 'quiz@example.com' },
     );
     expect(await pull()).toMatchObject({ created: 3 });
-    const orders = await db.order.findMany({ orderBy: { externalLeadId: 'asc' } });
-    expect(orders.map((o) => [o.externalLeadId, o.sourceDetail])).toEqual([
-      ['assessment:1', 'website/assessment'],
-      ['quote:1', 'website/ai-chat'],
-      ['quote:2', 'website/partner'],
+    const orders = await db.order.findMany({ orderBy: { externalLeadId: 'asc' }, include: { leadOrigin: true } });
+    // The lead source is filled in by it. Which partner it was does not come over.
+    expect(orders.map((o) => [o.externalLeadId, o.sourceDetail, o.leadOrigin?.label, o.leadOriginNote])).toEqual([
+      ['assessment:1', 'website/assessment', 'Bluven website', ''],
+      ['quote:1', 'website/ai-chat', 'Bluven website', ''],
+      ['quote:2', 'website/partner', 'Partner', ''],
     ]);
   });
 

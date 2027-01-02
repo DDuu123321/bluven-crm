@@ -1055,7 +1055,7 @@ describe('the list of what every job costs', () => {
       expect(row.totalCents).toBe(row.goodsCents + row.freightCents + row.manualCents.DELIVERY + row.manualCents.INSTALLATION + row.manualCents.OTHER);
     }
     const of = (orderId: string) => lists.OPEN!.rows.find((r) => r.orderId === orderId)!;
-    expect(of(a.orderId)).toMatchObject({ orderNo: 'BLV-2026-00001', customerName: 'Jane Smith', address: expect.stringContaining('12 Sample St'), goodsCents: 200_000, manualCents: { DELIVERY: 13_000, INSTALLATION: 0, OTHER: 0 }, closedAt: null });
+    expect(of(a.orderId)).toMatchObject({ orderNo: 'NSW-0001', customerName: 'Jane Smith', address: expect.stringContaining('12 Sample St'), goodsCents: 200_000, manualCents: { DELIVERY: 13_000, INSTALLATION: 0, OTHER: 0 }, closedAt: null });
     expect(of(b.orderId)).toMatchObject({ goodsCents: 60_000, manualCents: { DELIVERY: 0, INSTALLATION: 150_000, OTHER: 700 } });
     expect(of(c.orderId)).toMatchObject({ jobDoneAt: expect.any(Date), warnings: ['No installation cost entered.'] });
     expect(of(c.orderId).freightCents).toBeGreaterThan(0);

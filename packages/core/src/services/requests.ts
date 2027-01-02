@@ -32,6 +32,7 @@ import { addActivity } from './activity';
 import { audit } from './audit';
 import { addContactPoints } from './customers';
 import { managerIds, notifyUsers, userIdsWithRoles, type NotificationInput } from './notify';
+import { withOrderNo } from './order-numbers';
 import { lockOrder, nextYearlyNo } from './orders';
 import { customerOrdersWhere, searchWhere, type Paged, type TimelineEntry } from './queries';
 import { VISIT_FACTS_SELECT } from './reference';
@@ -590,7 +591,7 @@ export async function suggestCustomers(ctx: Ctx, requestId: string): Promise<Cus
 
   const found = new Map<string, Set<SuggestionReason>>();
   const add = (reason: SuggestionReason, ids: string[]) => ids.forEach((id) => found.set(id, (found.get(id) ?? new Set()).add(reason)));
-  if (orderNos.length) add('order', (await ctx.db.order.findMany({ where: { orderNo: { in: orderNos } }, select: { customerId: true } })).map((o) => o.customerId));
+  if (orderNos.length) add('order', (await ctx.db.order.findMany({ where: withOrderNo(orderNos), select: { customerId: true } })).map((o) => o.customerId));
   if (phones.length) add('phone', (await ctx.db.customerPhone.findMany({ where: { normalized: { in: phones } }, take: 10, select: { customerId: true } })).map((p) => p.customerId));
   if (emails.length) add('email', (await ctx.db.customerEmail.findMany({ where: { email: { in: emails } }, take: 10, select: { customerId: true } })).map((e) => e.customerId));
   if (messages.length || entries.length) {

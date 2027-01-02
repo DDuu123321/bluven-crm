@@ -94,7 +94,7 @@ describe('a list marked as checked by mistake', () => {
     await list(a, inverter, 1);
     expect(await taken(a, inverter)).toEqual([1, store, 0]);
     expect((await notes(a, 'List not checked after all'))[0]).toContain('The list is to be checked against the quote again.');
-    expect(await db.auditLog.findFirstOrThrow({ where: { action: 'ops.list_unchecked' } })).toMatchObject({ orderId: a, summary: 'BLV-2026-00001: the list is to be checked against the quote after all' });
+    expect(await db.auditLog.findFirstOrThrow({ where: { action: 'ops.list_unchecked' } })).toMatchObject({ orderId: a, summary: 'NSW-0001: the list is to be checked against the quote after all' });
 
     // There is nothing to take back twice, and the check can be made again.
     await expect(markListNotChecked(ops(), { orderId: a })).rejects.toMatchObject({ code: 'conflict', message: 'This list is not marked as checked.' });
@@ -146,7 +146,7 @@ describe('goods that had not left the warehouse after all', () => {
     expect((await view(a)).goneOut).toEqual([]);
     expect(await taken(a, panel)).toEqual([10, store, 0]);
     expect(await notes(a, 'Goods not brought to the customer after all')).toEqual(['Back on the shelf at Main warehouse, held for the job: 6 × Helio 440 W panel']);
-    expect(await db.auditLog.findFirstOrThrow({ where: { action: 'stock.sent_undone' } })).toMatchObject({ orderId: a, summary: 'BLV-2026-00001: not brought to the customer after all, back at Main warehouse: 6 × Helio 440 W panel' });
+    expect(await db.auditLog.findFirstOrThrow({ where: { action: 'stock.sent_undone' } })).toMatchObject({ orderId: a, summary: 'NSW-0001: not brought to the customer after all, back at Main warehouse: 6 × Helio 440 W panel' });
     // The entry is gone: it is not taken back twice.
     await expect(takeBackGoodsOut(ops(), { orderId: a, movementId: entry.id })).rejects.toMatchObject({ code: 'not_found', message: 'This entry is no longer there.' });
   });
@@ -173,7 +173,7 @@ describe('goods that had not left the warehouse after all', () => {
     const said = (await notes(a, 'Goods not damaged or lost after all'))[0]!.split('\n');
     expect(said.slice(0, 2)).toEqual(['Back on the shelf at Main warehouse, held for the job: 2 × Helio 440 W panel', 'No longer taken from stock to replace them: 2 × Helio 440 W panel']);
     expect(said[2]).toMatch(/^Goods: /);
-    expect(await db.auditLog.findFirstOrThrow({ where: { action: 'stock.lost_undone' } })).toMatchObject({ summary: 'BLV-2026-00001: not damaged or lost after all, back at Main warehouse: 2 × Helio 440 W panel' });
+    expect(await db.auditLog.findFirstOrThrow({ where: { action: 'stock.lost_undone' } })).toMatchObject({ summary: 'NSW-0001: not damaged or lost after all, back at Main warehouse: 2 × Helio 440 W panel' });
   });
 
   it('written off by mistake while its replacement is still to order: nothing is left to order', async () => {
@@ -294,7 +294,7 @@ describe('a quote marked as sent by mistake', () => {
     expect(back.quotedAt).toBeNull();
     expect(back.stage).not.toBe('PROPOSAL_SENT');
     expect(await db.activity.findFirstOrThrow({ where: { orderId, summary: { endsWith: 'marked as not sent after all' } } })).toMatchObject({ type: 'QUOTE' });
-    expect(await db.auditLog.findFirstOrThrow({ where: { action: 'quote.unsent' } })).toMatchObject({ orderId, summary: 'BLV-2026-00001: quote v1 marked as not sent after all' });
+    expect(await db.auditLog.findFirstOrThrow({ where: { action: 'quote.unsent' } })).toMatchObject({ orderId, summary: 'NSW-0001: quote v1 marked as not sent after all' });
     // Not twice.
     await expect(markQuoteNotSent(sam(), { quoteId: quoteId! })).rejects.toMatchObject({ code: 'conflict', message: 'This version is not marked as sent.' });
     // It is a draft again: its figures can be corrected, and it can go out.
@@ -333,7 +333,7 @@ describe('a quote marked as accepted by mistake', () => {
     await markQuoteNotAccepted(sam(), { quoteId: quoteId! });
     expect((await db.quote.findUniqueOrThrow({ where: { id: quoteId! } })).isAccepted).toBe(false);
     expect(await db.activity.findFirstOrThrow({ where: { orderId, summary: { endsWith: 'marked as not accepted after all' } } })).toMatchObject({ type: 'QUOTE' });
-    expect(await db.auditLog.findFirstOrThrow({ where: { action: 'quote.unaccept' } })).toMatchObject({ orderId, summary: 'BLV-2026-00001: quote v1 marked as not accepted after all' });
+    expect(await db.auditLog.findFirstOrThrow({ where: { action: 'quote.unaccept' } })).toMatchObject({ orderId, summary: 'NSW-0001: quote v1 marked as not accepted after all' });
     await expect(markQuoteNotAccepted(sam(), { quoteId: quoteId! })).rejects.toMatchObject({ code: 'conflict', message: 'This version is not marked as the one the customer accepted.' });
 
     // The deposit on record is for the version the customer accepted: it is withdrawn first.
@@ -409,9 +409,9 @@ describe('what the CRM writes about these steps', () => {
       '回到 Main warehouse 的货架，留给工单：6 × Helio 440 W panel\nMain warehouse 在这批货记为出库之后盘点过：请在那里重新盘点。',
     );
     expect(retell('No longer taken from stock to replace them: 2 × Helio 440 W panel')).toBe('不再从库存里取来补的：2 × Helio 440 W panel');
-    expect(retell('BLV-2026-00001: not sent to the site after all, back at Main warehouse: 6 × Helio 440 W panel')).toBe('BLV-2026-00001：其实没送去现场，回到 Main warehouse：6 × Helio 440 W panel');
-    expect(retell('BLV-2026-00001: not brought to the customer after all, back at Main warehouse: 6 × Helio 440 W panel')).toBe('BLV-2026-00001：其实没送到客户家，回到 Main warehouse：6 × Helio 440 W panel');
-    expect(retell('BLV-2026-00001: not damaged or lost after all, back at Main warehouse: 2 × Helio 440 W panel')).toBe('BLV-2026-00001：其实没有损坏或丢失，回到 Main warehouse：2 × Helio 440 W panel');
+    expect(retell('NSW-0001: not sent to the site after all, back at Main warehouse: 6 × Helio 440 W panel')).toBe('NSW-0001：其实没送去现场，回到 Main warehouse：6 × Helio 440 W panel');
+    expect(retell('NSW-0001: not brought to the customer after all, back at Main warehouse: 6 × Helio 440 W panel')).toBe('NSW-0001：其实没送到客户家，回到 Main warehouse：6 × Helio 440 W panel');
+    expect(retell('NSW-0001: not damaged or lost after all, back at Main warehouse: 2 × Helio 440 W panel')).toBe('NSW-0001：其实没有损坏或丢失，回到 Main warehouse：2 × Helio 440 W panel');
     // The messages the page says, built from whole sentences, with a warehouse named in Chinese.
     expect(retell('They are held for the job at 悉尼仓 again. Count them there again: the warehouse was counted since they were said to have left.')).toBe('这批货重新在悉尼仓留给工单。请在那里重新盘点：这批货记为出库之后，仓库盘点过。');
     expect(retell('The job is open again. The customer has already received the thank-you e-mail that asks for the balance: let them know. A warehouse was counted while its goods were booked as used: the timeline says what to count again.')).toBe(
@@ -419,14 +419,14 @@ describe('what the CRM writes about these steps', () => {
     );
     expect(retell('Counted since the job was marked done, to be counted again: 10 × Helio 440 W panel at Main warehouse')).toBe('安装完成之后盘点过，要重新盘点：10 × Helio 440 W panel（Main warehouse）');
     expect(retell('The list is to be checked against the quote again.\nGoods: Still missing')).toBe('清单要重新对照报价单核对。\n货：还缺货');
-    expect(retell('BLV-2026-00001: the list is to be checked against the quote after all')).toBe('BLV-2026-00001：清单要重新对照报价单核对');
+    expect(retell('NSW-0001: the list is to be checked against the quote after all')).toBe('NSW-0001：清单要重新对照报价单核对');
     expect(retell('Settled when the job was marked done')).toBe('安装完成时已结清');
     expect(retell('Released when the order was cancelled')).toBe('订单取消时已放回');
-    expect(retell('BLV-2026-00001: quote v2 marked as not sent after all')).toBe('BLV-2026-00001：报价第 2 版其实没发');
+    expect(retell('NSW-0001: quote v2 marked as not sent after all')).toBe('NSW-0001：报价第 2 版其实没发');
     // On the timeline the version comes with its figures, in the audit log by its number alone.
     expect(retell('Quote v2: 6.6 kW, $9,000.00 marked as not sent after all')).toBe('其实没发：报价第 2 版：6.6 kW, $9,000.00');
     expect(retell('Quote v2: 6.6 kW, $9,000.00 marked as not accepted after all')).toBe('客户其实没接受：报价第 2 版：6.6 kW, $9,000.00');
-    expect(retell('BLV-2026-00001: quote v2 marked as not accepted after all')).toBe('BLV-2026-00001：报价第 2 版客户其实没接受');
+    expect(retell('NSW-0001: quote v2 marked as not accepted after all')).toBe('NSW-0001：报价第 2 版客户其实没接受');
     expect(retell('Main warehouse is no longer in use. Switch it on again first.')).toBe('Main warehouse 已停用。请先重新启用。');
   });
 });
