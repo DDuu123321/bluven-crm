@@ -2,12 +2,14 @@
 // somebody sees to it. After-sales does, and passes on to operations or to a salesperson what is
 // theirs. It is closed with a word on what was done.
 import { Prisma, type DbOrTx, type RequestChannel, type RequestLine, type RequestState, type Tx } from '@bluven/db';
+import { getConfig } from '../config';
 import { actorId, inTx, nowOf, requireUser, type Ctx, type UserActor } from '../context';
 import {
   REQUEST_CHANNELS,
   REQUEST_LINES,
   baseSubject,
   can,
+  formatAddress,
   fullName,
   handlesRequest,
   hasRole,
@@ -15,10 +17,13 @@ import {
   isActiveOrder,
   normalizeEmail,
   normalizePhone,
+  pressingVisit,
   seesRequest,
   stateAfterMessage,
+  todayDateOnly,
   type RequestFacts,
   type RequestList,
+  type VisitStep,
 } from '../domain';
 import { ConflictError, FieldErrors, ForbiddenError, NotFoundError, ValidationError } from '../errors';
 import { newId } from '../ids';
@@ -29,7 +34,9 @@ import { addContactPoints } from './customers';
 import { managerIds, notifyUsers, userIdsWithRoles, type NotificationInput } from './notify';
 import { lockOrder, nextYearlyNo } from './orders';
 import { customerOrdersWhere, searchWhere, type Paged, type TimelineEntry } from './queries';
+import { VISIT_FACTS_SELECT } from './reference';
 import { checkEntry, type EntryInput } from './timeline';
+import { visitFacts } from './visits';
 
 export const requestHref = (requestId: string): string => `/support/${requestId}`;
 
@@ -55,11 +62,13 @@ const requestSelect = {
   closedAt: true,
   closedById: true,
   resolution: true,
+  deviceId: true,
   createdById: true,
   createdAt: true,
   customer: { select: { id: true, firstName: true, lastName: true } },
   order: { select: { id: true, orderNo: true, stage: true, sideState: true, firstPushedAt: true, ownerId: true } },
   assignee: { select: { id: true, name: true } },
+  visits: { where: { state: 'BOOKED' }, select: VISIT_FACTS_SELECT },
 } satisfies Prisma.ServiceRequestSelect;
 
 export type RequestRow = Prisma.ServiceRequestGetPayload<{ select: typeof requestSelect }>;
@@ -151,6 +160,9 @@ export async function pickOrder(tx: DbOrTx, customerId: string, knownOrderId: st
 
 interface NewRequest {
   customerId: string | null;
+  /** Whose it is to start with. Left out: after-sales. */
+  line?: RequestLine;
+  deviceId?: string | null;
   orderId: string | null;
   channel: RequestChannel;
   subject: string;
@@ -183,6 +195,7 @@ const OPENED: Record<RequestChannel, (subject: string) => string> = {
   PHONE: (subject) => `Customer called: ${subject}`,
   EMAIL: (subject) => `Customer wrote: ${subject}`,
   WEBSITE: (subject) => `Customer wrote on the website: ${subject}`,
+  PAGE: (subject) => `Customer wrote on their own page: ${subject}`,
   OTHER: (subject) => `Customer got in touch: ${subject}`,
 };
 
@@ -321,6 +334,20 @@ export async function setRequestState(ctx: Ctx, input: { requestId: string; stat
   });
 }
 
+/**
+ * The day of a visit is agreed with the customer: until it comes, nothing is to be done on its
+ * request. A letter that comes in the meantime makes it something to do again, as always.
+ */
+export async function requestWaitsForVisit(tx: Tx, ctx: Ctx, requestId: string | null): Promise<void> {
+  if (requestId) await tx.serviceRequest.updateMany({ where: { id: requestId, state: 'OPEN' }, data: { state: 'WAITING', stateAt: nowOf(ctx) } });
+}
+
+/** The last visit of a request is over or called off: somebody answers the customer now, or closes it. */
+export async function requestAfterVisit(tx: Tx, ctx: Ctx, requestId: string | null): Promise<void> {
+  if (!requestId || (await tx.visit.count({ where: { requestId, state: 'BOOKED' } })) > 0) return;
+  await tx.serviceRequest.updateMany({ where: { id: requestId, state: 'WAITING' }, data: { state: 'OPEN', stateAt: nowOf(ctx) } });
+}
+
 /** Closes a request with a word on what was done. Whoever entered it, when that was a colleague, hears how it went. */
 export async function closeRequest(ctx: Ctx, input: { requestId: string; resolution: string }): Promise<void> {
   const resolution = input.resolution.trim();
@@ -329,6 +356,8 @@ export async function closeRequest(ctx: Ctx, input: { requestId: string; resolut
   await inTx(ctx.db, async (tx) => {
     const r = await lockRequest(tx, ctx, input.requestId);
     if (r.state === 'CLOSED') throw new ConflictError('This request is closed already.');
+    // Somebody would still go there, and nobody would hear how it went.
+    if (await tx.visit.count({ where: { requestId: r.id, state: 'BOOKED' } })) throw new ConflictError('A visit for this request is still open. Say what came of it, or call it off, and close the request then.');
     const now = nowOf(ctx);
     await tx.serviceRequest.update({ where: { id: r.id }, data: { state: 'CLOSED', stateAt: now, closedAt: now, closedById: actorId(ctx), resolution } });
     await noteOnRequest(tx, ctx, r, { type: 'REQUEST', summary: 'Request closed', body: resolution });
@@ -341,9 +370,14 @@ export async function closeRequest(ctx: Ctx, input: { requestId: string; resolut
 // Whose request it is
 // ---------------------------------------------------------------------------
 
-/** Puts a request, and everything said and written in it, on a customer and an order. */
+/**
+ * Puts a request, and everything said and written in it, on a customer and an order. What took place
+ * at the former address stays there; while somebody is still to go there, the request stays as well.
+ */
 async function placeRequest(tx: Tx, r: RequestRow, customerId: string, orderId: string | null): Promise<RequestRow> {
-  const placed = await tx.serviceRequest.update({ where: { id: r.id }, data: { customerId, orderId }, select: requestSelect });
+  if (await tx.visit.count({ where: { requestId: r.id, state: 'BOOKED', orderId: { not: orderId ?? '' } } })) throw new ConflictError('Somebody is still to go to the address this request is about now. Say what came of that visit, or call it off, before you move the request.');
+  const atHand = r.deviceId ? await tx.installedDevice.count({ where: { id: r.deviceId, property: { is: { customerId } } } }) : 0;
+  const placed = await tx.serviceRequest.update({ where: { id: r.id }, data: { customerId, orderId, ...(atHand === 0 ? { deviceId: null } : {}) }, select: requestSelect });
   const opsSide = offSalesSide(placed.order);
   await tx.emailMessage.updateMany({ where: { requestId: r.id }, data: { customerId, orderId, opsSide } });
   await tx.activity.updateMany({ where: { requestId: r.id }, data: { customerId, orderId, opsSide } });
@@ -386,7 +420,7 @@ export async function matchRequest(ctx: Ctx, input: MatchRequestInput): Promise<
       if (r.customerId) moved = (await tx.customerEmail.deleteMany({ where: { customerId: r.customerId, email: address, createdAt: { gte: r.createdAt } } })).count > 0;
       addressProblem = (await addContactPoints(tx, ctx, { customerId: customer.id, email: address })).email ?? null;
     }
-    const alike = address && !addressProblem ? await tx.serviceRequest.findMany({ where: { id: { not: r.id }, contactEmail: address, OR: [{ customerId: null }, ...(moved ? [{ customerId: r.customerId }] : [])] }, select: requestSelect }) : [];
+    const alike = address && !addressProblem ? await tx.serviceRequest.findMany({ where: { id: { not: r.id }, contactEmail: address, visits: { none: { state: 'BOOKED' } }, OR: [{ customerId: null }, ...(moved ? [{ customerId: r.customerId }] : [])] }, select: requestSelect }) : [];
     for (const one of [r, ...alike]) {
       const placed = await placeRequest(tx, one, customer.id, orderId);
       await noteOnRequest(tx, ctx, placed, { type: 'REQUEST', summary: `Request matched to ${fullName(customer)}` });
@@ -411,6 +445,54 @@ export async function setRequestOrder(ctx: Ctx, input: { requestId: string; orde
     if (orderId && !(await tx.order.count({ where: { id: orderId, customerId: r.customerId } }))) throw new ValidationError('Choose one of this customer’s orders.', { orderId: 'Choose one of this customer’s orders.' });
     const placed = await placeRequest(tx, r, r.customerId, orderId);
     await audit(tx, ctx, { ...auditOf(placed, 'support.order', placed.order ? `is about order ${placed.order.orderNo}` : 'is about no order in particular'), before: { orderId: r.orderId }, after: { orderId } });
+  });
+}
+
+/** Says which piece of equipment at the customer's a request is about, or that it is about none in particular. */
+export async function setRequestDevice(ctx: Ctx, input: { requestId: string; deviceId: string | null }): Promise<void> {
+  await inTx(ctx.db, async (tx) => {
+    const r = await lockRequest(tx, ctx, input.requestId);
+    const deviceId = input.deviceId || null;
+    if (r.deviceId === deviceId) return;
+    const device = deviceId ? await tx.installedDevice.findFirst({ where: { id: deviceId, property: { is: { customerId: r.customerId ?? '' } } }, select: { name: true } }) : null;
+    if (deviceId && !device) throw new ValidationError('Choose a piece of this customer’s equipment.', { deviceId: 'Choose a piece of this customer’s equipment.' });
+    await tx.serviceRequest.update({ where: { id: r.id }, data: { deviceId } });
+    await audit(tx, ctx, { ...auditOf(r, 'support.device', device ? `is about ${device.name}` : 'is about no equipment in particular'), before: { deviceId: r.deviceId }, after: { deviceId } });
+  });
+}
+
+/** How many requests a customer's page takes in a day. More than that is no question any more. */
+const PAGE_REQUESTS_A_DAY = 10;
+
+/**
+ * The customer asks something on their own page. Until the installation is done it goes to
+ * operations, which has the order; afterwards to after-sales. The caller has made sure that the
+ * page is theirs.
+ */
+export async function requestFromPage(ctx: Ctx, input: { orderId: string; text: string; phone?: string; deviceId?: string | null }): Promise<{ requestNo: string }> {
+  const errors = new FieldErrors();
+  const text = input.text.replace(/\r\n?/g, '\n').trim();
+  if (!text) errors.add('text', 'Write what it is about.');
+  if (text.length > MAX_TEXT) errors.add('text', 'Use at most 10,000 characters.');
+  const phone = (input.phone ?? '').trim();
+  if (phone && !normalizePhone(phone).valid) errors.add('phone', 'This is not a valid phone number.');
+  errors.throwIfAny();
+  // What it is about, in a line: the first sentence of what they wrote.
+  const first = text.split('\n')[0]!.trim();
+  const sentence = /^.{8,}?[.!?](?=\s|$)/.exec(first)?.[0] ?? first;
+  const subject = sentence.length > 120 ? `${sentence.slice(0, 117).trimEnd()}…` : sentence;
+  return inTx(ctx.db, async (tx) => {
+    await lockOrder(tx, input.orderId);
+    const order = await tx.order.findUniqueOrThrow({ where: { id: input.orderId }, select: { id: true, customerId: true, propertyId: true, jobDoneAt: true } });
+    const since = new Date(nowOf(ctx).getTime() - 86_400_000);
+    if ((await tx.serviceRequest.count({ where: { orderId: order.id, channel: 'PAGE', openedAt: { gte: since } } })) >= PAGE_REQUESTS_A_DAY) throw new ConflictError('You have written to us several times today. Please call us instead.');
+    const deviceId = input.deviceId || null;
+    if (deviceId && !(await tx.installedDevice.count({ where: { id: deviceId, propertyId: order.propertyId } }))) throw new ValidationError('Choose a part of your system.', { deviceId: 'Choose a part of your system.' });
+    const r = await insertRequest(tx, ctx, { customerId: order.customerId, orderId: order.id, channel: 'PAGE', subject, contactName: '', contactEmail: '', contactPhone: phone, openedAt: nowOf(ctx), line: order.jobDoneAt ? 'SUPPORT' : 'OPERATIONS', deviceId });
+    await noteOnRequest(tx, ctx, r, { type: 'REQUEST', summary: OPENED.PAGE(subject), body: text, payload: phone ? { phone } : undefined });
+    await tellAudience(tx, ctx, r, { type: 'support.new', title: `New request ${r.requestNo} from ${requestWho(r)}`, body: subject, orderId: order.id });
+    await audit(tx, ctx, { ...auditOf(r, 'support.create', `entered: ${subject}`), after: { channel: 'PAGE', subject, body: text, contactPhone: phone, orderId: order.id, deviceId } });
+    return { requestNo: r.requestNo };
   });
 }
 
@@ -656,20 +738,26 @@ async function sideRequestsWhere(db: DbOrTx, actor: UserActor, side: RequestSide
   }
 }
 
-/** The open requests that are for this person or their team to see to. */
-async function ownRequestsWhere(db: DbOrTx, actor: UserActor): Promise<Prisma.ServiceRequestWhereInput> {
+/** A visit that needs somebody: its day is not settled, or has come. What is to be done about it is said by visitStep(). */
+const toSeeTo = (today: Date): Prisma.VisitWhereInput => ({ state: 'BOOKED', OR: [{ day: null }, { day: { lte: today } }, { agreedAt: null }, { wishBy: { not: null } }, { saidDoneAt: { not: null } }] });
+
+/** What makes a request something to do: the customer waits for a word of ours, or its visit needs somebody, whoever has the next word. */
+const needsSomebody = (today: Date): Prisma.ServiceRequestWhereInput => ({ OR: [{ state: 'OPEN' }, { state: 'WAITING', visits: { some: toSeeTo(today) } }] });
+
+/** The requests that are for this person or their team to see to now. */
+async function ownRequestsWhere(db: DbOrTx, actor: UserActor, today: Date): Promise<Prisma.ServiceRequestWhereInput> {
   const or = (await Promise.all(REQUEST_SIDES.map((side) => sideRequestsWhere(db, actor, side)))).flat();
-  return { state: 'OPEN', ...(or.length ? { OR: or } : { id: '__nothing__' }) };
+  return or.length ? { AND: [{ OR: or }, needsSomebody(today)] } : { id: '__nothing__' };
 }
 
-async function listWhere(db: DbOrTx, actor: UserActor, list: RequestList): Promise<Prisma.ServiceRequestWhereInput> {
+async function listWhere(db: DbOrTx, actor: UserActor, list: RequestList, today: Date): Promise<Prisma.ServiceRequestWhereInput> {
   switch (list) {
     case 'todo':
-      return ownRequestsWhere(db, actor);
+      return ownRequestsWhere(db, actor, today);
     case 'passed':
-      return { AND: [{ state: 'OPEN' }, requestsVisibleWhere(actor), { NOT: await ownRequestsWhere(db, actor) }] };
+      return { AND: [{ state: 'OPEN' }, requestsVisibleWhere(actor), { NOT: await ownRequestsWhere(db, actor, today) }] };
     case 'waiting':
-      return { AND: [{ state: 'WAITING' }, requestsVisibleWhere(actor)] };
+      return { AND: [{ state: 'WAITING' }, requestsVisibleWhere(actor), { NOT: await ownRequestsWhere(db, actor, today) }] };
     case 'closed':
       return { AND: [{ state: 'CLOSED' }, requestsVisibleWhere(actor)] };
   }
@@ -700,9 +788,13 @@ export interface RequestListRow {
   openedAt: Date;
   lastAt: Date;
   closedAt: Date | null;
+  /** The next step of its visit, where somebody is to go there. */
+  visit: VisitStep | null;
 }
 
-const toListRow = (r: RequestRow): RequestListRow => ({
+const dayOf = (ctx: Ctx): Date => todayDateOnly(nowOf(ctx), getConfig().timeZone);
+
+const toListRow = (r: RequestRow, today: Date): RequestListRow => ({
   id: r.id,
   requestNo: r.requestNo,
   subject: r.subject,
@@ -716,6 +808,7 @@ const toListRow = (r: RequestRow): RequestListRow => ({
   openedAt: r.openedAt,
   lastAt: r.lastAt,
   closedAt: r.closedAt,
+  visit: pressingVisit(r.visits.map(visitFacts), today),
 });
 
 function requestReader(ctx: Ctx): UserActor {
@@ -736,19 +829,20 @@ export interface RequestFilters {
 export async function listRequests(ctx: Ctx, filters: RequestFilters): Promise<Paged<RequestListRow>> {
   const actor = requestReader(ctx);
   const list = filters.list ?? 'todo';
-  const where = filters.q ? { AND: [requestsVisibleWhere(actor), requestSearchWhere(filters.q)] } : await listWhere(ctx.db, actor, list);
+  const today = dayOf(ctx);
+  const where = filters.q ? { AND: [requestsVisibleWhere(actor), requestSearchWhere(filters.q)] } : await listWhere(ctx.db, actor, list, today);
   const pageSize = Math.min(Math.max(filters.pageSize ?? 25, 1), 100);
   const total = await ctx.db.serviceRequest.count({ where });
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
   const page = Math.min(Math.max(filters.page ?? 1, 1), pageCount);
   const oldestFirst = !filters.q && list === 'todo';
   const rows = await ctx.db.serviceRequest.findMany({ where, select: requestSelect, orderBy: oldestFirst ? [{ stateAt: 'asc' }, { id: 'asc' }] : [{ lastAt: 'desc' }, { id: 'desc' }], skip: (page - 1) * pageSize, take: pageSize });
-  return { rows: rows.map(toListRow), total, page, pageSize, pageCount };
+  return { rows: rows.map((r) => toListRow(r, today)), total, page, pageSize, pageCount };
 }
 
 export async function requestListCounts(ctx: Ctx): Promise<Record<RequestList, number>> {
   const actor = requestReader(ctx);
-  const count = async (list: RequestList) => ctx.db.serviceRequest.count({ where: await listWhere(ctx.db, actor, list) });
+  const count = async (list: RequestList) => ctx.db.serviceRequest.count({ where: await listWhere(ctx.db, actor, list, dayOf(ctx)) });
   const [todo, passed, waiting, closed] = await Promise.all([count('todo'), count('passed'), count('waiting'), count('closed')]);
   return { todo, passed, waiting, closed };
 }
@@ -758,8 +852,8 @@ const SIDE_REQUESTS = 200;
 
 /**
  * The requests of one side of the business, for its workbench. To do: the open ones that wait
- * for this side, the customer who has waited longest first. Waiting: the ones this side follows
- * without having the next move. After-sales follows every request, so that is whatever is with
+ * for this side and the ones whose visit needs somebody, the customer who has waited longest
+ * first. Waiting: the ones this side follows without having the next move. After-sales follows every request, so that is whatever is with
  * colleagues or waits for the customer to answer; operations and a salesperson follow their own
  * while the customer has the next word. Nothing for somebody who does not work on that side.
  */
@@ -767,18 +861,21 @@ export async function requestsOfSide(ctx: Ctx, side: RequestSide): Promise<{ tod
   const actor = requireUser(ctx);
   const own = can(actor, 'customers.view') ? await sideRequestsWhere(ctx.db, actor, side) : [];
   if (own.length === 0) return { todo: [], waiting: [] };
-  const followed: Prisma.ServiceRequestWhereInput | null = side === 'SUPPORT' ? { OR: [{ state: 'OPEN', NOT: { OR: own } }, { state: 'WAITING' }] } : side === 'MANAGERS' ? null : { state: 'WAITING', OR: own };
+  const today = dayOf(ctx);
+  const quiet: Prisma.ServiceRequestWhereInput = { state: 'WAITING', NOT: { visits: { some: toSeeTo(today) } } };
+  const followed: Prisma.ServiceRequestWhereInput | null =
+    side === 'SUPPORT' ? { OR: [{ state: { in: ['OPEN', 'WAITING'] }, NOT: { OR: own } }, quiet] } : side === 'MANAGERS' ? null : { AND: [{ OR: own }, quiet] };
   const [todo, waiting] = await Promise.all([
-    ctx.db.serviceRequest.findMany({ where: { state: 'OPEN', OR: own }, select: requestSelect, orderBy: [{ stateAt: 'asc' }, { id: 'asc' }], take: SIDE_REQUESTS }),
+    ctx.db.serviceRequest.findMany({ where: { AND: [{ OR: own }, needsSomebody(today)] }, select: requestSelect, orderBy: [{ stateAt: 'asc' }, { id: 'asc' }], take: SIDE_REQUESTS }),
     followed ? ctx.db.serviceRequest.findMany({ where: followed, select: requestSelect, orderBy: [{ lastAt: 'desc' }, { id: 'desc' }], take: SIDE_REQUESTS }) : [],
   ]);
-  return { todo: todo.map(toListRow), waiting: waiting.map(toListRow) };
+  return { todo: todo.map((r) => toListRow(r, today)), waiting: waiting.map((r) => toListRow(r, today)) };
 }
 
 /** How many requests wait for this person or their team, for the menu. */
 export async function requestsToDo(ctx: Ctx): Promise<number> {
   if (ctx.actor.kind !== 'user' || !can(ctx.actor, 'customers.view')) return 0;
-  return ctx.db.serviceRequest.count({ where: await ownRequestsWhere(ctx.db, ctx.actor) });
+  return ctx.db.serviceRequest.count({ where: await ownRequestsWhere(ctx.db, ctx.actor, dayOf(ctx)) });
 }
 
 /** The requests of one customer, or about one order, that whoever is asking may see, the latest first. */
@@ -786,13 +883,16 @@ export async function requestsOf(ctx: Ctx, of: { customerId: string } | { orderI
   const actor = requireUser(ctx);
   if (!can(actor, 'customers.view')) return [];
   const rows = await ctx.db.serviceRequest.findMany({ where: { AND: [of, requestsVisibleWhere(actor)] }, select: requestSelect, orderBy: [{ lastAt: 'desc' }, { id: 'desc' }], take: 100 });
-  return rows.map(toListRow);
+  return rows.map((r) => toListRow(r, dayOf(ctx)));
 }
 
 export interface RequestDetail extends RequestListRow {
   /** With how they are reached: whoever has the request may have to call them. */
   customer: { id: string; name: string; phones: string[]; emails: { email: string; unconfirmed: boolean }[] } | null;
-  order: { id: string; orderNo: string } | null;
+  /** With where it is, for somebody who is sent there. */
+  order: { id: string; orderNo: string; address: string } | null;
+  /** The piece of equipment it is about. */
+  deviceId: string | null;
   assigneeId: string | null;
   contact: { name: string; email: string; phone: string };
   resolution: string;
@@ -806,15 +906,17 @@ export async function getRequest(ctx: Ctx, requestId: string): Promise<RequestDe
   requireUser(ctx);
   const { request: r, handles } = await requireRequest(ctx.db, ctx, requestId);
   const primaryFirst = [{ isPrimary: 'desc' as const }, { createdAt: 'asc' as const }];
-  const [people, reached] = await Promise.all([
+  const [people, place, reached] = await Promise.all([
     ctx.db.user.findMany({ where: { id: { in: [r.createdById, r.closedById].filter((id): id is string => !!id) } }, select: { id: true, name: true } }),
+    r.orderId ? ctx.db.property.findFirst({ where: { orders: { some: { id: r.orderId } } }, select: { addressLine1: true, addressLine2: true, suburb: true, state: true, postcode: true } }) : null,
     r.customerId ? ctx.db.customer.findUnique({ where: { id: r.customerId }, select: { phones: { orderBy: primaryFirst, select: { raw: true } }, emails: { orderBy: primaryFirst, select: { email: true, unconfirmed: true } } } }) : null,
   ]);
   const nameOf = (id: string | null) => people.find((p) => p.id === id)?.name ?? null;
   return {
-    ...toListRow(r),
+    ...toListRow(r, dayOf(ctx)),
     customer: r.customer ? { id: r.customer.id, name: fullName(r.customer), phones: reached?.phones.map((p) => p.raw) ?? [], emails: reached?.emails ?? [] } : null,
-    order: r.order ? { id: r.order.id, orderNo: r.order.orderNo } : null,
+    order: r.order ? { id: r.order.id, orderNo: r.order.orderNo, address: place ? formatAddress(place) : '' } : null,
+    deviceId: r.deviceId,
     assigneeId: r.assigneeId,
     contact: { name: r.contactName, email: r.contactEmail, phone: r.contactPhone },
     resolution: r.resolution,

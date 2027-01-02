@@ -3,7 +3,7 @@
 // still read defensively: a value that is missing or of another type becomes null, never a crash.
 import { Readable } from 'node:stream';
 import type { ReadableStream as NodeWebStream } from 'node:stream/web';
-import { designPartsOf, parseMoneyToCents, siteAddressOf, type DesignPart, type EquipmentCategory, type PylonComponent, type SiteAddress } from '@bluven/core';
+import { designPartsOf, parseMoneyToCents, siteAddressOf, type DesignPart, type EquipmentCategory, type PricedComponent, type PylonComponent, type SiteAddress } from '@bluven/core';
 import { assertPublicHttpsUrl, type Resolver } from '../net';
 
 export class PylonApiError extends Error {
@@ -69,6 +69,8 @@ export interface PylonApi {
   getSolarDesign(id: string): Promise<PylonDesign>;
   /** A component by its number. Null: Pylon has no page for it. */
   getComponent(part: Pick<DesignPart, 'sku' | 'kind'>): Promise<PylonComponent | null>;
+  /** A page of the components of one kind that the company has given a price. Pass the previous page's `next` to go on. */
+  listPrices(kind: PricedKind, next?: string | null): Promise<{ components: PricedComponent[]; next: string | null }>;
   /** Opens a download of a file Pylon handed us a link to (the signed proposal PDF). */
   download(url: string): Promise<Readable>;
   /** A page of Pylon's event list, newest first. Pass the previous page's `next` to go further back. */
@@ -173,6 +175,9 @@ function equipmentOf(a: Json): DesignPart[] | null {
 
 /** Where Pylon has a component of each kind. */
 const COMPONENT_PATH: Partial<Record<EquipmentCategory, string>> = { PANEL: 'solar_modules', INVERTER: 'solar_inverters', BATTERY: 'solar_batteries' };
+/** The kinds of components the company's prices are read for. */
+export const PRICED_KINDS = ['PANEL', 'INVERTER', 'BATTERY'] as const;
+export type PricedKind = (typeof PRICED_KINDS)[number];
 
 export function parseComponent(data: unknown, part: Pick<DesignPart, 'sku' | 'kind'>): PylonComponent | null {
   const a = obj(obj(data).attributes);
@@ -181,6 +186,20 @@ export function parseComponent(data: unknown, part: Pick<DesignPart, 'sku' | 'ki
   const model = str(identity.model_number) ?? '';
   const name = str(a.name) ?? [str(identity.series), model].filter(Boolean).join(' ');
   return name ? { sku: part.sku, kind: part.kind, name, brand, model } : null;
+}
+
+/** The components of a page of the company's prices. One that Pylon did not send along is left out. */
+export function parsePrices(body: Json, kind: PricedKind): PricedComponent[] {
+  const included = new Map((Array.isArray(body.included) ? body.included : []).map((v) => [`${str(obj(v).type)}|${str(obj(v).id)}`, v]));
+  return (Array.isArray(body.data) ? body.data : []).flatMap((v): PricedComponent[] => {
+    const price = obj(v);
+    const ref = obj(obj(obj(price.relationships).component).data);
+    const sku = str(ref.id) ?? str(obj(price.attributes).component_sku);
+    const component = sku ? parseComponent(included.get(`${str(ref.type)}|${str(ref.id)}`), { sku, kind }) : null;
+    // In cents, like all money in Pylon.
+    const cost = num(obj(price.attributes).cost_excl_tax);
+    return component ? [{ ...component, costCents: cost === null ? null : Math.round(cost) }] : [];
+  });
 }
 
 export function parseDesign(data: unknown): PylonDesign {
@@ -308,6 +327,11 @@ export class PylonClient implements PylonApi {
       if (e instanceof PylonApiError && !e.retryable) return null;
       throw e;
     }
+  }
+
+  async listPrices(kind: PricedKind, next?: string | null): Promise<{ components: PricedComponent[]; next: string | null }> {
+    const body = await this.get(next ?? `/v1/component_prices?filter[component.type]=${COMPONENT_PATH[kind]}&include=component`);
+    return { components: parsePrices(body, kind), next: str(obj(body.links).next) };
   }
 
   async download(url: string): Promise<Readable> {

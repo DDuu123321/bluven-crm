@@ -8,7 +8,6 @@ import {
   keepFreeStock,
   warehouseFor,
   type AcceptedReading,
-  type EquipmentRow,
   type FreeAt,
   type JobLine,
   type JobSupplyView,
@@ -19,6 +18,7 @@ import {
 import { retell, rich, t } from '#i18n';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, MENU_ITEM, Modal, MoreMenu, SubmitButton } from '@/components/client';
 import { GoodsRows, SupplyBadge, WorkAndFees } from '@/components/job-goods';
+import { ModelPicker } from '@/components/model-picker';
 import { Alert, Card, CardBody, CardHeader, Input, Label, LinkButton, Select, Textarea } from '@/components/ui';
 import { fmtDate, sentences } from '@/lib/fmt';
 import {
@@ -35,7 +35,7 @@ import {
   takeFromStockAction,
   unlinkJobLineAction,
 } from '../../actions';
-import { MatchLine, catalogueOptions } from '../../catalogue';
+import { MatchLine } from '../../catalogue';
 import { BringOver } from '../../transfers';
 
 /** For each item: where it is free, at the warehouses in use. */
@@ -95,7 +95,7 @@ function FromStock({ line, warehouses, free }: { line: JobLine; warehouses: Ware
   const id = `line-${line.id}`;
   const options = [...warehouses];
   // A warehouse that was switched off stays a choice on the line that takes from it.
-  if (line.stockWarehouseId && !options.some((w) => w.id === line.stockWarehouseId)) options.push({ id: line.stockWarehouseId, name: t('{stockWarehouse} (switched off)', { stockWarehouse: line.stockWarehouse ?? t('Warehouse') }), states: [], isActive: false });
+  if (line.stockWarehouseId && !options.some((w) => w.id === line.stockWarehouseId)) options.push({ id: line.stockWarehouseId, name: t('{stockWarehouse} (switched off)', { stockWarehouse: line.stockWarehouse ?? t('Warehouse') }), states: [], address: '', isActive: false });
   const freeAt = (warehouseId: string): string => {
     const n = free.find((f) => f.warehouseId === warehouseId)?.free ?? 0;
     const mine = line.stockWarehouseId === warehouseId ? line.fromStock : 0;
@@ -302,7 +302,6 @@ export function JobListCard({
   orderId,
   view,
   canChange,
-  catalogue,
   warehouses,
   freeStock,
   jobState,
@@ -312,8 +311,6 @@ export function JobListCard({
   orderId: string;
   view: OperationsView;
   canChange: boolean;
-  /** The catalogue entries in use. */
-  catalogue: EquipmentRow[];
   /** The warehouses in use. */
   warehouses: WarehouseRow[];
   freeStock: FreeStock;
@@ -325,15 +322,10 @@ export function JobListCard({
   legacyStock: string;
 }) {
   const { supply } = view;
-  const listed = new Set(supply.lines.flatMap((l) => (l.equipmentId ? [l.equipmentId] : [])));
-  const toAdd = catalogue.filter((e) => !listed.has(e.id));
+  const listed = supply.lines.flatMap((l) => (l.equipmentId ? [l.equipmentId] : []));
   const short = supply.lines.filter((l) => l.missing > 0 && l.equipmentId);
   const checking = canChange && supply.checkDue;
   const freeOf = (l: JobLine): FreeAt[] => (l.equipmentId ? (freeStock.get(l.equipmentId) ?? []) : []);
-  const freeWords = (equipmentId: string): string => {
-    const at = freeStock.get(equipmentId) ?? [];
-    return at.length === 0 ? '' : ` ${t('(free: {places})', { places: at.map((f) => t('{free} at {warehouse}', { free: f.free, warehouse: f.warehouse })).join(t(', ')) })}`;
-  };
 
   /**
    * What is missing of a line: taken from a warehouse that serves the job, which only happens where
@@ -422,7 +414,7 @@ export function JobListCard({
   const under = (l: JobLine): ReactNode => {
     const free = checking && l.missing > 0 ? freeOf(l) : [];
     const byHand = l.stockByHand && l.missing > 0;
-    const next = l.equipmentId ? supplyIt(l) : <MatchLine orderId={orderId} lineId={l.id} text={l.text} entries={toAdd} more={freeWords} variant="primary" />;
+    const next = l.equipmentId ? supplyIt(l) : <MatchLine orderId={orderId} lineId={l.id} text={l.text} taken={listed} variant="primary" />;
     if (!next && !byHand && free.length === 0) return null;
     return (
       <div className="pl-3.5">
@@ -435,26 +427,21 @@ export function JobListCard({
 
   const addMenu = canChange && (
     <MoreMenu label={t('Add an item')} size="sm">
-      {toAdd.length > 0 && (
-        <Modal trigger={t('Goods from the catalogue')} title={t('Add goods from the catalogue')} size="sm" triggerClassName={MENU_ITEM}>
-          <ActionForm action={setJobEquipmentAction.bind(null, orderId)} className="space-y-4">
-            <div>
-              <Label htmlFor="line-equipment">{t('Goods')}</Label>
-              <Select id="line-equipment" name="equipmentId" defaultValue="" required>
-                <option value="">{t('Choose from the catalogue')}</option>
-                {catalogueOptions(toAdd, freeWords)}
-              </Select>
-              <FieldError name="equipmentId" />
-            </div>
-            <div>
-              <Label htmlFor="line-quantity">{t('How many')}</Label>
-              <Input id="line-quantity" name="quantity" required inputMode="numeric" />
-              <FieldError name="quantity" />
-            </div>
-            <FormButtons label={t('Add to this job')} pending={t('Adding…')} />
-          </ActionForm>
-        </Modal>
-      )}
+      <Modal trigger={t('Goods from the catalogue')} title={t('Add goods from the catalogue')} size="sm" triggerClassName={MENU_ITEM}>
+        <ActionForm action={setJobEquipmentAction.bind(null, orderId)} className="space-y-4">
+          <div>
+            <Label htmlFor="line-equipment">{t('Goods')}</Label>
+            <ModelPicker id="line-equipment" name="equipmentId" except={listed} free />
+            <FieldError name="equipmentId" />
+          </div>
+          <div>
+            <Label htmlFor="line-quantity">{t('How many')}</Label>
+            <Input id="line-quantity" name="quantity" required inputMode="numeric" />
+            <FieldError name="quantity" />
+          </div>
+          <FormButtons label={t('Add to this job')} pending={t('Adding…')} />
+        </ActionForm>
+      </Modal>
       <Modal trigger={t('Work, a fee or other goods')} title={t('Add to this job’s list')} triggerClassName={MENU_ITEM} description={t('For what is on the quote and is not in the catalogue: work on site, a fee, or goods to be matched to the catalogue later.')}>
         <ActionForm action={addJobLineAction.bind(null, orderId)} className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">

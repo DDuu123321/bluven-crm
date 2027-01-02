@@ -6,11 +6,11 @@ import { t } from '#i18n';
 import { FieldError } from '@/components/client';
 import { Input, Label } from '@/components/ui';
 
-type Size = 'watts' | 'usable' | 'nominal';
+type Size = 'watts' | 'power' | 'usable' | 'nominal';
 
 /**
- * How large an entry of the catalogue is: a panel's rated power, a battery's usable size and the
- * size on its label. Shown for the kind chosen in the surrounding form, which it watches together
+ * How large an entry of the catalogue is: a panel's rated power, an inverter's, a battery's usable
+ * size and the size on its label. Shown for the kind chosen in the surrounding form, which it watches together
  * with the name. While a size is empty and the name states one ("440 W", "13.5 kWh"), that one is
  * filled in, for whoever keeps the catalogue to check.
  */
@@ -42,8 +42,8 @@ export function EntrySizes({ id, category, name, watts, usableWh, nominalWh }: {
     };
   }, []);
 
-  const saved: Record<Size, string> = { watts: watts === null ? '' : String(watts), usable: unitsToKiloInput(usableWh), nominal: unitsToKiloInput(nominalWh) };
-  const suggested: Record<Size, string> = { watts: String(likelyWatts(entry.name) ?? ''), usable: unitsToKiloInput(likelyWattHours(entry.name)), nominal: '' };
+  const saved: Record<Size, string> = { watts: watts === null ? '' : String(watts), power: unitsToKiloInput(watts), usable: unitsToKiloInput(usableWh), nominal: unitsToKiloInput(nominalWh) };
+  const suggested: Record<Size, string> = { watts: String(likelyWatts(entry.name) ?? ''), power: '', usable: unitsToKiloInput(likelyWattHours(entry.name)), nominal: '' };
   const field = (size: Size, label: string, hint: string) => {
     const fromName = typed[size] === undefined && !saved[size] && !!suggested[size];
     return (
@@ -58,11 +58,13 @@ export function EntrySizes({ id, category, name, watts, usableWh, nominalWh }: {
     );
   };
 
-  if (entry.category !== 'PANEL' && entry.category !== 'BATTERY') return <div ref={ref} hidden />;
+  if (entry.category !== 'PANEL' && entry.category !== 'INVERTER' && entry.category !== 'BATTERY') return <div ref={ref} hidden />;
   return (
     <div ref={ref} className="grid gap-3 sm:grid-cols-2">
       {entry.category === 'PANEL' ? (
         field('watts', t('Rated power (W)'), t('Of one panel. Pricing works out the size of a system and its price per watt from it.'))
+      ) : entry.category === 'INVERTER' ? (
+        field('power', t('Rated power (kW)'), t('What it feeds into the house and the grid, as on its data sheet.'))
       ) : (
         <>
           {field('usable', t('Usable size (kWh)'), t('What one battery can give. Pricing takes the size of the battery from it.'))}

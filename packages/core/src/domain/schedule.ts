@@ -1,8 +1,10 @@
-// The installations that are booked, laid out day by day, and what one electrician has on a day.
+// The visits that are booked, laid out day by day, and what one electrician has on a day: the
+// installations, coming back for what one of them left open, and visits after the sale.
 // A day here is a date without a time, at midnight UTC, as the database keeps an installation date.
 // Pure functions, safe for browser code.
 
 import type { OrderStatus } from './status';
+import type { MoveReason, VisitKind } from './visits';
 
 const DAY_MS = 86_400_000;
 
@@ -17,11 +19,12 @@ export function mondayOf(day: Date): Date {
 }
 
 /** How the day of a booked installation stands. */
-export const BOOKING_STATES = ['DONE', 'DUE', 'CONFIRMED', 'ASKED', 'TO_CONFIRM', 'HELD_UP'] as const;
+export const BOOKING_STATES = ['DONE', 'DUE', 'WISH', 'CONFIRMED', 'ASKED', 'TO_CONFIRM', 'HELD_UP'] as const;
 export type BookingState = (typeof BOOKING_STATES)[number];
 export const BOOKING_STATE_LABEL: Record<BookingState, string> = {
-  DONE: 'Installed',
+  DONE: 'Done|a visit',
   DUE: 'To mark as done',
+  WISH: 'Another day asked for',
   CONFIRMED: 'Agreed with the customer',
   ASKED: 'Customer asked by e-mail',
   TO_CONFIRM: 'Not agreed with the customer yet',
@@ -32,18 +35,35 @@ export const BOOKING_STATE_LABEL: Record<BookingState, string> = {
  * How a booked installation stands. A job that is done is done whatever else is open on it. Goods
  * that are not all here are in its way, such as goods whose arrival was taken back; goods at a
  * warehouse that are still to be brought to the customer are not: the day stands, and the status
- * of the order says what comes before it.
+ * of the order says what comes before it. What the customer or the electrician said on their own
+ * page shows as well: the work is finished, or another day is asked for.
  */
-export function bookingState(job: { done: boolean; goodsHere: boolean; confirmed: boolean; asked: boolean; day: Date; today: Date }): BookingState {
+export function bookingState(job: { done: boolean; goodsHere: boolean; confirmed: boolean; asked: boolean; day: Date; today: Date; saidDone?: boolean; wish?: boolean }): BookingState {
   if (job.done) return 'DONE';
   if (!job.goodsHere) return 'HELD_UP';
-  if (job.today >= job.day) return 'DUE';
+  if (job.saidDone || job.today >= job.day) return 'DUE';
+  if (job.wish) return 'WISH';
   if (job.confirmed) return 'CONFIRMED';
   return job.asked ? 'ASKED' : 'TO_CONFIRM';
 }
 
-/** One installation on the calendar. */
+/** One visit on the calendar. */
 export interface ScheduleEntry {
+  /** What tells it from the others: the order for its installation, the visit itself for any other. */
+  key: string;
+  kind: VisitKind;
+  /** Null for an installation, which is changed on its job. */
+  visitId: string | null;
+  /** What is to be done on a visit that is no installation. */
+  task: string;
+  /** What the customer got in touch about, for a visit that came from it. */
+  request: { id: string; requestNo: string } | null;
+  /** Whether the person who reads may move it. */
+  canChange: boolean;
+  /** What the customer or the electrician asked for on their own page, in words. Null: nothing. */
+  wish: string | null;
+  /** The days it was to be on before, the first one first. */
+  moves: { from: Date; to: Date | null; reason: MoveReason | null; note: string }[];
   orderId: string;
   orderNo: string;
   customer: string;
@@ -54,8 +74,10 @@ export interface ScheduleEntry {
   /** The electrician who is booked. Null: nobody yet. */
   installer: string | null;
   state: BookingState;
-  /** The status of the order, for a job that is held up: its words say by what. */
-  status: Pick<OrderStatus, 'key' | 'label' | 'detail' | 'late'>;
+  /** The status of the order, for a job that is held up: its words say by what. Null for a visit that is no installation. */
+  status: Pick<OrderStatus, 'key' | 'label' | 'detail' | 'late'> | null;
+  /** From when on the rebate gets smaller than the price counts on, in words. Null: nothing to say. */
+  rebate: string | null;
   /** What the job puts in, as far as its list says: panels, a battery, or both. */
   solar: boolean;
   battery: boolean;
@@ -95,11 +117,11 @@ export interface ScheduleDay {
   over: OverBooked[];
 }
 
-/** The electricians who have more on a day than one installer can claim for. */
-export function overBooked(entries: readonly Pick<ScheduleEntry, 'installerId' | 'installer' | 'solar' | 'battery'>[]): OverBooked[] {
+/** The electricians who have more on a day than one installer can claim for. Only installations count: nothing is claimed for coming back. */
+export function overBooked(entries: readonly (Pick<ScheduleEntry, 'installerId' | 'installer' | 'solar' | 'battery'> & { kind?: VisitKind })[]): OverBooked[] {
   const byInstaller = new Map<string, OverBooked>();
   for (const e of entries) {
-    if (!e.installerId || !e.installer) continue;
+    if (!e.installerId || !e.installer || (e.kind && e.kind !== 'INSTALL')) continue;
     const sum = byInstaller.get(e.installerId) ?? { installerId: e.installerId, installer: e.installer, installs: 0 };
     sum.installs += installsOf(e);
     byInstaller.set(e.installerId, sum);
@@ -133,7 +155,7 @@ export function scheduleWeeks(entries: readonly ScheduleEntry[], from: Date, wee
   );
 }
 
-/** How many installations each electrician has in the weeks shown, the busiest first. The ones nobody is booked for come under no name. */
+/** How many visits each electrician has in the weeks shown, the busiest first. The ones nobody is booked for come under no name. */
 export function installerLoads(entries: readonly ScheduleEntry[]): { installerId: string | null; installer: string | null; jobs: number }[] {
   const loads = new Map<string, { installerId: string | null; installer: string | null; jobs: number }>();
   for (const e of entries) {

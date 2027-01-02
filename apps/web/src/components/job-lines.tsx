@@ -2,10 +2,27 @@
 // and the managers, after-sales and the salesperson, who read them.
 import type { ReactNode } from 'react';
 import { Check, Clock, Minus } from 'lucide-react';
-import { CA_STATUS_LABEL, REBATE_METHOD_LABEL, formatCents, type JobTrack, type JobTrackKey, type OperationsView, type OpsItemKey, type OpsTodo, type OrderProgress, type ProgressLineKey, type TrackLight } from '@bluven/core';
+import {
+  CA_STATUS_LABEL,
+  FORMALITY_KIND_LABEL,
+  FORMALITY_STATE_LABEL,
+  REBATE_METHOD_LABEL,
+  formatCents,
+  type FormalityKind,
+  type FormalityState,
+  type JobTrack,
+  type JobTrackKey,
+  type OperationsView,
+  type OpsItemKey,
+  type OpsTodo,
+  type OrderProgress,
+  type ProgressLineKey,
+  type TrackLight,
+} from '@bluven/core';
 import { retell, t } from '#i18n';
 import { fmtDate, formatDateOnly } from '@/lib/fmt';
-import { Badge, Card, CardHeader, cx } from './ui';
+import { Badge, Card, CardHeader, cx, type Tone } from './ui';
+import { VisitList } from './visits';
 
 /** How a light is drawn, and what it is called for whoever cannot see it. */
 const LIGHT: Record<TrackLight, { look: string; words: string }> = {
@@ -124,6 +141,29 @@ export function JobLineGroup({ id, title, children }: { id?: string; title: stri
   );
 }
 
+const FORMALITY_TONE: Record<FormalityState, Tone> = { TODO: 'amber', APPLIED: 'blue', DONE: 'green', NOT_NEEDED: 'slate' };
+
+/** What one thing settled outside is called: its own name, or that of its kind. */
+export const formalityWords = (f: { kind: FormalityKind; title: string }): string => f.title || t(FORMALITY_KIND_LABEL[f.kind]);
+
+export function FormalityBadge({ state }: { state: FormalityState }) {
+  return <Badge tone={FORMALITY_TONE[state]}>{t(FORMALITY_STATE_LABEL[state])}</Badge>;
+}
+
+/** What is settled with somebody outside, one to a line with how it stands. */
+function FormalityLines({ formalities }: { formalities: readonly { id: string; kind: FormalityKind; title: string; state: FormalityState }[] }) {
+  return (
+    <ul className="space-y-1">
+      {formalities.map((f) => (
+        <li key={f.id} className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+          {formalityWords(f)}
+          <FormalityBadge state={f.state} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** What a line says, apart from its light. */
 export interface LineWords {
   label: string;
@@ -146,6 +186,9 @@ export function jobLineWords(view: OperationsView): Record<JobTrackKey, LineWord
   const done = !!view.jobDoneAt;
   const item = (key: OpsItemKey) => view.items.find((i) => i.key === key)!;
   const booked = !!job.installerId || !!job.installDate;
+  const further = view.visits.filter((v) => v.kind !== 'INSTALL');
+  const toCome = further.filter((v) => v.state === 'BOOKED').length;
+  const made = further.filter((v) => v.state === 'DONE').length;
   return {
     goods: { label: t(item('purchase').label), record: retell(item('purchase').detail), said: item('purchase').detail },
     ca: { label: t(item('ca').label), record: retell(item('ca').detail), said: item('ca').detail },
@@ -158,6 +201,7 @@ export function jobLineWords(view: OperationsView): Record<JobTrackKey, LineWord
         <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
           {t('Done {date}', { date: fmtDate(view.jobDoneAt) })}
           {job.installerId && <span className="text-slate-500">{item('installer').detail}</span>}
+          {job.commissionedOn && <span className="text-slate-500">{t('Switched on {date}', { date: formatDateOnly(job.commissionedOn) })}</span>}
         </span>
       ) : booked ? (
         <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -172,6 +216,13 @@ export function jobLineWords(view: OperationsView): Record<JobTrackKey, LineWord
         <span className="text-slate-500">{t('Not booked yet')}</span>
       ),
     },
+    visits: {
+      label: t('Further visits'),
+      record: further.length === 0 ? <span className="text-slate-500">{t('None so far')}</span> : [toCome > 0 ? t('{n} to come', { n: toCome }) : '', made > 0 ? t('{n} done', { n: made }) : ''].filter(Boolean).join(' · ') || t('Called off'),
+      // The list of them says it, each at its own visit.
+      plain: () => true,
+    },
+    formalities: { label: t('Other formalities'), record: <FormalityLines formalities={view.formalities} />, plain: (i) => i.state !== 'URGENT' },
     rebate: {
       label: t('Rebate'),
       record: !rebate.applies ? (
@@ -217,7 +268,7 @@ export function jobLineWords(view: OperationsView): Record<JobTrackKey, LineWord
 }
 
 const BEFORE = ['goods', 'ca', 'stc', 'delivery', 'install'] as const;
-const AFTER = ['rebate', 'certificate', 'balance'] as const;
+const AFTER = ['visits', 'formalities', 'rebate', 'certificate', 'balance'] as const;
 
 /** On a job nobody is working on, a line that is not settled is not waiting for its turn either. */
 const AT_REST = 'Not settled';
@@ -233,10 +284,13 @@ export function JobLinesCard({ view, title, description, id = 'job' }: { view: O
   const track = (key: JobTrackKey): JobTrack => (working ? view.tracks : view.restTracks).find((tr) => tr.key === key)!;
   const toDo = view.todo.filter((i) => i.state !== 'WAITING').length;
   const waiting = view.todo.length - toDo;
+  const further = view.visits.filter((v) => v.kind !== 'INSTALL');
+  // Most jobs have neither of these, and then no line for them.
+  const there = (key: JobTrackKey): boolean => (key === 'visits' ? further.length > 0 : key === 'formalities' ? view.formalities.length > 0 : true);
   const line = (key: JobTrackKey) => {
     const { later, ...rest } = words[key];
     const tr = track(key);
-    return <JobLine key={key} id={`job-item-${key}`} track={tr} lightWords={!working && tr.light === 'LATER' ? AT_REST : undefined} later={working ? later : undefined} {...rest} />;
+    return <JobLine key={key} id={`job-item-${key}`} track={tr} lightWords={!working && tr.light === 'LATER' ? AT_REST : undefined} later={working ? later : undefined} {...rest} extra={key === 'visits' ? <VisitList visits={further} /> : undefined} />;
   };
   return (
     <Card id={id} className="overflow-hidden">
@@ -253,7 +307,7 @@ export function JobLinesCard({ view, title, description, id = 'job' }: { view: O
         }
       />
       <JobLineGroup title={t('Up to the installation')}>{BEFORE.map(line)}</JobLineGroup>
-      <JobLineGroup title={t('After the installation')}>{AFTER.map(line)}</JobLineGroup>
+      <JobLineGroup title={t('After the installation')}>{AFTER.filter(there).map(line)}</JobLineGroup>
     </Card>
   );
 }
@@ -343,6 +397,7 @@ export function ProgressLinesCard({ job, yours }: { job: NonNullable<OrderProgre
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
               {t('Done {date}', { date: fmtDate(job.jobDoneAt) })}
               {job.installer && <span className="text-slate-500">{job.installer}</span>}
+              {job.switchedOn && <span className="text-slate-500">{t('Switched on {date}', { date: formatDateOnly(job.switchedOn) })}</span>}
             </span>
           ) : job.installDate || job.installer ? (
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -359,6 +414,20 @@ export function ProgressLinesCard({ job, yours }: { job: NonNullable<OrderProgre
         )}
       </JobLineGroup>
       <JobLineGroup title={t('After the installation')}>
+        {job.visits.length > 0 &&
+          line(
+            'visits',
+            t('Further visits'),
+            <ul className="space-y-1">
+              {job.visits.map((v) => (
+                <li key={v.id} className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  {v.doneOn ? t('Done {date}', { date: formatDateOnly(v.doneOn) }) : v.day ? formatDateOnly(v.day) : t('No day yet')}
+                  {!v.doneOn && v.day && <Badge tone={v.agreed ? 'green' : 'amber'}>{v.agreed ? t('Confirmed by the customer') : t('Not confirmed yet')}</Badge>}
+                </li>
+              ))}
+            </ul>,
+          )}
+        {job.formalities.length > 0 && line('formalities', t('Other formalities'), <FormalityLines formalities={job.formalities} />)}
         {line(
           'rebate',
           t('Rebate'),

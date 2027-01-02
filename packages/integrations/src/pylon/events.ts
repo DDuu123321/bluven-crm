@@ -37,16 +37,18 @@ import {
   stageUpload,
   syncOrderStage,
   takeInComponents,
+  takeInPrices,
   tellOfGatewayPayment,
   upsertPylonQuote,
   withJobLock,
   type Ctx,
   type OrderState,
+  type PricedComponent,
   type PylonComponent,
   type StagedFile,
 } from '@bluven/core';
 import { compareBillsAgain } from '../ai/bills';
-import { PylonApiError, parsePylonProjectRef, pylonProjectUrl, type PylonApi, type PylonDesign, type PylonProject } from './client';
+import { PRICED_KINDS, PylonApiError, parsePylonProjectRef, pylonProjectUrl, type PylonApi, type PylonDesign, type PylonProject } from './client';
 
 type Json = Record<string, unknown>;
 const obj = (v: unknown): Json => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Json) : {});
@@ -732,6 +734,35 @@ export async function takeInDesignEquipment(ctx: Ctx, api: PylonApi | null, limi
     }
   }
   return takeInComponents(ctx, found);
+}
+
+/** More pages of prices than this are not read at one go. */
+const MAX_PRICE_PAGES = 40;
+
+/**
+ * Takes the components the company has given a price in Pylon into the catalogue: they are what it
+ * works with, whether or not a design has used them yet. Pylon has no list of all the models there
+ * are; those come from the official lists (see approved-lists.ts). Where Pylon does not let the CRM
+ * read the prices, `error` says so, and what was read before that is taken in.
+ */
+export async function takeInPricedComponents(ctx: Ctx, api: PylonApi): Promise<{ added: number; recognised: number; prices: number; error: string | null }> {
+  const found: PricedComponent[] = [];
+  let error: string | null = null;
+  try {
+    for (const kind of PRICED_KINDS) {
+      let next: string | null = null;
+      for (let page = 0; page === 0 || (next && page < MAX_PRICE_PAGES); page++) {
+        const read: Awaited<ReturnType<PylonApi['listPrices']>> = await api.listPrices(kind, next);
+        found.push(...read.components);
+        next = read.next;
+      }
+    }
+  } catch (e) {
+    if (!(e instanceof PylonApiError)) throw e;
+    error = e.message;
+  }
+  const { added, recognised, prices } = await takeInPrices(ctx, found);
+  return { added: added.length, recognised: recognised.length, prices, error };
 }
 
 export interface PylonProjectPreview {

@@ -1,7 +1,7 @@
-// What a job costs us. Worked out when it is looked at, from the catalogue's prices and weights,
-// the purchase orders and the costs finance enters by hand; only the price of each item is
-// fixed, when the final payment is confirmed. Finance, operations and the managers see it; sales
-// never does.
+// What a job costs us. Worked out when it is looked at, from the prices on the purchase orders, the
+// catalogue's prices and weights, and the costs finance enters by hand; only the catalogue's price of
+// each item is fixed, when the final payment is confirmed. Finance, operations and the managers see
+// it; sales never does.
 import type { DbOrTx, Prisma, Tx } from '@bluven/db';
 import { inTx, nowOf, type Ctx, type UserActor } from '../context';
 import { getConfig } from '../config';
@@ -66,7 +66,7 @@ export async function loadJobCosts(db: DbOrTx, orderIds: readonly string[]): Pro
     select: { orderId: true, equipmentId: true, text: true, quantity: true, fromStock: true, otherSupply: true, unitPriceCents: true, equipment: { select: { name: true, category: true, priceCents: true } } },
     orderBy: oldestFirst,
   });
-  const allPurchased = await db.purchaseOrderLine.findMany({ where: { orderId: { in: ids } }, select: { orderId: true, purchaseOrderId: true, equipmentId: true, quantity: true, arrivedOn: true, arrivedPlace: true } });
+  const allPurchased = await db.purchaseOrderLine.findMany({ where: { orderId: { in: ids } }, select: { orderId: true, purchaseOrderId: true, equipmentId: true, quantity: true, arrivedOn: true, arrivedPlace: true, unitPriceCents: true }, orderBy: oldestFirst });
   // What left a warehouse for each job, per item: written off, and sent to its site or used.
   const allGone = await db.stockMovement.groupBy({ by: ['orderId', 'equipmentId', 'reason'], where: { orderId: { in: ids }, reason: { in: ['SENT', 'USED', 'LOST'] } }, _sum: { quantity: true } });
   // What was brought over from another warehouse for each job. It came off a shelf of ours, so it costs what goods from stock cost.
@@ -143,6 +143,11 @@ export async function loadJobCosts(db: DbOrTx, orderIds: readonly string[]): Pro
         sentOrUsed: l.equipmentId ? out(l.equipmentId, ['SENT', 'USED']) + moved(l.equipmentId, 'AT_CUSTOMER') : 0,
         priceCents: l.unitPriceCents ?? l.equipment?.priceCents ?? null,
         priceFixed: l.unitPriceCents !== null,
+        // What came in first is what the job uses first.
+        orderLines: mine
+          .filter((m) => m.equipmentId === l.equipmentId)
+          .sort((a, b) => Number(!a.arrivedOn) - Number(!b.arrivedOn) || (a.arrivedOn?.getTime() ?? 0) - (b.arrivedOn?.getTime() ?? 0))
+          .map((m) => ({ units: m.quantity, priceCents: m.unitPriceCents })),
       })),
       purchaseOrders: among(mineIds),
       stockFreight: stockFreightOf(among(withStock), until),
@@ -275,7 +280,7 @@ export async function listJobCosts(ctx: Ctx, filter: JobCostFilter): Promise<{ r
 /**
  * Fixes the price of each item on the job at what the catalogue says today. Called when the final
  * payment is confirmed. An item without a price keeps following the catalogue, so that the price
- * can still be entered.
+ * can still be entered. What a purchase order says one costs is on the order and counts before it.
  */
 export async function fixJobPrices(tx: Tx, orderId: string): Promise<void> {
   const lines = await tx.jobEquipment.findMany({ where: { orderId, kind: 'GOODS', equipmentId: { not: null }, unitPriceCents: null }, select: { id: true, equipment: { select: { priceCents: true } } } });

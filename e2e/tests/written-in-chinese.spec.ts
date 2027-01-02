@@ -7,7 +7,7 @@ import { shot, signIn, state } from './helpers';
 // as they are. Runs last, on everything the other files left behind.
 const HAN = /\p{Script=Han}/u;
 /** What reads the same in both languages: names, addresses, abbreviations (the states among them) and the switch itself. */
-const SAME = /^(English|Pylon|API token|NMI|ABN|BSB|\{\{\w+\}\}|[A-Z]{2,3}|[^A-Za-z]*|\S+@\S+|Main warehouse|Schedule store|Goods store (west|east|10 kWh battery)|Wes Wiring Electrical|Loose ends store|Loose ends 440 W panel|Lou Send Electrical|Mono 440W solar panels|Backup circuit for the fridge|Freight)$/;
+const SAME = /^(English|Pylon|API token|NMI|ABN|BSB|\{\{\w+\}\}|[A-Z]{2,3}|[^A-Za-z]*|\S+@\S+|Main warehouse|Schedule store|Models store|Pages store|Undo store|Goods store (west|east|10 kWh battery)|Wes Wiring Electrical|Loose ends store|Loose ends 440 W panel|Lou Send Electrical|Mono 440W solar panels|Backup circuit for the fridge|Freight|(\d+ × )?(Corona 6 kW inverter|Helio 440 W panel))$/;
 
 const useChinese = (page: Page) => page.context().addCookies([{ name: 'language', value: 'zh', url: E2E.baseURL }]);
 
@@ -57,8 +57,8 @@ const PAGES = {
   owner: ['/work', '/work?view=board', '/work?side=sales', '/work?side=ops', '/work?side=ops&view=board', '/work?side=finance', '/orders/unassigned', '/orders/unassigned?tab=history'],
   alex: ['/work', '/dashboard', '/orders', '/orders/unassigned', '/orders/unassigned?q=nobody', '/orders/new', '/notifications', '/account/email', '/account/templates', '/account/password'],
   fin: ['/work', '/finance', '/finance?tab=final', '/finance?tab=closed', '/finance?tab=refunds', '/costs', '/costs?tab=missing', '/costs?tab=closed', '/costs?tab=cancelled', '/invoices', '/invoices?tab=without', '/pricing', '/pricing?tab=orders', '/pricing?tab=standard', '/reports/delivery', '/notifications'],
-  support: ['/work', '/support', '/support?list=passed', '/support?list=closed', '/support?q=Jane', '/customers', '/customers?view=all', '/customers?q=nobody', '/notifications', '/account/email'],
-  ops: ['/work', '/customers', '/support', '/ops', '/ops?tab=jobs', '/ops?tab=installed', '/ops?tab=returned', '/ops?tab=closed', '/ops/installers', '/ops/schedule', '/ops/purchasing', '/ops/purchasing?tab=orders', '/ops/purchasing/new', '/ops/purchasing/equipment', '/ops/purchasing/suppliers', '/ops/purchasing/stock', '/notifications', '/account/email', '/account/templates'],
+  support: ['/work', '/support', '/support?list=passed', '/support?list=closed', '/support?q=Jane', '/installed', '/installed?all=1', '/ops/schedule', '/customers', '/customers?view=all', '/customers?q=nobody', '/notifications', '/account/email'],
+  ops: ['/work', '/customers', '/support', '/ops', '/ops?tab=jobs', '/ops?tab=installed', '/ops?tab=returned', '/ops?tab=closed', '/ops/installers', '/ops/schedule', '/ops/purchasing', '/ops/purchasing?tab=orders', '/ops/purchasing/new', '/ops/purchasing/equipment', '/ops/purchasing/equipment?only=1&q=panel', '/ops/purchasing/suppliers', '/ops/purchasing/stock', '/ops/purchasing/stock?only=1', '/installed', '/notifications', '/account/email', '/account/templates'],
 } as const;
 
 for (const [who, pages] of Object.entries(PAGES) as [keyof typeof PAGES, readonly string[]][]) {
@@ -115,6 +115,7 @@ test('an order tells its story in Chinese, and leaves the customer’s words and
   };
   // A number may stand behind the word: what is on order.
   await section(/^货/);
+  await section('手续');
   await section('成本');
   await section('发票');
   await section('资料');

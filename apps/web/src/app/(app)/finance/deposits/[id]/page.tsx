@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { notFound } from 'next/navigation';
 import { CircleUserRound, MapPin, UserRound } from 'lucide-react';
-import { DEPOSIT_METHOD_LABEL, NotFoundError, REFUND_LABEL, can, dateOnlyString, formatAddress, formatCents, formatKw, formatKwh, fullName, getDeposit, getOrderDeal, getOrderDocuments, orderStatuses, type DepositRow } from '@bluven/core';
+import { DEPOSIT_METHOD_LABEL, NotFoundError, REFUND_LABEL, can, dateOnlyString, formatAddress, formatCents, formatKw, formatKwh, fullName, getDeposit, getOrderDeal, getOrderDocuments, listVariations, orderStatuses, type DepositRow } from '@bluven/core';
 import { t } from '#i18n';
 import { ActionButton } from '@/components/client';
 import { CorrectDepositModal } from '@/components/deposit-correction';
@@ -25,7 +25,12 @@ export default async function DepositPage({ params }: { params: Promise<{ id: st
     if (e instanceof NotFoundError) notFound();
     throw e;
   }
-  const [{ quotes, contract }, { documents }, statuses] = await Promise.all([getOrderDeal(ctx, deposit.orderId), getOrderDocuments(ctx, deposit.orderId), orderStatuses(ctx.db, [deposit.orderId], new Date())]);
+  const [{ quotes, contract }, { documents }, statuses, { price }] = await Promise.all([
+    getOrderDeal(ctx, deposit.orderId),
+    getOrderDocuments(ctx, deposit.orderId),
+    orderStatuses(ctx.db, [deposit.orderId], new Date()),
+    listVariations(ctx, deposit.orderId),
+  ]);
   const quote = quotes.find((q) => q.isAccepted) ?? null;
   const proofs = documents.filter((d) => d.type.key === 'deposit_proof');
   const cancelled = deposit.order.sideState === 'CANCELLED';
@@ -107,6 +112,7 @@ export default async function DepositPage({ params }: { params: Promise<{ id: st
                   [t('Order status'), <StandingBadge key="status" status={statuses.get(deposit.orderId)} stage={deposit.order.stage} sideState={deposit.order.sideState} />],
                   [t('System|solar'), quote ? [formatKw(quote.dcWatts), quote.storageWh ? t('{power} battery', { power: formatKwh(quote.storageWh) }) : ''].filter(Boolean).join(' + ') : null],
                   [t('Total price'), quote ? formatCents(quote.totalCents, quote.currency) : null],
+                  ...(price.totalCents !== null && price.changesCents !== 0 ? ([[t('With the changes agreed since'), formatCents(price.totalCents, quote?.currency)]] as [string, string][]) : []),
                   [t('Deposit on the proposal'), quote ? formatCents(quote.depositCents, quote.currency) : null],
                   ...(contract
                     ? [

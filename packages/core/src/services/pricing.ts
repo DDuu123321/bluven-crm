@@ -6,6 +6,7 @@ import type { DbOrTx, Prisma } from '@bluven/db';
 import { actorId, inTx, nowOf, type Ctx, type UserActor } from '../context';
 import { getConfig } from '../config';
 import {
+  agreedTotalCents,
   PRICED_CATEGORIES,
   PRICING_PROBLEM_LABEL,
   STANDARD_NUMBERS,
@@ -34,6 +35,7 @@ import {
   type PricingInputs,
   type PricingOutcome,
   type PricingStandard,
+  type RebateBasis,
   type RecordedCosts,
   type SideState,
 } from '../domain';
@@ -43,6 +45,7 @@ import { loadJobCost } from './costs';
 import { listEquipment, type EquipmentRow } from './purchasing';
 import { searchWhere, visibleOrdersWhere, type Paged } from './queries';
 import { latestQuoteReading } from './quotelist';
+import { AGREED_PRICE } from './reference';
 
 function requirePricing(ctx: Ctx): UserActor {
   if (ctx.actor.kind !== 'user' || !seesPricing(ctx.actor)) throw new ForbiddenError();
@@ -141,9 +144,9 @@ const PRICED = {
   jobDoneAt: true,
   customer: { select: { firstName: true, lastName: true } },
   property: { select: { postcode: true } },
-  opsJob: { select: { installDate: true, rebateAmountCents: true } },
+  opsJob: { select: { installDate: true, commissionedOn: true, rebateAmountCents: true } },
   // The accepted proposal, otherwise the latest one.
-  quotes: { orderBy: [{ isAccepted: 'desc' }, { version: 'desc' }], take: 1, select: { version: true, isAccepted: true, dcWatts: true, storageWh: true, totalCents: true } },
+  quotes: { orderBy: [{ isAccepted: 'desc' }, { version: 'desc' }], take: 1, select: { version: true, isAccepted: true, acceptedAt: true, dcWatts: true, storageWh: true, ...AGREED_PRICE } },
   pricing: { select: { inputs: true, savedAt: true, savedBy: { select: { name: true } } } },
 } satisfies Prisma.OrderSelect;
 type Priced = Prisma.OrderGetPayload<{ select: typeof PRICED }>;
@@ -158,16 +161,38 @@ function factsOf(o: Priced): PricedOrder {
     pvWatts: quoted ? quote!.dcWatts : lead.systemKw ? Math.round(lead.systemKw * 1000) : null,
     batteryKwh: quoted ? (quote!.storageWh ? quote!.storageWh / 1000 : null) : (lead.batteryKwh ?? null),
     batteryOnly: asked.includes('Battery') && !asked.includes('Solar'),
-    totalPrice: quote?.totalCents ? quote.totalCents / 100 : null,
+    totalPrice: agreedTotalCents(quote) ? agreedTotalCents(quote)! / 100 : null,
     postcode: o.property.postcode,
     rebate: rebateApplies(o.hasRebate),
   };
 }
 
-/** The day the job is, or was, installed, as far as it is known. Null: no date yet. */
-const installedOn = (o: Priced): string | null => (o.opsJob?.installDate ? dateOnlyString(o.opsJob.installDate) : o.jobDoneAt ? localDateString(o.jobDoneAt, getConfig().timeZone) : null);
+/** The day the job was switched on, or is to be installed, as far as it is known. Null: no date yet. */
+const installedOn = (o: Priced): string | null => {
+  const day = o.opsJob?.commissionedOn ?? o.opsJob?.installDate;
+  return day ? dateOnlyString(day) : o.jobDoneAt ? localDateString(o.jobDoneAt, getConfig().timeZone) : null;
+};
 
 const begin = (o: Priced, standard: PricingStandard, now: Date): PricingInputs => startPricing(standard, installedOn(o) ?? localDateString(now, getConfig().timeZone), factsOf(o));
+
+/**
+ * What the rebate in the price of each order was worked out from: the calculation that was saved for
+ * it, or without one, the standard figures with the size of the proposal, as they were on the day the
+ * customer accepted it. An order with neither is left out: nothing is known of its price.
+ */
+export async function rebateBasisOf(db: DbOrTx, orderIds: readonly string[]): Promise<Map<string, RebateBasis>> {
+  const out = new Map<string, RebateBasis>();
+  if (orderIds.length === 0) return out;
+  const orders = await db.order.findMany({ where: { id: { in: [...orderIds] } }, select: PRICED });
+  const standard = await loadStandard(db);
+  for (const o of orders) {
+    if (!rebateApplies(o.hasRebate)) continue;
+    const accepted = o.quotes[0]?.isAccepted ? o.quotes[0].acceptedAt : null;
+    if (o.pricing) out.set(o.id, pricingInputsFrom(o.pricing.inputs));
+    else if (accepted) out.set(o.id, startPricing(standard, localDateString(accepted, getConfig().timeZone), factsOf(o)));
+  }
+  return out;
+}
 
 export interface OrderPricingView {
   /** The figures that were saved for the order, otherwise the same as `fresh`. */

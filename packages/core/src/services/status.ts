@@ -9,6 +9,8 @@ import {
   PURCHASE_STATUSES,
   deliveryState,
   deliveryWords,
+  formalityKindOf,
+  formalityStateOf,
   idleDays,
   idleTier,
   isIdleTrackedStage,
@@ -22,6 +24,8 @@ import {
   supplyState,
   todayDateOnly,
   type CaStatus,
+  type FormalityKind,
+  type FormalityState,
   type IdleThresholds,
   type JobStatusFacts,
   type JobSupply,
@@ -36,35 +40,14 @@ import { salesStepsOf } from './followups';
 import { customerAskedForBalance, getOperationsSettings, listNotices, type OperationsSettings } from './notices';
 import { acceptanceWait, balanceDueOn, dateAnswerWait, datesToldStand, goodsDayWait, jobTracksAtRest, jobTracksOf, type DatesTold } from './operations';
 import { requireOrderView } from './orders';
-import { CERTIFICATE_DOC_TYPE, CURRENT_DOCUMENT } from './reference';
+import { CERTIFICATE_DOC_TYPE, CURRENT_DOCUMENT, NEXT_SELECT, STATUS_SELECT } from './reference';
+import { rebateShiftsOf } from './rebate-period';
 import { getSettings } from './settings';
 import { goodsAwaited, jobSupplies, type GoodsAwaited, type JobLine } from './supply';
+import { formalitiesOfJobs } from './formalities';
+import { variationsOfJobs } from './variations';
+import { visitsOfJobs } from './visits';
 
-/** What of an order and its job the status is worked out from. */
-export const STATUS_SELECT = {
-  id: true,
-  stage: true,
-  sideState: true,
-  ownerId: true,
-  onHoldUntil: true,
-  pushedAt: true,
-  jobDoneAt: true,
-  opsJob: {
-    select: {
-      supplyTracked: true,
-      purchaseStatus: true,
-      installerId: true,
-      installDate: true,
-      installDateConfirmedAt: true,
-      deliveryMode: true,
-      deliveryEta: true,
-      deliveredOn: true,
-      balanceAskedCents: true,
-      balanceChaseAskedAt: true,
-      balancePaidSaidAt: true,
-    },
-  },
-} satisfies Prisma.OrderSelect;
 export type StatusSource = Prisma.OrderGetPayload<{ select: typeof STATUS_SELECT }>;
 
 interface StatusExtras {
@@ -157,13 +140,6 @@ export async function orderStatuses(db: DbOrTx, orderIds: readonly string[], now
   return statusesOf(db, await db.order.findMany({ where: { id: { in: ids } }, select: STATUS_SELECT }), now);
 }
 
-/** What of an order, besides its status, says what comes next on it. */
-export const NEXT_SELECT = {
-  lastStaffActivityAt: true,
-  // A few, not one: the first may say what the status already says.
-  tasks: { where: { status: 'OPEN' as const }, orderBy: [{ dueAt: 'asc' as const }, { id: 'asc' as const }], take: 5, select: { title: true, kind: true, dueAt: true } },
-} satisfies Prisma.OrderSelect;
-
 /** What of an order the salesperson's work on it is worked out from: what is planned, and how long nothing has been done. */
 export function plansOf(o: Pick<StatusSource, 'stage' | 'sideState' | 'ownerId'> & Prisma.OrderGetPayload<{ select: typeof NEXT_SELECT }>, now: Date, thresholds: IdleThresholds): Pick<SalesWorkFacts, 'tasks' | 'today' | 'idle'> {
   const timeZone = getConfig().timeZone;
@@ -246,6 +222,12 @@ export interface OrderProgress extends OrderStanding {
     /** How and when the equipment gets to the customer, in words. Goods at a warehouse are not delivered. */
     delivery: string;
     jobDoneAt: Date | null;
+    /** The day the system was switched on. Null: not yet. */
+    switchedOn: Date | null;
+    /** When somebody comes back to the job, and what was done then. What was called off is left out. */
+    visits: { id: string; day: Date | null; agreed: boolean; doneOn: Date | null }[];
+    /** What is settled with somebody outside besides what every job has, and how it stands. */
+    formalities: { id: string; kind: FormalityKind; title: string; state: FormalityState }[];
     certificateOnFile: boolean;
     rebate: { applies: boolean; appliedAt: Date | null; receivedAt: Date | null };
     balance: {
@@ -292,9 +274,13 @@ export async function getOrderProgress(ctx: Ctx, orderId: string): Promise<Order
   const awaited = (await goodsAwaited(ctx.db, [row.id])).get(row.id) ?? null;
   const asked = await customerAskedForBalance(ctx.db, row.id, row.jobDoneAt);
   const certificate = await ctx.db.document.findFirst({ where: { orderId: row.id, type: { key: CERTIFICATE_DOC_TYPE }, ...CURRENT_DOCUMENT }, select: { id: true } });
-  const source = { order: { stage: row.stage, sideState: row.sideState, jobDoneAt: row.jobDoneAt, hasRebate: row.hasRebate }, job, supply: supply?.supply ?? null, notices: await listNotices(ctx.db, row.id), certificateOnFile: !!certificate, awaited };
+  const source = { order: { stage: row.stage, sideState: row.sideState, jobDoneAt: row.jobDoneAt, hasRebate: row.hasRebate }, job, supply: supply?.supply ?? null, notices: await listNotices(ctx.db, row.id), certificateOnFile: !!certificate, awaited, rebateShift: (await rebateShiftsOf(ctx.db, [row.id])).get(row.id), visits: (await visitsOfJobs(ctx.db, [row.id])).get(row.id), formalities: (await formalitiesOfJobs(ctx.db, [row.id], settings)).get(row.id), variations: (await variationsOfJobs(ctx.db, [row.id], settings)).get(row.id) };
   const working = jobTracksOf(source, settings, now);
   const tracks = working.length > 0 ? working : jobTracksAtRest(source);
+  const [back, outside] = await Promise.all([
+    ctx.db.visit.findMany({ where: { orderId: row.id, kind: 'RETURN', state: { not: 'CANCELLED' } }, select: { id: true, day: true, agreedAt: true, doneOn: true }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] }),
+    ctx.db.formality.findMany({ where: { orderId: row.id }, select: { id: true, kind: true, title: true, state: true }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] }),
+  ]);
   return {
     status,
     milestones,
@@ -311,6 +297,9 @@ export async function getOrderProgress(ctx: Ctx, orderId: string): Promise<Order
       installDateConfirmed: !!job.installDateConfirmedAt,
       delivery: deliveryWords(deliveryState({ supply: supply?.supply ?? null, deliveryMode: job.deliveryMode, deliveryEta: job.deliveryEta, deliveredOn: job.deliveredOn }), job),
       jobDoneAt: row.jobDoneAt,
+      switchedOn: job.commissionedOn,
+      visits: back.map((v) => ({ id: v.id, day: v.day, agreed: !!v.agreedAt, doneOn: v.doneOn })),
+      formalities: outside.map((f) => ({ id: f.id, kind: formalityKindOf(f.kind) ?? 'OTHER', title: f.title, state: formalityStateOf(f.state) ?? 'TODO' })),
       certificateOnFile: !!certificate,
       rebate: { applies: rebateApplies(row.hasRebate), appliedAt: job.rebateAppliedAt, receivedAt: job.rebateReceivedAt },
       balance: {

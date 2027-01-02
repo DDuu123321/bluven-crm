@@ -77,7 +77,7 @@ test('a job with everything here waits beside the calendar, and is given its day
   await expect(booking).toBeHidden();
   await expectSaid(page, `Booked for ${first.words}. ${ELECTRICIAN} now has 3 installations on that day: one installer can claim certificates for two a day.`);
   await expect(cell.getByText(`${ELECTRICIAN}: 3 installations on one day`)).toBeVisible();
-  await expect(ready.getByText('No job waits for a day.')).toBeVisible();
+  await expect(ready.getByText('Nothing waits for a day.')).toBeVisible();
   await shot(page, '96-schedule');
   await context.close();
 });

@@ -11,6 +11,7 @@ import {
   getOrderDocuments,
   getRequest,
   getRequestTimeline,
+  listDevices,
   listSalespeople,
   replySubject,
   requestNews,
@@ -34,6 +35,7 @@ import { pageTitle, requireSession } from '@/lib/session';
 import { ActivityFields } from '../../orders/[id]/activity-fields';
 import { closeRequestAction, logOnRequestAction, passRequestAction, sendRequestEmailAction, setRequestStateAction } from '../actions';
 import { CustomerSide, WhoIsThis } from './customer';
+import { RequestDevice, RequestVisits } from './house';
 
 export const generateMetadata = pageTitle('Request');
 
@@ -50,13 +52,15 @@ export default async function RequestPage({ params, searchParams }: { params: Pr
   const sp = await searchParams;
   const r = await getRequest(ctx, id).catch((e: unknown) => orNull<RequestDetail>(e));
   if (!r) notFound();
-  const [news, mail, entries, card, sender] = await Promise.all([
+  const [news, mail, entries, card, sender, devices] = await Promise.all([
     // What the customer sent that this person was told about and has not looked at. Being here is looking at it.
     requestNews(ctx, [r.id]).then((found) => found.get(r.id)),
     getRequestMail(ctx, r.id, pageLanguage()),
     getRequestTimeline(ctx, r.id),
     r.customer && can(user, 'customers.view') ? getCustomerCard(ctx, r.customer.id).catch((e: unknown) => orNull<CustomerCard>(e)) : null,
     r.handles && zohoSettings() ? requestSender(ctx, r.id) : null,
+    // What is installed at their place, for whoever may read the customer.
+    r.customer && can(user, 'customers.view') ? listDevices(ctx, { customerId: r.customer.id }) : [],
   ]);
   const works = can(user, 'support.work');
   const closed = r.state === 'CLOSED';
@@ -94,7 +98,7 @@ export default async function RequestPage({ params, searchParams }: { params: Pr
         back={{ href: '/support', label: t('Requests|customers') }}
         title={r.subject}
         code={r.requestNo}
-        status={<RequestBadge state={r.state} />}
+        status={<RequestBadge state={r.state} visit={r.visit} />}
         facts={[
           { icon: <CircleUserRound />, label: t('Customer'), text: r.who },
           { icon: r.channel === 'PHONE' ? <Phone /> : r.channel === 'EMAIL' ? <Mail /> : <MessageSquare />, label: t('Channel'), text: t(REQUEST_CHANNEL_LABEL[r.channel]) },
@@ -165,6 +169,7 @@ export default async function RequestPage({ params, searchParams }: { params: Pr
 
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <div className="space-y-4">
+          <RequestVisits ctx={ctx} r={r} devices={devices} />
           <Card>
             <CardHeader title={r.handles ? t('Add a call or a note') : t('Add a note')} />
             <CardBody>
@@ -197,6 +202,7 @@ export default async function RequestPage({ params, searchParams }: { params: Pr
         {/* Who it is comes first on a phone as well, as long as nobody has said. */}
         <div className={cx('space-y-4', !r.customer && 'order-first lg:order-none')}>
           {choosing && <WhoIsThis ctx={ctx} r={r} find={find} />}
+          <RequestDevice r={r} devices={devices} />
           {r.customer && <CustomerSide r={r} card={card} works={works} choosing={choosing} />}
           {!r.customer && !works && (
             <Card>

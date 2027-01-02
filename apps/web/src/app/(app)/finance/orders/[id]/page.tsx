@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { MapPin, UserRound } from 'lucide-react';
-import { NotFoundError, can, formatAddress, formatCents, fullName, getJobCost, getOrderDeal, getOrderHeader, getOrderInvoices, getOrderStanding, isManager, seesPricing, type OrderHeader, type OrderInvoices } from '@bluven/core';
+import { NotFoundError, can, formatAddress, formatCents, fullName, getJobCost, getOrderDeal, getOrderHeader, getOrderInvoices, getOrderStanding, isManager, listVariations, seesPricing, type AgreedPrice, type OrderHeader, type OrderInvoices } from '@bluven/core';
 import { t } from '#i18n';
 import { InvoiceReading } from '@/components/invoices';
 import { JobCostCard } from '@/components/operations';
@@ -9,6 +9,7 @@ import { OrderPricing } from '@/components/order-pricing';
 import { orderRelatedLinks } from '@/components/related';
 import { MilestoneLine, StatusChip } from '@/components/status';
 import { Card, CardBody, CardHeader, Dl, EmptyState, RecordHeader, Tabs } from '@/components/ui';
+import { VariationsCard } from '@/components/variations';
 import { formatDateOnly, inputDate } from '@/lib/fmt';
 import { one } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
@@ -32,7 +33,7 @@ export default async function FinanceOrderPage({ params, searchParams }: { param
     throw e;
   }
   const { order } = header;
-  const [invoices, cost, { deposits, quotes }, standing, related] = await Promise.all([getOrderInvoices(ctx, id), getJobCost(ctx, id), getOrderDeal(ctx, id), getOrderStanding(ctx, id), orderRelatedLinks(ctx, id, 'FINANCE')]);
+  const [invoices, cost, { deposits }, standing, { changes, price }, related] = await Promise.all([getOrderInvoices(ctx, id), getJobCost(ctx, id), getOrderDeal(ctx, id), getOrderStanding(ctx, id), listVariations(ctx, id), orderRelatedLinks(ctx, id, 'FINANCE')]);
   const asked = one((await searchParams).tab);
   const tab = asked === 'cost' || (asked === 'pricing' && seesPricing(user)) ? asked : 'invoice';
   const base = `/finance/orders/${order.id}`;
@@ -79,7 +80,10 @@ export default async function FinanceOrderPage({ params, searchParams }: { param
           ) : (
             <InvoiceReading invoices={invoices} closed={closed} />
           )}
-          <Payments invoices={invoices} priceCents={quotes.find((q) => q.isAccepted)?.totalCents ?? null} due={order.stage === 'INSTALLED' && order.sideState === 'NONE'} depositHref={deposit && can(user, 'finance.deposits') ? `/finance/deposits/${deposit.id}` : null} />
+          <div className="space-y-4">
+            <Payments invoices={invoices} price={price} due={order.stage === 'INSTALLED' && order.sideState === 'NONE'} depositHref={deposit && can(user, 'finance.deposits') ? `/finance/deposits/${deposit.id}` : null} />
+            {changes.length > 0 && <VariationsCard changes={changes} price={price} />}
+          </div>
         </div>
       )}
     </>
@@ -87,7 +91,7 @@ export default async function FinanceOrderPage({ params, searchParams }: { param
 }
 
 /** What the customer pays and has paid. */
-function Payments({ invoices, priceCents, due, depositHref }: { invoices: OrderInvoices; priceCents: number | null; due: boolean; depositHref: string | null }) {
+function Payments({ invoices, price, due, depositHref }: { invoices: OrderInvoices; price: AgreedPrice; due: boolean; depositHref: string | null }) {
   const { deposit, final } = invoices;
   const paid = (p: { amountCents: number | null; receivedOn: Date | null }) => {
     const amount = p.amountCents !== null ? formatCents(p.amountCents) : t('Amount not recorded');
@@ -99,7 +103,8 @@ function Payments({ invoices, priceCents, due, depositHref }: { invoices: OrderI
       <CardBody>
         <Dl
           rows={[
-            [t('Accepted proposal'), priceCents !== null ? formatCents(priceCents) : t('Not known')],
+            [t('Accepted proposal'), price.quoteCents !== null ? formatCents(price.quoteCents) : t('Not known')],
+            ...(price.totalCents !== null && price.changesCents !== 0 ? ([[t('With the changes agreed since'), formatCents(price.totalCents)]] as [string, string][]) : []),
             [
               t('Deposit'),
               <span key="d">

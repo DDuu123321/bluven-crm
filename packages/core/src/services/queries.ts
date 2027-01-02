@@ -30,9 +30,9 @@ import { claimableWhere, poolWhere } from './assignment';
 import { audit } from './audit';
 import { documentsVisibleTo, requireOrderView, timelineVisibleTo } from './orders';
 import { getHandoffChecklist, type Checklist } from './handoff';
-import { CURRENT_DOCUMENT } from './reference';
+import { AGREED_PRICE, CURRENT_DOCUMENT, NEXT_SELECT } from './reference';
 import { getSettings } from './settings';
-import { NEXT_SELECT, ordersToFollowUp } from './status';
+import { ordersToFollowUp } from './status';
 
 function user(ctx: Ctx): UserActor {
   if (ctx.actor.kind !== 'user') throw new ForbiddenError();
@@ -801,7 +801,7 @@ export async function getDashboard(ctx: Ctx, range: DashboardRange): Promise<Das
     SELECT g."id" AS "originId", COALESCE(g."label", 'Not recorded') AS "label",
            COUNT(*) FILTER (WHERE o."openedAt" >= ${start} AND o."openedAt" < ${end})::int AS "opened",
            COUNT(*) FILTER (WHERE o."depositAt" >= ${start} AND o."depositAt" < ${end})::int AS "deposits",
-           COALESCE(SUM((SELECT q."totalCents" FROM "Quote" q WHERE q."orderId" = o."id" AND q."isAccepted" LIMIT 1)) FILTER (WHERE o."depositAt" >= ${start} AND o."depositAt" < ${end}), 0)::float AS "depositValueCents",
+           COALESCE(SUM((SELECT q."totalCents" + COALESCE((SELECT SUM(v."priceCents") FROM "Variation" v WHERE v."quoteId" = q."id" AND v."state" = 'AGREED'), 0) FROM "Quote" q WHERE q."orderId" = o."id" AND q."isAccepted" LIMIT 1)) FILTER (WHERE o."depositAt" >= ${start} AND o."depositAt" < ${end}), 0)::float AS "depositValueCents",
            COUNT(*) FILTER (WHERE o."completedAt" >= ${start} AND o."completedAt" < ${end})::int AS "completed"
     FROM "Order" o LEFT JOIN "LeadOrigin" g ON g."id" = o."leadOriginId"
     WHERE ${mine}
@@ -935,7 +935,7 @@ const reportSelect = {
   leadOriginNote: true,
   owner: { select: { name: true } },
   lostReason: { select: { label: true } },
-  quotes: { where: { isAccepted: true }, take: 1, select: { dcWatts: true, storageWh: true, totalCents: true } },
+  quotes: { where: { isAccepted: true }, take: 1, select: { dcWatts: true, storageWh: true, ...AGREED_PRICE } },
   deposits: { where: { status: { in: ['PENDING', 'CONFIRMED'] } }, orderBy: { submittedAt: 'desc' as const }, take: 1, select: { status: true, receivedAmountCents: true, amountCents: true, receivedOn: true } },
   opsJob: { select: { installDate: true, installer: { select: { name: true } }, finalAmountCents: true, finalReceivedOn: true } },
 } satisfies Prisma.OrderSelect;

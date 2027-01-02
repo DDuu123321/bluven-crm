@@ -55,7 +55,7 @@ test('an administrator clears the data once the word is typed, and nobody else i
 test('from then on it is a system without orders that takes new ones, with the accounts and the lists it had', async ({ browser }) => {
   const ops = await signIn(browser, 'ops');
   await ops.page.goto('/ops/purchasing/equipment');
-  await expect(ops.page.getByText('Undo 5 kW inverter')).toBeVisible();
+  await expect(ops.page.getByText('Undo 5 kW inverter', { exact: true })).toBeVisible();
   await ops.context.close();
 
   const res = await fetch(`${E2E.baseURL}/api/intake/leads`, {

@@ -3,7 +3,7 @@
 // final payment has arrived. The managers read all of it and change none of it. The salesperson
 // reads how far the job has got (services/status.ts) and collects a balance that was not paid.
 import { Prisma, type Db, type DbOrTx, type OpsJob, type Tx } from '@bluven/db';
-import { inTx, nowOf, systemCtx, type Ctx, type UserActor } from '../context';
+import { actorId, inTx, nowOf, systemCtx, type Ctx, type UserActor } from '../context';
 import { getConfig } from '../config';
 import {
   CA_STATUSES,
@@ -13,6 +13,7 @@ import {
   REBATE_METHOD_LABEL,
   STC_PLATFORMS,
   addWorkingDays,
+  agreedTotalCents,
   can,
   deliveryArranged,
   deliveryState,
@@ -28,6 +29,8 @@ import {
   opsTodo,
   overBooked,
   rebateApplies,
+  rebateShiftAhead,
+  rebateShiftWords,
   seesDeliveryReport,
   supplyState,
   todayDateOnly,
@@ -35,7 +38,10 @@ import {
   workingDaysBetween,
   type JobTrack,
   type OpsItem,
+  type FormalityFacts,
   type OverBooked,
+  type VariationFacts,
+  type RebateShift,
   type JobOver,
   type OpsJobFacts,
   type DatesEmail,
@@ -57,7 +63,7 @@ import { withJobLock } from './jobs';
 import { THANK_YOU_TAKEN_BACK, afterNoticeDelay, asksForBalance, customerAskedForBalance, getOperationsSettings, holdBalanceRequests, listNotices, queueNotice, releaseBalanceRequests, withdrawNotices, type NoticeView, type OperationsSettings, type QueueOutcome } from './notices';
 import { managerIds, notifyRoles, notifyUsers, userIdsWithRoles } from './notify';
 import { lockOrder, lockOrderForStaff, loadOrderState, orderHref, readsOpsSide, requireOrderView, syncOrderStage, type OrderState } from './orders';
-import { CERTIFICATE_DOC_TYPE, CURRENT_DOCUMENT } from './reference';
+import { AGREED_PRICE, CERTIFICATE_DOC_TYPE, CURRENT_DOCUMENT, VISIT_FACTS_SELECT } from './reference';
 import { fixJobPrices } from './costs';
 import { cleanupStaged, type StagedFile } from './documents';
 import { financeHref, getCompanyDetails, holdInvoiceAfterFailure, invoiceAfterDepositCorrection, resettleInvoice, settleInvoice } from './invoices';
@@ -66,6 +72,12 @@ import { itemsToReclaim, lockForReopening, reclaimGoods } from './reopen';
 import { keepStockForJobs } from './stockkeep';
 import { goodsAwaited, jobSupplies, loadJobSupply, supplyOfJob, type GoodsAwaited, type JobSupplyView } from './supply';
 import { completeSystemTasks } from './timeline';
+import { rebateBasisOf } from './pricing';
+import { rebateShiftsOf, tellRebateShift, type JobRebateShift } from './rebate-period';
+import { keepDevices, leaveDevices, moveWarranties } from './devices';
+import { formalitiesOfJobs, listFormalities, type FormalityView } from './formalities';
+import { variationsOfJobs } from './variations';
+import { keepInstallVisit, visitViews, visitsForTodo, type MoveWhy, type VisitView } from './visits';
 
 function requireOps(ctx: Ctx): UserActor {
   if (ctx.actor.kind !== 'user' || !can(ctx.actor, 'ops.handoffs')) throw new ForbiddenError('Only operations can do this.');
@@ -101,6 +113,10 @@ export async function lockForOperations(tx: Tx, orderId: string, stages: OrderSt
 export interface OpsJobInput {
   orderId: string;
   caStatus?: string;
+  /** The network the connection is applied for with. */
+  caParty?: string;
+  /** The day it was approved. Left out or empty: today, when it is marked as approved now. */
+  caApprovedOn?: Date | null;
   caReference?: string;
   /** Empty: not assigned yet. */
   stcPlatform?: string;
@@ -108,12 +124,16 @@ export interface OpsJobInput {
   /** An electrician from the list. Empty: nobody chosen yet. */
   installerId?: string;
   installDate?: Date | null;
+  /** Why the installation is moved to another day, where somebody says so. */
+  moved?: MoveWhy;
   /** Empty: not arranged yet. */
   deliveryMode?: string;
   deliveryEta?: Date | null;
+  /** The day the system was switched on, for a job that is marked as done: warranties and the rebate count from it. */
+  commissionedOn?: Date | null;
 }
 
-const JOB_FIELDS = ['caStatus', 'caReference', 'stcPlatform', 'stcReference', 'installerId', 'installDate', 'deliveryMode', 'deliveryEta'] as const;
+const JOB_FIELDS = ['caStatus', 'caReference', 'caParty', 'caApprovedOn', 'stcPlatform', 'stcReference', 'installerId', 'installDate', 'deliveryMode', 'deliveryEta', 'commissionedOn'] as const;
 type JobFields = Pick<OpsJob, (typeof JOB_FIELDS)[number]>;
 /** What a job keeps as it was once the balance has closed it. */
 const KEPT_ONCE_CLOSED = ['installDate', 'deliveryMode', 'deliveryEta'] as const satisfies readonly (typeof JOB_FIELDS)[number][];
@@ -175,6 +195,9 @@ export async function updateOpsJob(ctx: Ctx, input: OpsJobInput): Promise<void> 
     sent.caStatus = caStatus ?? 'TODO';
   }
   if (input.caReference !== undefined) sent.caReference = short('caReference', input.caReference, 100);
+  if (input.caParty !== undefined) sent.caParty = short('caParty', input.caParty, 120);
+  const today = todayDateOnly(nowOf(ctx), getConfig().timeZone);
+  if (input.caApprovedOn && input.caApprovedOn > today) errors.add('caApprovedOn', 'This day is still to come.');
   if (input.stcPlatform !== undefined) {
     const stcPlatform = input.stcPlatform ? oneOf(STC_PLATFORMS, input.stcPlatform) : null;
     if (input.stcPlatform && !stcPlatform) errors.add('stcPlatform', 'Choose a platform.');
@@ -189,13 +212,27 @@ export async function updateOpsJob(ctx: Ctx, input: OpsJobInput): Promise<void> 
     sent.deliveryMode = deliveryMode;
   }
   if (input.deliveryEta !== undefined) sent.deliveryEta = input.deliveryEta;
+  if (input.commissionedOn !== undefined) {
+    if (!input.commissionedOn) errors.add('commissionedOn', 'Enter the day.');
+    else if (input.commissionedOn > today) errors.add('commissionedOn', NOT_SWITCHED_ON_YET);
+    sent.commissionedOn = input.commissionedOn;
+  }
   errors.throwIfAny();
   await inTx(ctx.db, (tx) =>
-    saveJobFields(tx, ctx, actor, input.orderId, (before) => {
-      const next = { ...before, ...sent };
-      // A job number belongs to its platform, and a day of arrival only means something for a delivery.
-      return { ...next, stcReference: next.stcPlatform ? next.stcReference : '', deliveryEta: next.deliveryMode === 'DELIVERY' ? next.deliveryEta : null };
-    }),
+    saveJobFields(
+      tx,
+      ctx,
+      actor,
+      input.orderId,
+      (before) => {
+        const next = { ...before, ...sent };
+        // The day of an approval is the day it is noted, unless another is given, and goes with the approval.
+        const caApprovedOn = next.caStatus !== 'APPROVED' ? null : (input.caApprovedOn ?? (before.caStatus === 'APPROVED' ? before.caApprovedOn : today));
+        // A job number belongs to its platform, and a day of arrival only means something for a delivery.
+        return { ...next, caApprovedOn, stcReference: next.stcPlatform ? next.stcReference : '', deliveryEta: next.deliveryMode === 'DELIVERY' ? next.deliveryEta : null };
+      },
+      input.moved,
+    ),
   );
 }
 
@@ -204,13 +241,13 @@ export async function updateOpsJob(ctx: Ctx, input: OpsJobInput): Promise<void> 
  * own page, and nothing else on the job is touched: the goods come first, and a day that moves has
  * to be agreed with the customer again.
  */
-export async function bookInstallation(ctx: Ctx, input: { orderId: string; installDate: Date | null; installerId: string }): Promise<{ over: OverBooked | null }> {
+export async function bookInstallation(ctx: Ctx, input: { orderId: string; installDate: Date | null; installerId: string; moved?: MoveWhy }): Promise<{ over: OverBooked | null; shift: JobRebateShift | null }> {
   const actor = requireOps(ctx);
   const installDate = input.installDate;
   if (!installDate) throw new ValidationError('Please correct the highlighted fields.', { installDate: 'Choose the day.' });
   return inTx(ctx.db, async (tx) => {
-    await saveJobFields(tx, ctx, actor, input.orderId, (before) => ({ ...before, installDate, installerId: input.installerId || null }));
-    return { over: input.installerId ? await overBookedOn(tx, input.installerId, installDate) : null };
+    await saveJobFields(tx, ctx, actor, input.orderId, (before) => ({ ...before, installDate, installerId: input.installerId || null }), input.moved);
+    return { over: input.installerId ? await overBookedOn(tx, input.installerId, installDate) : null, shift: (await rebateShiftsOf(tx, [input.orderId])).get(input.orderId) ?? null };
   });
 }
 
@@ -224,7 +261,7 @@ async function overBookedOn(db: DbOrTx, installerId: string, day: Date): Promise
 }
 
 /** Saves what a job's fields become, worked out from what is on record once the order is locked. */
-async function saveJobFields(tx: Tx, ctx: Ctx, actor: UserActor, orderId: string, become: (before: JobFields) => JobFields): Promise<void> {
+async function saveJobFields(tx: Tx, ctx: Ctx, actor: UserActor, orderId: string, become: (before: JobFields) => JobFields, why: MoveWhy = {}): Promise<void> {
   {
     const order = await lockForOperations(tx, orderId, ['IN_PROGRESS', 'INSTALLED', 'COMPLETED']);
     const job = await tx.opsJob.findUniqueOrThrow({ where: { orderId: order.id }, include: OPS_JOB_WITH_INSTALLER });
@@ -235,6 +272,7 @@ async function saveJobFields(tx: Tx, ctx: Ctx, actor: UserActor, orderId: string
     if (order.stage === 'COMPLETED' && KEPT_ONCE_CLOSED.some((f) => (before[f] instanceof Date ? before[f].getTime() : before[f]) !== (next[f] instanceof Date ? next[f].getTime() : next[f]))) {
       throw new ConflictError('This job is closed. Its day and its delivery stay as they are on record.');
     }
+    if (order.stage === 'IN_PROGRESS' && next.commissionedOn) throw new ConflictError('The installation is not marked as done yet.');
     // Someone who has been switched off stays on the jobs that have them, and cannot be put on another.
     const installer = next.installerId ? await tx.installer.findUnique({ where: { id: next.installerId }, select: { name: true, isActive: true } }) : null;
     if (next.installerId && (!installer || (!installer.isActive && next.installerId !== before.installerId))) {
@@ -257,16 +295,24 @@ async function saveJobFields(tx: Tx, ctx: Ctx, actor: UserActor, orderId: string
     // The approval's wait is counted from the day it was recorded as applied for. That day stays once it
     // is approved, and through an approval taken back; only "not applied for yet" takes it away.
     const caAppliedAt = next.caStatus === 'TODO' ? null : next.caStatus === 'APPLIED' ? (job.caAppliedAt ?? nowOf(ctx)) : job.caAppliedAt;
+    const shiftBefore = dateChanged ? (await rebateShiftsOf(tx, [order.id])).get(order.id) : undefined;
     await tx.opsJob.update({ where: { orderId: order.id }, data: { ...next, caAppliedAt, ...(dateChanged ? { installDateConfirmedAt: null, installDateConfirmedById: null } : {}), updatedById: actor.id } });
+    await keepInstallVisit(tx, ctx, order.id, why);
+    const switchedOn = before.commissionedOn?.getTime() !== next.commissionedOn?.getTime() ? next.commissionedOn : null;
+    if (switchedOn) await moveWarranties(tx, order.id, before.commissionedOn, switchedOn);
     // The timeline shows the items that read differently now, in the words the page uses.
     const was = new Map(opsItems(opsJobFacts(job, supply)).map((i) => [i.key, i.detail]));
     const changed = opsItems(factsOf(next, names.after, confirmed, supplyFacts)).filter((i) => was.get(i.key) !== i.detail);
+    // A day in a rebate period that brings in less than the price counts on: said the moment it is booked.
+    const shift = dateChanged ? (await rebateShiftsOf(tx, [order.id])).get(order.id) : undefined;
+    const shifted = shift && !shift.accepted && shift.to !== shiftBefore?.to ? shift : null;
+    if (shifted) await tellRebateShift(tx, ctx, order, shifted);
     await addActivity(tx, ctx, {
       customerId: order.customerId,
       orderId: order.id,
       type: 'HANDOFF',
       summary: 'Operations updated the job',
-      body: changed.map((i) => `${i.label}: ${i.detail}`).join('\n'),
+      body: [...changed.map((i) => `${i.label}: ${i.detail}`), ...(next.caParty !== before.caParty ? [`Network: ${next.caParty || 'not noted'}`] : []), ...(next.caApprovedOn && next.caApprovedOn.getTime() !== before.caApprovedOn?.getTime() ? [`Approved on: ${formatDateOnly(next.caApprovedOn)}`] : []), ...(switchedOn ? [`Switched on: ${formatDateOnly(switchedOn)}`] : []), ...(shifted ? [`Rebate: ${rebateShiftWords(shifted)}`] : [])].join('\n'),
       payload: { items: changed.map((i) => i.key) },
       opsSide: true,
     });
@@ -279,27 +325,33 @@ async function saveJobFields(tx: Tx, ctx: Ctx, actor: UserActor, orderId: string
  * It is a note of where things stand and holds nothing up. Moving the date takes it away again.
  */
 export async function confirmInstallDate(ctx: Ctx, input: { orderId: string; confirmed: boolean }): Promise<void> {
-  const actor = requireOps(ctx);
-  await inTx(ctx.db, async (tx) => {
-    const order = await lockForOperations(tx, input.orderId, ['IN_PROGRESS', 'INSTALLED']);
-    const job = await tx.opsJob.findUniqueOrThrow({ where: { orderId: order.id }, include: OPS_JOB_WITH_INSTALLER });
-    if (!!job.installDateConfirmedAt === input.confirmed) return;
-    if (input.confirmed && !job.installDate) throw new ConflictError('Enter the installation date first.');
-    const now = nowOf(ctx);
-    await tx.opsJob.update({ where: { orderId: order.id }, data: { installDateConfirmedAt: input.confirmed ? now : null, installDateConfirmedById: input.confirmed ? actor.id : null, updatedById: actor.id } });
+  requireOps(ctx);
+  await inTx(ctx.db, async (tx) => agreeInstallDate(tx, ctx, await lockForOperations(tx, input.orderId, ['IN_PROGRESS', 'INSTALLED']), input.confirmed));
+}
+
+/** The customer's word on the day of the installation, noted by operations or said on the customer's own page. The caller has locked the order. */
+export async function agreeInstallDate(tx: Tx, ctx: Ctx, order: OrderState, confirmed: boolean): Promise<void> {
+  const job = await tx.opsJob.findUniqueOrThrow({ where: { orderId: order.id }, include: OPS_JOB_WITH_INSTALLER });
+  if (!!job.installDateConfirmedAt === confirmed) return;
+  if (confirmed && !job.installDate) throw new ConflictError('Enter the installation date first.');
+  const now = nowOf(ctx);
+  const by = actorId(ctx);
+  await tx.opsJob.update({ where: { orderId: order.id }, data: { installDateConfirmedAt: confirmed ? now : null, installDateConfirmedById: confirmed ? by : null, ...(by ? { updatedById: by } : {}) } });
+  await keepInstallVisit(tx, ctx, order.id);
+  if (by) {
     // Only the date is worded here: the equipment plays no part.
-    const item = opsItems({ ...opsJobFacts(job, null), installDateConfirmed: input.confirmed }).find((i) => i.key === 'installDate')!;
+    const item = opsItems({ ...opsJobFacts(job, null), installDateConfirmed: confirmed }).find((i) => i.key === 'installDate')!;
     await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'HANDOFF', summary: 'Operations updated the job', body: `${item.label}: ${item.detail}`, payload: { items: [item.key] }, opsSide: true });
-    await audit(tx, ctx, {
-      action: 'ops.install_date_confirm',
-      entityType: 'OpsJob',
-      entityId: order.id,
-      orderId: order.id,
-      customerId: order.customerId,
-      summary: `${order.orderNo}: installation date ${input.confirmed ? 'confirmed with the customer' : 'marked as not confirmed with the customer'}`,
-      before: { confirmed: !input.confirmed },
-      after: { confirmed: input.confirmed, installDate: job.installDate },
-    });
+  }
+  await audit(tx, ctx, {
+    action: 'ops.install_date_confirm',
+    entityType: 'OpsJob',
+    entityId: order.id,
+    orderId: order.id,
+    customerId: order.customerId,
+    summary: `${order.orderNo}: installation date ${confirmed ? 'confirmed with the customer' : 'marked as not confirmed with the customer'}`,
+    before: { confirmed: !confirmed },
+    after: { confirmed, installDate: job.installDate },
   });
 }
 
@@ -370,7 +422,7 @@ export async function certificateOnFile(db: DbOrTx, orderId: string): Promise<bo
 }
 
 export interface ExpectedBalance {
-  /** The total of the proposal the customer accepted. Null: the CRM does not know it. */
+  /** The total of the proposal the customer accepted, with what they agreed to since. Null: the CRM does not know it. */
   totalCents: number | null;
   /** The deposit as it came in. Null: none on record. */
   depositCents: number | null;
@@ -383,11 +435,11 @@ export async function expectedBalance(db: DbOrTx, orderId: string): Promise<Expe
   const order = await db.order.findUniqueOrThrow({
     where: { id: orderId },
     select: {
-      quotes: { where: { isAccepted: true }, take: 1, select: { totalCents: true } },
+      quotes: { where: { isAccepted: true }, take: 1, select: AGREED_PRICE },
       deposits: { where: { status: { in: ['PENDING', 'CONFIRMED'] } }, orderBy: { submittedAt: 'desc' }, take: 1, select: { amountCents: true, receivedAmountCents: true } },
     },
   });
-  const totalCents = order.quotes[0]?.totalCents || null;
+  const totalCents = agreedTotalCents(order.quotes[0]) || null;
   const depositCents = order.deposits[0] ? (order.deposits[0].receivedAmountCents ?? order.deposits[0].amountCents) : null;
   return { totalCents, depositCents, balanceCents: totalCents !== null && depositCents !== null ? Math.max(0, totalCents - depositCents) : null };
 }
@@ -455,7 +507,11 @@ export interface JobDoneInput {
   orderId: string;
   /** What the customer is asked to pay. Left out: what the order says is still open. Null: asked without an amount. Zero: nothing is left to pay. */
   balanceCents?: number | null;
+  /** The day the system was switched on. Left out: the day it was booked for, or today if that is still to come. */
+  commissionedOn?: Date | null;
 }
+
+const NOT_SWITCHED_ON_YET = 'The system cannot have been switched on after today.';
 
 /**
  * Operations marks the installation as done. The customer is thanked by e-mail and asked for the
@@ -474,6 +530,10 @@ export async function markJobDone(ctx: Ctx, input: JobDoneInput): Promise<void> 
   const freed = await inTx(ctx.db, async (tx) => {
     const order = await lockForOperations(tx, input.orderId, ['IN_PROGRESS']);
     const now = nowOf(ctx);
+    const today = todayDateOnly(now, getConfig().timeZone);
+    if (input.commissionedOn && input.commissionedOn > today) throw new ValidationError('Please correct the highlighted fields.', { commissionedOn: NOT_SWITCHED_ON_YET });
+    const { installDate } = await tx.opsJob.findUniqueOrThrow({ where: { orderId: order.id }, select: { installDate: true } });
+    const commissionedOn = input.commissionedOn ?? (installDate && installDate <= today ? installDate : today);
     const items = await itemsOfJob(tx, order.id);
     // While the job still holds its goods: what it used leaves the warehouse, the rest is free stock.
     // What goes to stock does so at the moment written as the job done.
@@ -484,8 +544,10 @@ export async function markJobDone(ctx: Ctx, input: JobDoneInput): Promise<void> 
     await tx.order.update({ where: { id: order.id }, data: { jobDoneAt: now, jobDoneById: actor.id, undo: record as unknown as Prisma.InputJsonValue } });
     await tx.opsJob.update({
       where: { orderId: order.id },
-      data: { balanceAskedCents: asked, balanceChaseAskedAt: null, balanceChaseAskedById: null, balancePaidSaidAt: null, balancePaidSaidById: null, balanceRemindedAt: null, rebateRemindedAt: null, updatedById: actor.id },
+      data: { commissionedOn, balanceAskedCents: asked, balanceChaseAskedAt: null, balanceChaseAskedById: null, balancePaidSaidAt: null, balancePaidSaidById: null, balanceRemindedAt: null, rebateRemindedAt: null, updatedById: actor.id },
     });
+    await keepInstallVisit(tx, ctx, order.id);
+    await keepDevices(tx, ctx, order.id, commissionedOn);
     const settings = await getOperationsSettings(tx);
     const dueOn = balanceDueOn(now, settings, getConfig().timeZone)!;
     // The company's own text may thank the customer without a word about the balance: then nobody has asked them.
@@ -501,7 +563,7 @@ export async function markJobDone(ctx: Ctx, input: JobDoneInput): Promise<void> 
     await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'HANDOFF', summary: 'Installation done', body: asks });
     if (stock.length > 0) await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'HANDOFF', summary: 'Stock after the job', body: stock.join('\n'), payload: { items: ['purchase'] }, opsSide: true });
     await syncOrderStage(tx, ctx, order.id);
-    await audit(tx, ctx, { action: 'ops.job_done', entityType: 'Order', entityId: order.id, orderId: order.id, customerId: order.customerId, summary: `${order.orderNo}: installation done`, after: { jobDoneAt: now, balanceAskedCents: asked, balanceDueOn: dueOn } });
+    await audit(tx, ctx, { action: 'ops.job_done', entityType: 'Order', entityId: order.id, orderId: order.id, customerId: order.customerId, summary: `${order.orderNo}: installation done`, after: { jobDoneAt: now, commissionedOn, balanceAskedCents: asked, balanceDueOn: dueOn } });
     await notifyUsers(tx, ctx, [order.ownerId, ...(await managerIds(tx))], {
       type: 'ops.job_done',
       title: `${order.orderNo}: the installation is done`,
@@ -550,8 +612,10 @@ export async function markJobNotDone(ctx: Ctx, input: { orderId: string }): Prom
     await tx.order.update({ where: { id: order.id }, data: { jobDoneAt: null, jobDoneById: null, undo: Prisma.DbNull } });
     await tx.opsJob.update({
       where: { orderId: order.id },
-      data: { balanceAskedCents: null, balanceChaseAskedAt: null, balanceChaseAskedById: null, balancePaidSaidAt: null, balancePaidSaidById: null, balanceRemindedAt: null, rebateRemindedAt: null, updatedById: actor.id },
+      data: { commissionedOn: null, balanceAskedCents: null, balanceChaseAskedAt: null, balanceChaseAskedById: null, balancePaidSaidAt: null, balancePaidSaidById: null, balanceRemindedAt: null, rebateRemindedAt: null, updatedById: actor.id },
     });
+    await keepInstallVisit(tx, ctx, order.id);
+    await leaveDevices(tx, order.id);
     // Nobody is to collect a balance that is not due.
     await tx.task.updateMany({ where: { orderId: order.id, kind: 'BALANCE', status: 'OPEN' }, data: { status: 'CANCELLED' } });
     const { withdrawn, sent } = await withdrawNotices(tx, order.id, 'JOB_DONE', THANK_YOU_TAKEN_BACK, was.jobDoneAt);
@@ -1096,6 +1160,16 @@ export interface OperationsView {
   supply: JobSupplyView;
   /** The goods are not all here yet, so no electrician can be booked and no date set. */
   waitsForGoods: boolean;
+  /** The installation is booked into a rebate period that brings in less than the price counts on. Null: it is not. */
+  rebateShift: JobRebateShift | null;
+  /** From when on the rebate gets smaller than the price counts on, for whoever chooses the day. Null: not in the periods that are known, or the job is past that. */
+  rebateAhead: RebateShift | null;
+  /** The installation, and the visits besides it, the first one first. */
+  visits: VisitView[];
+  /** What is to be settled with somebody outside besides what every job has. */
+  formalities: FormalityView[];
+  /** The network the connection is applied for with, and the day it said yes. */
+  connection: { party: string; appliedAt: Date | null; approvedOn: Date | null; by: Date | null };
   /** When the customer agreed to the installation date as it stands. Null: not yet. */
   installDateConfirmedAt: Date | null;
   rebate: {
@@ -1175,6 +1249,14 @@ export interface JobTodoSource {
   certificateOnFile: boolean;
   /** The deliveries the job still waits for. Null: it waits for none, or they were not read. */
   awaited: GoodsAwaited | null;
+  /** The day falls in a rebate period that brings in less than the price counts on. Left out or null: it does not. */
+  rebateShift?: JobRebateShift | null;
+  /** What was said about the installation from outside, and the visits besides it. Left out: none. */
+  visits?: ReturnType<typeof visitsForTodo>;
+  /** What else is to be settled with somebody outside. Left out: nothing. */
+  formalities?: readonly FormalityFacts[];
+  /** What the customer was asked to agree to since they accepted. Left out: nothing. */
+  variations?: readonly VariationFacts[];
 }
 
 /** What the list of things to do reads of an automatic e-mail. */
@@ -1259,6 +1341,11 @@ export function jobTodo(source: JobTodoSource, settings: OperationsSettings, now
     // Newest first: the first of each kind is its last attempt.
     notSent: NOTICE_KINDS.filter((kind) => ['FAILED', 'SKIPPED'].includes(source.notices.find((n) => n.kind === kind)?.status ?? '')),
     rebate: { applies, applied: !!job.rebateAppliedAt, received: !!job.rebateReceivedAt, dueOn: applies && doneOn ? addWorkingDays(doneOn, settings.rebateReminderDays) : null },
+    rebateShift: source.rebateShift && !source.rebateShift.accepted ? source.rebateShift : null,
+    outside: source.visits?.outside ?? null,
+    visits: source.visits?.visits ?? [],
+    formalities: source.formalities ?? [],
+    variations: source.variations ?? [],
     waits: jobWaits(source, settings, timeZone),
     balance: { certificateOnFile: source.certificateOnFile, dueOn: balanceDueOn(order.jobDoneAt, settings, timeZone), withSales: !!job.balanceChaseAskedAt, paidSaid: !!job.balancePaidSaidAt, nothingDue: job.balanceAskedCents === 0 },
   });
@@ -1273,7 +1360,7 @@ export function jobTracksOf(source: JobTodoSource, settings: OperationsSettings,
   const { order, job } = source;
   if (order.sideState !== 'NONE' || !isWithOperations(order.stage)) return [];
   const items = opsItems(opsJobFacts(job, source.supply, order.jobDoneAt ? 'DONE' : null));
-  return jobTracks({ stage: order.stage, items, todo: jobTodo(source, settings, now), rebate: { applies: rebateApplies(order.hasRebate), received: !!job.rebateReceivedAt }, certificateOnFile: source.certificateOnFile });
+  return jobTracks({ stage: order.stage, items, todo: jobTodo(source, settings, now), rebate: { applies: rebateApplies(order.hasRebate), received: !!job.rebateReceivedAt }, certificateOnFile: source.certificateOnFile, visits: source.visits?.visits, formalities: source.formalities });
 }
 
 /**
@@ -1281,12 +1368,12 @@ export function jobTracksOf(source: JobTodoSource, settings: OperationsSettings,
  * on any of them, so each is settled as far as it got, or not on. Empty while the order is with
  * operations, where jobTracksOf has its lines.
  */
-export function jobTracksAtRest(source: Pick<JobTodoSource, 'order' | 'job' | 'supply' | 'certificateOnFile'>): JobTrack[] {
+export function jobTracksAtRest(source: Pick<JobTodoSource, 'order' | 'job' | 'supply' | 'certificateOnFile' | 'visits' | 'formalities'>): JobTrack[] {
   const { order, job } = source;
   if (order.sideState === 'NONE' && isWithOperations(order.stage)) return [];
   const items = opsItems(opsJobFacts(job, source.supply, order.sideState === 'CANCELLED' ? 'CANCELLED' : order.jobDoneAt ? 'DONE' : null));
   const stage = order.stage === 'COMPLETED' ? 'COMPLETED' : order.jobDoneAt ? 'INSTALLED' : 'IN_PROGRESS';
-  return jobTracks({ stage, items, todo: [], rebate: { applies: rebateApplies(order.hasRebate), received: !!job.rebateReceivedAt }, certificateOnFile: source.certificateOnFile });
+  return jobTracks({ stage, items, todo: [], rebate: { applies: rebateApplies(order.hasRebate), received: !!job.rebateReceivedAt }, certificateOnFile: source.certificateOnFile, visits: source.visits?.visits, formalities: source.formalities });
 }
 
 /**
@@ -1324,7 +1411,11 @@ export async function getOperationsView(ctx: Ctx, orderId: string): Promise<Oper
   const { datesEmail, scheduleUpToDate } = datesEmailOf(notices, job, delivery, settings.notices.SCHEDULE.enabled);
   const hasCertificate = await certificateOnFile(ctx.db, order.id);
   const awaited = (await goodsAwaited(ctx.db, [order.id])).get(order.id) ?? null;
-  const source: JobTodoSource = { order: { stage: order.stage, sideState: order.sideState, jobDoneAt: row.jobDoneAt, hasRebate: row.hasRebate }, job, supply: supply.supply, notices, certificateOnFile: hasCertificate, awaited };
+  const shift = (await rebateShiftsOf(ctx.db, [order.id])).get(order.id) ?? null;
+  const sold = order.stage === 'IN_PROGRESS' ? (await rebateBasisOf(ctx.db, [order.id])).get(order.id) : undefined;
+  const visits = await visitViews(ctx.db, { orderId: order.id }, today);
+  const visitRows = await ctx.db.visit.findMany({ where: { orderId: order.id }, select: { requestId: true, ...VISIT_FACTS_SELECT } });
+  const source: JobTodoSource = { order: { stage: order.stage, sideState: order.sideState, jobDoneAt: row.jobDoneAt, hasRebate: row.hasRebate }, job, supply: supply.supply, notices, certificateOnFile: hasCertificate, awaited, rebateShift: shift, visits: visitsForTodo(visitRows), formalities: (await formalitiesOfJobs(ctx.db, [order.id], settings)).get(order.id), variations: (await variationsOfJobs(ctx.db, [order.id], settings)).get(order.id) };
   const todo = jobTodo(source, settings, nowOf(ctx));
   return {
     stage: order.stage,
@@ -1340,6 +1431,11 @@ export async function getOperationsView(ctx: Ctx, orderId: string): Promise<Oper
     delivery: { state: delivery, on: job.deliveredOn, words: deliveryWords(delivery, job) },
     supply,
     waitsForGoods: order.stage === 'IN_PROGRESS' && waitsForGoods(supply.tracked ? supply.supply : null),
+    rebateShift: shift,
+    rebateAhead: sold ? rebateShiftAhead(sold, today) : null,
+    visits,
+    formalities: await listFormalities(ctx.db, order.id, { installed: !!row.jobDoneAt, today, settings }),
+    connection: { party: job.caParty, appliedAt: job.caAppliedAt, approvedOn: job.caApprovedOn, by: jobWaits(source, settings, getConfig().timeZone).approval?.by ?? null },
     installDateConfirmedAt: job.installDateConfirmedAt,
     rebate: {
       applies,
@@ -1426,7 +1522,7 @@ export async function listFinalPayments(ctx: Ctx, which: 'DUE' | 'RECEIVED'): Pr
       customer: { select: { firstName: true, lastName: true } },
       owner: { select: { name: true } },
       opsJob: { select: { finalAmountCents: true, finalReceivedOn: true, finalNote: true, balanceChaseAskedAt: true, balancePaidSaidAt: true, balanceAskedCents: true } },
-      quotes: { where: { isAccepted: true }, take: 1, select: { totalCents: true } },
+      quotes: { where: { isAccepted: true }, take: 1, select: AGREED_PRICE },
       deposits: { where: { status: { in: ['PENDING', 'CONFIRMED'] } }, orderBy: { submittedAt: 'desc' }, take: 1, select: { amountCents: true, receivedAmountCents: true } },
     },
     orderBy: which === 'DUE' ? [{ jobDoneAt: 'asc' }] : [{ completedAt: 'desc' }],
@@ -1436,7 +1532,7 @@ export async function listFinalPayments(ctx: Ctx, which: 'DUE' | 'RECEIVED'): Pr
   const timeZone = getConfig().timeZone;
   const today = todayDateOnly(nowOf(ctx), timeZone);
   return rows.map((o) => {
-    const total = o.quotes[0]?.totalCents ?? null;
+    const total = agreedTotalCents(o.quotes[0]);
     const deposit = o.deposits[0] ? (o.deposits[0].receivedAmountCents ?? o.deposits[0].amountCents) : null;
     const due = balanceDueOn(o.jobDoneAt, settings, timeZone);
     return {

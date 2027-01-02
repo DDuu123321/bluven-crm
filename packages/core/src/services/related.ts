@@ -24,6 +24,8 @@ export interface OrderRelated {
   customer: { id: string; otherOrders: number } | null;
   /** The pages of this order whoever asks may open. */
   pages: OrderPage[];
+  /** How many pieces of equipment are on record at the address of the order. */
+  devices: number;
 }
 
 /** What there is around one order for whoever asks. Not found for an order they may not see. */
@@ -31,7 +33,7 @@ export async function getOrderRelated(ctx: Ctx, orderId: string): Promise<OrderR
   const actor = requireUser(ctx);
   const { order, view } = await requireOrderView(ctx.db, ctx, orderId);
   const orders = can(actor, 'ops.handoffs');
-  const [lines, requests, otherOrders, job] = await Promise.all([
+  const [lines, requests, otherOrders, job, devices] = await Promise.all([
     orders
       ? ctx.db.purchaseOrderLine.findMany({
           where: { orderId },
@@ -42,6 +44,8 @@ export async function getOrderRelated(ctx: Ctx, orderId: string): Promise<OrderR
     ctx.db.serviceRequest.findMany({ where: { AND: [{ orderId }, requestsVisibleWhere(actor)] }, select: { id: true, requestNo: true, state: true }, orderBy: [{ lastAt: 'desc' }, { id: 'desc' }] }),
     can(actor, 'customers.view') ? ctx.db.order.count({ where: { AND: [{ customerId: order.customerId, id: { not: orderId } }, customerOrdersWhere(actor)] } }) : null,
     ctx.db.opsJob.findUnique({ where: { orderId }, select: { orderId: true } }),
+    // What stands at the address of the order, also what an earlier order put there.
+    ctx.db.installedDevice.count({ where: { propertyId: order.propertyId, state: 'IN_USE' } }),
   ]);
   const purchaseOrders: OrderRelated['purchaseOrders'] = [];
   for (const l of lines) {
@@ -61,5 +65,6 @@ export async function getOrderRelated(ctx: Ctx, orderId: string): Promise<OrderR
     requests: requests.map((r) => ({ id: r.id, requestNo: r.requestNo, open: r.state !== 'CLOSED' })),
     customer: otherOrders === null ? null : { id: order.customerId, otherOrders },
     pages,
+    devices,
   };
 }

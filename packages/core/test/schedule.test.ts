@@ -91,7 +91,7 @@ describe('the schedule of installations', () => {
     expect(view.toBook.map((r) => r.orderId)).toEqual([first, second]);
     // Its goods are at a warehouse: a day can be set while the delivery to the customer is still to be arranged.
     expect(view.toBook[0]).toMatchObject({ customer: 'Ann Customer', place: 'Ryde NSW', installerId: null, status: { key: 'TO_CUSTOMER', detail: 'In the warehouse, delivery not arranged yet' } });
-    expect(view.coming.map((r) => [r.orderId, r.status.key])).toEqual([[waiting, 'TO_WAREHOUSE']]);
+    expect(view.coming.map((r) => [r.orderId, r.status?.key])).toEqual([[waiting, 'TO_WAREHOUSE']]);
     expect(view.installers.map((i) => i.name)).toEqual(['Joe Volt', 'Sue Spark']);
     expect(days(view).flatMap((d) => d.entries)).toEqual([]);
   });
@@ -106,7 +106,7 @@ describe('the schedule of installations', () => {
     });
     // Nothing else of the job is touched by a booking.
     await updateOpsJob(ops(), { orderId, caStatus: 'APPLIED', caReference: 'AUS-1', stcPlatform: 'formbay', stcReference: 'FB-1', installerId: '', installDate: null, deliveryMode: 'PICKUP', deliveryEta: null });
-    expect(await bookInstallation(ops(), { orderId, installDate: day('2026-11-18'), installerId: joe })).toEqual({ over: null });
+    expect(await bookInstallation(ops(), { orderId, installDate: day('2026-11-18'), installerId: joe })).toEqual({ over: null, shift: null });
     expect(await db.opsJob.findUniqueOrThrow({ where: { orderId } })).toMatchObject({ installDate: day('2026-11-18'), installerId: joe, caStatus: 'APPLIED', caReference: 'AUS-1', stcPlatform: 'formbay', stcReference: 'FB-1', deliveryMode: 'PICKUP' });
 
     const view = await getSchedule(ops());
@@ -148,9 +148,9 @@ describe('the schedule of installations', () => {
   it('says when an electrician has more on a day than one installer can claim for, and books all the same', async () => {
     const first = await job('Ann', [[panel, 10], [battery, 1]]);
     const second = await job('Bea', [[panel, 6]]);
-    expect(await bookInstallation(ops(), { orderId: first, installDate: day('2026-11-18'), installerId: joe })).toEqual({ over: null });
+    expect(await bookInstallation(ops(), { orderId: first, installDate: day('2026-11-18'), installerId: joe })).toEqual({ over: null, shift: null });
     // Panels and a battery are two; a second job on the day is a third installation.
-    expect(await bookInstallation(ops(), { orderId: second, installDate: day('2026-11-18'), installerId: joe })).toEqual({ over: { installerId: joe, installer: 'Joe Volt', installs: 3 } });
+    expect(await bookInstallation(ops(), { orderId: second, installDate: day('2026-11-18'), installerId: joe })).toEqual({ over: { installerId: joe, installer: 'Joe Volt', installs: 3 }, shift: null });
     const view = await getSchedule(ops());
     expect(on(view, '2026-11-18').over).toEqual([{ installerId: joe, installer: 'Joe Volt', installs: 3 }]);
     // Narrowed to the other electrician the day is empty, and nothing is said about it.

@@ -1,8 +1,8 @@
 // Customers' requests, shown the same way wherever they come up.
 import type { ReactNode } from 'react';
 import Link from 'next/link';
-import { REQUEST_CHANNELS, REQUEST_CHANNEL_LABEL, REQUEST_LINE_LABEL, REQUEST_STATE_LABEL, type RequestListRow, type RequestState } from '@bluven/core';
-import { t } from '#i18n';
+import { REQUEST_CHANNEL_LABEL, REQUEST_LINE_LABEL, REQUEST_STATE_LABEL, TAKEN_DOWN_CHANNELS, type RequestListRow, type RequestState, type VisitStep } from '@bluven/core';
+import { retell, t } from '#i18n';
 import { createRequestAction } from '@/app/(app)/support/actions';
 import { fmtDateTime } from '@/lib/fmt';
 import { ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from './client';
@@ -10,8 +10,22 @@ import { Badge, Card, CardHeader, Input, Label, Select, Textarea, type ButtonSiz
 
 const STATE_TONE: Record<RequestState, Tone> = { OPEN: 'amber', WAITING: 'blue', CLOSED: 'slate' };
 
-export function RequestBadge({ state }: { state: RequestState }) {
-  return <Badge tone={STATE_TONE[state]}>{t(REQUEST_STATE_LABEL[state])}</Badge>;
+/** Whose move it is. While a visit is agreed and its day is to come, it is the visit that is waited for, and not a word of the customer's. */
+export function RequestBadge({ state, visit }: { state: RequestState; visit?: VisitStep | null }) {
+  return <Badge tone={STATE_TONE[state]}>{state === 'WAITING' && visit ? t('Visit arranged') : t(REQUEST_STATE_LABEL[state])}</Badge>;
+}
+
+const STEP_TONE: Record<VisitStep['state'], string> = { URGENT: 'font-medium text-red-700', NOW: 'font-medium text-amber-800', WAITING: 'text-slate-500' };
+
+/** What is next with the visit of a request, in one line. */
+export function RequestVisitLine({ visit }: { visit: VisitStep | null }) {
+  if (!visit) return null;
+  return (
+    <span className={`block text-xs ${STEP_TONE[visit.state]}`}>
+      {t(visit.title)}
+      {visit.detail && <span className="font-normal text-slate-500"> · {retell(visit.detail)}</span>}
+    </span>
+  );
 }
 
 /** Who has the request: a team, or the salesperson it was passed on to. */
@@ -33,8 +47,9 @@ export function RequestsCard({ requests, description, actions, empty }: { reques
                   {r.subject}
                 </Link>
                 <p className="text-xs text-slate-500">{[r.requestNo, r.orderNo, fmtDateTime(r.lastAt), ...(r.state === 'CLOSED' ? [] : [t('with {name}', { name: requestWith(r) })])].filter(Boolean).join(' · ')}</p>
+                <RequestVisitLine visit={r.visit} />
               </div>
-              <RequestBadge state={r.state} />
+              <RequestBadge state={r.state} visit={r.visit} />
             </li>
           ))}
         </ul>
@@ -56,7 +71,7 @@ export function NewRequest({ customer, variant = 'primary', size }: { customer?:
           <div>
             <Label htmlFor="request-channel">{t('How they got in touch')}</Label>
             <Select id="request-channel" name="channel" defaultValue="PHONE">
-              {REQUEST_CHANNELS.map((channel) => (
+              {TAKEN_DOWN_CHANNELS.map((channel) => (
                 <option key={channel} value={channel}>
                   {t(REQUEST_CHANNEL_LABEL[channel])}
                 </option>

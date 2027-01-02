@@ -161,6 +161,9 @@ export async function updateOperationsAction(formData: FormData): Promise<Action
       // An empty field is not a number: it reaches the service as one it refuses, with the message on the field.
       rebateReminderDays: int(formData, 'rebateReminderDays') ?? NaN,
       balanceDays: int(formData, 'balanceDays') ?? NaN,
+      workmanshipYears: int(formData, 'workmanshipYears') ?? NaN,
+      // What is no formality is left out by the service.
+      formalitiesByState: Object.fromEntries(AU_STATES.map((state) => [state, list(formData, `formalities.${state}`)])) as OperationsSettings['formalitiesByState'],
       waits: Object.fromEntries(WAIT_KEYS.map((key) => [key, int(formData, `waits.${key}`) ?? NaN])) as WaitLimits,
       mailboxUserId: str(formData, 'mailboxUserId') || null,
       notices,

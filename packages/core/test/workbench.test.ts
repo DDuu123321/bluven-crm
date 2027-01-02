@@ -523,7 +523,7 @@ describe('what customers ask after the sale, on the workbench', () => {
 
     // After-sales has it. Their workbench has no orders at all.
     let now = await asked();
-    expect(now.support.todo).toEqual([{ id, requestNo: 'SR-2026-00001', subject: 'A panel rattles in the wind', who: 'Rita Test', orderNo: 'BLV-2026-00001', line: 'SUPPORT', state: 'OPEN', assignee: null }]);
+    expect(now.support.todo).toEqual([{ id, requestNo: 'SR-2026-00001', subject: 'A panel rattles in the wind', who: 'Rita Test', orderNo: 'BLV-2026-00001', line: 'SUPPORT', state: 'OPEN', assignee: null, visit: null }]);
     expect([now.support.waiting, now.ops, now.sam, now.managers]).toEqual([[], nothing, nothing, nothing]);
     expect(await supportWorkbench(support())).toMatchObject({ todo: [], waiting: [], counts: [] });
 

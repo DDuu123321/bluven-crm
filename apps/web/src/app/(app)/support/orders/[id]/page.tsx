@@ -1,20 +1,23 @@
 import { notFound, redirect } from 'next/navigation';
 import { CalendarCheck, MapPin, UserRound } from 'lucide-react';
-import { can, getOrderStanding, getOrderTimeline, orderNews, requestsOf } from '@bluven/core';
+import { can, customerPageState, getOrderStanding, getOrderTimeline, keepsDevices, listDevices, listVariations, orderNews, requestsOf } from '@bluven/core';
 import { getOrderMail, type EmailView } from '@bluven/integrations';
 import { pageLanguage, t } from '#i18n';
 import { NewsAlert } from '@/components/customer-news';
+import { DevicesCard } from '@/components/devices';
 import { EmailList } from '@/components/email-list';
 import { InvoiceReading } from '@/components/invoices';
 import { JobLinesCard } from '@/components/job-lines';
 import { SupplyLines } from '@/components/job-goods';
 import { OpsNotes } from '@/components/operations';
+import { OpenStory } from '@/components/open-story';
+import { CustomerPageWindow } from '@/components/outside-pages';
 import { orderRelatedLinks } from '@/components/related';
 import { NewRequest, RequestsCard } from '@/components/requests';
-import { OpenStory } from '@/components/open-story';
 import { MilestoneLine, StatusChip } from '@/components/status';
 import { Timeline } from '@/components/timeline';
 import { Alert, Card, CardBody, CardHeader, Dl, EmptyState, LinkButton, RecordHeader, Tabs } from '@/components/ui';
+import { VariationsCard } from '@/components/variations';
 import { fmtDate } from '@/lib/fmt';
 import { one } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
@@ -47,7 +50,10 @@ export default async function SupportOrderPage({ params, searchParams }: { param
   const base = `/support/orders/${order.id}`;
   const c = order.customer;
   // What the customer sent that this person was told about and has not looked at. Being here is looking at it.
-  const [newsOf, standing, related] = await Promise.all([orderNews(ctx, [order.id]), getOrderStanding(ctx, order.id), orderRelatedLinks(ctx, order.id, 'SUPPORT')]);
+  const [newsOf, standing, related, customerPage] = await Promise.all([orderNews(ctx, [order.id]), getOrderStanding(ctx, order.id), orderRelatedLinks(ctx, order.id, 'SUPPORT'), customerPageState(ctx.db, order.id)]);
+  const keeps = keepsDevices(ctx);
+  // What they ring about first: what stands at the house, and what was agreed differently since the proposal.
+  const [devices, { changes, price }] = tab === 'overview' ? await Promise.all([listDevices(ctx, { orderId: order.id }), listVariations(ctx, order.id)]) : [[], { changes: [], price: null }];
   const news = newsOf.get(order.id);
 
   return (
@@ -63,7 +69,12 @@ export default async function SupportOrderPage({ params, searchParams }: { param
           { icon: <UserRound />, label: t('Salesperson'), named: true, text: t('Salesperson: {name}', { name: order.owner?.name ?? t('unassigned') }) },
         ]}
         related={related}
-        actions={<NewRequest customer={{ id: order.customerId, orders: [{ id: order.id, label: order.orderNo }] }} />}
+        actions={
+          <>
+            {view && order.sideState !== 'CANCELLED' && <CustomerPageWindow orderId={order.id} firstName={c.firstName} state={customerPage} />}
+            <NewRequest customer={{ id: order.customerId, orders: [{ id: order.id, label: order.orderNo }] }} />
+          </>
+        }
       />
 
       <div className="mb-4 space-y-2">
@@ -91,7 +102,9 @@ export default async function SupportOrderPage({ params, searchParams }: { param
       {tab === 'overview' && (
         <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
           <div className="space-y-4">
+            {devices.length > 0 && <DevicesCard devices={devices} canKeep={keeps} orderId={order.id} today={o.today} />}
             <SoldCard o={o} />
+            {price && changes.length > 0 && <VariationsCard changes={changes} price={price} />}
             {view && view.supply.lines.length > 0 && (
               <Card>
                 <CardHeader title={t('What the customer bought')} description={t('The equipment and the work on this job, as operations listed it.')} />
@@ -138,7 +151,7 @@ export default async function SupportOrderPage({ params, searchParams }: { param
           <InvoiceReading invoices={invoices} closed={order.stage === 'COMPLETED'} />
         </div>
       )}
-      {tab === 'documents' && <DocumentsTab o={o} />}
+      {tab === 'documents' && <DocumentsTab o={o} base={base} />}
       {tab === 'email' && (
         <Card>
           <CardHeader title={t('Email with the customer')} description={t('What everybody at the company and the customer wrote to each other about this order, newest first. To write to them, open or enter a request.')} />

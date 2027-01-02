@@ -1,23 +1,22 @@
 import Link from 'next/link';
 import {
-  CA_STATUSES,
-  CA_STATUS_LABEL,
   REBATE_METHODS,
   REBATE_METHOD_LABEL,
-  STC_PLATFORMS,
-  STC_PLATFORM_LABEL,
   dateOnlyString,
+  listDevices,
   listInstallers,
+  rebateShiftWords,
   type JobTrack,
   type JobTrackKey,
   type OperationsView,
-  type OpsItemKey,
 } from '@bluven/core';
 import { retell, rich, t } from '#i18n';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, MENU_ITEM, Modal, MoreMenu, SubmitButton } from '@/components/client';
 import { CorrectFinalPaymentModal, FinalPaymentModal, ReopenFinalPaymentModal } from '@/components/final-payment';
 import { JobLine as Line, JobLineGroup as Group, JobLinesCard, jobLineWords } from '@/components/job-lines';
+import { VisitSheetWindow } from '@/components/outside-pages';
 import { Badge, Card, CardHeader, Input, Label, LinkButton, Select, Textarea, type ButtonVariant } from '@/components/ui';
+import { ArrangeVisit, InstallerSelect, MoveFields, NoteForElectrician, SaidOutside, VisitList, VisitMoves } from '@/components/visits';
 import { fmtDateTime, formatDateOnly, inputDate } from '@/lib/fmt';
 import {
   addInstallerToJobAction,
@@ -28,24 +27,14 @@ import {
   rebateNotAppliedAction,
   rebateReceivedAction,
   sendScheduleNoticeAction,
+  setRebatePeriodOkAction,
   takeBalanceBackAction,
   updateOpsJobAction,
 } from '../../actions';
+import { JobDoneModal } from './decisions';
 import { DeliverySteps } from './delivery';
 import type { OpsOrder } from './order';
-
-/** The foot of a window that saves one line of the job. */
-function SaveRow() {
-  return (
-    <>
-      <FormMessage />
-      <div className="flex justify-end gap-2">
-        <CancelButton />
-        <SubmitButton pendingLabel={t('Saving…')}>{t('Save')}</SubmitButton>
-      </div>
-    </>
-  );
-}
+import { ConnectionWindow, PlatformWindow, SaveRow } from './windows';
 
 /**
  * The job as the lines that run side by side on it, each with a light: what is settled, what is to
@@ -59,7 +48,6 @@ export async function TracksCard({ o, view, base, description }: { o: OpsOrder; 
   const closed = o.active && order.stage === 'COMPLETED';
   const done = !!view.jobDoneAt;
   const track = (key: JobTrackKey): JobTrack => view.tracks.find((tr) => tr.key === key)!;
-  const item = (key: OpsItemKey) => view.items.find((i) => i.key === key)!;
   const words = jobLineWords(view);
   const toDo = view.todo.filter((i) => i.state !== 'WAITING').length;
   const waiting = view.todo.length - toDo;
@@ -70,9 +58,10 @@ export async function TracksCard({ o, view, base, description }: { o: OpsOrder; 
   const opens = (key: JobTrackKey, step: string): string => (track(key).light === 'DONE' ? t('Change') : step);
   const save = updateOpsJobAction.bind(null, order.id);
 
-  // The electricians to choose from. One who was switched off since stays a choice on the job that has them.
-  const installers = await listInstallers(ctx.db);
-  const chosen = job.installerId && !installers.some((i) => i.id === job.installerId) ? { id: job.installerId, name: t('{name} (no longer on the list)', { name: item('installer').detail }) } : null;
+  const install = view.visits.find((v) => v.kind === 'INSTALL');
+  const further = view.visits.filter((v) => v.kind !== 'INSTALL');
+  const [installers, devices] = await Promise.all([listInstallers(ctx.db), done ? listDevices(ctx, { orderId: order.id }) : []]);
+  const choices = { installers, devices: devices.filter((d) => d.state === 'IN_USE'), address: o.snap.property.address, today: o.today };
   // Before the goods, a list that is still to be checked against the quote holds the job up as well.
   const listFirst = waitsForGoods && view.supply.state === 'TO_CHECK';
   const heldBack = listFirst ? t('The list is to be checked against the quote') : t('The goods are not all here');
@@ -85,6 +74,58 @@ export async function TracksCard({ o, view, base, description }: { o: OpsOrder; 
     </ActionButton>
   );
   const unsent = view.todo.find((i) => i.key === 'notice');
+
+  // Somebody asked for another day on their own page: the day is moved from where that is said.
+  const wish = install?.state === 'BOOKED' ? install.wish : null;
+  // Booking waits for the goods. What was booked before can still be taken off.
+  const book = (!waitsForGoods || booked) && (
+    <Modal
+      // Once it is done only the electrician and the day it was switched on are left to note. Before that: booked in full it can be moved, and until then it is still to book.
+      trigger={done ? (job.installerId ? t('Change') : t('Record the electrician')) : job.installerId && job.installDate ? t('Move or change') : t('Book the installation')}
+      title={done ? t('Who did the installation, and when') : t('The day and the electrician')}
+      size="sm"
+      variant={wish ? 'primary' : (done ? job.installerId : job.installerId && job.installDate) ? 'secondary' : look('install')}
+      description={
+        closed
+          ? t('The job is closed: its day stays as it is on record. Who did the installation can still be noted.')
+          : waitsForGoods
+            ? t('{heldBack}: what is booked can be taken off, not changed.', { heldBack })
+            : done
+              ? undefined
+              : t('Once the customer has agreed to the day, say so on the job. A day that moves has to be agreed again.')
+      }
+    >
+      {/* Remounted when the record changes, so that an electrician added from the other window shows as chosen. */}
+      <ActionForm key={`${dateOnlyString(job.installDate)}-${job.installerId ?? ''}-${dateOnlyString(job.commissionedOn)}`} action={save} className="space-y-4">
+        {!closed && (
+          <div>
+            <Label htmlFor="job-date">{t('Installation date')}</Label>
+            <Input id="job-date" name="installDate" type="date" defaultValue={dateOnlyString(wish?.day ?? job.installDate)} />
+            <FieldError name="installDate" />
+            {!done && view.rebateAhead && <p className="mt-1 text-xs text-slate-500">{retell(rebateShiftWords(view.rebateAhead))}</p>}
+          </div>
+        )}
+        <div>
+          <Label htmlFor="job-installer">{t('Installer')}</Label>
+          <InstallerSelect id="job-installer" value={job.installerId} current={install?.installer ?? null} installers={installers} />
+          <FieldError name="installerId" />
+        </div>
+        {done && (
+          <div>
+            <Label htmlFor="job-switched-on">{t('Switched on')}</Label>
+            <Input id="job-switched-on" name="commissionedOn" type="date" required max={o.today} defaultValue={dateOnlyString(job.commissionedOn)} />
+            <p className="mt-1 text-xs text-slate-500">{t('The warranties and the rebate count from this day.')}</p>
+            <FieldError name="commissionedOn" />
+          </div>
+        )}
+        {!done && job.installDate && <MoveFields id="job" wish={wish} />}
+        <SaveRow />
+      </ActionForm>
+    </Modal>
+  );
+  const shift = view.rebateShift;
+  const aboutRebate = view.todo.find((i) => i.key === 'rebatePeriod');
+  const dates = job.installDate && arranging;
 
   return (
     <Card id="job" className="mb-4 overflow-hidden">
@@ -115,56 +156,11 @@ export async function TracksCard({ o, view, base, description }: { o: OpsOrder; 
         </Line>
 
         <Line id="job-item-ca" track={track('ca')} {...words.ca}>
-          <Modal trigger={opens('ca', t('Update'))} title={t('The connection approval')} size="sm" variant={look('ca')} description={t('The application is made with the network. Here you note how it stands.')}>
-            <ActionForm action={save} className="space-y-4">
-              <div>
-                <Label htmlFor="job-ca">{t('Connection approval')}</Label>
-                <Select id="job-ca" name="caStatus" defaultValue={job.caStatus}>
-                  {CA_STATUSES.map((v) => (
-                    <option key={v} value={v}>
-                      {t(CA_STATUS_LABEL[v])}
-                    </option>
-                  ))}
-                </Select>
-                <FieldError name="caStatus" />
-              </div>
-              <div>
-                <Label htmlFor="job-ca-ref" optional>
-                  {t('Application number')}
-                </Label>
-                <Input id="job-ca-ref" name="caReference" defaultValue={job.caReference} maxLength={100} />
-                <FieldError name="caReference" />
-              </div>
-              <SaveRow />
-            </ActionForm>
-          </Modal>
+          <ConnectionWindow o={o} view={view} trigger={opens('ca', t('Update'))} variant={look('ca')} />
         </Line>
 
         <Line id="job-item-stc" track={track('stc')} {...words.stc}>
-          <Modal trigger={opens('stc', t('Record the platform'))} title={t('Where the job is assigned for its certificates')} size="sm" variant={look('stc')} description={t('The job is assigned on the platform itself. Here you note which one, and its number there.')}>
-            <ActionForm action={save} className="space-y-4">
-              <div>
-                <Label htmlFor="job-stc">{t('Job assigned on')}</Label>
-                <Select id="job-stc" name="stcPlatform" defaultValue={job.stcPlatform ?? ''}>
-                  <option value="">{t('Not assigned yet')}</option>
-                  {STC_PLATFORMS.map((v) => (
-                    <option key={v} value={v}>
-                      {t(STC_PLATFORM_LABEL[v])}
-                    </option>
-                  ))}
-                </Select>
-                <FieldError name="stcPlatform" />
-              </div>
-              <div>
-                <Label htmlFor="job-stc-ref" optional>
-                  {t('Job number there')}
-                </Label>
-                <Input id="job-stc-ref" name="stcReference" defaultValue={job.stcReference} maxLength={100} />
-                <FieldError name="stcReference" />
-              </div>
-              <SaveRow />
-            </ActionForm>
-          </Modal>
+          <PlatformWindow o={o} view={view} trigger={opens('stc', t('Record the platform'))} variant={look('stc')} />
         </Line>
 
         <Line id="job-item-delivery" track={track('delivery')} {...words.delivery}>
@@ -176,9 +172,23 @@ export async function TracksCard({ o, view, base, description }: { o: OpsOrder; 
           id="job-item-install"
           track={track('install')}
           {...words.install}
+          // What the smaller rebate comes to is said under the line, beside the button.
+          plain={(i) => i.key === 'rebatePeriod' || words.install.plain!(i)}
           extra={
-            job.installDate && arranging ? (
-              view.installDateConfirmedAt && !(canSendDates && view.datesEmail === 'DELIVERY_MOVED') ? (
+            install && (wish || (install.state === 'BOOKED' && install.said) || dates || shift || (arranging && booked) || install.moves.length > 0) ? (
+              <div className="space-y-2.5">
+                <SaidOutside visit={install} canChange>
+                  {wish ? book : install.said && !install.said.comeBack && <JobDoneModal o={o} view={view} size="sm" />}
+                </SaidOutside>
+                {shift && (
+                  <div className={shift.accepted ? 'flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500' : 'flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-amber-50 px-3.5 py-3 text-sm text-amber-900 ring-1 ring-amber-600/20 ring-inset'}>
+                    <span className="min-w-0 flex-1 basis-64">{retell((!shift.accepted && aboutRebate?.detail) || rebateShiftWords(shift))}</span>
+                    <ActionButton action={setRebatePeriodOkAction.bind(null, order.id, shift.accepted ? 'no' : 'yes')} size="sm" variant={shift.accepted ? 'link' : 'secondary'} className={shift.accepted ? 'text-xs' : undefined}>
+                      {shift.accepted ? t('Not settled after all') : t('It goes ahead on this day')}
+                    </ActionButton>
+                  </div>
+                )}
+                {dates && (view.installDateConfirmedAt && !(canSendDates && view.datesEmail === 'DELIVERY_MOVED') ? (
                 // Agreed, and nothing to tell them: said quietly, with the way back.
                 <div id="job-dates" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
                   <span>{rich(t('The customer agreed to {date} <small>({confirmed})</small>.', { date: formatDateOnly(job.installDate), confirmed: fmtDateTime(view.installDateConfirmedAt) }), { small: (text) => <span>{text}</span> })}</span>
@@ -227,54 +237,21 @@ export async function TracksCard({ o, view, base, description }: { o: OpsOrder; 
                     </>
                   )}
                 </div>
-              )
+                ))}
+                {arranging && booked && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <VisitSheetWindow visit={install} address={o.snap.property.address} size="sm" />
+                    <NoteForElectrician visit={install} />
+                    {install.takenAt && <Badge tone="blue">{t('The electrician comes')}</Badge>}
+                  </div>
+                )}
+                {install.task && <p className="text-xs whitespace-pre-wrap text-slate-600">{t('For the electrician: {note}', { note: install.task })}</p>}
+                <VisitMoves moves={install.moves} />
+              </div>
             ) : null
           }
         >
-          {/* Booking waits for the goods. What was booked before can still be taken off. */}
-          {(!waitsForGoods || booked) && (
-            <Modal
-              // Once it is done only the electrician is left to note. Before that: booked in full it can be moved, and until then it is still to book.
-              trigger={done ? (job.installerId ? t('Change') : t('Record the electrician')) : job.installerId && job.installDate ? t('Move or change') : t('Book the installation')}
-              title={done ? t('Who did the installation') : t('The day and the electrician')}
-              size="sm"
-              variant={(done ? job.installerId : job.installerId && job.installDate) ? 'secondary' : look('install')}
-              description={
-                closed
-                  ? t('The job is closed: its day stays as it is on record. Who did the installation can still be noted.')
-                  : waitsForGoods
-                    ? t('{heldBack}: what is booked can be taken off, not changed.', { heldBack })
-                    : done
-                      ? undefined
-                      : t('Once the customer has agreed to the day, say so on the job. A day that moves has to be agreed again.')
-              }
-            >
-              {/* Remounted when the record changes, so that an electrician added from the other window shows as chosen. */}
-              <ActionForm key={`${dateOnlyString(job.installDate)}-${job.installerId ?? ''}`} action={save} className="space-y-4">
-                {!closed && (
-                  <div>
-                    <Label htmlFor="job-date">{t('Installation date')}</Label>
-                    <Input id="job-date" name="installDate" type="date" defaultValue={dateOnlyString(job.installDate)} />
-                    <FieldError name="installDate" />
-                  </div>
-                )}
-                <div>
-                  <Label htmlFor="job-installer">{t('Installer')}</Label>
-                  <Select id="job-installer" name="installerId" defaultValue={job.installerId ?? ''}>
-                    <option value="">{t('Not chosen yet')}</option>
-                    {chosen && <option value={chosen.id}>{chosen.name}</option>}
-                    {installers.map((i) => (
-                      <option key={i.id} value={i.id}>
-                        {i.name}
-                      </option>
-                    ))}
-                  </Select>
-                  <FieldError name="installerId" />
-                </div>
-                <SaveRow />
-              </ActionForm>
-            </Modal>
-          )}
+          {!wish && book}
           {!waitsForGoods && (
             <Modal trigger={t('Add an electrician')} title={t('Add an electrician')} size="sm" variant="ghost" description={t('For somebody who is not on the list yet. They go onto the list for every job, and onto this job.')}>
               <ActionForm action={addInstallerToJobAction.bind(null, order.id)} className="space-y-4">
@@ -308,6 +285,18 @@ export async function TracksCard({ o, view, base, description }: { o: OpsOrder; 
 
       {/* Named as the card was that stood here before: notifications written then still lead to it. */}
       <Group id="after" title={t('After the installation')}>
+        {(done || further.length > 0) && (
+          <Line id="job-item-visits" track={track('visits')} {...words.visits} extra={further.length > 0 ? <VisitList visits={further} choices={choices} /> : undefined}>
+            {done && <ArrangeVisit orderId={order.id} choices={choices} />}
+          </Line>
+        )}
+        {view.formalities.length > 0 && (
+          <Line id="job-item-formalities" track={track('formalities')} {...words.formalities}>
+            <LinkButton href={`${base}?tab=formalities`} size="sm" variant={look('formalities')}>
+              {t('See the formalities')}
+            </LinkButton>
+          </Line>
+        )}
         <Line
           id="job-item-rebate"
           track={track('rebate')}

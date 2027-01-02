@@ -12,6 +12,7 @@ import { designTitle, followUpTitle } from './followups';
 import type { OpsTodo } from './operations';
 import { MILESTONES, MILESTONE_LABEL, ORDER_STATUSES, type Milestone, type OrderStatus, type OrderStatusKey } from './status';
 import type { RequestLine, RequestState } from './support';
+import type { VisitStep } from './visits';
 
 /** One thing to do on an order. */
 export interface WorkAction {
@@ -286,6 +287,8 @@ export interface RequestWork {
   state: RequestState;
   /** The salesperson it was passed on to. */
   assignee: string | null;
+  /** The next step of its visit, where somebody is to go there. */
+  visit: VisitStep | null;
 }
 
 /** The requests on one side of the business: the ones that wait for it, and the ones it follows. */

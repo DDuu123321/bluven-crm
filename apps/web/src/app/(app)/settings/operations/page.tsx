@@ -1,5 +1,5 @@
 import { notFound } from 'next/navigation';
-import { AU_STATES, NOTICE_FIELDS, NOTICE_KINDS, NOTICE_KIND_LABEL, WAIT_KEYS, WAIT_LABEL, WAIT_THEN, can, getOperationsSettings, type NoticeKind } from '@bluven/core';
+import { AU_STATES, FORMALITY_CHOICES, NOTICE_FIELDS, NOTICE_KINDS, NOTICE_KIND_LABEL, WAIT_KEYS, WAIT_LABEL, WAIT_THEN, can, getOperationsSettings, type NoticeKind } from '@bluven/core';
 import { t } from '#i18n';
 import { ActionForm, FieldError, FormMessage, SubmitButton } from '@/components/client';
 import { Alert, Card, CardBody, CardHeader, Checkbox, Input, Label, PageHeader, Select, Textarea } from '@/components/ui';
@@ -54,8 +54,61 @@ export default async function OperationsSettingsPage() {
                 </p>
                 <FieldError name="balanceDays" />
               </div>
+              <div>
+                <Label htmlFor="workmanshipYears">{t('We stand for our own work for')}</Label>
+                <div className="flex items-center gap-2">
+                  <Input id="workmanshipYears" name="workmanshipYears" inputMode="numeric" defaultValue={settings.workmanshipYears} className="w-20" />
+                  <span className="text-sm whitespace-nowrap text-slate-500">{t('years')}</span>
+                </div>
+                <p className="mt-1 text-xs text-slate-500">{t('From the day a system was switched on. After-sales and the customer read it beside the makers’ warranties.')}</p>
+                <FieldError name="workmanshipYears" />
+              </div>
             </div>
           </CardBody>
+        </Card>
+
+        <Card id="formalities-by-state">
+          <CardHeader
+            title={t('What each state asks for besides')}
+            description={t('What is ticked here goes onto the list of formalities by itself when operations accepts a job in that state. The connection approval and the certificates are on every job already.')}
+          />
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-max text-left text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 text-xs text-slate-500">
+                  <th scope="col" className="py-2.5 pr-3 pl-5 font-medium">
+                    {t('State')}
+                  </th>
+                  {FORMALITY_CHOICES.map((c) => (
+                    <th key={c.kind} scope="col" className="px-3 py-2.5 font-medium">
+                      {t(c.label)}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {AU_STATES.map((state) => (
+                  <tr key={state} className="border-b border-slate-100 last:border-0">
+                    <th scope="row" className="py-2 pr-3 pl-5 font-medium text-slate-900">
+                      {state}
+                    </th>
+                    {FORMALITY_CHOICES.map((c) => (
+                      <td key={c.kind} className="px-3 py-2">
+                        <input
+                          type="checkbox"
+                          name={`formalities.${state}`}
+                          value={c.kind}
+                          defaultChecked={!!settings.formalitiesByState[state]?.includes(c.kind)}
+                          aria-label={t('{label} in {state}', { label: t(c.label), state })}
+                          className="size-4 rounded border-slate-300 accent-brand-600"
+                        />
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </Card>
 
         <Card id="waits">

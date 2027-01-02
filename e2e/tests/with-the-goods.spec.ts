@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { E2E } from '../env';
-import { expectNothingCutOff, expectSaid, expectStage, jobLine, openMore, openTab, runScript, saveJobLine, shot, signIn, state, storyLine } from './helpers';
+import { chooseModel, expectNothingCutOff, expectSaid, expectStage, jobLine, openMore, openTab, runScript, saveJobLine, shot, signIn, state, storyLine } from './helpers';
 
 // Where a job is, and how its goods get there. The address that stands in Pylon is put on the
 // order with one press. One warehouse has one of the two batteries a job needs, another at the
@@ -99,11 +99,11 @@ test('a warehouse serves the jobs of as many states as are ticked', async ({ bro
   };
   await add(WEST, ['WA']);
   await add(EAST, ['NSW', 'ACT']);
-  const card = (name: string) => page.locator('section').filter({ has: page.getByRole('link', { name, exact: true }) });
+  const card = (name: string) => page.getByRole('main').getByRole('listitem').filter({ has: page.getByRole('link', { name, exact: true }) });
   await expect(card(EAST).getByText('Serves jobs in NSW, ACT')).toBeVisible();
   // One more state for the one in the west, on its own page.
   await card(WEST).getByRole('link', { name: 'Open and count' }).click();
-  await page.getByRole('button', { name: 'Edit' }).click();
+  await page.getByRole('button', { name: 'Edit the warehouse' }).click();
   await expect(dialog.getByLabel('WA', { exact: true })).toBeChecked();
   await dialog.getByLabel('SA', { exact: true }).check();
   await shot(page, '116-warehouse-serves-states');
@@ -135,7 +135,7 @@ test('what the nearest warehouse has is kept for the job, and the rest is brough
   await jobLine(page, 'goods').getByRole('link', { name: 'See the goods' }).click();
   await (await openMore(page, 'Add an item')).getByRole('button', { name: 'Goods from the catalogue' }).click();
   // The list says where each of them is free before anything is chosen.
-  await dialog.getByLabel('Goods', { exact: true }).selectOption({ label: `${BATTERY} (free: 2 at ${EAST}, 1 at ${WEST})` });
+  expect(await chooseModel(dialog.getByLabel('Goods', { exact: true }), BATTERY)).toContain('3 free');
   await dialog.getByLabel('How many').fill('2');
   await dialog.getByRole('button', { name: 'Add to this job' }).click();
   await expect(dialog).toBeHidden();

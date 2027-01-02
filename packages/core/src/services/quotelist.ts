@@ -19,14 +19,18 @@ import {
   type MatchedItem,
   type QuoteCompareOptions,
   type QuoteDifference,
+  type QuoteItem,
 } from '../domain';
 import { newId } from '../ids';
 import { audit } from './audit';
+import { catalogueFor, type ComparedEntry } from './catalogue';
 import { noteOnJobs, times } from './joblist';
 import { jobLines, jobSupplies, supplyStates } from './supply';
 
-/** What of a catalogue entry the quote's wording, and a component of its design, are compared with. */
-export const CATALOGUE_ENTRY = { id: true, name: true, isActive: true, model: true, category: true, pylonSku: true } as const;
+/** The entries that what a quote lists, and its design, can be. */
+function entriesFor(db: DbOrTx, items: readonly QuoteItem[], design: readonly DesignPart[]): Promise<ComparedEntry[]> {
+  return catalogueFor(db, [...items.map((i) => i.text), ...design.map((p) => p.description)], items.map((i) => i.catalogueId));
+}
 
 export interface AcceptedReading {
   packageId: string;
@@ -58,8 +62,8 @@ export async function latestQuoteReading(db: DbOrTx, orderId: string): Promise<(
   const accepted = await db.quote.findFirst({ where: { orderId, isAccepted: true }, select: { equipment: true } });
   const design = designPartsOf(accepted?.equipment) ?? [];
   if (!reading && design.length === 0) return null;
-  const catalogue = await db.equipment.findMany({ select: CATALOGUE_ENTRY });
   const read = reading?.status === 'READ' ? reading : null;
+  const catalogue = await entriesFor(db, quoteItemsOf(read?.items), design);
   const stored = design.length > 0 ? withDesign(quoteItemsOf(read?.items), design, catalogue) : reading!.items;
   return {
     packageId: latest.id,
@@ -120,8 +124,8 @@ const notesWords = (reading: AcceptedReading | null): string => {
  * same. What is stored is not changed.
  */
 async function listsTheSame(tx: Tx, stored: unknown, reading: AcceptedReading): Promise<boolean> {
-  const catalogue = await tx.equipment.findMany({ select: CATALOGUE_ENTRY });
-  return sameReadings(quoteItemsOf(stored), quoteItemsOf(reading.stored), catalogue);
+  const [before, now] = [quoteItemsOf(stored), quoteItemsOf(reading.stored)];
+  return sameReadings(before, now, await entriesFor(tx, [...before, ...now], []));
 }
 
 /**
@@ -184,7 +188,7 @@ export async function applyQuoteReading(tx: Tx, ctx: Ctx, orderId: string, chang
   // the quote lists besides, such as work and fees, goes on it now. A component that is not on the
   // list any more was taken off by a person, and stays off.
   if (change.before === null && reading && reading.design.length > 0 && order.opsJob.listCheckDue && order.opsJob.listCheckReason === 'WRITTEN') {
-    const catalogue = await tx.equipment.findMany({ select: CATALOGUE_ENTRY });
+    const catalogue = await entriesFor(tx, [], reading.design);
     const added = differences.flatMap((d) => (d.type === 'ADD' && !isOfDesign(d.item, reading.design, catalogue) ? [d.item] : []));
     if (added.length === 0) return;
     await write(added);

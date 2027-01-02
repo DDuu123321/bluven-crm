@@ -1,6 +1,21 @@
 import { AU_STATES } from '@bluven/core';
 import { t } from '#i18n';
 import { FieldError } from '@/components/client';
+import { Input, Label } from '@/components/ui';
+
+/** Where a warehouse is: an electrician who picks goods up there reads it on their page. */
+export function AddressField({ id, address }: { id: string; address: string }) {
+  return (
+    <div>
+      <Label htmlFor={id} optional>
+        {t('Address')}
+      </Label>
+      <Input id={id} name="address" maxLength={200} defaultValue={address} />
+      <p className="mt-1 text-xs text-slate-500">{t('An electrician who picks goods up here reads it on their page.')}</p>
+      <FieldError name="address" />
+    </div>
+  );
+}
 
 /**
  * Whose jobs a warehouse serves: those in the states that are ticked, or jobs anywhere. The CRM

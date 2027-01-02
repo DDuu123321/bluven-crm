@@ -3,11 +3,12 @@
 // orders already record; nothing is kept for it.
 import { getConfig } from '../config';
 import { nowOf, requireUser, type Ctx } from '../context';
-import { REBATE_METHODS, endOfLocalDay, fullName, rebateApplies, seesDeliveryReport, todayDateOnly, waitFrom, zonedTimeToUtc, type RebateMethod } from '../domain';
+import { REBATE_METHODS, addDays, endOfLocalDay, formalityKindOf, fullName, parseDateOnly, rebateApplies, seesDeliveryReport, todayDateOnly, waitFrom, zonedTimeToUtc, type FormalityKind, type RebateMethod } from '../domain';
 import { ForbiddenError, NotFoundError } from '../errors';
 import { listFinalPayments } from './operations';
 import { getOperationsSettings } from './notices';
 import type { DashboardRange } from './queries';
+import { visitFigures, type VisitFigures } from './visits';
 
 const DAY_MS = 86_400_000;
 
@@ -101,9 +102,27 @@ export interface OwedRebate {
   closed: boolean;
 }
 
+/** How long somebody outside took from the day something was applied for until it was settled. */
+export interface OutsideFigures {
+  /** The connection approvals stand by network, everything else by what it is. */
+  kind: FormalityKind | 'CONNECTION';
+  /** The network. Empty: nobody entered which one, or it is not a connection approval. */
+  network: string;
+  /** How many were settled in the period. */
+  count: number;
+  medianDays: number | null;
+  longestDays: number | null;
+  /** How many have been applied for and are still open today. */
+  open: number;
+}
+
 export interface DeliveryReport {
   range: DashboardRange;
   stretches: StretchFigures[];
+  /** The visits that were done in the period: how often their day was moved and why, and who had to go back. */
+  visits: VisitFigures;
+  /** The approvals and other formalities, the ones with the longest median first. */
+  outside: OutsideFigures[];
   /** The balances of the jobs that are installed and not paid, the longest due first. As they stand today, whatever the period. */
   balances: {
     rows: OwedBalance[];
@@ -133,7 +152,13 @@ export async function getDeliveryReport(ctx: Ctx, range: DashboardRange): Promis
   const day = (at: Date) => todayDateOnly(at, tz);
   const daysFrom = (from: Date, to: Date) => Math.round((to.getTime() - from.getTime()) / DAY_MS);
 
-  const [timed, settings, due, waiting] = await Promise.all([
+  // The days a visit was done and a formality was settled are calendar dates as entered.
+  const firstDay = parseDateOnly(range.from);
+  const lastDay = parseDateOnly(range.to);
+  if (!firstDay || !lastDay) throw new NotFoundError('Invalid date range.');
+  const onDays = { gte: firstDay, lte: lastDay };
+
+  const [timed, settings, due, waiting, visits, approvals, formalities] = await Promise.all([
     ctx.db.order.findMany({
       where: { OR: [{ depositAt: within }, { firstPushedAt: within }, { handedOverAt: within }, { jobDoneAt: within }, { completedAt: within }, { opsJob: { is: { rebateReceivedAt: within } } }] },
       select: { leadCreatedAt: true, depositAt: true, firstPushedAt: true, handedOverAt: true, jobDoneAt: true, completedAt: true, opsJob: { select: { rebateAppliedAt: true, rebateReceivedAt: true } } },
@@ -155,6 +180,15 @@ export async function getDeliveryReport(ctx: Ctx, range: DashboardRange): Promis
       orderBy: [{ jobDoneAt: 'asc' }],
       take: 500,
     }),
+    visitFigures(ctx.db, firstDay, addDays(lastDay, 1)),
+    ctx.db.opsJob.findMany({
+      where: { caAppliedAt: { not: null }, OR: [{ caStatus: 'APPROVED', caApprovedOn: onDays }, { caStatus: 'APPLIED', order: { is: { stage: { not: 'COMPLETED' }, sideState: 'NONE' } } }] },
+      select: { caStatus: true, caParty: true, caAppliedAt: true, caApprovedOn: true },
+    }),
+    ctx.db.formality.findMany({
+      where: { appliedOn: { not: null }, OR: [{ state: 'DONE', doneOn: onDays }, { state: 'APPLIED', order: { is: { sideState: 'NONE' } } }] },
+      select: { kind: true, state: true, appliedOn: true, doneOn: true },
+    }),
   ]);
 
   // A part counts in the period in which it ended. One that ended before it began, by a correction, took no time.
@@ -172,6 +206,21 @@ export async function getDeliveryReport(ctx: Ctx, range: DashboardRange): Promis
     span('REBATE', o.opsJob?.rebateAppliedAt, o.opsJob?.rebateReceivedAt);
   }
   const stretches = STRETCHES.map((key) => ({ key, count: spans[key].length, medianDays: median(spans[key]), longestDays: spans[key].length > 0 ? Math.max(...spans[key]) : null }));
+
+  // What has no day it was settled on is still open.
+  const byOutsider = new Map<string, { kind: OutsideFigures['kind']; network: string; took: number[]; open: number }>();
+  const outsider = (kind: OutsideFigures['kind'], network: string, applied: Date, settled: Date | null) => {
+    const key = `${kind} ${network.toLowerCase()}`;
+    const entry = byOutsider.get(key) ?? { kind, network, took: [], open: 0 };
+    if (settled) entry.took.push(Math.max(0, daysFrom(applied, settled)));
+    else entry.open += 1;
+    byOutsider.set(key, entry);
+  };
+  for (const a of approvals) outsider('CONNECTION', a.caParty.trim(), day(a.caAppliedAt!), a.caStatus === 'APPROVED' ? a.caApprovedOn : null);
+  for (const f of formalities) outsider(formalityKindOf(f.kind) ?? 'OTHER', '', f.appliedOn!, f.state === 'DONE' ? f.doneOn : null);
+  const outside: OutsideFigures[] = [...byOutsider.values()]
+    .map(({ took, ...o }) => ({ ...o, count: took.length, medianDays: median(took), longestDays: took.length > 0 ? Math.max(...took) : null }))
+    .sort((a, b) => (b.medianDays ?? -1) - (a.medianDays ?? -1) || b.open - a.open || a.network.localeCompare(b.network));
 
   const balanceRows: OwedBalance[] = due
     .map((r) => {
@@ -224,6 +273,8 @@ export async function getDeliveryReport(ctx: Ctx, range: DashboardRange): Promis
   return {
     range,
     stretches,
+    visits,
+    outside,
     balances: { rows: balanceRows, bands, totalCents: sum(balanceRows), unknownAmounts: unknown(balanceRows) },
     rebates: { rows: rebateRows, totalCents: sum(rebateRows), unknownAmounts: unknown(rebateRows), overdue: rebateRows.filter((r) => r.daysOver > 0).length, notApplied: rebateRows.filter((r) => !r.appliedAt).length },
   };

@@ -82,6 +82,12 @@ export interface CostLine {
   priceCents: number | null;
   /** Whether the price was fixed at the final payment. */
   priceFixed: boolean;
+  /**
+   * The job's own purchase order lines for it, those that arrived first: how many units, and what one
+   * of them costs on that order. Null there: the order does not say, and it costs what the catalogue
+   * says. Left out: none of them says.
+   */
+  orderLines?: readonly { units: number; priceCents: number | null }[];
 }
 
 export interface ManualCost {
@@ -112,9 +118,21 @@ export interface JobCostBreakdown {
   /**
    * `writtenOff`: how many of the units were written off. `extra`: how many of them are beyond
    * what the job needs (what its list asks for, less what comes another way), because more than
-   * that went to the site.
+   * that went to the site. `priceCents`: what one costs, where they all cost the same. Otherwise
+   * `prices` says how many cost how much. `priceFixed`: the catalogue's price counts for some of
+   * them, and it was fixed at the final payment.
    */
-  goods: { name: string; category: EquipmentCategory; units: number; writtenOff: number; extra: number; priceCents: number | null; amountCents: number | null; priceFixed: boolean }[];
+  goods: {
+    name: string;
+    category: EquipmentCategory;
+    units: number;
+    writtenOff: number;
+    extra: number;
+    priceCents: number | null;
+    amountCents: number | null;
+    priceFixed: boolean;
+    prices?: { units: number; priceCents: number | null }[];
+  }[];
   /** The freight the job carries: per purchase order, and for units from stock. */
   freight: { label: string; amountCents: number }[];
   manual: ManualCost[];
@@ -150,6 +168,30 @@ function unitsOf(g: CostLine, cancelled: boolean): { units: number; extra: numbe
   return { units, extra: units - need - g.writtenOff, fromStock: Math.min(g.fromStock, Math.max(0, units - g.ordered)) };
 }
 
+/**
+ * What the units of a goods line cost, as many together as cost the same: those that came on the
+ * job's own purchase orders what the order says, the rest what the catalogue says.
+ */
+function pricesOf(g: CostLine, units: number): { units: number; priceCents: number | null; byCatalogue: boolean }[] {
+  const out: { units: number; priceCents: number | null; byCatalogue: boolean }[] = [];
+  const add = (count: number, priceCents: number | null, byCatalogue: boolean) => {
+    if (count <= 0) return;
+    const same = out.find((p) => p.priceCents === priceCents);
+    if (same) {
+      same.units += count;
+      same.byCatalogue ||= byCatalogue;
+    } else out.push({ units: count, priceCents, byCatalogue });
+  };
+  let left = units;
+  for (const line of g.orderLines ?? []) {
+    const count = Math.min(left, line.units);
+    add(count, line.priceCents ?? g.priceCents, line.priceCents === null);
+    left -= count;
+  }
+  add(left, g.priceCents, true);
+  return out;
+}
+
 export function jobCost(input: JobCostInput): JobCostBreakdown {
   const warnings: string[] = [];
   const notes: string[] = [];
@@ -160,10 +202,20 @@ export function jobCost(input: JobCostInput): JobCostBreakdown {
   const counts = input.goods.map((g) => unitsOf(g, input.cancelled));
   const goods = input.goods.map((g, i) => {
     const { units, extra } = counts[i]!;
-    if (units > 0 && !g.equipmentId) warnings.push(`${g.name} is not in the catalogue, so it has no price.`);
-    else if (units > 0 && g.priceCents === null) warnings.push(`No price for ${g.name} in the catalogue.`);
-    const amountCents = g.equipmentId && g.priceCents !== null ? units * g.priceCents : null;
-    return { name: g.name, category: g.category, units, writtenOff: g.writtenOff, extra, priceCents: g.equipmentId ? g.priceCents : null, amountCents, priceFixed: g.priceFixed };
+    const base = { name: g.name, category: g.category, units, writtenOff: g.writtenOff, extra };
+    if (!g.equipmentId) {
+      if (units > 0) warnings.push(`${g.name} is not in the catalogue, so it has no price.`);
+      return { ...base, priceCents: null, amountCents: null, priceFixed: g.priceFixed };
+    }
+    const prices = pricesOf(g, units);
+    if (prices.some((p) => p.priceCents === null)) warnings.push(`No price for ${g.name} in the catalogue.`);
+    // Nothing of it costs anything yet: the line still says what one costs.
+    if (prices.length === 0) return { ...base, priceCents: g.priceCents, amountCents: g.priceCents === null ? null : 0, priceFixed: g.priceFixed };
+    const priceFixed = g.priceFixed && prices.some((p) => p.byCatalogue);
+    const known = prices.filter((p) => p.priceCents !== null);
+    const amountCents = known.length === 0 ? null : known.reduce((sum, p) => sum + p.units * p.priceCents!, 0);
+    if (prices.length === 1) return { ...base, priceCents: prices[0]!.priceCents, amountCents, priceFixed };
+    return { ...base, priceCents: null, amountCents, priceFixed, prices: prices.map((p) => ({ units: p.units, priceCents: p.priceCents })) };
   });
 
   // The job carries the whole share of every line ordered for it: spares, and replacements for

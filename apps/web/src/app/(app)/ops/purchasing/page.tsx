@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { can, formatCents, listEquipment, listOpenNeeds, listPurchaseOrders, listWarehouses, purchasingCounts, warehouseFor, type OpenNeed, type PurchaseOrderRow, type WarehouseRow } from '@bluven/core';
+import { can, formatCents, listOpenNeeds, listPurchaseOrders, listWarehouses, purchasingCounts, warehouseFor, type OpenNeed, type PurchaseOrderRow, type WarehouseRow } from '@bluven/core';
 import { rich, t } from '#i18n';
 import { formatDateOnly } from '@/lib/fmt';
 import { PaymentBadge } from '@/components/operations';
@@ -85,7 +85,6 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
   const requested = one(sp.tab) as Tab | undefined;
   const tab: Tab = requested && TABS.includes(requested) ? requested : 'needs';
   const [needs, open, counts] = await Promise.all([listOpenNeeds(ctx), listPurchaseOrders(ctx, 'OPEN'), purchasingCounts(ctx)]);
-  const catalogue = tab === 'needs' && needs.some((n) => n.blocked === 'UNLINKED') ? await listEquipment(ctx.db) : [];
   const canTick = needs.some((n) => !n.blocked);
   const warehouses = tab === 'needs' && needs.some((n) => n.free.length > 0) ? await listWarehouses(ctx.db) : [];
   const done = tab === 'done' ? await listPurchaseOrders(ctx, 'DONE') : [];
@@ -147,7 +146,7 @@ export default async function PurchasingPage({ searchParams }: { searchParams: P
                       )}
                       {n.blocked === 'UNLINKED' && (
                         <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-amber-700">
-                          <MatchLine orderId={n.orderId} lineId={n.needId} text={n.equipment} entries={catalogue.filter((e) => !n.onList.includes(e.id))} variant="secondary" />
+                          <MatchLine orderId={n.orderId} lineId={n.needId} text={n.equipment} taken={n.onList} variant="secondary" />
                           {t('To tick it, first say which entry of the catalogue it is.')}
                         </div>
                       )}

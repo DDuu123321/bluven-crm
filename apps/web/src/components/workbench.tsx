@@ -256,14 +256,16 @@ function RequestMark() {
 
 /** A request that waits for this side: what the customer asked, in their words or those of whoever took the call. */
 function RequestTodoRow({ r }: { r: RequestWork }) {
+  const visit = r.visit && r.visit.state !== 'WAITING' ? r.visit : null;
   return (
     <li>
       <Link href={`/support/${r.id}`} className={ROW}>
         <span className={cx(WHAT, 'flex items-start gap-3')}>
-          <span aria-hidden className="mt-1.5 size-2 shrink-0 rounded-full bg-amber-500" />
+          <span aria-hidden className={cx('mt-1.5 size-2 shrink-0 rounded-full', visit?.state === 'URGENT' ? 'bg-red-600' : 'bg-amber-500')} />
           <span className="min-w-0 flex-1">
-            <span className="block text-sm font-medium text-slate-900">{t('Answer what the customer asked')}</span>
-            <span className="mt-0.5 block text-xs leading-relaxed text-slate-500">{r.subject}</span>
+            {/* A visit that needs somebody says what is to be done; without one it is the customer's question. */}
+            <span className="block text-sm font-medium text-slate-900">{visit ? t(visit.title) : t('Answer what the customer asked')}</span>
+            <span className="mt-0.5 block text-xs leading-relaxed text-slate-500">{[visit && retell(visit.detail), r.subject].filter(Boolean).join(' · ')}</span>
           </span>
         </span>
         <Asked r={r} />
@@ -276,13 +278,13 @@ function RequestTodoRow({ r }: { r: RequestWork }) {
 
 /** A request this side follows: whom it is with, or that the customer has the next word. */
 function RequestWaitingRow({ r }: { r: RequestWork }) {
-  const withWhom = r.state === 'WAITING' ? t(REQUEST_STATE_LABEL.WAITING) : r.assignee ? t('With {name}', { name: r.assignee }) : t('With {team}', { team: t(REQUEST_LINE_LABEL[r.line]) });
+  const withWhom = r.state === 'WAITING' && r.visit ? t(r.visit.title) : r.state === 'WAITING' ? t(REQUEST_STATE_LABEL.WAITING) : r.assignee ? t('With {name}', { name: r.assignee }) : t('With {team}', { team: t(REQUEST_LINE_LABEL[r.line]) });
   return (
     <li>
       <Link href={`/support/${r.id}`} className={ROW}>
         <span className={cx(WHAT, 'pl-5')}>
           <span className="block text-sm text-slate-800">{withWhom}</span>
-          <span className="mt-0.5 block text-xs leading-relaxed text-slate-500">{r.subject}</span>
+          <span className="mt-0.5 block text-xs leading-relaxed text-slate-500">{[r.visit && retell(r.visit.detail), r.subject].filter(Boolean).join(' · ')}</span>
         </span>
         <Asked r={r} />
         <RequestMark />

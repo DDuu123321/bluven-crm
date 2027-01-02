@@ -41,7 +41,7 @@ export function JobCostCard({
     <Card id="cost">
       <CardHeader
         title={t('What this job costs us')}
-        description={t('Without GST. The goods at their purchase price, the freight that brought them in shared out by weight, and the costs finance enters by hand. Sales does not see this.')}
+        description={t('Without GST. The goods at what their purchase order or the catalogue says, the freight that brought them in shared out by weight, and the costs finance enters by hand. Sales does not see this.')}
         actions={entry}
       />
       {empty ? (
@@ -55,6 +55,12 @@ export function JobCostCard({
                 {g.units} × {g.name}
                 {beyond(g) && <span className="text-slate-500"> {t('({items})', { items: beyond(g) })}</span>}
                 {g.priceCents !== null && <span className="text-slate-500">{' '}{t('at {amount}', { amount: formatCents(g.priceCents) })}</span>}
+                {g.prices && (
+                  <span className="text-slate-500">
+                    {' '}
+                    {g.prices.map((p) => (p.priceCents === null ? t('{n} without a price', { n: p.units }) : t('{n} at {amount}', { n: p.units, amount: formatCents(p.priceCents) }))).join(t(', '))}
+                  </span>
+                )}
                 {g.priceFixed && <span className="text-xs text-slate-500">{' '}{t('· price fixed at the final payment')}</span>}
               </>,
               g.amountCents !== null ? formatCents(g.amountCents) : <span className="text-amber-700">{t('No price')}</span>,

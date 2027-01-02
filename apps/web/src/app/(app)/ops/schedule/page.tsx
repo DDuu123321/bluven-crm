@@ -5,13 +5,15 @@ import {
   BOOKING_STATES,
   BOOKING_STATE_LABEL,
   INSTALLS_PER_DAY,
+  MOVE_REASON_LABEL,
   SCHEDULE_WEEKS,
+  VISIT_KIND_LABEL,
   addDays,
-  can,
   dateOnlyString,
   getSchedule,
   isManager,
   parseDateOnly,
+  readsSchedule,
   type BookingState,
   type ScheduleDay,
   type ScheduleEntry,
@@ -21,10 +23,12 @@ import {
 import { pageLanguage, retell, t } from '#i18n';
 import { ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
 import { StatusChip } from '@/components/status';
-import { Card, CardHeader, Dl, Input, Label, LinkButton, PageHeader, Select, cx } from '@/components/ui';
+import { Card, CardHeader, Dl, Input, Label, LinkButton, PageHeader, Textarea, cx } from '@/components/ui';
+import { InstallerSelect, MoveFields } from '@/components/visits';
 import { fmtDate, formatDateOnly } from '@/lib/fmt';
 import { one } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
+import { changeVisitAction } from '../../visits/actions';
 import { bookInstallationAction } from '../actions';
 
 export const generateMetadata = pageTitle('Schedule');
@@ -33,6 +37,7 @@ export const generateMetadata = pageTitle('Schedule');
 const TONE: Record<BookingState, { card: string; dot: string }> = {
   DONE: { card: 'border-l-emerald-500 bg-emerald-50/70 hover:bg-emerald-50', dot: 'bg-emerald-500' },
   DUE: { card: 'border-l-red-500 bg-red-50/70 hover:bg-red-50', dot: 'bg-red-500' },
+  WISH: { card: 'border-l-violet-500 bg-violet-50/70 hover:bg-violet-50', dot: 'bg-violet-500' },
   CONFIRMED: { card: 'border-l-blue-500 bg-blue-50/70 hover:bg-blue-50', dot: 'bg-blue-500' },
   ASKED: { card: 'border-l-amber-500 bg-amber-50/70 hover:bg-amber-50', dot: 'bg-amber-500' },
   TO_CONFIRM: { card: 'border-l-amber-500 bg-amber-50/70 hover:bg-amber-50', dot: 'bg-amber-500' },
@@ -52,32 +57,34 @@ function hrefOf(from: Date | null, who: string | null): string {
   return text ? `/ops/schedule?${text}` : '/ops/schedule';
 }
 
-/** The day and the electrician of a job, to set or to change. */
-function BookingForm({ orderId, day, installerId, installer, installers, moving }: { orderId: string; day: Date | null; installerId: string | null; installer: string | null; installers: ScheduleView['installers']; moving: boolean }) {
-  // Somebody who was switched off since stays a choice on the job that has them: saving a new day does not take them off it.
-  const gone = installerId && !installers.some((i) => i.id === installerId) ? { id: installerId, name: installer ?? '' } : null;
+/** The day and the electrician of an installation or of another visit, to set or to change. */
+function BookingForm({ row, day, installers }: { row: Pick<ScheduleEntry, 'key' | 'visitId' | 'orderId' | 'task' | 'installerId' | 'installer' | 'rebate'>; day: Date | null; installers: ScheduleView['installers'] }) {
+  const { key, visitId } = row;
+  const moving = day !== null;
   return (
-    <ActionForm key={`${dateOnlyString(day)}-${installerId ?? ''}`} action={bookInstallationAction.bind(null, orderId)} className="space-y-4">
+    <ActionForm key={`${dateOnlyString(day)}-${row.installerId ?? ''}-${row.task}`} action={visitId ? changeVisitAction.bind(null, visitId) : bookInstallationAction.bind(null, row.orderId)} className="space-y-4">
+      {visitId && (
+        <div>
+          <Label htmlFor={`task-${key}`}>{t('What is to be done there')}</Label>
+          <Textarea id={`task-${key}`} name="task" rows={2} required maxLength={2000} defaultValue={row.task} />
+          <FieldError name="task" />
+        </div>
+      )}
       <div className="grid gap-3 sm:grid-cols-2">
         <div>
-          <Label htmlFor={`day-${orderId}`}>{t('Day of the installation')}</Label>
-          <Input id={`day-${orderId}`} name="installDate" type="date" required defaultValue={dateOnlyString(day)} />
-          <FieldError name="installDate" />
+          <Label htmlFor={`day-${key}`}>{visitId ? t('Day') : t('Day of the installation')}</Label>
+          <Input id={`day-${key}`} name={visitId ? 'day' : 'installDate'} type="date" required defaultValue={dateOnlyString(day)} />
+          <FieldError name={visitId ? 'day' : 'installDate'} />
         </div>
         <div>
-          <Label htmlFor={`who-${orderId}`}>{t('Electrician')}</Label>
-          <Select id={`who-${orderId}`} name="installerId" defaultValue={installerId ?? ''}>
-            <option value="">{t('Not chosen yet')}</option>
-            {gone && <option value={gone.id}>{t('{name} (no longer on the list)', { name: gone.name })}</option>}
-            {installers.map((i) => (
-              <option key={i.id} value={i.id}>
-                {i.name}
-              </option>
-            ))}
-          </Select>
+          <Label htmlFor={`who-${key}`}>{t('Electrician')}</Label>
+          {/* Somebody who was switched off since stays a choice where they are booked: saving a new day does not take them off it. */}
+          <InstallerSelect id={`who-${key}`} value={row.installerId} current={row.installer} installers={installers} />
           <FieldError name="installerId" />
         </div>
       </div>
+      {moving && <MoveFields id={`move-${key}`} />}
+      {row.rebate && <p className="rounded-md bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-900 ring-1 ring-amber-600/20 ring-inset">{retell(row.rebate)}</p>}
       <p className="text-xs leading-relaxed text-slate-500">
         {moving ? t('A day that moves has to be agreed with the customer again: what they agreed to before no longer counts.') : t('The day is to be agreed with the customer afterwards, on the job’s page.')}
       </p>
@@ -90,13 +97,13 @@ function BookingForm({ orderId, day, installerId, installer, installers, moving 
   );
 }
 
-/** One installation on its day. Pressing it shows what is known about it, and lets operations move it. */
-function Booking({ entry, jobHref, installers, canBook }: { entry: ScheduleEntry; jobHref: string; installers: ScheduleView['installers']; canBook: boolean }) {
+/** One visit on its day. Pressing it shows what is known about it, and lets whoever keeps it move it. */
+function Booking({ entry, href, installers }: { entry: ScheduleEntry; href: string; installers: ScheduleView['installers'] }) {
   const state = t(BOOKING_STATE_LABEL[entry.state]);
-  const open = canBook && entry.state !== 'DONE';
+  const install = entry.kind === 'INSTALL';
   return (
     <Modal
-      title={t('The installation for {customer}', { customer: entry.customer })}
+      title={install ? t('The installation for {customer}', { customer: entry.customer }) : t('{kind}: {customer}', { kind: t(VISIT_KIND_LABEL[entry.kind]), customer: entry.customer })}
       description={[entry.orderNo, entry.place].filter(Boolean).join(' · ')}
       triggerClassName={cx('block w-full cursor-pointer rounded-md border-l-[3px] px-1.5 py-1 text-left transition-colors', TONE[entry.state].card)}
       trigger={
@@ -104,6 +111,7 @@ function Booking({ entry, jobHref, installers, canBook }: { entry: ScheduleEntry
           {/* The colour says how the booking stands. So do these words, for whoever does not see the colour. */}
           <span className="sr-only">{state}: </span>
           <span className="block truncate text-xs font-medium text-slate-900">{entry.customer}</span>
+          {!install && <span className="block truncate text-[11px] leading-snug font-medium text-violet-700">{t(VISIT_KIND_LABEL[entry.kind])}</span>}
           <span className="block truncate text-[11px] leading-snug text-slate-600">{entry.installer ?? <span className="font-medium text-amber-700">{t('No electrician yet')}</span>}</span>
           {entry.place && <span className="block truncate text-[11px] leading-snug text-slate-500">{entry.place}</span>}
         </span>
@@ -118,21 +126,38 @@ function Booking({ entry, jobHref, installers, canBook }: { entry: ScheduleEntry
               t('Status'),
               <span key="s">
                 {state}
-                {entry.state === 'HELD_UP' && entry.status.detail ? <span className="block text-xs text-slate-500">{retell(entry.status.detail)}</span> : null}
+                {entry.state === 'HELD_UP' && entry.status?.detail ? <span className="block text-xs text-slate-500">{retell(entry.status.detail)}</span> : null}
+                {entry.wish && <span className="block text-xs text-slate-500">{retell(entry.wish)}</span>}
               </span>,
             ],
-            [t('To install'), entry.solar && entry.battery ? t('Panels and a battery') : entry.solar ? t('Panels') : entry.battery ? t('A battery') : t('Not on the job’s list')],
+            ...(entry.moves.length > 0
+              ? ([
+                  [
+                    t('Was to be on'),
+                    <span key="m">
+                      {entry.moves.map((m, i) => (
+                        <span key={i} className="block">
+                          {formatDateOnly(m.from)}
+                          {(m.reason || m.note) && <span className="text-xs text-slate-500"> · {[m.reason ? t(MOVE_REASON_LABEL[m.reason]) : '', m.note].filter(Boolean).join(t(', '))}</span>}
+                        </span>
+                      ))}
+                    </span>,
+                  ],
+                ] as [string, ReactNode][])
+              : []),
+            ...(install ? [] : ([[t('To be done'), <span key="t" className="whitespace-pre-wrap">{entry.task}</span>]] as [string, ReactNode][])),
+            ...(install ? ([[t('To install'), entry.solar && entry.battery ? t('Panels and a battery') : entry.solar ? t('Panels') : entry.battery ? t('A battery') : t('Not on the job’s list')]] as [string, ReactNode][]) : []),
           ]}
         />
         <p>
-          <Link href={jobHref} className="text-sm font-medium text-brand-700 hover:underline">
-            {t('Go to the job')}
+          <Link href={href} className="text-sm font-medium text-brand-700 hover:underline">
+            {entry.request && href.startsWith('/support/') ? t('Go to the request {number}', { number: entry.request.requestNo }) : t('Go to the job')}
           </Link>
         </p>
-        {open && (
+        {entry.canChange && (
           <div className="border-t border-slate-100 pt-4">
             <p className="mb-3 text-[13px] font-semibold text-slate-900">{t('Move it or change the electrician')}</p>
-            <BookingForm orderId={entry.orderId} day={entry.day} installerId={entry.installerId} installer={entry.installer} installers={installers} moving />
+            <BookingForm row={entry} day={entry.day} installers={installers} />
           </div>
         )}
       </div>
@@ -141,7 +166,7 @@ function Booking({ entry, jobHref, installers, canBook }: { entry: ScheduleEntry
 }
 
 /** One day. `named`: the month is said, as on the first day shown and on the first of a month. */
-function DayCell({ day, named, jobHref, installers, canBook }: { day: ScheduleDay; named: boolean; jobHref: (orderId: string) => string; installers: ScheduleView['installers']; canBook: boolean }) {
+function DayCell({ day, named, hrefFor, installers }: { day: ScheduleDay; named: boolean; hrefFor: (row: Place) => string; installers: ScheduleView['installers'] }) {
   const number = day.day.getUTCDate();
   return (
     <div data-day={dateOnlyString(day.day)} className={cx('min-h-28 min-w-0 border-t border-l border-slate-100 p-1.5 first:border-l-0', day.past && 'bg-slate-50/60')}>
@@ -152,7 +177,7 @@ function DayCell({ day, named, jobHref, installers, canBook }: { day: ScheduleDa
       </div>
       <div className="space-y-1">
         {day.entries.map((e) => (
-          <Booking key={e.orderId} entry={e} jobHref={jobHref(e.orderId)} installers={installers} canBook={canBook} />
+          <Booking key={e.key} entry={e} href={hrefFor(e)} installers={installers} />
         ))}
         {day.over.map((o) => (
           <p
@@ -168,29 +193,38 @@ function DayCell({ day, named, jobHref, installers, canBook }: { day: ScheduleDa
   );
 }
 
-/** A job without a day, in the list beside the calendar. */
-function WaitingRow({ row, jobHref, children }: { row: ScheduleWaiting; jobHref: string; children?: ReactNode }) {
+/** What a visit belongs to, which settles where its name leads. */
+type Place = Pick<ScheduleEntry, 'orderId' | 'kind' | 'request'>;
+
+/** A job or a visit without a day, in the list beside the calendar. */
+function WaitingRow({ row, href, step, children }: { row: ScheduleWaiting; href: string; step?: ReactNode; children?: ReactNode }) {
   return (
     <li className="flex items-start justify-between gap-3 px-5 py-3">
       <div className="min-w-0">
-        <Link href={jobHref} className="block truncate text-sm font-medium text-slate-900 hover:underline">
+        <Link href={href} className="block truncate text-sm font-medium text-slate-900 hover:underline">
           {row.customer}
         </Link>
         <p className="truncate text-xs text-slate-500">{[row.orderNo, row.place].filter(Boolean).join(' · ')}</p>
         {children}
       </div>
+      {step}
     </li>
   );
 }
 
 export default async function SchedulePage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const { user, ctx } = await requireSession();
-  if (!(can(user, 'ops.handoffs') || isManager(user))) notFound();
+  if (!readsSchedule(ctx)) notFound();
   const sp = await searchParams;
   const view = await getSchedule(ctx, { from: parseDateOnly(one(sp.from) ?? ''), installerId: one(sp.who) ?? null });
   const until = addDays(view.from, SCHEDULE_WEEKS * 7 - 1);
-  // Operations works on the job's own page. A manager who is not of operations reads the order.
-  const jobHref = (orderId: string) => (view.canBook ? `/ops/orders/${orderId}#job` : `/orders/${orderId}`);
+  // Operations works on the job's own page. A manager who is not of operations reads the order, and
+  // after-sales has the request a visit came from, or its own page of the order.
+  const hrefFor = ({ orderId, kind, request }: Place): string => {
+    if (view.canBook) return `/ops/orders/${orderId}#job-item-${kind === 'INSTALL' ? 'install' : 'visits'}`;
+    if (request) return `/support/${request.id}#visits`;
+    return isManager(user) ? `/orders/${orderId}` : `/support/orders/${orderId}`;
+  };
   const days = view.weeks.flat();
   const booked = days.reduce((n, d) => n + d.entries.length, 0);
   const shown = new Set(days.flatMap((d) => d.entries.map((e) => e.state)));
@@ -201,14 +235,14 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
     <>
       <PageHeader
         title={t('Schedule')}
-        description={t('The installations that have a day, week by week. Beside them are the jobs that can be given a day now, and the ones that still wait for something first.')}
+        description={t('The installations and the other visits that have a day, week by week. Beside them is what can be given a day now, and what still waits for something first.')}
       />
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_20rem]">
         <Card>
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-3.5">
             <div className="min-w-0">
               <h2 className="text-[13px] font-semibold text-slate-900">{t('{from} to {until}', { from: formatDateOnly(view.from), until: formatDateOnly(until) })}</h2>
-              <p className="mt-0.5 text-xs text-slate-500">{booked === 1 ? t('1 installation') : t('{count} installations', { count: booked })}</p>
+              <p className="mt-0.5 text-xs text-slate-500">{booked === 1 ? t('1 visit|booked') : t('{count} visits|booked', { count: booked })}</p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <LinkButton href={hrefOf(addDays(view.from, -SCHEDULE_WEEKS * 7), view.only)} size="sm" scroll={false}>
@@ -249,7 +283,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
               {view.weeks.map((week) => (
                 <div key={week[0]!.day.getTime()} className="grid grid-cols-7">
                   {week.map((d, i) => (
-                    <DayCell key={d.day.getTime()} day={d} named={i === 0 && week === view.weeks[0]} jobHref={jobHref} installers={view.installers} canBook={view.canBook} />
+                    <DayCell key={d.day.getTime()} day={d} named={i === 0 && week === view.weeks[0]} hrefFor={hrefFor} installers={view.installers} />
                   ))}
                 </div>
               ))}
@@ -269,26 +303,32 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
 
         <div className="space-y-5">
           <Card>
-            <CardHeader title={t('Ready for a day')} description={t('Everything these jobs need is here. The one that has waited longest comes first.')} />
+            <CardHeader title={t('Ready for a day')} description={t('Jobs whose goods are here, and visits that were arranged without a day. What has waited longest comes first.')} />
             {view.toBook.length === 0 ? (
-              <p className="px-5 py-4 text-sm text-slate-500">{t('No job waits for a day.')}</p>
+              <p className="px-5 py-4 text-sm text-slate-500">{t('Nothing waits for a day.')}</p>
             ) : (
               <ul className="divide-y divide-slate-100">
                 {view.toBook.map((row) => (
-                  <li key={row.orderId} className="flex items-start justify-between gap-3 px-5 py-3">
-                    <div className="min-w-0">
-                      <Link href={jobHref(row.orderId)} className="block truncate text-sm font-medium text-slate-900 hover:underline">
-                        {row.customer}
-                      </Link>
-                      <p className="truncate text-xs text-slate-500">{[row.orderNo, row.place].filter(Boolean).join(' · ')}</p>
-                      {row.acceptedAt && <p className="text-xs text-slate-400">{t('Accepted {date}', { date: fmtDate(row.acceptedAt) })}</p>}
-                    </div>
-                    {view.canBook && (
-                      <Modal trigger={t('Book')} title={t('Book {customer}', { customer: row.customer })} description={[row.orderNo, row.place].filter(Boolean).join(' · ')} variant="primary" size="sm">
-                        <BookingForm orderId={row.orderId} day={null} installerId={row.installerId} installer={row.installer} installers={view.installers} moving={false} />
-                      </Modal>
+                  <WaitingRow
+                    key={row.key}
+                    row={row}
+                    href={hrefFor(row)}
+                    step={
+                      row.canChange && (
+                        <Modal trigger={t('Book')} title={t('Book {customer}', { customer: row.customer })} description={[row.orderNo, row.place].filter(Boolean).join(' · ')} variant="primary" size="sm">
+                          <BookingForm row={row} day={null} installers={view.installers} />
+                        </Modal>
+                      )
+                    }
+                  >
+                    {row.kind !== 'INSTALL' && (
+                      <p className="text-xs text-slate-600">
+                        <span className="font-medium text-violet-700">{t(VISIT_KIND_LABEL[row.kind])}</span> {row.task.split('\n')[0]}
+                      </p>
                     )}
-                  </li>
+                    {row.rebate && <p className="text-xs text-amber-800">{retell(row.rebate)}</p>}
+                    {row.since && <p className="text-xs text-slate-400">{row.kind === 'INSTALL' ? t('Accepted {date}', { date: fmtDate(row.since) }) : t('Arranged {date}', { date: fmtDate(row.since) })}</p>}
+                  </WaitingRow>
                 ))}
               </ul>
             )}
@@ -298,11 +338,14 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
               <CardHeader title={t('Not ready for a day yet')} description={t('The goods come first: a day is set once everything a job needs has arrived.')} />
               <ul className="divide-y divide-slate-100">
                 {view.coming.map((row) => (
-                  <WaitingRow key={row.orderId} row={row} jobHref={jobHref(row.orderId)}>
-                    <div className="mt-1.5">
-                      <StatusChip status={row.status} />
-                      {row.status.detail && <p className={cx('mt-1 text-xs', row.status.late ? 'font-medium text-red-600' : 'text-slate-500')}>{retell(row.status.detail)}</p>}
-                    </div>
+                  <WaitingRow key={row.key} row={row} href={hrefFor(row)}>
+                    {row.status && (
+                      <div className="mt-1.5">
+                        <StatusChip status={row.status} />
+                        {row.status.detail && <p className={cx('mt-1 text-xs', row.status.late ? 'font-medium text-red-600' : 'text-slate-500')}>{retell(row.status.detail)}</p>}
+                      </div>
+                    )}
+                    {row.rebate && <p className="mt-1 text-xs text-amber-800">{retell(row.rebate)}</p>}
                   </WaitingRow>
                 ))}
               </ul>

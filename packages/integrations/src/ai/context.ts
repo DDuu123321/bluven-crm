@@ -11,6 +11,7 @@ import {
   STAGE_LABEL,
   rebateApplies,
   TIMELINE_LABEL,
+  VARIATION_STATE_LABEL,
   formatAddress,
   formatCents,
   formatDate,
@@ -21,6 +22,10 @@ import {
   fullName,
   getConfig,
   readFieldSources,
+  variationLineWords,
+  variationLines,
+  variationPriceWords,
+  variationStateOf,
   type LeadDetails,
   type SourcedPropertyField,
 } from '@bluven/core';
@@ -203,6 +208,7 @@ export async function buildOrderContext(db: Db, orderId: string): Promise<OrderC
       customer: true,
       property: true,
       quotes: { orderBy: { version: 'asc' } },
+      variations: { where: { state: { not: 'WITHDRAWN' } }, orderBy: { number: 'asc' } },
       contracts: { where: { voidedAt: null }, take: 1 },
       deposits: { orderBy: { submittedAt: 'asc' } },
       tasks: { where: { status: 'OPEN' }, orderBy: { dueAt: 'asc' }, take: 20 },
@@ -270,6 +276,13 @@ export async function buildOrderContext(db: Db, orderId: string): Promise<OrderC
           q.notes ? `note: ${q.notes}` : null,
         ].filter(Boolean);
         return `Version ${q.version}${q.title ? ` “${q.title}”` : ''}: ${facts.join(', ')}.`;
+      }),
+    ),
+    block(
+      'Changes to what was sold, made after the order went to operations',
+      o.variations.map((v) => {
+        const lines = variationLines(v.lines).map(variationLineWords).join('; ');
+        return `Change ${v.number}: ${[v.description, lines, variationPriceWords(v.priceCents)].filter(Boolean).join('; ')}. ${VARIATION_STATE_LABEL[variationStateOf(v.state)]}.`;
       }),
     ),
     block('Deposit', [

@@ -59,6 +59,20 @@ export const readMailboxes = () => runScript<{ mailboxes: number; stored: number
 /** What the CRM has sent through the stand-in for Zoho so far, the last message last. */
 export const sentByCrm = async () => (await (await fetch(`${E2E.zohoUrl}/__test/sent`)).json()) as { from: string; to: string[]; subject: string; content: string; attachments: string[]; replyTo: string | null }[];
 
+/**
+ * Chooses a model in the field that searches the catalogue: types, and takes the entry with this
+ * name out of the list below it. Gives back the entry, as it read before it was taken.
+ */
+export async function chooseModel(field: Locator, name: string, typed = name): Promise<string> {
+  await field.fill(typed);
+  const entry = field.page().getByRole('listbox', { name: 'Models' }).getByRole('option').filter({ has: field.page().getByText(name, { exact: true }) });
+  const reads = await entry.innerText();
+  await entry.click();
+  // What is chosen stands in place of the field.
+  await expect(field.page().getByRole('button', { name: `Choose another than ${name}`, exact: true }).filter({ visible: true })).toBeVisible();
+  return reads;
+}
+
 /** Opens a section of an order, or of whatever else has them. */
 export async function openTab(page: Page, name: string): Promise<void> {
   const tab = page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name });

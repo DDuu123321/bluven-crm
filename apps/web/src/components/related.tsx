@@ -1,5 +1,5 @@
 // The way from a page of an order to what belongs to it and is kept elsewhere.
-import { ArrowUpRight, Contact, Headset, Package } from 'lucide-react';
+import { ArrowUpRight, Contact, Headset, Package, PanelsTopLeft } from 'lucide-react';
 import { getOrderRelated, type Ctx, type OrderPage } from '@bluven/core';
 import { t } from '#i18n';
 import type { RelatedLink } from './ui';
@@ -19,7 +19,7 @@ function pageLink(page: OrderPage, orderId: string): RelatedLink {
  * page with nothing around it shows nothing.
  */
 export async function orderRelatedLinks(ctx: Ctx, orderId: string, here: OrderPage | 'SUPPORT'): Promise<RelatedLink[]> {
-  const { purchaseOrders, requests, customer, pages } = await getOrderRelated(ctx, orderId);
+  const { purchaseOrders, requests, customer, pages, devices } = await getOrderRelated(ctx, orderId);
   const links: RelatedLink[] = [];
   if (purchaseOrders.length > 0) {
     const awaited = purchaseOrders.filter((p) => p.awaited).length;
@@ -44,6 +44,9 @@ export async function orderRelatedLinks(ctx: Ctx, orderId: string, here: OrderPa
       href: requests.length === 1 || !customer ? `/support/${requests[0]!.id}` : `/customers/${customer.id}#requests`,
     });
   }
+  // Operations and after-sales have it on their own page of the order, everybody else on the customer's.
+  const installed = here === 'OPS' ? `/ops/orders/${orderId}?tab=goods#installed` : here === 'SUPPORT' ? `/support/orders/${orderId}#installed` : customer ? `/customers/${customer.id}#installed` : null;
+  if (devices > 0 && installed) links.push({ key: 'installed', icon: <PanelsTopLeft />, label: t('Installed equipment'), count: devices, href: installed });
   if (customer && customer.otherOrders > 0) links.push({ key: 'other-orders', icon: <Contact />, label: t('Other orders of this customer'), count: customer.otherOrders, href: `/customers/${customer.id}` });
   for (const page of pages) if (page !== here) links.push(pageLink(page, orderId));
   return links;

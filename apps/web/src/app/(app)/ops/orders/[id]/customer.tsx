@@ -106,6 +106,7 @@ export function SoldCard({ o }: { o: OpsOrder }) {
   // What the submission said is how it was when the order was pushed. What was received may have been corrected since.
   const live = view?.deposit ?? null;
   const depositCents = live?.receivedCents ?? dep?.amountCents ?? null;
+  const agreedCents = view?.balance.expected.totalCents ?? null;
   // Sales says before the push whether the job comes with a rebate. Operations can correct it while the order is with them.
   const hasRebate = order.hasRebate;
   return (
@@ -118,6 +119,8 @@ export function SoldCard({ o }: { o: OpsOrder }) {
             [t('Description'), snap.quote?.title],
             [t('Quote version'), snap.quote ? `v${snap.quote.version}` : null],
             [t('Total price'), snap.quote ? formatCents(snap.quote.totalCents, snap.quote.currency) : null],
+            // What was agreed since is in the balance below, so what the customer pays in all is said as well.
+            ...(agreedCents !== null && snap.quote && agreedCents !== snap.quote.totalCents ? ([[t('With the changes agreed since'), formatCents(agreedCents, snap.quote.currency)]] as [string, ReactNode][]) : []),
             ...(snap.contract ? ([[t('Signed copy on file'), t('signed {date}', { date: formatDateOnly(parseDateOnly(snap.contract.signedOn)) })]] as [string, ReactNode][]) : []),
             [
               t('Deposit'),
@@ -140,7 +143,7 @@ export function SoldCard({ o }: { o: OpsOrder }) {
               ? ([[t('Recorded by sales'), t('{amount}, corrected since', { amount: formatCents(live.recordedCents, live.currency) })]] as [string, ReactNode][])
               : []),
             ...(dep?.note ? ([[t('Note on the deposit'), <span key="n" className="whitespace-pre-wrap">{dep.note}</span>]] as [string, ReactNode][]) : []),
-            [t('Balance to collect'), snap.quote?.totalCents != null && depositCents !== null ? formatCents(Math.max(0, snap.quote.totalCents - depositCents), snap.quote.currency) : null],
+            [t('Balance to collect'), (agreedCents ?? snap.quote?.totalCents) != null && depositCents !== null ? formatCents(Math.max(0, (agreedCents ?? snap.quote!.totalCents!) - depositCents), snap.quote?.currency) : null],
             [
               t('Rebate'),
               <span key="r" className="flex flex-wrap items-center gap-2">

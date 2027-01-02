@@ -1,25 +1,36 @@
-import { freeStockOf, getJobCost, listEquipment, listWarehouses, quoteDifferences, type OperationsView } from '@bluven/core';
+import { freeStockOf, getJobCost, getOrderDocuments, keepsDevices, listDevices, listVariations, listWarehouses, quoteDifferences, type OperationsView } from '@bluven/core';
 import { t } from '#i18n';
+import { DevicesCard } from '@/components/devices';
 import { ComingIn } from '@/components/job-goods';
 import { JobCostCard } from '@/components/operations';
 import { Card, CardHeader, LinkButton } from '@/components/ui';
+import { VariationsCard } from '@/components/variations';
 import { TransferSteps } from '../../transfers';
 import { DeliveryCard } from './delivery';
 import { JobGoodsRecord, JobListCard } from './equipment';
 import type { OpsOrder } from './order';
 import { quoteReaderFor } from './quote';
 
-/** What the job needs and where it is: the goods, what is on its way for them, and how they get to the customer. */
+/**
+ * What the job needs and where it is: the goods, what is on its way for them, and how they get to
+ * the customer. What was agreed differently since the proposal, and once they are in, what is installed.
+ */
 export async function GoodsTab({ o, view }: { o: OpsOrder; view: OperationsView }) {
-  const { ctx, order, arranging } = o;
+  const { ctx, order, arranging, installed } = o;
   const { supply } = view;
-  // What can be listed on the job, while it is being arranged, and what is free in stock.
-  const [catalogue, warehouses] = arranging ? await Promise.all([listEquipment(ctx.db), listWarehouses(ctx.db)]) : [[], []];
+  // A change can still be agreed on until the balance is settled.
+  const changing = o.arranges && (arranging || installed);
+  const [warehouses, { changes, price }, devices, files] = await Promise.all([
+    arranging ? listWarehouses(ctx.db) : [],
+    listVariations(ctx, order.id),
+    view.jobDoneAt ? listDevices(ctx, { orderId: order.id }) : [],
+    changing ? getOrderDocuments(ctx, order.id) : null,
+  ]);
   // The quote operations accepted, as it was read, and where the list differs from it. A line in
   // doubt shows only while the list is to be checked: saying that it is right settles it, or a quote
   // with a summary and its detail would show one for good.
   const [freeStock, quote, reader] = await Promise.all([
-    freeStockOf(ctx.db, catalogue.map((e) => e.id)),
+    freeStockOf(ctx.db, arranging ? supply.lines.flatMap((l) => l.equipmentId ?? []) : []),
     quoteDifferences(ctx.db, order.id, { unsure: supply.checkDue }),
     arranging ? quoteReaderFor(ctx, order.id) : undefined,
   ]);
@@ -27,17 +38,24 @@ export async function GoodsTab({ o, view }: { o: OpsOrder; view: OperationsView 
   return (
     <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
       <div className="space-y-4">
+        {view.jobDoneAt && <DevicesCard devices={devices} canKeep={keepsDevices(ctx)} orderId={order.id} today={o.today} />}
         <JobListCard
           orderId={order.id}
           view={view}
           canChange={arranging}
-          catalogue={catalogue}
           warehouses={warehouses}
           freeStock={freeStock}
           jobState={order.property.state}
           quote={quote}
           legacyStock={view.items.find((i) => i.key === 'purchase')!.detail}
         />
+        {(changing || changes.length > 0) && (
+          <VariationsCard
+            changes={changes}
+            price={price}
+            work={changing ? { orderId: order.id, lines: supply.lines, documents: (files?.documents ?? []).map((d) => ({ id: d.id, fileName: d.fileName })), listFixed: installed } : undefined}
+          />
+        )}
         <JobGoodsRecord orderId={order.id} supply={supply} canChange={arranging} quote={quote} reader={reader} />
       </div>
       <div className="space-y-4">

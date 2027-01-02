@@ -1,6 +1,7 @@
 // What the reading of a quote lists, matched to the catalogue and compared with a job's list. Pure
 // functions, safe for browser code.
 import { storableText } from './format';
+import { modelFor } from './library';
 import { LINE_KINDS, lineKey, type LineKind } from './purchasing';
 
 /** One thing the customer bought, as the assistant read it from the quote. */
@@ -37,8 +38,12 @@ export interface CatalogueEntry {
   id: string;
   name: string;
   isActive: boolean;
-  /** The maker's model number, where it is known. */
+  /** The maker and its model number, where they are known, and the number without its signs (see modelKeyOf). */
+  brand?: string;
   model?: string;
+  modelKey?: string;
+  /** One of all the models there are that the company has not used yet: only its whole model number finds it. */
+  library?: boolean;
 }
 
 /** One line of the quote that lists a thing, in its words and with its number. */
@@ -95,15 +100,28 @@ const codesOf = (text: string): string[] =>
 /**
  * The catalogue entry a wording is: the one whose name it is, or else the one whose name or model
  * number stands in it, as "SolarMax X 10.0 (10kW)" is "SolarMax X 10.0". The quote's wording often
- * says more than the catalogue. An entry is looked for this way only when its name says enough: a
- * number, or three words. Where several fit, the one that says all the others say and more; with
- * none like that, no entry, and a person says which it is.
+ * says more than the catalogue. First among what the company works with, then among all the models
+ * there are, of which only a whole model number finds one (see modelFor). Where that number says
+ * more than the model the company has, as "SMILE-B5 II" says more than "SMILE-B5", it is the other.
  */
 export function entryFor<T extends CatalogueEntry>(text: string, entries: readonly T[]): T | null {
   const active = entries.filter((e) => e.isActive);
+  const own = active.filter((e) => !e.library);
   const key = nameKey(text);
-  const same = key ? active.find((e) => nameKey(e.name) === key) : undefined;
+  const same = key ? own.find((e) => nameKey(e.name) === key) : undefined;
   if (same) return same;
+  const used = entryInUse(text, own);
+  const exact = modelFor(text, active);
+  if (!used || !exact || exact.id === used.id) return used ?? exact;
+  return used.modelKey && exact.modelKey!.length > used.modelKey.length && exact.modelKey!.includes(used.modelKey) ? exact : used;
+}
+
+/**
+ * The entry the company works with that a wording names. One is looked for only when its name says
+ * enough: a number, or three words. Where several fit, the one that says all the others say and
+ * more; with none like that, no entry, and a person says which it is.
+ */
+function entryInUse<T extends CatalogueEntry>(text: string, active: readonly T[]): T | null {
   const words = new Set(wordsOf(text));
   const bits = bitsOf(text);
   const codes = new Set(codesOf(text));

@@ -2,12 +2,13 @@ import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { CalendarDays, PenLine, Truck } from 'lucide-react';
-import { EQUIPMENT_CATEGORIES, EQUIPMENT_CATEGORY_LABEL, NotFoundError, arrivalGroup, can, dateOnlyString, formatCents, getPurchaseOrder, listEquipment, listJobsBeingArranged, listSuppliers, listWarehouses, warehouseFor, type PurchaseOrderView } from '@bluven/core';
+import { NotFoundError, arrivalGroup, can, dateOnlyString, formatCents, getPurchaseOrder, listJobsBeingArranged, listSuppliers, listWarehouses, warehouseFor, type PurchaseOrderView } from '@bluven/core';
 import { rich, t } from '#i18n';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, MoreMenu, SubmitButton } from '@/components/client';
+import { ModelPicker } from '@/components/model-picker';
 import { PaymentBadge } from '@/components/operations';
 import { TickAll } from '@/components/tick-all';
-import { Badge, Card, CardBody, CardHeader, Dl, EmptyState, Input, Label, RecordHeader, Select, Table, Td, Textarea } from '@/components/ui';
+import { Badge, Card, CardBody, CardHeader, Checkbox, Dl, EmptyState, Input, Label, RecordHeader, Select, Table, Td, Textarea } from '@/components/ui';
 import { formatDateOnly, inputDate } from '@/lib/fmt';
 import { pageTitle, requireSession } from '@/lib/session';
 import { ShipToField } from '../ship-to';
@@ -18,6 +19,7 @@ import {
   markPurchasePaidAction,
   markPurchaseUnpaidAction,
   removePurchaseLineAction,
+  takePriceIntoCatalogueAction,
   undoPurchaseArrivalAction,
   updatePurchaseLineAction,
   updatePurchaseOrderAction,
@@ -30,6 +32,57 @@ const dollars = (cents: number | null): string => (cents === null ? '' : (cents 
 /** The form that marks arrivals. The tick boxes of the lines stand outside it, in the table, and belong to it by this name. */
 const ARRIVALS = 'arrivals';
 
+type Line = PurchaseOrderView['lines'][number];
+
+/** What one of a line costs: as the order says, or else as the catalogue does; and the way to take a new price into the catalogue. */
+function LinePrice({ line }: { line: Line }) {
+  const own = line.unitPriceCents;
+  if (own === null && line.cataloguePriceCents === null) return <span className="text-amber-700">{t('Not entered')}</span>;
+  return (
+    <>
+      <div className="text-slate-900 tabular-nums">{formatCents(own ?? line.cataloguePriceCents!)}</div>
+      {own === null ? (
+        <div className="text-xs text-slate-500">{t('as in the catalogue')}</div>
+      ) : (
+        own !== line.cataloguePriceCents && (
+          <div className="text-xs text-slate-500">
+            {line.cataloguePriceCents === null ? t('The catalogue has none.') : t('The catalogue has {amount}.', { amount: formatCents(line.cataloguePriceCents) })}{' '}
+            <ActionButton
+              action={takePriceIntoCatalogueAction.bind(null, line.id)}
+              variant="link"
+              size="sm"
+              confirm={t('Make {amount} the price of {equipment} in the catalogue? What comes from stock, and what is ordered without a price, costs that from now on.', { amount: formatCents(own), equipment: line.equipment })}
+            >
+              {t('Use it there too')}
+            </ActionButton>
+          </div>
+        )
+      )}
+    </>
+  );
+}
+
+/** What one costs on this order, in the windows that change a line. */
+function LinePriceFields({ line }: { line: Line }) {
+  return (
+    <div>
+      <Label htmlFor={`price-${line.id}`} optional>
+        {t('Price of one, without GST ($)')}
+      </Label>
+      <Input id={`price-${line.id}`} name="price" inputMode="decimal" defaultValue={dollars(line.unitPriceCents)} className="max-w-40" />
+      <p className="mt-1 text-xs text-slate-500">
+        {line.cataloguePriceCents === null ? t('Left empty, it waits for a price in the catalogue.') : t('Left empty, it costs what the catalogue says: {amount}.', { amount: formatCents(line.cataloguePriceCents) })}
+      </p>
+      <FieldError name="price" />
+      {line.alike > 0 && (
+        <div className="mt-2">
+          <Checkbox name="othersToo" defaultChecked label={t('The other lines of it on this order cost the same')} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default async function PurchaseOrderPage({ params }: { params: Promise<{ id: string }> }) {
   const { user, ctx } = await requireSession();
   if (!can(user, 'ops.handoffs')) notFound();
@@ -41,7 +94,7 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
     if (e instanceof NotFoundError) notFound();
     throw e;
   }
-  const [suppliers, equipment, jobs, warehouses] = await Promise.all([listSuppliers(ctx.db, { all: true }), listEquipment(ctx.db), listJobsBeingArranged(ctx), listWarehouses(ctx.db)]);
+  const [suppliers, jobs, warehouses] = await Promise.all([listSuppliers(ctx.db, { all: true }), listJobsBeingArranged(ctx), listWarehouses(ctx.db)]);
   // A supplier that was switched off since stays a choice on the order that has it.
   const choices = suppliers.filter((s) => s.isActive || s.id === po.supplierId);
   const waiting = po.lines.filter((l) => !l.arrivedOn);
@@ -103,20 +156,7 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
                   <ActionForm action={addPurchaseLineAction.bind(null, po.id)} className="space-y-4">
                     <div>
                       <Label htmlFor="line-equipment">{t('Equipment')}</Label>
-                      <Select id="line-equipment" name="equipmentId" defaultValue="" required>
-                        <option value="">{t('Choose from the catalogue')}</option>
-                        {EQUIPMENT_CATEGORIES.filter((c) => equipment.some((e) => e.category === c)).map((c) => (
-                          <optgroup key={c} label={t(EQUIPMENT_CATEGORY_LABEL[c])}>
-                            {equipment
-                              .filter((e) => e.category === c)
-                              .map((e) => (
-                                <option key={e.id} value={e.id}>
-                                  {e.name}
-                                </option>
-                              ))}
-                          </optgroup>
-                        ))}
-                      </Select>
+                      <ModelPicker id="line-equipment" name="equipmentId" free />
                       <FieldError name="equipmentId" />
                     </div>
                     <div className="grid gap-3 sm:grid-cols-2">
@@ -138,6 +178,14 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
                         <FieldError name="orderId" />
                       </div>
                     </div>
+                    <div>
+                      <Label htmlFor="line-price" optional>
+                        {t('Price of one, without GST ($)')}
+                      </Label>
+                      <Input id="line-price" name="price" inputMode="decimal" className="max-w-40" />
+                      <p className="mt-1 text-xs text-slate-500">{t('What the supplier charges on this order. Left empty, it costs what the catalogue says.')}</p>
+                      <FieldError name="price" />
+                    </div>
                     <FormMessage />
                     <div className="flex justify-end gap-2">
                       <CancelButton />
@@ -153,7 +201,7 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
           ) : (
             <>
               {/* With several lines still to come, none is ticked beforehand: what is marked as arrived is what somebody ticked. */}
-              <Table head={[waiting.length > 1 ? <TickAll key={waiting.map((l) => l.id).join()} form={ARRIVALS} name="lineIds" label={t('Tick every line that is still to come')} /> : '', t('Equipment'), t('Arrived'), '']}>
+              <Table head={[waiting.length > 1 ? <TickAll key={waiting.map((l) => l.id).join()} form={ARRIVALS} name="lineIds" label={t('Tick every line that is still to come')} /> : '', t('Equipment'), t('Price of one'), t('Arrived'), '']}>
                 {po.lines.map((l) => (
                   <tr key={l.id}>
                     <Td className="w-8">
@@ -195,6 +243,9 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
                       </div>
                     </Td>
                     <Td className="whitespace-nowrap">
+                      <LinePrice line={l} />
+                    </Td>
+                    <Td className="whitespace-nowrap">
                       {l.arrivedOn ? (
                         <>
                           <Badge tone="green">{formatDateOnly(l.arrivedOn)}</Badge>
@@ -206,11 +257,24 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
                     </Td>
                     <Td className="text-right whitespace-nowrap">
                       {l.arrivedOn ? (
-                        l.canUndo && (
-                          <ActionButton action={undoPurchaseArrivalAction.bind(null, l.id)} variant="link" size="sm" confirm={t('Mark {quantity} × {equipment} as not arrived after all?', { quantity: l.quantity, equipment: l.equipment })}>
-                            {t('Not arrived after all')}
-                          </ActionButton>
-                        )
+                        <div className="flex items-center justify-end gap-3">
+                          <Modal trigger={t('Change the price')} title={t('What one {equipment} costs', { equipment: l.equipment })} variant="link" size="sm" description={t('For a price that came with the bill, or that was typed wrongly. The job costs what stands here.')}>
+                            <ActionForm key={l.unitPriceCents} action={updatePurchaseLineAction.bind(null, l.id)} className="space-y-4">
+                              <input type="hidden" name="quantity" value={l.quantity} />
+                              <LinePriceFields line={l} />
+                              <FormMessage />
+                              <div className="flex justify-end gap-2">
+                                <CancelButton />
+                                <SubmitButton pendingLabel={t('Saving…')}>{t('Save')}</SubmitButton>
+                              </div>
+                            </ActionForm>
+                          </Modal>
+                          {l.canUndo && (
+                            <ActionButton action={undoPurchaseArrivalAction.bind(null, l.id)} variant="link" size="sm" confirm={t('Mark {quantity} × {equipment} as not arrived after all?', { quantity: l.quantity, equipment: l.equipment })}>
+                              {t('Not arrived after all')}
+                            </ActionButton>
+                          )}
+                        </div>
                       ) : (
                         <div className="flex items-center justify-end gap-3">
                           <Modal
@@ -218,14 +282,15 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
                             title={t('Change {quantity} × {equipment}', { quantity: l.quantity, equipment: l.equipment })}
                             variant="link"
                             size="sm"
-                            description={t('For a number that was typed wrongly, or that the supplier changed. To order something else, or for another job or for stock, remove the line and add it again.')}
+                            description={t('For a number or a price that was typed wrongly, or that the supplier changed. To order something else, or for another job or for stock, remove the line and add it again.')}
                           >
-                            <ActionForm key={l.quantity} action={updatePurchaseLineAction.bind(null, l.id)} className="space-y-4">
+                            <ActionForm key={`${l.quantity} ${l.unitPriceCents}`} action={updatePurchaseLineAction.bind(null, l.id)} className="space-y-4">
                               <div>
                                 <Label htmlFor={`quantity-${l.id}`}>{t('How many')}</Label>
                                 <Input id={`quantity-${l.id}`} name="quantity" required inputMode="numeric" defaultValue={l.quantity} className="max-w-32" />
                                 <FieldError name="quantity" />
                               </div>
+                              <LinePriceFields line={l} />
                               <FormMessage />
                               <div className="flex justify-end gap-2">
                                 <CancelButton />
@@ -242,6 +307,11 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
                   </tr>
                 ))}
               </Table>
+              <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-t border-slate-100 px-5 py-2.5 text-sm">
+                <span className="font-semibold text-slate-900">{po.unpriced > 0 ? t('The goods so far, without GST') : t('The goods, without GST')}</span>
+                <span className="font-semibold text-slate-900 tabular-nums">{formatCents(po.goodsCents)}</span>
+                {po.unpriced > 0 && <span className="w-full text-xs text-amber-700">{t('{n} lines are not in it: neither this order nor the catalogue says what one costs.', { n: po.unpriced })}</span>}
+              </div>
               {waiting.length > 0 && (
                 <ActionForm id={ARRIVALS} action={markPurchaseArrivedAction.bind(null, po.id)} className="space-y-3 border-t border-slate-100 px-5 py-3">
                   <FieldError name="lineIds" />

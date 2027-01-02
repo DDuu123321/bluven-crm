@@ -1,16 +1,17 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Mail, MapPin, Phone } from 'lucide-react';
-import { NotFoundError, can, formatKw, formatKwh, getCustomerCard, getCustomerTimeline, requestsOf, type Ctx, type CustomerCard, type CustomerOrder } from '@bluven/core';
+import { NotFoundError, can, formatKw, formatKwh, getCustomerCard, getCustomerTimeline, keepsDevices, listDevices, requestsOf, type Ctx, type CustomerCard, type CustomerOrder } from '@bluven/core';
 import { getCustomerMail } from '@bluven/integrations';
 import { pageLanguage, t } from '#i18n';
 import { ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
+import { DevicesCard } from '@/components/devices';
 import { EmailList, requestLink } from '@/components/email-list';
 import { NewRequest, RequestsCard } from '@/components/requests';
 import { StandingBadge } from '@/components/status';
 import { CustomerStory } from '@/components/timeline';
 import { Badge, Card, CardBody, CardHeader, Dl, EmptyState, Input, Label, RecordHeader, Tabs } from '@/components/ui';
-import { fmtDate } from '@/lib/fmt';
+import { fmtDate, inputDate } from '@/lib/fmt';
 import { one } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
 import { addCustomerContactAction } from '../../support/actions';
@@ -37,7 +38,8 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   const tab: Tab = TABS.find((key) => key === asked) ?? 'overview';
   const base = `/customers/${customer.id}`;
   const works = can(user, 'support.work');
-  const requests = await requestsOf(ctx, { customerId: customer.id });
+  const keeps = keepsDevices(ctx);
+  const [requests, devices] = await Promise.all([requestsOf(ctx, { customerId: customer.id }), listDevices(ctx, { customerId: customer.id })]);
 
   return (
     <>
@@ -75,6 +77,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
                 </ul>
               )}
             </Card>
+            {devices.length > 0 && <DevicesCard devices={devices} canKeep={keeps} today={inputDate(new Date())} showOrder />}
             <RequestsCard requests={requests} description={t('What they got in touch about after the sale, the latest first.')} empty={works ? t('They have not got in touch yet, or nobody entered it.') : t('None that you work on or entered.')} />
           </div>
           <div className="space-y-4">

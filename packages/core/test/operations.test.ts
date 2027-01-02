@@ -455,7 +455,7 @@ describe('the record of a job', () => {
     const view = async () => (await getOperationsView(ops, orderId))!;
     const lights = async () => (await view()).tracks.map((t) => `${t.key} ${t.light}`);
     const written = () => db.activity.count({ where: { orderId, summary: 'Operations updated the job' } });
-    expect(await lights()).toEqual(['goods DONE', 'ca NOW', 'stc NOW', 'delivery NOW', 'install NOW', 'rebate LATER', 'certificate LATER', 'balance LATER']);
+    expect(await lights()).toEqual(['goods DONE', 'ca NOW', 'stc NOW', 'delivery NOW', 'install NOW', 'visits LATER', 'formalities LATER', 'rebate LATER', 'certificate LATER', 'balance LATER']);
 
     // Each line is saved from its own window, with its own fields.
     await updateOpsJob(ops, { orderId, caStatus: 'APPLIED', caReference: 'AUS-1' });
@@ -465,11 +465,11 @@ describe('the record of a job', () => {
     await updateOpsJob(ops, { orderId, installDate: parseDateOnly('2026-12-12') });
     expect((await view()).job).toMatchObject({ caStatus: 'APPLIED', caReference: 'AUS-1', stcPlatform: 'formbay', stcReference: 'FB-9', deliveryMode: 'DELIVERY', deliveryEta: parseDateOnly('2026-12-10'), installerId: joe, installDate: parseDateOnly('2026-12-12') });
     // The day of the delivery is set and still to come.
-    expect(await lights()).toEqual(['goods DONE', 'ca WAITING', 'stc DONE', 'delivery WAITING', 'install NOW', 'rebate LATER', 'certificate LATER', 'balance LATER']);
+    expect(await lights()).toEqual(['goods DONE', 'ca WAITING', 'stc DONE', 'delivery WAITING', 'install NOW', 'visits LATER', 'formalities LATER', 'rebate LATER', 'certificate LATER', 'balance LATER']);
     expect(await written()).toBe(5);
     // The timeline names the line that changed, and no other.
     await updateOpsJob(ops, { orderId, caStatus: 'APPROVED' });
-    expect((await db.activity.findFirstOrThrow({ where: { orderId, summary: 'Operations updated the job' }, orderBy: { id: 'desc' } })).body).toBe('Connection approval: Approved (AUS-1)');
+    expect((await db.activity.findFirstOrThrow({ where: { orderId, summary: 'Operations updated the job' }, orderBy: { id: 'desc' } })).body).toBe('Connection approval: Approved (AUS-1)\nApproved on: 10 Nov 2026');
 
     // A save that sends nothing, or what is on record already, changes nothing and writes nothing down.
     await updateOpsJob(ops, { orderId });
@@ -724,7 +724,7 @@ describe('what the salesperson sees once operations has the order', () => {
     expect(progress.job!.tracks).toEqual(await lights());
     expect(progress.job!.withOperations).toBe(true);
     expect((await getOperationsView(ops, orderId))!.restTracks).toEqual([]);
-    expect(progress.job!.tracks.map((tr) => `${tr.key} ${tr.light}`).join(', ')).toBe('goods DONE, ca DONE, delivery DONE, install DONE, rebate LATER, certificate LATER, balance LATER');
+    expect(progress.job!.tracks.map((tr) => `${tr.key} ${tr.light}`).join(', ')).toBe('goods DONE, ca DONE, delivery DONE, install DONE, visits LATER, formalities LATER, rebate LATER, certificate LATER, balance LATER');
     expect(JSON.stringify(progress.job!.tracks)).not.toMatch(/todo|title/);
 
     // The job is done, the rebate is dealt with and the certificate is filed.
@@ -738,7 +738,7 @@ describe('what the salesperson sees once operations has the order', () => {
     expect(after).toEqual(expect.arrayContaining(['Installation done', 'Uploaded Certificate of compliance: certificate.pdf']));
     expect((await getOrderProgress(sam, orderId)).job).toMatchObject({ certificateOnFile: true, rebate: { applies: true, appliedAt: expect.any(Date) }, balance: { askedCents: 810_000 } });
     expect((await getOrderProgress(sam, orderId)).job!.tracks).toEqual(await lights());
-    expect((await getOrderProgress(sam, orderId)).job!.tracks.map((tr) => `${tr.key} ${tr.light}`).join(', ')).toBe('goods DONE, ca DONE, delivery DONE, install DONE, rebate WAITING, certificate DONE, balance WAITING');
+    expect((await getOrderProgress(sam, orderId)).job!.tracks.map((tr) => `${tr.key} ${tr.light}`).join(', ')).toBe('goods DONE, ca DONE, delivery DONE, install DONE, visits LATER, formalities LATER, rebate WAITING, certificate DONE, balance WAITING');
     expect(after).not.toContain('Rebate applied for');
     expect(await lines(manager)).toContain('Rebate applied for');
     expect(await files(sam)).toContain('certificate.pdf');
@@ -768,7 +768,7 @@ describe('what the salesperson sees once operations has the order', () => {
     // What operations had arranged stays to read. Nobody is working on it now: no line has anything to do on it.
     const atRest = (await getOrderProgress(sam, orderId)).job!;
     expect(atRest.withOperations).toBe(false);
-    expect(atRest.tracks.map((tr) => `${tr.key} ${tr.light}`).join(', ')).toBe('goods LATER, ca LATER, delivery LATER, install LATER, rebate LATER, certificate LATER, balance LATER');
+    expect(atRest.tracks.map((tr) => `${tr.key} ${tr.light}`).join(', ')).toBe('goods LATER, ca LATER, delivery LATER, install LATER, visits LATER, formalities LATER, rebate LATER, certificate LATER, balance LATER');
     expect((await getOperationsView(as(w.manager, w.clock), orderId))!).toMatchObject({ tracks: [] });
     expect((await getOperationsView(as(w.manager, w.clock), orderId))!.restTracks.filter((tr) => tr.key !== 'stc').map(({ key, light }) => ({ key, light }))).toEqual(atRest.tracks);
   });

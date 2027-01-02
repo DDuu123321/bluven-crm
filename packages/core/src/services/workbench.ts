@@ -36,11 +36,15 @@ import { listInvoicesToMake, listUndeliveredInvoices } from './invoices';
 import { orderNews } from './news';
 import { getOperationsSettings, type NoticeView } from './notices';
 import { OPS_JOB_WITH_INSTALLER, jobTodo, jobWaits, type JobNotice } from './operations';
-import { CERTIFICATE_DOC_TYPE, CURRENT_DOCUMENT } from './reference';
+import { rebateShiftsOf } from './rebate-period';
+import { CERTIFICATE_DOC_TYPE, CURRENT_DOCUMENT, NEXT_SELECT, STATUS_SELECT } from './reference';
 import { requestsOfSide, type RequestSide } from './requests';
 import { getSettings } from './settings';
-import { NEXT_SELECT, STATUS_SELECT, arrangingOf, plansOf, statusesOf } from './status';
+import { arrangingOf, plansOf, statusesOf } from './status';
 import { goodsAwaited, jobSupplies } from './supply';
+import { formalitiesOfJobs } from './formalities';
+import { variationsOfJobs } from './variations';
+import { visitsOfJobs } from './visits';
 
 function user(ctx: Ctx): UserActor {
   if (ctx.actor.kind !== 'user') throw new ForbiddenError();
@@ -84,7 +88,7 @@ const rowOf = (o: RowSource, status: OrderStatus, more: Pick<WorkRow, 'actions' 
 /** What customers asked after the sale, as far as it waits for one side or is followed by it. */
 async function requestsFor(ctx: Ctx, side: RequestSide): Promise<RequestLists> {
   const { todo, waiting } = await requestsOfSide(ctx, side);
-  const row = (r: (typeof todo)[number]) => ({ id: r.id, requestNo: r.requestNo, subject: r.subject, who: r.who, orderNo: r.orderNo, line: r.line, state: r.state, assignee: r.assignee });
+  const row = (r: (typeof todo)[number]) => ({ id: r.id, requestNo: r.requestNo, subject: r.subject, who: r.who, orderNo: r.orderNo, line: r.line, state: r.state, assignee: r.assignee, visit: r.visit });
   return { todo: todo.map(row), waiting: waiting.map(row) };
 }
 
@@ -103,7 +107,8 @@ const OPS_SELECT = {
 
 /**
  * A closed job that may still have something open on it: the certificate is not on file, the
- * rebate has not come in, or the approval, the platform or the electrician was never recorded.
+ * rebate has not come in, somebody is still to go back, something is not settled outside, or the
+ * approval, the platform or the electrician was never recorded.
  * Wider than the rule itself, which is applied to what this finds.
  */
 const CLOSED_WITH_LOOSE_ENDS = {
@@ -113,6 +118,8 @@ const CLOSED_WITH_LOOSE_ENDS = {
   OR: [
     { documents: { none: { type: { key: CERTIFICATE_DOC_TYPE }, ...CURRENT_DOCUMENT } } },
     { AND: [{ OR: [{ hasRebate: null }, { hasRebate: true }] }, { opsJob: { is: { rebateReceivedAt: null } } }] },
+    { visits: { some: { kind: 'RETURN', state: 'BOOKED' } } },
+    { formalities: { some: { state: { in: ['TODO', 'APPLIED'] } } } },
     { opsJob: { is: { OR: [{ caStatus: { notIn: ['APPROVED', 'NOT_REQUIRED'] } }, { stcPlatform: null }, { stcPlatform: { notIn: [...STC_PLATFORMS] } }, { installerId: null }] } } },
   ],
 } satisfies Prisma.OrderWhereInput;
@@ -134,7 +141,7 @@ export async function opsWorkbench(ctx: Ctx): Promise<Workbench> {
   const ids = orders.map((o) => o.id);
   const jobs = orders.filter((o) => isWithOperations(o.stage) && o.opsJob).map((o) => o.id);
   const arranging = arrangingOf(orders);
-  const [supplies, awaited] = await Promise.all([jobSupplies(ctx.db, arranging), goodsAwaited(ctx.db, arranging)]);
+  const [supplies, awaited, shifts, visits] = await Promise.all([jobSupplies(ctx.db, arranging), goodsAwaited(ctx.db, arranging), rebateShiftsOf(ctx.db, arranging), visitsOfJobs(ctx.db, jobs)]);
   const [statuses, settings, news, requests, notices, certificates] = await Promise.all([
     statusesOf(ctx.db, orders, now, supplies, awaited),
     getOperationsSettings(ctx.db),
@@ -144,6 +151,8 @@ export async function opsWorkbench(ctx: Ctx): Promise<Workbench> {
     ctx.db.customerNotice.findMany({ where: { orderId: { in: jobs } }, select: { orderId: true, kind: true, status: true, payload: true, createdAt: true, sentAt: true }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] }),
     ctx.db.document.findMany({ where: { orderId: { in: jobs }, type: { key: CERTIFICATE_DOC_TYPE }, ...CURRENT_DOCUMENT }, select: { orderId: true }, distinct: ['orderId'] }),
   ]);
+  const formalities = await formalitiesOfJobs(ctx.db, jobs, settings);
+  const variations = await variationsOfJobs(ctx.db, jobs, settings);
   const noticesOf = new Map<string, JobNotice[]>();
   for (const n of notices) {
     const list = noticesOf.get(n.orderId) ?? [];
@@ -165,7 +174,7 @@ export async function opsWorkbench(ctx: Ctx): Promise<Workbench> {
     // Back with sales: theirs to sort out. A letter from the customer is still read.
     if (o.stage === 'RETURNED' || !o.opsJob) return rowOf(o, status, { actions: letter, waitingFor: [], heardFrom, next: null, since: o.returnedAt ?? o.lastStaffActivityAt });
     const todo = jobTodo(
-      { order: { stage: o.stage, sideState: o.sideState, jobDoneAt: o.jobDoneAt, hasRebate: o.hasRebate }, job: o.opsJob, supply: supplies.get(o.id)?.supply ?? null, notices: noticesOf.get(o.id) ?? [], certificateOnFile: withCertificate.has(o.id), awaited: awaited.get(o.id) ?? null },
+      { order: { stage: o.stage, sideState: o.sideState, jobDoneAt: o.jobDoneAt, hasRebate: o.hasRebate }, job: o.opsJob, supply: supplies.get(o.id)?.supply ?? null, notices: noticesOf.get(o.id) ?? [], certificateOnFile: withCertificate.has(o.id), awaited: awaited.get(o.id) ?? null, rebateShift: shifts.get(o.id), visits: visits.get(o.id), formalities: formalities.get(o.id), variations: variations.get(o.id) },
       settings,
       now,
     );

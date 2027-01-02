@@ -2,9 +2,9 @@
 // idle reminders, holds that end, task reminders, the day's follow-ups, the reminders after an installation and
 // before a supplier is to be paid, stock kept for the jobs that wait for it, notification emails, the e-mails to
 // customers and Pylon events.
-import { AI_KEY_VARIABLE, AI_PROVIDER_LABEL, getConfig, hostOf, missingOfPair, purgeExpiredSessions, purgePasswordLinks, runDocumentRetention, runFollowUpReminders, runHoldExpiry, runIdleRules, runOperationsReminders, runPurchasingReminders, runTaskReminders, serveWaitingJobs, systemCtx } from '@bluven/core';
+import { AI_KEY_VARIABLE, AI_PROVIDER_LABEL, getConfig, hostOf, libraryState, listsAreDue, missingOfPair, purgeExpiredSessions, purgePasswordLinks, registerOlderJobs, runDocumentRetention, runFollowUpReminders, runHoldExpiry, runIdleRules, runOperationsReminders, runPurchasingReminders, runTaskReminders, serveWaitingJobs, systemCtx } from '@bluven/core';
 import { getDb } from '@bluven/db';
-import { PylonClient, assistantModel, createPacer, mailApiFactory, pollPylonEvents, processPylonEvents, pullBluvenLeads, purgePylonEvents, readUnreadProjects, reconcilePylonEvents, runAssistantWork, sendCustomerNotices, setAsideCustomerNotices, syncAllMailboxes, takeInDesignEquipment, zohoSettings } from '@bluven/integrations';
+import { PylonClient, assistantModel, createPacer, mailApiFactory, pollPylonEvents, processPylonEvents, pullBluvenLeads, purgePylonEvents, readApprovedLists, readUnreadProjects, reconcilePylonEvents, runAssistantWork, sendCustomerNotices, setAsideCustomerNotices, syncAllMailboxes, takeInDesignEquipment, takeInPricedComponents, zohoSettings } from '@bluven/integrations';
 import { describeMailSetup, sendDailySummaries, sendNotificationEmails } from './mailer';
 import { startScheduler, type Job } from './scheduler';
 
@@ -92,6 +92,26 @@ const jobs: Job[] = [
     },
   },
   {
+    // What jobs put in that were done before there was a register of installed equipment.
+    name: 'installed-equipment',
+    everyMs: 10 * MINUTE,
+    run: async () => some([[await registerOlderJobs(systemCtx(db, 'Background process')), 'earlier jobs written into the register of installed equipment']]),
+  },
+  {
+    // Every panel, inverter and battery on the official lists of approved products, for the catalogue. Read once a day.
+    name: 'approved-products',
+    everyMs: 10 * MINUTE,
+    run: async () => {
+      if (!listsAreDue(await libraryState(db), new Date())) return undefined;
+      try {
+        const r = await readApprovedLists(systemCtx(db, 'Approved products'));
+        return some([[r.added, 'models added to the catalogue'], [r.recognised, 'entries of the catalogue recognised'], [r.ended, 'models no longer approved']]);
+      } catch (e) {
+        return `the official lists could not be read: ${e instanceof Error ? e.message : 'unknown error'}`;
+      }
+    },
+  },
+  {
     // The day before a supplier is to be paid, operations is reminded.
     name: 'purchasing-reminders',
     everyMs: 10 * MINUTE,
@@ -136,6 +156,16 @@ if (pylon) {
         const { read } = await readUnreadProjects(ctx, pylon);
         const { added, recognised } = await takeInDesignEquipment(ctx, pylon);
         return some([[read, 'Pylon projects read in full'], [added.length, 'items added to the catalogue from Pylon'], [recognised.length, 'items of the catalogue recognised in Pylon']]);
+      },
+    },
+    {
+      // What the company has given a price in Pylon is what it works with.
+      name: 'pylon-prices',
+      everyMs: 24 * HOUR,
+      run: async () => {
+        const r = await takeInPricedComponents(systemCtx(db, 'Pylon'), pylon);
+        const done = some([[r.added, 'models with a price in Pylon added to the catalogue'], [r.recognised, 'items of the catalogue recognised in Pylon'], [r.prices, 'purchase prices taken from Pylon']]);
+        return [done, r.error ? `the prices in Pylon could not be read: ${r.error}` : ''].filter(Boolean).join('; ') || undefined;
       },
     },
     {

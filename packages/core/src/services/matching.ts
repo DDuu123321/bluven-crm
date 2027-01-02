@@ -6,6 +6,7 @@ import type { Db } from '@bluven/db';
 import { inTx, systemCtx, type Ctx } from '../context';
 import { entryFor } from '../domain';
 import { audit } from './audit';
+import { catalogueFor } from './catalogue';
 import { lockJobs, noteOnJobs, times } from './joblist';
 import { itemsWaitedFor, keepStockForJobs } from './stockkeep';
 import { supplyStates } from './supply';
@@ -25,7 +26,7 @@ export async function matchWaitingLines(ctx: Ctx): Promise<{ matched: number; ke
   try {
     const waiting = await ctx.db.jobEquipment.findMany({ where: WAITING, select: { id: true, orderId: true, text: true }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 1000 });
     if (waiting.length === 0) return nothing;
-    const catalogue = await ctx.db.equipment.findMany({ where: { isActive: true }, select: { id: true, name: true, model: true, isActive: true } });
+    const catalogue = await catalogueFor(ctx.db, waiting.map((line) => line.text));
     const found = waiting.flatMap((line) => {
       const entry = entryFor(line.text, catalogue);
       return entry ? [{ ...line, entry }] : [];

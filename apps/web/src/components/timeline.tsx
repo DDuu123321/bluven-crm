@@ -31,6 +31,10 @@ const TYPE_STYLE: Record<string, { label: string; dot: string }> = {
 
 /** Entries whose text is somebody's own words. They are shown as written, in whichever language that was. */
 const WRITTEN_BY_PEOPLE = new Set(['NOTE', 'CALL', 'MEETING', 'MESSAGE', 'EMAIL_IN', 'EMAIL_OUT', 'FOLLOW_UP', 'REQUEST']);
+/** What the CRM writes down about a visit stands among what was said about a request. */
+const byPeople = (e: StoryEntry): boolean => WRITTEN_BY_PEOPLE.has(e.type) && !(e.payload as { visit?: string } | null)?.visit;
+/** The number a customer left with what they wrote on their page. */
+const reachedAt = (e: StoryEntry): string => (e.type === 'REQUEST' && (e.payload as { phone?: string } | null)?.phone) || '';
 
 /** An entry, with the number of its order where the page is about more than one. */
 export type StoryEntry = TimelineEntry & { order?: { orderNo: string } | null };
@@ -69,12 +73,12 @@ function Asked({ lead }: { lead: Partial<LeadInput> }) {
 }
 
 const leadOf = (e: StoryEntry): Partial<LeadInput> | null => (e.type === 'LEAD' ? ((e.payload as { lead?: Partial<LeadInput> } | null)?.lead ?? null) : null);
-const wordsOf = (e: StoryEntry): string => (e.body ? (WRITTEN_BY_PEOPLE.has(e.type) ? letter(e.body) : retell(e.body)) : '');
+const wordsOf = (e: StoryEntry): string => [e.body && (byPeople(e) ? letter(e.body) : retell(e.body)), reachedAt(e) && t('They can be reached at {phone}.', { phone: reachedAt(e) })].filter(Boolean).join('\n');
 
 /** The first words of an entry on one line, as in a mailbox. The lines the CRM wrote are set apart; what somebody wrote runs on. */
 function firstWords(e: StoryEntry, words: string): string {
   const lines = words.slice(0, 200).split('\n').map((line) => line.replace(/\s+/g, ' ').trim()).filter(Boolean);
-  if (WRITTEN_BY_PEOPLE.has(e.type)) return lines.join(' ');
+  if (byPeople(e)) return lines.join(' ');
   return lines.reduce((said, line) => (said ? said + (/[.!?:,;。！？：，；]$/.test(said) ? sentenceGap() : t('; ')) + line : line), '');
 }
 

@@ -31,7 +31,7 @@ beforeEach(async () => {
 describe('what belongs to an order and is kept elsewhere', () => {
   it('is nothing for a lead, and the salesperson has the one page of it', async () => {
     const { orderId } = await orderAt(w, 'OPENED');
-    expect(await related(w.sam, orderId)).toEqual({ purchaseOrders: [], requests: [], customer: { id: expect.any(String), otherOrders: 0 }, pages: ['SALES'] });
+    expect(await related(w.sam, orderId)).toEqual({ purchaseOrders: [], requests: [], devices: 0, customer: { id: expect.any(String), otherOrders: 0 }, pages: ['SALES'] });
     // Nobody else has the order yet.
     for (const who of [w.alex, w.ops, w.fin, sue]) await expect(related(who, orderId)).rejects.toMatchObject({ code: 'not_found' });
   });

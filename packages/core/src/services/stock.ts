@@ -4,16 +4,18 @@
 // on their own lines (purchasing.ts), goods brought over from one warehouse to another in
 // transfers.ts; how much is on the shelf, held and free is worked out from all of it (supply.ts).
 // Operations' side only.
-import type { DbOrTx } from '@bluven/db';
+import type { DbOrTx, Prisma, Tx } from '@bluven/db';
 import { actorId, inTx, nowOf, type Ctx, type UserActor } from '../context';
 import { getConfig } from '../config';
 import { AU_STATES, STOCK_REASON_LABEL, can, deliveryState, formatDateOnly, fullName, keptWithin, stockKey, supplyDetail, supplyState, todayDateOnly, usedAtJobDone, type EquipmentCategory, type StockReason } from '../domain';
 import { ConflictError, FieldErrors, ForbiddenError, NotFoundError, ValidationError } from '../errors';
 import { newId } from '../ids';
 import { audit } from './audit';
+import { equipmentBrands, findEquipment, type BrandCount, type EquipmentFound } from './catalogue';
 import { lockItems, lockJobs, noteOnJobs, times } from './joblist';
 import { matchWaitingLines } from './matching';
 import { lockForOperations } from './operations';
+import type { OrderState } from './orders';
 import { giveBackKeptStock, jobsKeptFor, keepStockForJobs } from './stockkeep';
 import { countedSince, jobLines, jobSupplies, loadStockBalances, supplyOfJob, supplyStates } from './supply';
 import { transferRows, type TransferRow } from './transfers';
@@ -34,12 +36,21 @@ export interface WarehouseRow {
   name: string;
   /** The states whose jobs the CRM keeps this warehouse's stock for by itself, such as "NSW". None: jobs anywhere. */
   states: string[];
+  /** Where it is, for an electrician who picks goods up there. Empty: not on record. */
+  address: string;
   isActive: boolean;
 }
 
 /** The warehouses, by name. Without `all`, only those goods can come in at or be taken from today. */
 export async function listWarehouses(db: DbOrTx, opts: { all?: boolean } = {}): Promise<WarehouseRow[]> {
-  return db.warehouse.findMany({ where: opts.all ? {} : { isActive: true }, orderBy: [{ name: 'asc' }, { id: 'asc' }], select: { id: true, name: true, states: true, isActive: true } });
+  return db.warehouse.findMany({ where: opts.all ? {} : { isActive: true }, orderBy: [{ name: 'asc' }, { id: 'asc' }], select: { id: true, name: true, states: true, address: true, isActive: true } });
+}
+
+/** Where a warehouse is, on one line, as it is shown to an electrician. */
+function cleanWarehouseAddress(value: string | undefined): string {
+  const address = tidy(value ?? '');
+  if (address.length > 200) throw new ValidationError('Please correct the highlighted fields.', { address: 'Use at most 200 characters.' });
+  return address;
 }
 
 /** The states a warehouse serves, as the form has them, in the usual order. None: jobs anywhere. */
@@ -68,22 +79,23 @@ function sameNameError(err: unknown): never {
   throw err;
 }
 
-export async function createWarehouse(ctx: Ctx, input: { name: string; states?: readonly string[] }): Promise<{ id: string; name: string }> {
+export async function createWarehouse(ctx: Ctx, input: { name: string; states?: readonly string[]; address?: string }): Promise<{ id: string; name: string }> {
   requireOps(ctx);
   const name = await cleanWarehouseName(ctx.db, input.name, null);
   const states = cleanWarehouseStates(input.states);
+  const address = cleanWarehouseAddress(input.address);
   const id = newId('whs');
-  await ctx.db.warehouse.create({ data: { id, name, states, createdAt: nowOf(ctx), createdById: actorId(ctx) } }).catch(sameNameError);
-  await audit(ctx.db, ctx, { action: 'warehouse.create', entityType: 'Warehouse', entityId: id, summary: `Added the warehouse ${name}`, after: { name, states } });
+  await ctx.db.warehouse.create({ data: { id, name, states, address, createdAt: nowOf(ctx), createdById: actorId(ctx) } }).catch(sameNameError);
+  await audit(ctx.db, ctx, { action: 'warehouse.create', entityType: 'Warehouse', entityId: id, summary: `Added the warehouse ${name}`, after: { name, states, address } });
   return { id, name };
 }
 
 /**
- * Renames a warehouse, says which states' jobs it serves, or switches it off or on. One is
- * switched off only once nothing is on its shelves or on its way there. `states` left out: as they
- * are. A warehouse that serves more jobs than before has its free stock kept for those that wait.
+ * Renames a warehouse, says where it is and which states' jobs it serves, or switches it off or on.
+ * One is switched off only once nothing is on its shelves or on its way there. `states` or `address`
+ * left out: as they are. A warehouse that serves more jobs than before has its free stock kept for those that wait.
  */
-export async function updateWarehouse(ctx: Ctx, input: { warehouseId: string; name: string; states?: readonly string[]; isActive: boolean }): Promise<void> {
+export async function updateWarehouse(ctx: Ctx, input: { warehouseId: string; name: string; states?: readonly string[]; address?: string; isActive: boolean }): Promise<void> {
   requireOps(ctx);
   const serves = await inTx(ctx.db, async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "Warehouse" WHERE "id" = ${input.warehouseId} FOR UPDATE`;
@@ -91,8 +103,9 @@ export async function updateWarehouse(ctx: Ctx, input: { warehouseId: string; na
     if (!current) throw new NotFoundError('Warehouse not found.');
     const name = await cleanWarehouseName(tx, input.name, current.id);
     const states = input.states === undefined ? current.states : cleanWarehouseStates(input.states);
+    const address = input.address === undefined ? current.address : cleanWarehouseAddress(input.address);
     const sameStates = states.join() === current.states.join();
-    if (name === current.name && sameStates && input.isActive === current.isActive) return false;
+    if (name === current.name && sameStates && address === current.address && input.isActive === current.isActive) return false;
     // What open jobs take from here is held here, so a warehouse with nothing on its shelves has nothing to give either.
     // Finished jobs keep its name on their lists.
     if (!input.isActive && current.isActive) {
@@ -100,14 +113,14 @@ export async function updateWarehouse(ctx: Ctx, input: { warehouseId: string; na
       if ([...balances.values()].some((b) => b.onShelf !== 0 || b.held !== 0)) throw new ConflictError('Goods are on record at this warehouse. Count them out, or wait until they are gone, before switching it off.');
       if ((await tx.stockTransfer.count({ where: { toWarehouseId: current.id, arrivedOn: null } })) > 0) throw new ConflictError('Goods are on their way to this warehouse. Mark them as arrived, or take the transfer back, before switching it off.');
     }
-    await tx.warehouse.update({ where: { id: current.id }, data: { name, states, isActive: input.isActive } }).catch(sameNameError);
+    await tx.warehouse.update({ where: { id: current.id }, data: { name, states, address, isActive: input.isActive } }).catch(sameNameError);
     await audit(tx, ctx, {
       action: 'warehouse.update',
       entityType: 'Warehouse',
       entityId: current.id,
       summary: `Updated the warehouse ${name}${input.isActive === current.isActive ? '' : input.isActive ? ': switched on again' : ': switched off'}`,
-      before: { name: current.name, states: current.states, isActive: current.isActive },
-      after: { name, states, isActive: input.isActive },
+      before: { name: current.name, states: current.states, address: current.address, isActive: current.isActive },
+      after: { name, states, address, isActive: input.isActive },
     });
     return input.isActive && (!sameStates || !current.isActive);
   });
@@ -123,15 +136,31 @@ async function loadStockBalancesAt(db: DbOrTx, warehouseId: string) {
 // How the stock stands
 // ---------------------------------------------------------------------------
 
-export interface StockRow {
+/** A model as the lists of stock show it. */
+const MODEL_OF_STOCK = { id: true, name: true, category: true, isActive: true, brand: true, maker: true, series: true, model: true, watts: true, usableWh: true, nominalWh: true } as const satisfies Prisma.EquipmentSelect;
+type ModelOfStock = Prisma.EquipmentGetPayload<{ select: typeof MODEL_OF_STOCK }>;
+
+export interface StockRow extends Omit<ModelOfStock, 'id' | 'name' | 'category'> {
   equipmentId: string;
   equipment: string;
   category: EquipmentCategory;
-  isActive: boolean;
+  /** The company works with it. The others are on the list of all the models there are. */
+  inUse: boolean;
   onShelf: number;
   held: number;
   free: number;
 }
+
+const stockRow = ({ id, name, category, ...model }: ModelOfStock, b: { onShelf: number; held: number; free: number } | undefined): StockRow => ({
+  ...model,
+  equipmentId: id,
+  equipment: name,
+  category: category as EquipmentCategory,
+  onShelf: b?.onShelf ?? 0,
+  held: b?.held ?? 0,
+  free: b?.free ?? 0,
+  inUse: true,
+});
 
 export interface WarehouseStock {
   warehouse: WarehouseRow;
@@ -139,32 +168,89 @@ export interface WarehouseStock {
 }
 
 const CATEGORY_PLACE: Record<string, number> = { PANEL: 0, INVERTER: 1, BATTERY: 2, OTHER: 3 };
+const byModel = (a: StockRow, b: StockRow): number => (CATEGORY_PLACE[a.category] ?? 9) - (CATEGORY_PLACE[b.category] ?? 9) || a.equipment.localeCompare(b.equipment);
+const onRecord = (b: { onShelf: number; held: number }): boolean => b.onShelf !== 0 || b.held !== 0;
+
+const modelsById = async (db: DbOrTx, ids: readonly string[]): Promise<Map<string, ModelOfStock>> => new Map((await db.equipment.findMany({ where: { id: { in: [...ids] } }, select: MODEL_OF_STOCK })).map((m) => [m.id, m]));
 
 /** Every warehouse with what is on record there, item by item. */
 export async function listStock(ctx: Ctx): Promise<WarehouseStock[]> {
   requireOps(ctx);
   const warehouses = await listWarehouses(ctx.db, { all: true });
-  const balances = await loadStockBalances(ctx.db);
-  const items = await ctx.db.equipment.findMany({ select: { id: true, name: true, category: true, isActive: true } });
-  const itemOf = new Map(items.map((i) => [i.id, i]));
+  const balances = [...(await loadStockBalances(ctx.db)).values()].filter(onRecord);
+  const models = await modelsById(ctx.db, [...new Set(balances.map((b) => b.equipmentId))]);
   return warehouses
-    .map((warehouse) => ({
-      warehouse,
-      items: [...balances.values()]
-        .filter((b) => b.warehouseId === warehouse.id && (b.onShelf !== 0 || b.held !== 0))
-        .map((b) => {
-          const item = itemOf.get(b.equipmentId)!;
-          return { equipmentId: b.equipmentId, equipment: item.name, category: item.category as EquipmentCategory, isActive: item.isActive, onShelf: b.onShelf, held: b.held, free: b.free };
-        })
-        .sort((a, b) => (CATEGORY_PLACE[a.category] ?? 9) - (CATEGORY_PLACE[b.category] ?? 9) || a.equipment.localeCompare(b.equipment)),
-    }))
+    .map((warehouse) => ({ warehouse, items: balances.filter((b) => b.warehouseId === warehouse.id).map((b) => stockRow(models.get(b.equipmentId)!, b)).sort(byModel) }))
     .filter((w) => w.warehouse.isActive || w.items.length > 0);
+}
+
+/** What a list of stock is narrowed down to. */
+export interface StockQuery {
+  q?: string;
+  category?: string;
+  brand?: string;
+  /** Only what is on record: on a shelf, or held for a job. */
+  inStock?: boolean;
+  page?: number;
+}
+
+/** A page of models, and what the filters above it offer. */
+export interface ModelPage<Row> extends Omit<EquipmentFound, 'ids' | 'ours'> {
+  items: Row[];
+  brands: BrandCount[];
+}
+
+async function modelPage<Row extends StockRow>(ctx: Ctx, query: StockQuery, there: string[], rowOf: (model: ModelOfStock) => Row): Promise<ModelPage<Row>> {
+  const asked = { q: query.q, category: query.category, first: there, ...(query.inStock ? { ids: there } : {}) };
+  const { ids, ours, ...found } = await findEquipment(ctx, { ...asked, brand: query.brand, page: query.page });
+  const [models, brands] = [await modelsById(ctx.db, ids), await equipmentBrands(ctx, asked)];
+  return { ...found, brands, items: ids.flatMap((id) => (models.has(id) ? [{ ...rowOf(models.get(id)!), inUse: ours.has(id) }] : [])) };
+}
+
+export interface StockOverview {
+  /** The warehouses in use and those with something on record, with how much is there. */
+  warehouses: (WarehouseRow & { models: number; onShelf: number; held: number; free: number })[];
+  /** A page of all the models there are, those on record somewhere first, with what is where. */
+  stock: ModelPage<StockRow & { at: { warehouseId: string; onShelf: number; held: number; free: number }[] }>;
+}
+
+/** All the models there are, and how many of each are in which warehouse. */
+export async function getStockOverview(ctx: Ctx, query: StockQuery = {}): Promise<StockOverview> {
+  requireOps(ctx);
+  const balances = [...(await loadStockBalances(ctx.db)).values()].filter(onRecord);
+  const sum = (of: typeof balances) => of.reduce((n, b) => ({ onShelf: n.onShelf + b.onShelf, held: n.held + b.held, free: n.free + b.free }), { onShelf: 0, held: 0, free: 0 });
+  const warehouses = (await listWarehouses(ctx.db, { all: true })).map((w) => {
+    const here = balances.filter((b) => b.warehouseId === w.id);
+    return { ...w, models: here.length, ...sum(here) };
+  });
+  const stock = await modelPage(ctx, query, [...new Set(balances.map((b) => b.equipmentId))], (model) => {
+    const of = balances.filter((b) => b.equipmentId === model.id);
+    return { ...stockRow(model, sum(of)), at: of.map(({ warehouseId, onShelf, held, free }) => ({ warehouseId, onShelf, held, free })) };
+  });
+  return { warehouses: warehouses.filter((w) => w.isActive || w.models > 0), stock };
+}
+
+export interface HeldHere {
+  equipmentId: string;
+  equipment: string;
+  orderId: string;
+  orderNo: string;
+  customerName: string;
+  quantity: number;
 }
 
 export interface WarehouseView {
   warehouse: WarehouseRow;
-  /** Every item in the catalogue that is on record here or can be counted. */
-  items: (StockRow & { heldBy: { orderId: string; orderNo: string; customerName: string; quantity: number }[] })[];
+  /** A page of the models there are: what is on record here first, then what the company works with, then the others. Of a warehouse that is switched off, only what is on record. */
+  stock: ModelPage<StockRow>;
+  /** What is free here, for bringing it to another warehouse. */
+  spare: { equipmentId: string; equipment: string; free: number }[];
+  /** What is on record here, all of it. */
+  totals: { models: number; onShelf: number; held: number; free: number };
+  /** What of it is held for which job. */
+  held: HeldHere[];
+  /** It has been counted before. */
+  counted: boolean;
   /** Counts and goods gone out, latest first. */
   movements: { id: string; reason: StockReason; label: string; equipment: string; quantity: number; counted: number | null; orderNo: string | null; orderId: string | null; note: string; at: Date; by: string | null }[];
   /** Goods brought over from here or to here: those on their way first, then the latest. */
@@ -173,34 +259,24 @@ export interface WarehouseView {
   arrivals: { purchaseOrderId: string; poNumber: string; equipment: string; quantity: number; orderNo: string | null; arrivedOn: Date }[];
 }
 
-export async function getWarehouse(ctx: Ctx, warehouseId: string): Promise<WarehouseView> {
+export async function getWarehouse(ctx: Ctx, warehouseId: string, query: StockQuery = {}): Promise<WarehouseView> {
   requireOps(ctx);
-  const warehouse = await ctx.db.warehouse.findUnique({ where: { id: warehouseId }, select: { id: true, name: true, states: true, isActive: true } });
+  const warehouse = await ctx.db.warehouse.findUnique({ where: { id: warehouseId }, select: { id: true, name: true, states: true, address: true, isActive: true } });
   if (!warehouse) throw new NotFoundError('Warehouse not found.');
-  const balances = await loadStockBalances(ctx.db, { warehouseId });
-  const items = await ctx.db.equipment.findMany({ select: { id: true, name: true, category: true, isActive: true } });
-  const orderIds = [...new Set([...balances.values()].flatMap((b) => [...b.heldBy.keys()]))];
+  const balances = [...(await loadStockBalances(ctx.db, { warehouseId })).values()].filter((b) => onRecord(b) || [...b.heldBy.values()].some((n) => n !== 0));
+  const balanceOf = new Map(balances.map((b) => [b.equipmentId, b]));
+  const models = await modelsById(ctx.db, [...balanceOf.keys()]);
+  const here = balances.map((b) => stockRow(models.get(b.equipmentId)!, b)).sort(byModel);
+  const orderIds = [...new Set(balances.flatMap((b) => [...b.heldBy.keys()]))];
   const orders = orderIds.length === 0 ? [] : await ctx.db.order.findMany({ where: { id: { in: orderIds } }, select: { id: true, orderNo: true, customer: { select: { firstName: true, lastName: true } } } });
   const orderOf = new Map(orders.map((o) => [o.id, o]));
-  const rows = items
-    .filter((i) => i.isActive || balances.has(stockKey(i.id, warehouseId)))
-    .map((i) => {
-      const b = balances.get(stockKey(i.id, warehouseId));
-      return {
-        equipmentId: i.id,
-        equipment: i.name,
-        category: i.category as EquipmentCategory,
-        isActive: i.isActive,
-        onShelf: b?.onShelf ?? 0,
-        held: b?.held ?? 0,
-        free: b?.free ?? 0,
-        heldBy: [...(b?.heldBy ?? new Map<string, number>())]
-          .filter(([, quantity]) => quantity !== 0)
-          .map(([orderId, quantity]) => ({ orderId, orderNo: orderOf.get(orderId)?.orderNo ?? '', customerName: orderOf.get(orderId) ? fullName(orderOf.get(orderId)!.customer) : '', quantity }))
-          .sort((a, b) => a.orderNo.localeCompare(b.orderNo)),
-      };
-    })
-    .sort((a, b) => (CATEGORY_PLACE[a.category] ?? 9) - (CATEGORY_PLACE[b.category] ?? 9) || a.equipment.localeCompare(b.equipment));
+  const held = here.flatMap((i) =>
+    [...balanceOf.get(i.equipmentId)!.heldBy]
+      .filter(([, quantity]) => quantity !== 0)
+      .map(([orderId, quantity]) => ({ equipmentId: i.equipmentId, equipment: i.equipment, orderId, orderNo: orderOf.get(orderId)?.orderNo ?? '', customerName: orderOf.get(orderId) ? fullName(orderOf.get(orderId)!.customer) : '', quantity }))
+      .sort((a, b) => a.orderNo.localeCompare(b.orderNo)),
+  );
+  const stock = await modelPage(ctx, { ...query, inStock: query.inStock || !warehouse.isActive }, [...balanceOf.keys()], (model) => stockRow(model, balanceOf.get(model.id)));
   const moves = await ctx.db.stockMovement.findMany({
     where: { warehouseId },
     select: { id: true, reason: true, quantity: true, counted: true, note: true, createdAt: true, createdById: true, orderId: true, equipment: { select: { name: true } }, order: { select: { orderNo: true } } },
@@ -217,7 +293,11 @@ export async function getWarehouse(ctx: Ctx, warehouseId: string): Promise<Wareh
   });
   return {
     warehouse,
-    items: rows,
+    stock,
+    spare: warehouse.isActive ? here.filter((i) => i.isActive && i.free > 0).map(({ equipmentId, equipment, free }) => ({ equipmentId, equipment, free })) : [],
+    totals: here.reduce((n, i) => ({ models: n.models + 1, onShelf: n.onShelf + i.onShelf, held: n.held + i.held, free: n.free + i.free }), { models: 0, onShelf: 0, held: 0, free: 0 }),
+    held,
+    counted: (await ctx.db.stockMovement.count({ where: { warehouseId, reason: 'COUNT' } })) > 0,
     movements: moves.map((m) => ({
       id: m.id,
       reason: m.reason as StockReason,
@@ -400,45 +480,55 @@ export async function recordHeldGoodsOut(ctx: Ctx, input: HeldGoodsOutInput): Pr
  * everything the job needs is here: goods that are still to come cannot have been delivered. What
  * a supplier brings straight to the customer is marked as arrived on its purchase order, and needs
  * no step of its own. What is held beyond what the job needs stays at the warehouse, and is free
- * once the job is done. A job from before the list was kept here only gets the day.
+ * once the job is done. A job from before the list was kept here only gets the day. `pickedUp`: the
+ * electrician fetched them, which takes them off the shelves the same way.
  */
-export async function markDelivered(ctx: Ctx, input: { orderId: string; deliveredOn: Date | null }): Promise<void> {
-  const actor = requireOps(ctx);
+export async function markDelivered(ctx: Ctx, input: { orderId: string; deliveredOn: Date | null; pickedUp?: boolean }): Promise<void> {
+  requireOps(ctx);
   const today = todayDateOnly(nowOf(ctx), getConfig().timeZone);
-  const { deliveredOn } = input;
-  if (!deliveredOn) throw new ValidationError('Please correct the highlighted fields.', { deliveredOn: 'Enter the day it was delivered.' });
+  const { deliveredOn, pickedUp = false } = input;
+  if (!deliveredOn) throw new ValidationError('Please correct the highlighted fields.', { deliveredOn: pickedUp ? 'Enter the day it was picked up.' : 'Enter the day it was delivered.' });
   if (deliveredOn.getTime() > today.getTime()) throw new ValidationError('Please correct the highlighted fields.', { deliveredOn: 'This day is still to come.' });
-  await inTx(ctx.db, async (tx) => {
-    const order = await lockForOperations(tx, input.orderId, ['IN_PROGRESS']);
-    const job = await tx.opsJob.findUniqueOrThrow({ where: { orderId: order.id } });
-    const supply = await supplyOfJob(tx, job);
-    if (supply && supplyState(supply) !== 'ARRIVED') throw new ConflictError(supply.checkDue ? 'Check this job’s list against the quote first.' : 'The goods for this job are not all here yet, so they cannot all be with the customer.');
-    const state = deliveryState({ supply, deliveryMode: job.deliveryMode, deliveryEta: job.deliveryEta, deliveredOn: job.deliveredOn });
-    if (state === 'NOTHING') throw new ConflictError('Nothing has to be delivered for this job.');
-    if (state === 'DELIVERED') throw new ConflictError('The equipment is with the customer already.');
-    const now = nowOf(ctx);
-    const before = await supplyStates(tx, [order.id]);
-    const lines = ((await jobLines(tx, [order.id])).get(order.id) ?? []).filter((l) => l.kind === 'GOODS' && l.equipmentId);
-    const items = lines.map((l) => l.equipmentId!);
-    await lockItems(tx, items);
-    const balances = items.length === 0 ? [] : [...(await loadStockBalances(tx, { equipmentIds: items })).values()].filter((b) => (b.heldBy.get(order.id) ?? 0) > 0);
-    const names = new Map((await tx.warehouse.findMany({ select: { id: true, name: true } })).map((w) => [w.id, w.name]));
-    const said: string[] = [];
-    for (const line of lines) {
-      const held = balances
-        .filter((b) => b.equipmentId === line.equipmentId)
-        .map((b) => ({ warehouseId: b.warehouseId, quantity: b.heldBy.get(order.id) ?? 0 }))
-        .sort((a, b) => (names.get(a.warehouseId) ?? '').localeCompare(names.get(b.warehouseId) ?? ''));
-      for (const out of usedAtJobDone({ quantity: line.quantity, otherSupply: line.otherSupply, onSite: line.onSite, sent: 0 }, held)) {
-        await tx.stockMovement.create({ data: { id: newId('stk'), equipmentId: line.equipmentId!, warehouseId: out.warehouseId, orderId: order.id, reason: 'SENT', quantity: -out.quantity, createdAt: now, createdById: actor.id } });
-        said.push(`From ${names.get(out.warehouseId) ?? 'the warehouse'}: ${times(out.quantity, line.name)}`);
-      }
+  await inTx(ctx.db, async (tx) => goodsLeft(tx, ctx, await lockForOperations(tx, input.orderId, ['IN_PROGRESS']), { on: deliveredOn, pickedUp }));
+}
+
+/**
+ * The goods of a job leave our warehouses: for the customer's house, or with the electrician who
+ * fetches them. Part of the step that says so, which has locked the order.
+ */
+export async function goodsLeft(tx: Tx, ctx: Ctx, order: OrderState, how: { on: Date; pickedUp: boolean }): Promise<void> {
+  const job = await tx.opsJob.findUniqueOrThrow({ where: { orderId: order.id } });
+  const supply = await supplyOfJob(tx, job);
+  if (supply && supplyState(supply) !== 'ARRIVED') {
+    throw new ConflictError(supply.checkDue ? 'Check this job’s list against the quote first.' : how.pickedUp ? 'The goods for this job are not all here yet, so they cannot all have been picked up.' : 'The goods for this job are not all here yet, so they cannot all be with the customer.');
+  }
+  const state = deliveryState({ supply, deliveryMode: job.deliveryMode, deliveryEta: job.deliveryEta, deliveredOn: job.deliveredOn });
+  if (state === 'NOTHING') throw new ConflictError('Nothing has to be delivered for this job.');
+  if (state === 'DELIVERED') throw new ConflictError(job.deliveryMode === 'PICKUP' ? 'The electrician has the equipment already.' : 'The equipment is with the customer already.');
+  const now = nowOf(ctx);
+  const before = await supplyStates(tx, [order.id]);
+  const lines = ((await jobLines(tx, [order.id])).get(order.id) ?? []).filter((l) => l.kind === 'GOODS' && l.equipmentId);
+  const items = lines.map((l) => l.equipmentId!);
+  await lockItems(tx, items);
+  const balances = items.length === 0 ? [] : [...(await loadStockBalances(tx, { equipmentIds: items })).values()].filter((b) => (b.heldBy.get(order.id) ?? 0) > 0);
+  const names = new Map((await tx.warehouse.findMany({ select: { id: true, name: true } })).map((w) => [w.id, w.name]));
+  const said: string[] = [];
+  for (const line of lines) {
+    const held = balances
+      .filter((b) => b.equipmentId === line.equipmentId)
+      .map((b) => ({ warehouseId: b.warehouseId, quantity: b.heldBy.get(order.id) ?? 0 }))
+      .sort((a, b) => (names.get(a.warehouseId) ?? '').localeCompare(names.get(b.warehouseId) ?? ''));
+    for (const out of usedAtJobDone({ quantity: line.quantity, otherSupply: line.otherSupply, onSite: line.onSite, sent: 0 }, held)) {
+      await tx.stockMovement.create({ data: { id: newId('stk'), equipmentId: line.equipmentId!, warehouseId: out.warehouseId, orderId: order.id, reason: 'SENT', quantity: -out.quantity, createdAt: now, createdById: actorId(ctx) } });
+      said.push(`From ${names.get(out.warehouseId) ?? 'the warehouse'}: ${times(out.quantity, line.name)}`);
     }
-    // The goods that left carry the moment kept on the job, which is how the step is taken back.
-    await tx.opsJob.update({ where: { orderId: order.id }, data: { deliveryMode: 'DELIVERY', deliveredOn, deliveredAt: now, deliveredById: actor.id, updatedById: actor.id } });
-    await noteOnJobs(tx, ctx, [{ orderId: order.id, summary: 'Equipment delivered to the customer', body: [`Delivered on ${formatDateOnly(deliveredOn)}`, ...said].join('\n') }], before);
-    await audit(tx, ctx, { action: 'ops.delivered', entityType: 'OpsJob', entityId: order.id, orderId: order.id, customerId: order.customerId, summary: `${order.orderNo}: equipment delivered to the customer`, before: { deliveryMode: job.deliveryMode, deliveredOn: null }, after: { deliveryMode: 'DELIVERY', deliveredOn, goods: said } });
-  });
+  }
+  const mode = how.pickedUp ? 'PICKUP' : 'DELIVERY';
+  // The goods that left carry the moment kept on the job, which is how the step is taken back.
+  await tx.opsJob.update({ where: { orderId: order.id }, data: { deliveryMode: mode, deliveredOn: how.on, deliveredAt: now, deliveredById: actorId(ctx), ...(actorId(ctx) ? { updatedById: actorId(ctx) } : {}) } });
+  const on = formatDateOnly(how.on);
+  await noteOnJobs(tx, ctx, [{ orderId: order.id, summary: how.pickedUp ? 'Equipment picked up by the electrician' : 'Equipment delivered to the customer', body: [how.pickedUp ? `Picked up on ${on}` : `Delivered on ${on}`, ...said].join('\n') }], before);
+  await audit(tx, ctx, { action: 'ops.delivered', entityType: 'OpsJob', entityId: order.id, orderId: order.id, customerId: order.customerId, summary: `${order.orderNo}: equipment ${how.pickedUp ? 'picked up by the electrician' : 'delivered to the customer'}`, before: { deliveryMode: job.deliveryMode, deliveredOn: null }, after: { deliveryMode: mode, deliveredOn: how.on, goods: said } });
 }
 
 /**
@@ -447,26 +537,29 @@ export async function markDelivered(ctx: Ctx, input: { orderId: string; delivere
  * again. While the job is being arranged: one that is done is taken back first.
  */
 export async function markNotDelivered(ctx: Ctx, input: { orderId: string }): Promise<{ countAgain: boolean }> {
-  const actor = requireOps(ctx);
-  return inTx(ctx.db, async (tx) => {
-    const order = await lockForOperations(tx, input.orderId, ['IN_PROGRESS']);
-    const job = await tx.opsJob.findUniqueOrThrow({ where: { orderId: order.id } });
-    if (!job.deliveredOn) throw new ConflictError('The equipment is not marked as delivered.');
-    const before = await supplyStates(tx, [order.id]);
-    const out = job.deliveredAt ? await tx.stockMovement.findMany({ where: { orderId: order.id, reason: 'SENT', createdAt: job.deliveredAt }, include: { equipment: { select: { name: true } }, warehouse: { select: { name: true, isActive: true } } }, orderBy: { id: 'asc' } }) : [];
-    const closed = out.find((m) => !m.warehouse.isActive);
-    if (closed) throw new ConflictError(`${closed.warehouse.name} is no longer in use. Switch it on again first.`);
-    await lockItems(tx, out.map((m) => m.equipmentId));
-    await tx.stockMovement.deleteMany({ where: { id: { in: out.map((m) => m.id) } } });
-    await tx.opsJob.update({ where: { orderId: order.id }, data: { deliveredOn: null, deliveredAt: null, deliveredById: null, updatedById: actor.id } });
-    const said = out.map((m) => `Back on the shelf at ${m.warehouse.name}, held for the job: ${times(-m.quantity, m.equipment.name)}`);
-    const recount: string[] = [];
-    for (const m of out) if (await countedSince(tx, m, m.createdAt)) recount.push(m.warehouse.name);
-    for (const name of [...new Set(recount)]) said.push(`${name} was counted since they were said to have left: count them there again.`);
-    await noteOnJobs(tx, ctx, [{ orderId: order.id, summary: 'Equipment not delivered after all', body: said.join('\n') }], before);
-    await audit(tx, ctx, { action: 'ops.delivered_undone', entityType: 'OpsJob', entityId: order.id, orderId: order.id, customerId: order.customerId, summary: `${order.orderNo}: equipment not delivered after all`, before: { deliveredOn: job.deliveredOn }, after: { deliveredOn: null, goods: said } });
-    return { countAgain: recount.length > 0 };
-  });
+  requireOps(ctx);
+  return inTx(ctx.db, async (tx) => goodsBack(tx, ctx, await lockForOperations(tx, input.orderId, ['IN_PROGRESS'])));
+}
+
+/** The goods of a job never left: what the step took off the shelves is back on them. Part of the step that says so, which has locked the order. */
+export async function goodsBack(tx: Tx, ctx: Ctx, order: OrderState): Promise<{ countAgain: boolean }> {
+  const job = await tx.opsJob.findUniqueOrThrow({ where: { orderId: order.id } });
+  const pickedUp = job.deliveryMode === 'PICKUP';
+  if (!job.deliveredOn) throw new ConflictError(pickedUp ? 'The equipment is not marked as picked up.' : 'The equipment is not marked as delivered.');
+  const before = await supplyStates(tx, [order.id]);
+  const out = job.deliveredAt ? await tx.stockMovement.findMany({ where: { orderId: order.id, reason: 'SENT', createdAt: job.deliveredAt }, include: { equipment: { select: { name: true } }, warehouse: { select: { name: true, isActive: true } } }, orderBy: { id: 'asc' } }) : [];
+  const closed = out.find((m) => !m.warehouse.isActive);
+  if (closed) throw new ConflictError(`${closed.warehouse.name} is no longer in use. Switch it on again first.`);
+  await lockItems(tx, out.map((m) => m.equipmentId));
+  await tx.stockMovement.deleteMany({ where: { id: { in: out.map((m) => m.id) } } });
+  await tx.opsJob.update({ where: { orderId: order.id }, data: { deliveredOn: null, deliveredAt: null, deliveredById: null, ...(actorId(ctx) ? { updatedById: actorId(ctx) } : {}) } });
+  const said = out.map((m) => `Back on the shelf at ${m.warehouse.name}, held for the job: ${times(-m.quantity, m.equipment.name)}`);
+  const recount: string[] = [];
+  for (const m of out) if (await countedSince(tx, m, m.createdAt)) recount.push(m.warehouse.name);
+  for (const name of [...new Set(recount)]) said.push(`${name} was counted since they were said to have left: count them there again.`);
+  await noteOnJobs(tx, ctx, [{ orderId: order.id, summary: pickedUp ? 'Equipment not picked up after all' : 'Equipment not delivered after all', body: said.join('\n') }], before);
+  await audit(tx, ctx, { action: 'ops.delivered_undone', entityType: 'OpsJob', entityId: order.id, orderId: order.id, customerId: order.customerId, summary: `${order.orderNo}: equipment ${pickedUp ? 'not picked up after all' : 'not delivered after all'}`, before: { deliveredOn: job.deliveredOn }, after: { deliveredOn: null, goods: said } });
+  return { countAgain: recount.length > 0 };
 }
 
 export interface GoodsOutTakenBack {

@@ -1,7 +1,7 @@
 import { Readable } from 'node:stream';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { Prisma } from '@bluven/db';
-import { archiveContract, cancelOrder, getOperationsView, markLost, parseDateOnly, pushOrder, readFieldSources, submitDeposit, systemCtx, unlinkPylonProject, type Ctx, type DesignPart, type PylonComponent } from '@bluven/core';
+import { archiveContract, cancelOrder, getOperationsView, markLost, parseDateOnly, pushOrder, readFieldSources, submitDeposit, systemCtx, unlinkPylonProject, type Ctx, type DesignPart, type PricedComponent, type PylonComponent } from '@bluven/core';
 import { as, makeUser, pdf, resetDb, staged, startOver, testDb } from '../../core/test/helpers';
 import { makeWorld, orderAt, type World } from '../../core/test/setup-order';
 import {
@@ -24,7 +24,9 @@ import {
   syncPylonProject,
   signPylonPayload,
   takeInDesignEquipment,
+  takeInPricedComponents,
   verifyPylonSignature,
+  type PricedKind,
   type PylonApi,
   type PylonDesign,
   type PylonProject,
@@ -68,6 +70,13 @@ class FakePylon implements PylonApi {
   async getComponent(part: Pick<DesignPart, 'sku' | 'kind'>) {
     this.check(`component:${part.sku}`);
     return this.components.get(part.sku) ?? null;
+  }
+  prices = new Map<string, PricedComponent[]>();
+  async listPrices(kind: PricedKind, next?: string | null) {
+    this.check(`prices:${kind}:${next ?? 'first'}`);
+    const all = this.prices.get(kind) ?? [];
+    const from = Number(next ?? 0);
+    return { components: all.slice(from, from + 2), next: from + 2 < all.length ? String(from + 2) : null };
   }
   async download(url: string) {
     this.check(`download:${url}`);
@@ -987,6 +996,31 @@ describe('reading the event list every minute', () => {
   });
 });
 
+describe('the components the company has a price for', () => {
+  const priced = (sku: string, kind: PricedKind, costCents: number | null): PricedComponent => ({ sku, kind, name: `Helio ${sku}`, brand: 'Helio', model: sku, costCents });
+
+  it('come into the catalogue with what they cost, all pages of every kind', async () => {
+    const api = new FakePylon();
+    api.prices.set('PANEL', [priced('HX-430', 'PANEL', 10_000), priced('HX-440', 'PANEL', 11_000), priced('HX-450', 'PANEL', null)]);
+    api.prices.set('BATTERY', [priced('BT-10', 'BATTERY', 500_000)]);
+    expect(await takeInPricedComponents(ctx, api)).toEqual({ added: 4, recognised: 0, prices: 3, error: null });
+    expect(api.calls.filter((c) => c.startsWith('prices:'))).toEqual(['prices:PANEL:first', 'prices:PANEL:2', 'prices:INVERTER:first', 'prices:BATTERY:first']);
+    expect(await db.equipment.findFirstOrThrow({ where: { pylonSku: 'BT-10' } })).toMatchObject({ category: 'BATTERY', priceCents: 500_000, inUse: true });
+    // The next day they are known by their number there, and nothing is new.
+    expect(await takeInPricedComponents(ctx, api)).toEqual({ added: 0, recognised: 0, prices: 0, error: null });
+    expect(await db.equipment.count()).toBe(4);
+  });
+
+  it('are left alone when Pylon does not let their prices be read, and the reason is told', async () => {
+    const api = new FakePylon();
+    api.listPrices = async (kind) => {
+      if (kind === 'PANEL') return { components: [priced('HX-430', 'PANEL', 10_000)], next: null };
+      throw new PylonApiError('Pylon answered 403 for /v1/component_prices', 403, false);
+    };
+    expect(await takeInPricedComponents(ctx, api)).toEqual({ added: 1, recognised: 0, prices: 1, error: 'Pylon answered 403 for /v1/component_prices' });
+  });
+});
+
 describe('reconciliation', () => {
   it('stores events whose webhook never arrived, looking back a few days past what it already knows', async () => {
     const pylon = new FakePylon();
@@ -1176,6 +1210,26 @@ describe('API client', () => {
     expect(await client.getComponent({ sku: 'CH-10', kind: 'INVERTER' })).toBeNull();
     status = 503;
     await expect(client.getComponent({ sku: 'CH-10', kind: 'INVERTER' })).rejects.toMatchObject({ retryable: true });
+  });
+
+  it('reads what the company pays for its components, page by page, with what each of them is', async () => {
+    const seen: string[] = [];
+    const component = (id: string, name: string, model: string) => ({ type: 'solar_modules', id, attributes: { name, identity: { brand: 'Helio', model_number: model } } });
+    const price = (id: string, cost: unknown) => ({ type: 'component_prices', id: `price-${id}`, attributes: { cost_excl_tax: cost }, relationships: { component: { data: { type: 'solar_modules', id } } } });
+    const fetchImpl = (async (url: string | URL | Request) => {
+      seen.push(decodeURIComponent(String(url)));
+      if (String(url).includes('page=2')) return Response.json({ data: [price('HX-445', 11_500.4), price('GONE', 9_000)], included: [component('HX-445', 'HX-445M', 'HX-445M')], links: { next: null } });
+      return Response.json({ data: [price('HX-440', 11_000), price('HX-430', null)], included: [component('HX-440', 'HX-440M', 'HX-440M'), component('HX-430', 'HX-430M', 'HX-430M')], links: { next: 'https://api.getpylon.com/v1/component_prices?page=2' } });
+    }) as typeof fetch;
+    const client = new PylonClient({ apiBase: 'https://api.getpylon.com', apiToken: 'tok', fetchImpl });
+    const first = await client.listPrices('PANEL');
+    expect(first.components).toEqual([
+      { sku: 'HX-440', kind: 'PANEL', name: 'HX-440M', brand: 'Helio', model: 'HX-440M', costCents: 11_000 },
+      { sku: 'HX-430', kind: 'PANEL', name: 'HX-430M', brand: 'Helio', model: 'HX-430M', costCents: null },
+    ]);
+    // A price without its component says nothing about what it is for.
+    expect(await client.listPrices('PANEL', first.next)).toEqual({ components: [expect.objectContaining({ sku: 'HX-445', costCents: 11_500 })], next: null });
+    expect(seen).toEqual(['https://api.getpylon.com/v1/component_prices?filter[component.type]=solar_modules&include=component', 'https://api.getpylon.com/v1/component_prices?page=2']);
   });
 
   it('reads a project out of what a person pastes', () => {

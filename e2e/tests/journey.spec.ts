@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { E2E } from '../env';
-import { expectSaid, expectStage, file, folder, jobLine, logActivity, openMore, openTab, pdf, png, saveJobLine, shot, signIn, state, timeline, wholeStory } from './helpers';
+import { chooseModel, expectSaid, expectStage, file, folder, jobLine, logActivity, openMore, openTab, pdf, png, saveJobLine, shot, signIn, state, timeline, wholeStory } from './helpers';
 
 // One lead, followed from the Bluven website all the way to the closed job: opened by the
 // salesperson, proposal, deposit, pushed to operations, installed, final payment.
@@ -423,7 +423,7 @@ test('operations accepts the order, arranges the job and marks it as done', asyn
 
   // ---- the lists for ordering are set up once: what is ordered, and from whom
   const jobUrl = page.url();
-  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Equipment' }).click();
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Equipment', exact: true }).click();
   // With what one costs without GST, and what it weighs: the price goes into what a job costs, the weight shares out the freight.
   for (const [kind, name, price, weight] of [
     ['Panels', 'Helio 440 W panel', '145', '22'],
@@ -436,7 +436,8 @@ test('operations accepts the order, arranges the job and marks it as done', asyn
     await entry.getByLabel('Price of one, without GST ($)').fill(price);
     await entry.getByLabel('Weight of one (kg)').fill(weight);
     await entry.getByRole('button', { name: 'Add', exact: true }).click();
-    await expect(page.getByRole('cell', { name, exact: true })).toBeVisible();
+    // What is added by hand is what the company works with: it stands first and has the star.
+    await expect(page.getByRole('row').filter({ hasText: name }).getByRole('button', { name: `One of the models we use: ${name}` })).toHaveAttribute('aria-pressed', 'true');
   }
   await expect(page.getByRole('row').filter({ hasText: 'Corona 6 kW inverter' }).getByText('15.5 kg')).toBeVisible();
   // The warehouse is added once, and its shelves counted: the first count is the opening stock.
@@ -445,12 +446,12 @@ test('operations accepts the order, arranges the job and marks it as done', asyn
   await page.getByRole('dialog').getByLabel('Name').fill('Main warehouse');
   await page.getByRole('dialog').getByRole('button', { name: 'Add', exact: true }).click();
   await page.getByRole('link', { name: 'Open and count' }).click();
-  await expect(page.getByRole('heading', { name: 'Count the shelves' })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name: 'Stock and count' })).toHaveAttribute('aria-current', 'page');
   await page.getByRole('textbox', { name: 'Counted: Corona 6 kW inverter' }).fill('3');
   await page.getByLabel('Note').fill('Opening stock');
   await page.getByRole('button', { name: 'Save the count' }).click();
   await expect(page.getByText('1 item counted. 1 differed from the record, which now reads as counted.')).toBeVisible();
-  await expect(page.getByRole('row').filter({ hasText: 'Corona 6 kW inverter' }).getByRole('cell').nth(3)).toHaveText('3');
+  await expect(page.getByRole('row').filter({ hasText: 'Corona 6 kW inverter' }).getByRole('cell').nth(2)).toHaveText('3');
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Suppliers' }).click();
   await page.getByRole('button', { name: 'Add supplier' }).click();
   const supplier = page.getByRole('dialog');
@@ -471,7 +472,9 @@ test('operations accepts the order, arranges the job and marks it as done', asyn
   for (const [name, needed] of [['Helio 440 W panel', '15'], ['Corona 6 kW inverter', '1']] as const) {
     await (await openMore(page, 'Add an item')).getByRole('button', { name: 'Goods from the catalogue' }).click();
     const need = page.getByRole('dialog');
-    await need.getByLabel('Goods', { exact: true }).selectOption({ label: name + (name === 'Corona 6 kW inverter' ? ' (free: 3 at Main warehouse)' : '') });
+    // Typed as it is written on the box, not as the catalogue has it. The list says what is free on the shelves.
+    const reads = await chooseModel(need.getByLabel('Goods', { exact: true }), name, name.toLowerCase().replace(' ', '-'));
+    expect(reads.includes('3 free')).toBe(name === 'Corona 6 kW inverter');
     await need.getByLabel('How many').fill(needed);
     // Nothing is filled in about stock: what is free on a shelf is kept for the job by the CRM itself.
     await expect(need.getByText('From stock')).toBeHidden();

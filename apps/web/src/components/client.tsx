@@ -244,6 +244,7 @@ export function Modal({
   size,
   triggerClassName,
   description,
+  lazy,
 }: {
   trigger: ReactNode;
   title: string;
@@ -252,13 +253,23 @@ export function Modal({
   size?: ButtonSize;
   triggerClassName?: string;
   description?: ReactNode;
+  /** What is in it is made when it is first opened: for a window that stands in every row of a long list. */
+  lazy?: boolean;
 }) {
+  const [made, setMade] = useState(!lazy);
   const ref = useRef<HTMLDialogElement>(null);
   const pressedBeside = useRef(false);
   const titleId = useId();
   return (
     <>
-      <button type="button" className={triggerClassName ?? buttonClass(variant, size)} onClick={() => ref.current?.showModal()}>
+      <button
+        type="button"
+        className={triggerClassName ?? buttonClass(variant, size)}
+        onClick={() => {
+          setMade(true);
+          ref.current?.showModal();
+        }}
+      >
         {trigger}
       </button>
       <dialog
@@ -290,7 +301,7 @@ export function Modal({
               </svg>
             </button>
           </div>
-          <div className="max-h-[75vh] overflow-y-auto px-5 py-4">{children}</div>
+          <div className="max-h-[75vh] overflow-y-auto px-5 py-4">{made && children}</div>
         </DialogContext.Provider>
       </dialog>
     </>

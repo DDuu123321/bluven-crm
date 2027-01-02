@@ -15,6 +15,7 @@ import { WELCOME_TAKEN_BACK, afterNoticeDelay, queueNotice, withdrawNotices } fr
 import { managerIds, notifyFinance, notifyRoles, notifyUsers } from './notify';
 import { lockOrder, lockOrderForStaff, lockOrderForWork, loadOrderState, opsFolderBlockReason, orderHref, syncOrderStage, touchStaffActivity, workBlockReason } from './orders';
 import { applyQuoteReading } from './quotelist';
+import { startFormalities } from './formalities';
 import { keepStockForJobs } from './stockkeep';
 import { CURRENT_DOCUMENT } from './reference';
 import { completeSystemTasks } from './timeline';
@@ -393,6 +394,7 @@ export async function acceptHandoff(ctx: Ctx, input: { orderId: string; depositR
     await tx.order.update({ where: { id: order.id }, data: { handedOverAt: now } });
     const first = !(await tx.opsJob.findUnique({ where: { orderId: order.id }, select: { orderId: true } }));
     if (first) await tx.opsJob.create({ data: { orderId: order.id, createdAt: now, updatedById: actor.id } });
+    await startFormalities(tx, ctx, order.id);
     await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'HANDOFF', summary: 'Accepted by operations', payload: { handoffId: pkg.id } });
     await confirmDepositReceived(tx, ctx, order);
     await completeSystemTasks(tx, ctx, order.id, ['RETURNED']);

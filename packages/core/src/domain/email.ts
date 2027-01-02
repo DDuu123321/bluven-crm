@@ -566,6 +566,7 @@ export const NOTICE_FIELDS = {
   install_date: 'The day of the installation (dates e-mail)',
   delivery: 'A sentence on how and when the equipment arrives (dates e-mail)',
   installer: 'The installer, or “one of our accredited installers” while none is named (dates e-mail)',
+  customer_page: 'A sentence with the address of the customer’s own page, where they see how far their order is, answer the day and find their papers',
   balance_days: 'The number of working days the customer has to pay the balance after the installation',
   balance: 'A sentence that asks for the balance, with the amount and the day it is due by, or says that nothing is left to pay (thank-you e-mail only)',
   payment_details: 'How to pay: the account from the company details, and the order number as the reference (thank-you e-mail only)',

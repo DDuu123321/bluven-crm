@@ -6,7 +6,7 @@ import { supportMailboxes, zohoSettings } from '@bluven/integrations';
 import { rich, t } from '#i18n';
 import { ActionForm, FormMessage, SubmitButton } from '@/components/client';
 import { NewsBadge } from '@/components/customer-news';
-import { NewRequest, RequestBadge, requestWith } from '@/components/requests';
+import { NewRequest, RequestBadge, RequestVisitLine, requestWith } from '@/components/requests';
 import { Alert, Badge, Card, EmptyState, Input, PageHeader, Pagination, Table, Tabs, Td, buttonClass } from '@/components/ui';
 import { fmtDate, fmtDateTime, relativeTime, sentenceGap } from '@/lib/fmt';
 import { one, withParams } from '@/lib/params';
@@ -97,6 +97,7 @@ export default async function RequestsPage({ searchParams }: { searchParams: Pro
                     <div className="text-xs text-slate-500">
                       {r.requestNo} · {t(REQUEST_CHANNEL_LABEL[r.channel])} · {fmtDate(r.openedAt)}
                     </div>
+                    <RequestVisitLine visit={r.visit} />
                     <NewsBadge news={news.get(r.id)} />
                   </Td>
                   <Td className="max-w-64 text-slate-700">
@@ -110,7 +111,7 @@ export default async function RequestsPage({ searchParams }: { searchParams: Pro
                   </Td>
                   {q && (
                     <Td>
-                      <RequestBadge state={r.state} />
+                      <RequestBadge state={r.state} visit={r.visit} />
                     </Td>
                   )}
                 </tr>

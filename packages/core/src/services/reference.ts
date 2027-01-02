@@ -1,4 +1,4 @@
-import type { Db, DocScope, LeadSourceKind } from '@bluven/db';
+import type { Db, DocScope, LeadSourceKind, Prisma } from '@bluven/db';
 import { newId } from '../ids';
 
 /** Keys of the built-in document types that back quotes, contracts, deposits and invoices. */
@@ -17,6 +17,45 @@ export const CERTIFICATE_DOC_TYPE = 'compliance_certificate';
 
 /** A document that counts today: not deleted, not replaced by a newer version, not superseded. */
 export const CURRENT_DOCUMENT = { deletedAt: null, supersededAt: null, replacedBy: { is: null } } as const;
+
+/** What of an order and its job the status is worked out from. */
+export const STATUS_SELECT = {
+  id: true,
+  stage: true,
+  sideState: true,
+  ownerId: true,
+  onHoldUntil: true,
+  pushedAt: true,
+  jobDoneAt: true,
+  opsJob: {
+    select: {
+      supplyTracked: true,
+      purchaseStatus: true,
+      installerId: true,
+      installDate: true,
+      installDateConfirmedAt: true,
+      deliveryMode: true,
+      deliveryEta: true,
+      deliveredOn: true,
+      balanceAskedCents: true,
+      balanceChaseAskedAt: true,
+      balancePaidSaidAt: true,
+    },
+  },
+} satisfies Prisma.OrderSelect;
+
+/** What of an order, besides its status, says what comes next on it. */
+export const NEXT_SELECT = {
+  lastStaffActivityAt: true,
+  // A few, not one: the first may say what the status already says.
+  tasks: { where: { status: 'OPEN' as const }, orderBy: [{ dueAt: 'asc' as const }, { id: 'asc' as const }], take: 5, select: { title: true, kind: true, dueAt: true } },
+} satisfies Prisma.OrderSelect;
+
+/** What an accepted quote has to be read with, for the price the customer pays now: see agreedTotalCents(). */
+export const AGREED_PRICE = { totalCents: true, variations: { where: { state: 'AGREED' }, select: { priceCents: true } } } as const satisfies Prisma.QuoteSelect;
+
+/** What is read of a visit to work out its next step. */
+export const VISIT_FACTS_SELECT = { kind: true, state: true, day: true, agreedAt: true, task: true, wishBy: true, wishDay: true, wishNote: true, saidDoneAt: true, saidComeBack: true } as const satisfies Prisma.VisitSelect;
 
 /** Keys of the built-in lead sources. */
 export const SOURCE_KEY = {

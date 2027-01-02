@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import {
-  Bell, Building2, Calculator, CalendarDays, ChartColumn, ChartNoAxesGantt, ChevronDown, Circle, CircleDollarSign, ClipboardList, Contact, Eraser, FileClock, FileText, HardHat, Headset, LayoutDashboard, ListChecks, Mail, Package, Plug, ReceiptText, ScrollText, Settings2, Signpost,
+  Bell, Building2, Calculator, CalendarDays, ChartColumn, ChartNoAxesGantt, ChevronDown, Circle, CircleDollarSign, ClipboardList, Contact, Eraser, FileClock, FileText, HardHat, Headset, LayoutDashboard, ListChecks, Mail, Package, PanelsTopLeft, Plug, ReceiptText, ScrollText, Settings2, Signpost,
   SlidersHorizontal, SolarPanel, Sparkles, Sun, Truck, Upload, UserCog, UserPlus, Users, Wallet, Warehouse, Wrench, CircleX, type LucideIcon,
 } from 'lucide-react';
 import { t } from '#i18n';
@@ -30,6 +30,7 @@ const ICONS: Record<string, LucideIcon> = {
   '/ops/installers': HardHat,
   '/customers': Contact,
   '/support': Headset,
+  '/installed': PanelsTopLeft,
   '/costs': CircleDollarSign,
   '/invoices': ReceiptText,
   '/pricing': Calculator,

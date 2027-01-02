@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react';
-import { DEPOSIT_METHOD_LABEL, NOTICE_DELAY_MINUTES, REFUND_LABEL, formatCents, type OperationsView } from '@bluven/core';
+import { DEPOSIT_METHOD_LABEL, NOTICE_DELAY_MINUTES, REFUND_LABEL, dateOnlyString, formatCents, type OperationsView } from '@bluven/core';
 import { t } from '#i18n';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, MENU_ITEM, MENU_ITEM_DANGER, Modal, MoreMenu, SubmitButton } from '@/components/client';
 import { FinalPaymentModal } from '@/components/final-payment';
-import { Alert, Checkbox, Dl, Input, Label, Select, Textarea } from '@/components/ui';
+import { Alert, Checkbox, Dl, Input, Label, Select, Textarea, type ButtonSize } from '@/components/ui';
 import { cancelOrderAction } from '../../../orders/[id]/actions';
 import { acceptHandoffAction, markJobDoneAction, markJobNotDoneAction, returnHandoffAction, undoAcceptanceAction } from '../../actions';
 import type { OpsOrder } from './order';
@@ -201,9 +201,17 @@ function AcceptModal({ o }: { o: OpsOrder }) {
   );
 }
 
-/** The installation is done: what the customer is asked to pay is settled here, as the thank-you e-mail asks for it. */
-function JobDoneModal({ o, view, inMenu }: { o: OpsOrder; view: OperationsView; inMenu?: boolean }) {
+/**
+ * The installation is done: since when the system is on, and what the customer is asked to pay, as
+ * the thank-you e-mail asks for it. Offered at the top of the page, and where the electrician's
+ * word is shown that the work is finished.
+ */
+export function JobDoneModal({ o, view, inMenu, size }: { o: OpsOrder; view: OperationsView; inMenu?: boolean; /** Small: beside the electrician's word. */ size?: ButtonSize }) {
   const { order, settings } = o;
+  const id = size ? 'said-done' : 'done';
+  // The day it went on: as the electrician says, or the day that was booked, if that has come.
+  const said = view.visits.find((v) => v.kind === 'INSTALL')?.said?.on ?? view.job.installDate;
+  const on = said && dateOnlyString(said) <= o.today ? dateOnlyString(said) : o.today;
   const openItems = view.items.filter((i) => !i.done);
   // What is still on order for the job becomes stock when it is marked done. Said before, in case it went to the site unmarked.
   const stillOnOrder = stillOnOrderWords(view.supply.purchaseOrders);
@@ -213,6 +221,7 @@ function JobDoneModal({ o, view, inMenu }: { o: OpsOrder; view: OperationsView; 
       trigger={t('Installation done')}
       title={t('The installation for {orderNo} is done', { orderNo: order.orderNo })}
       variant="primary"
+      size={size}
       triggerClassName={inMenu ? MENU_ITEM : undefined}
       description={
         settings.notices.JOB_DONE.enabled
@@ -222,14 +231,20 @@ function JobDoneModal({ o, view, inMenu }: { o: OpsOrder; view: OperationsView; 
     >
       <ActionForm action={markJobDoneAction.bind(null, order.id)} className="space-y-4">
         <div>
-          <Label htmlFor="done-balance" optional>
+          <Label htmlFor={`${id}-on`}>{t('Switched on')}</Label>
+          <Input id={`${id}-on`} name="commissionedOn" type="date" required max={o.today} defaultValue={on} />
+          <p className="mt-1 text-xs text-slate-500">{t('The day the system was switched on. The warranties and the rebate count from it.')}</p>
+          <FieldError name="commissionedOn" />
+        </div>
+        <div>
+          <Label htmlFor={`${id}-balance`} optional>
             {t('Balance the customer is asked for ($)')}
           </Label>
-          <Input id="done-balance" name="balance" inputMode="decimal" defaultValue={balanceCents !== null ? (balanceCents / 100).toFixed(2) : ''} />
+          <Input id={`${id}-balance`} name="balance" inputMode="decimal" defaultValue={balanceCents !== null ? (balanceCents / 100).toFixed(2) : ''} />
           <FieldError name="balance" />
           <p className="mt-1 text-xs text-slate-500">
             {totalCents !== null && depositCents !== null
-              ? t('The proposal’s total of {total} less the deposit of {deposit}. Change it if something was added or taken off. Enter 0 if nothing is left to pay.', { total: formatCents(totalCents), deposit: formatCents(depositCents) })
+              ? t('The agreed total of {total} less the deposit of {deposit}. What was added or taken off since is recorded under “Goods”, as a change, so that the invoice follows it. Enter 0 if nothing is left to pay.', { total: formatCents(totalCents), deposit: formatCents(depositCents) })
               : t('The CRM does not know the total and the deposit of this order. Enter what is left to pay, or leave it empty to ask without an amount.')}
           </p>
         </div>

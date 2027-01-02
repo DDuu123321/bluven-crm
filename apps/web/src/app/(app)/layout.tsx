@@ -4,7 +4,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { Plus, Search } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { ROLE_LABEL, can, hasWorkbench, isManager, mayClearData } from '@bluven/core';
+import { ROLE_LABEL, can, hasWorkbench, isManager, mayClearData, seesOperations } from '@bluven/core';
 import { pageLanguage, t } from '#i18n';
 import { AppNav, type NavSection } from '@/components/app-nav';
 import { SaidOnPage } from '@/components/client';
@@ -101,6 +101,9 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
       items: [
         { href: '/customers', label: t('Customers') },
         { href: '/support', label: t('After-sales'), countKey: 'support', urgent: true },
+        // After-sales books visits on the calendar operations keeps. Operations and the managers have it in their own group.
+        ...(can(user, 'support.work') && !can(user, 'ops.handoffs') && !isManager(user) ? [{ href: '/ops/schedule', label: t('Schedule') }] : []),
+        ...(seesOperations(user) ? [{ href: '/installed', label: t('Installed equipment') }] : []),
       ],
     });
   }

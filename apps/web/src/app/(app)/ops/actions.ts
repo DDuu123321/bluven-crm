@@ -35,6 +35,7 @@ import {
   markPurchasePaid,
   markTransferArrived,
   recordHeldGoodsOut,
+  rebateShiftWords,
   recordStockCount,
   removeJobLine,
   removePurchaseLine,
@@ -46,13 +47,16 @@ import {
   setHasRebate,
   setJobEquipment,
   setRebateApplied,
+  setRebatePeriodOk,
   setRebateReceived,
   setTransferDay,
+  setEquipmentInUse,
   startTransfer,
   undoAcceptance,
   undoReturn,
   takeBackGoodsOut,
   takeJobLineFromStock,
+  takePriceIntoCatalogue,
   takeBalanceBack,
   undoPurchaseArrival,
   undoTransferArrival,
@@ -69,12 +73,13 @@ import {
   ForbiddenError,
   ValidationError,
 } from '@bluven/core';
-import { readQuoteNow, readUnreadProjects, sendOrderEmail, takeInDesignEquipment } from '@bluven/integrations';
+import { ListsNotReadError, readApprovedLists, readQuoteNow, readUnreadProjects, sendOrderEmail, takeInDesignEquipment, takeInPricedComponents } from '@bluven/integrations';
 import { refresh } from 'next/cache';
 import { INVALID_REQUEST, runAction, validArgs, validWords } from '@/lib/action';
 import type { ActionResult } from '@/lib/action-types';
 import { requireAssistant } from '@/lib/assistant';
 import { bool, dateOnly, int, kilo, list, money, requiredDate, str } from '@/lib/form';
+import { listsTakenWords } from '@/lib/lists';
 import { withPylon } from '@/lib/pylon';
 
 // ---- taking an order on, or sending it back
@@ -132,12 +137,16 @@ export async function updateOpsJobAction(orderId: string, formData: FormData): P
       orderId,
       caStatus: text('caStatus'),
       caReference: text('caReference'),
+      caParty: text('caParty'),
+      caApprovedOn: day('caApprovedOn'),
       stcPlatform: text('stcPlatform'),
       stcReference: text('stcReference'),
       installerId: text('installerId'),
       installDate: day('installDate'),
+      moved: { reason: str(formData, 'moveReason'), note: str(formData, 'moveNote') },
       deliveryMode: text('deliveryMode'),
       deliveryEta: day('deliveryEta'),
+      commissionedOn: day('commissionedOn'),
     });
     return { message: 'Saved.' };
   });
@@ -148,10 +157,23 @@ export async function bookInstallationAction(orderId: string, formData: FormData
   if (!validArgs(orderId, formData)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
     const installDate = dateOnly(formData, 'installDate');
-    const { over } = await bookInstallation(ctx, { orderId, installDate, installerId: str(formData, 'installerId') });
-    const day = formatDateOnly(installDate);
-    // Said, not refused: a business with several installers on site can do more on a day than one of them can sign for.
-    return { message: over ? `Booked for ${day}. ${over.installer} now has ${over.installs} installations on that day: one installer can claim certificates for two a day.` : `Booked for ${day}.` };
+    const { over, shift } = await bookInstallation(ctx, { orderId, installDate, installerId: str(formData, 'installerId'), moved: { reason: str(formData, 'moveReason'), note: str(formData, 'moveNote') } });
+    // Said, not refused: a business with several installers on site can do more on a day than one of
+    // them can sign for, and a day in a later rebate period can still be the right one.
+    const said = [
+      `Booked for ${formatDateOnly(installDate)}.`,
+      over ? `${over.installer} now has ${over.installs} installations on that day: one installer can claim certificates for two a day.` : '',
+      shift && !shift.accepted ? rebateShiftWords(shift) : '',
+    ];
+    return { message: said.filter(Boolean).join(' ') };
+  });
+}
+
+/** The day of the installation brings in a smaller rebate than the price counts on, and the job goes ahead on it all the same. */
+export async function setRebatePeriodOkAction(orderId: string, ok: string): Promise<ActionResult> {
+  if (!validArgs(orderId, ok)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await setRebatePeriodOk(ctx, { orderId, ok: ok === 'yes' });
   });
 }
 
@@ -237,7 +259,7 @@ export async function sendScheduleNoticeAction(orderId: string): Promise<ActionR
 export async function markJobDoneAction(orderId: string, formData: FormData): Promise<ActionResult> {
   if (!validArgs(orderId, formData)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
-    await markJobDone(ctx, { orderId, balanceCents: money(formData, 'balance') });
+    await markJobDone(ctx, { orderId, balanceCents: money(formData, 'balance'), commissionedOn: dateOnly(formData, 'commissionedOn') });
     return { message: 'The installation is marked as done.' };
   });
 }
@@ -438,11 +460,15 @@ export async function linkJobLineAction(orderId: string, lineId: string, formDat
 const entryFields = (formData: FormData) => ({
   category: str(formData, 'category'),
   name: str(formData, 'name'),
+  ...(formData.has('brand') ? { brand: str(formData, 'brand') } : {}),
+  ...(formData.has('model') ? { model: str(formData, 'model') } : {}),
   priceCents: money(formData, 'price'),
   weightGrams: kilo(formData, 'weight'),
-  watts: int(formData, 'watts'),
+  watts: str(formData, 'category') === 'INVERTER' ? kilo(formData, 'power') : int(formData, 'watts'),
   usableWh: kilo(formData, 'usable'),
   nominalWh: kilo(formData, 'nominal'),
+  warrantyYears: int(formData, 'warrantyYears'),
+  outputWarrantyYears: int(formData, 'outputWarrantyYears'),
 });
 
 /** Adds what the line is to the catalogue and matches the line to it. */
@@ -516,8 +542,9 @@ export async function applyQuoteDifferenceAction(orderId: string, key: string): 
 export async function markDeliveredAction(orderId: string, formData: FormData): Promise<ActionResult> {
   if (!validArgs(orderId, formData)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
-    await markDelivered(ctx, { orderId, deliveredOn: requiredDate(formData, 'deliveredOn') });
-    return { message: 'The equipment is with the customer.' };
+    const pickedUp = bool(formData, 'pickedUp');
+    await markDelivered(ctx, { orderId, deliveredOn: requiredDate(formData, 'deliveredOn'), pickedUp });
+    return { message: pickedUp ? 'The electrician has the goods.' : 'The equipment is with the customer.' };
   });
 }
 
@@ -610,7 +637,7 @@ export async function takeBackGoodsOutAction(orderId: string, movementId: string
 export async function createWarehouseAction(formData: FormData): Promise<ActionResult> {
   if (!validArgs(formData)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
-    const warehouse = await createWarehouse(ctx, { name: str(formData, 'name'), states: list(formData, 'states') });
+    const warehouse = await createWarehouse(ctx, { name: str(formData, 'name'), states: list(formData, 'states'), address: str(formData, 'address') });
     return { message: `${warehouse.name} is on the list.` };
   });
 }
@@ -618,7 +645,7 @@ export async function createWarehouseAction(formData: FormData): Promise<ActionR
 export async function updateWarehouseAction(warehouseId: string, formData: FormData): Promise<ActionResult> {
   if (!validArgs(warehouseId, formData)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
-    await updateWarehouse(ctx, { warehouseId, name: str(formData, 'name'), states: list(formData, 'states'), isActive: bool(formData, 'isActive') });
+    await updateWarehouse(ctx, { warehouseId, name: str(formData, 'name'), states: list(formData, 'states'), address: str(formData, 'address'), isActive: bool(formData, 'isActive') });
   });
 }
 
@@ -665,19 +692,48 @@ export async function createEquipmentAction(formData: FormData): Promise<ActionR
   });
 }
 
-/** Takes what the designs in Pylon list into the catalogue now. The background process does the same every minute. */
+/**
+ * Takes into the catalogue now what the designs in Pylon list, and what the company has priced there.
+ * The background process does the first every minute and the second once a day.
+ */
 export async function takeInEquipmentAction(): Promise<ActionResult> {
   return runAction(async (ctx) => {
     if (ctx.actor.kind !== 'user' || !can(ctx.actor, 'ops.handoffs')) throw new ForbiddenError('Only operations can change the catalogue.');
-    const { added, recognised } = await withPylon(async (api) => {
+    const { designs, priced } = await withPylon(async (api) => {
       if (api) await readUnreadProjects(systemCtx(ctx.db, 'Pylon'), api, 10);
-      return takeInDesignEquipment(ctx, api, 100);
+      return { designs: await takeInDesignEquipment(ctx, api, 100), priced: api ? await takeInPricedComponents(ctx, api) : null };
     });
-    const [n, n2] = [added.length, recognised.length];
-    if (n > 0 && n2 > 0) return { message: `From Pylon: ${n} added, ${n2} recognised as entries you have.` };
-    if (n > 0) return { message: `From Pylon: ${n} added.` };
-    if (n2 > 0) return { message: `From Pylon: ${n2} recognised as entries you have.` };
-    return { message: 'Everything in the designs is in the catalogue already.' };
+    const n = designs.added.length + (priced?.added ?? 0);
+    const n2 = designs.recognised.length + (priced?.recognised ?? 0);
+    const said: string[] = [];
+    if (n > 0 && n2 > 0) said.push(`From Pylon: ${n} added, ${n2} recognised as entries you have.`);
+    else if (n > 0) said.push(`From Pylon: ${n} added.`);
+    else if (n2 > 0) said.push(`From Pylon: ${n2} recognised as entries you have.`);
+    else said.push('Everything in the designs is in the catalogue already.');
+    if (priced?.prices) said.push(`Purchase prices filled in: ${priced.prices}.`);
+    if (priced?.error) said.push(`The price list in Pylon could not be read: ${priced.error}`);
+    return { message: said.join(' ') };
+  });
+}
+
+/** Reads the official lists of approved products now. The background process does it every day. */
+export async function readListsAction(): Promise<ActionResult> {
+  return runAction(async (ctx) => {
+    if (ctx.actor.kind !== 'user' || !can(ctx.actor, 'ops.handoffs')) throw new ForbiddenError('Only operations can change the catalogue.');
+    try {
+      return { message: listsTakenWords(await readApprovedLists(ctx)) };
+    } catch (e) {
+      if (!(e instanceof ListsNotReadError)) throw e;
+      throw new ValidationError(`The official lists could not be read just now: ${e.message}. Try again later, or save the files and take them in by hand.`);
+    }
+  });
+}
+
+/** Counts a model among those the company works with, or no longer. */
+export async function setEquipmentInUseAction(equipmentId: string, inUse: 'yes' | 'no'): Promise<ActionResult> {
+  if (!validArgs(equipmentId) || (inUse !== 'yes' && inUse !== 'no')) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await setEquipmentInUse(ctx, { equipmentId, inUse: inUse === 'yes' });
   });
 }
 
@@ -708,8 +764,9 @@ export async function createPurchaseOrderAction(formData: FormData): Promise<Act
     const needIds = list(formData, 'needIds');
     // How many each ticked line had to order when the page was drawn: the order was placed for those.
     const expected = Object.fromEntries(needIds.flatMap((id) => (/^[0-9]{1,5}$/.test(str(formData, `missing-${id}`)) ? [[id, Number(str(formData, `missing-${id}`))]] : [])));
+    const prices = Object.fromEntries(needIds.map((id) => [id, money(formData, `price-${id}`)]));
     try {
-      const created = await createPurchaseOrder(ctx, { ...purchaseOrderFields(formData), needIds, expected });
+      const created = await createPurchaseOrder(ctx, { ...purchaseOrderFields(formData), needIds, expected, prices });
       return { redirectTo: `/ops/purchasing/${created.id}` };
     } catch (e) {
       // What is to order changed under the page. It is drawn again, so that the lines beside the ticks, and their numbers, are today's.
@@ -729,16 +786,25 @@ export async function updatePurchaseOrderAction(purchaseOrderId: string, formDat
 export async function addPurchaseLineAction(purchaseOrderId: string, formData: FormData): Promise<ActionResult> {
   if (!validArgs(purchaseOrderId, formData)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
-    await addPurchaseLine(ctx, { purchaseOrderId, equipmentId: str(formData, 'equipmentId'), quantity: int(formData, 'quantity') ?? 0, orderId: str(formData, 'orderId') || null });
+    await addPurchaseLine(ctx, { purchaseOrderId, equipmentId: str(formData, 'equipmentId'), quantity: int(formData, 'quantity') ?? 0, orderId: str(formData, 'orderId') || null, unitPriceCents: money(formData, 'price') });
   });
 }
 
-/** How many a line of a purchase order is for, corrected while they have not arrived. */
+/** How many a line of a purchase order is for, corrected while they have not arrived, and what one costs. */
 export async function updatePurchaseLineAction(lineId: string, formData: FormData): Promise<ActionResult> {
   if (!validArgs(lineId, formData)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
-    await updatePurchaseLine(ctx, { lineId, quantity: int(formData, 'quantity') ?? 0 });
+    await updatePurchaseLine(ctx, { lineId, quantity: int(formData, 'quantity') ?? 0, unitPriceCents: money(formData, 'price'), othersToo: bool(formData, 'othersToo') });
     return { message: 'The line is changed.' };
+  });
+}
+
+/** What a purchase order says one costs becomes the price in the catalogue. */
+export async function takePriceIntoCatalogueAction(lineId: string): Promise<ActionResult> {
+  if (!validArgs(lineId)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await takePriceIntoCatalogue(ctx, { lineId });
+    return { message: 'The catalogue has this price now.' };
   });
 }
 

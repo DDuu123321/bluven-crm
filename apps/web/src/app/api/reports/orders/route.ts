@@ -1,4 +1,4 @@
-import { STAGE_LABEL, SIDE_STATE_LABEL, audit, countReportOrders, dateOnlyString, formatKw, formatKwh, getConfig, iterateReportOrders, localDateString, parseDateOnly } from '@bluven/core';
+import { STAGE_LABEL, SIDE_STATE_LABEL, agreedTotalCents, audit, countReportOrders, dateOnlyString, formatKw, formatKwh, getConfig, iterateReportOrders, localDateString, parseDateOnly } from '@bluven/core';
 import { translatorFor } from '@/i18n/server';
 import { authenticate, errorResponse } from '@/lib/http';
 import { languageOf } from '@/lib/session';
@@ -43,6 +43,7 @@ const HEADER = [
   'Solar',
   'Battery',
   'Proposal total',
+  'With the changes agreed since',
   'Deposit',
   'Deposit confirmed on',
   'Final payment',
@@ -123,6 +124,7 @@ export async function GET(request: Request): Promise<Response> {
                 quote ? formatKw(quote.dcWatts) : '',
                 quote ? formatKwh(quote.storageWh) : '',
                 money(quote?.totalCents),
+                money(agreedTotalCents(quote)),
                 money(deposit ? (deposit.receivedAmountCents ?? deposit.amountCents) : null),
                 deposit?.status === 'CONFIRMED' ? dateOnlyString(deposit.receivedOn) : '',
                 money(o.opsJob?.finalAmountCents),

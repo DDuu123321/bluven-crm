@@ -12,6 +12,7 @@
 // Nothing here touches the database or Node, so browser code can import it.
 
 import { ORDER_STAGES, STAGE_LABEL } from '../domain/stages';
+import { VISIT_KIND_LABEL } from '../domain/visits';
 
 export const LANGUAGES = ['en', 'zh'] as const;
 export type Language = (typeof LANGUAGES)[number];
@@ -32,7 +33,7 @@ export type Values = Readonly<Record<string, string | number | null | undefined>
  * a letter. Where that matters the text carries a note after a bar, t('To|letter'), which tells the
  * entries apart and is never shown.
  */
-const withoutNote = (text: string): string => text.replace(/\|[a-z]+$/, '');
+const withoutNote = (text: string): string => text.replace(/\|[a-z ]+$/, '');
 
 /** Puts the values into a text: fill('{n} files', { n: 3 }) is "3 files". */
 export function fill(text: string, values?: Values): string {
@@ -95,6 +96,8 @@ const LOOKS_LIKE: Readonly<Record<string, string>> = {
   saidOn: '\\d{1,2} [A-Z][a-z]{2,8} \\d{4}',
   // Their names have a "to" of their own: "Stage changed from Pushed to Ops to With operations".
   STAGE_LABEL: ORDER_STAGES.map((stage) => STAGE_LABEL[stage]).join('|'),
+  // "Return visit called off", and in the middle of a sentence "the day of the return visit".
+  visit: Object.values(VISIT_KIND_LABEL).flatMap((label) => [label, label.toLowerCase()]).join('|'),
   ...Object.fromEntries(['n', 'version', 'open', 'counted', 'changed', 'deleted', 'designs', 'fromStock', 'kw', 'kwh', 'dailyKwh', 'usageKwh', 'otherSupply'].map((name) => [name, NUMBER])),
 };
 

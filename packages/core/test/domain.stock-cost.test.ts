@@ -330,6 +330,22 @@ describe("the cost of a job's goods", () => {
     expect(sorted(r.warnings)).toEqual(sorted(['No price for Battery 13.5 kWh in the catalogue.', 'Surge diverter is not in the catalogue, so it has no price.']));
   });
 
+  it('goes by what the job’s own orders say one costs, and by the catalogue for everything else', () => {
+    // All ten came on one order with a price of its own.
+    expect(costOf({ goods: [goodsLine({ ordered: 10, orderLines: [{ units: 10, priceCents: 14_000 }] })] }).goods[0]).toEqual({ name: 'Panel 440 W', category: 'PANEL', units: 10, writtenOff: 0, extra: 0, priceCents: 14_000, amountCents: 140_000, priceFixed: false });
+    // Six on one order, two on another without a price, two from stock: what costs the same stands together.
+    const mixed = costOf({ goods: [goodsLine({ ordered: 8, fromStock: 2, priceFixed: true, orderLines: [{ units: 6, priceCents: 14_000 }, { units: 2, priceCents: null }] })] });
+    expect(mixed.goods[0]).toEqual({ name: 'Panel 440 W', category: 'PANEL', units: 10, writtenOff: 0, extra: 0, priceCents: null, amountCents: 144_000, priceFixed: true, prices: [{ units: 6, priceCents: 14_000 }, { units: 4, priceCents: 15_000 }] });
+    expect(mixed.totalCents).toBe(144_000);
+    // More ordered than it needs: only what it needs counts, what arrived first before the rest.
+    expect(costOf({ goods: [goodsLine({ ordered: 12, orderLines: [{ units: 8, priceCents: 14_000 }, { units: 4, priceCents: 16_000 }] })] }).goods[0]).toMatchObject({ units: 10, amountCents: 8 * 14_000 + 2 * 16_000 });
+    // A price on the order does for a thing the catalogue has none for, and the rest of it is named.
+    const partly = costOf({ goods: [batteryLine({ quantity: 2, priceCents: null, ordered: 1, orderLines: [{ units: 1, priceCents: 655_000 }] })] });
+    expect(partly.goods[0]).toMatchObject({ amountCents: 655_000, prices: [{ units: 1, priceCents: 655_000 }, { units: 1, priceCents: null }] });
+    expect(partly.warnings).toEqual(['No price for Battery 13.5 kWh in the catalogue.']);
+    expect(costOf({ goods: [batteryLine({ priceCents: null, ordered: 1, orderLines: [{ units: 1, priceCents: 655_000 }] })] }).warnings).toEqual([]);
+  });
+
   it('knows no price for a line that is not in the catalogue, even when one is given', () => {
     const r = costOf({ goods: [diverterLine({ priceCents: 4_500, priceFixed: true })] });
     expect(r.goods).toEqual([{ name: 'Surge diverter', category: 'OTHER', units: 2, writtenOff: 0, extra: 0, priceCents: null, amountCents: null, priceFixed: true }]);

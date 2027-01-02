@@ -105,6 +105,9 @@ describe('clearing the data', () => {
     await file('lost+found', 'of-the-disk');
     await file('mail', 'notes.txt');
     expect((await files()).length).toBeGreaterThan(before.Document!);
+    // What the makers wrote about the models in the catalogue belongs to the lists, which stay.
+    const ofMakers = (await files()).filter((name) => name.startsWith('equipment/'));
+    expect(ofMakers).toHaveLength(before.EquipmentFile!);
 
     const held = await clearData(admin, { word: 'clear', lists: false });
     expect(held).toMatchObject({ customers: 26, orders: 26, fromWebsite: 26, emails: 1, invoices: 1, purchaseOrders: before.PurchaseOrder, stockEntries: before.StockMovement! + before.StockTransfer!, requests: before.ServiceRequest, lists: { suppliers: 2, equipment: 6, warehouses: 3, installers: 2 } });
@@ -120,7 +123,7 @@ describe('clearing the data', () => {
     // An event from Pylon is known by its id and says nothing any more, whatever was to be done about it.
     expect(await db.pylonEvent.findFirstOrThrow()).toMatchObject({ pylonEventId: 'evt_1', payload: {}, status: 'IGNORED', orderId: null, lastError: null, processedAt: clock.current });
 
-    expect(await files()).toEqual(['.tmp/being-uploaded.upload', 'lost+found/of-the-disk', 'mail/notes.txt']);
+    expect(await files()).toEqual(['.tmp/being-uploaded.upload', ...ofMakers, 'lost+found/of-the-disk', 'mail/notes.txt']);
     expect((await readdir(root)).filter((name) => name.startsWith('cus_'))).toEqual([]);
     expect(existsSync(path.join(root, 'mail', 'unmatched'))).toBe(true);
   });

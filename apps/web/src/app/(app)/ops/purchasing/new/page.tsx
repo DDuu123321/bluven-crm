@@ -107,11 +107,11 @@ export default async function NewPurchaseOrderPage({ searchParams }: { searchPar
             </CardBody>
           </Card>
           <Card>
-            <CardHeader title={t('What it covers')} description={t('What the jobs being arranged still need ordered, after what stock covers. For each ticked line, what is missing goes on the order, marked for that job.')} />
+            <CardHeader title={t('What it covers')} description={t('What the jobs being arranged still need ordered, after what stock covers. For each ticked line, what is missing goes on the order, marked for that job. The price is without GST and starts as the catalogue has it: put in what the supplier charges this time, and the job costs that.')} />
             {needs.length === 0 ? (
               <EmptyState title={t('No job is waiting for an order')}>{t('The order can be entered all the same: add its lines, for stock, on the next page.')}</EmptyState>
             ) : (
-              <Table head={['', t('Order'), t('Goods'), t('To order')]}>
+              <Table head={['', t('Order'), t('Goods'), t('To order'), t('Price of one')]}>
                 {needs.map((n) => (
                   <tr key={n.needId} className={n.blocked ? 'bg-slate-50/60' : 'hover:bg-slate-50/60'}>
                     <Td className="w-8">
@@ -144,6 +144,20 @@ export default async function NewPurchaseOrderPage({ searchParams }: { searchPar
                       )}
                     </Td>
                     <Td className="tabular-nums text-slate-900">{n.missing}</Td>
+                    <Td className="w-36">
+                      {!n.blocked && (
+                        <>
+                          <Input
+                            name={`price-${n.needId}`}
+                            inputMode="decimal"
+                            defaultValue={n.priceCents === null ? '' : (n.priceCents / 100).toFixed(2)}
+                            aria-label={t('What one {equipment} costs, without GST', { equipment: n.equipment })}
+                            className="w-28 text-right tabular-nums"
+                          />
+                          <FieldError name={`price-${n.needId}`} />
+                        </>
+                      )}
+                    </Td>
                   </tr>
                 ))}
               </Table>

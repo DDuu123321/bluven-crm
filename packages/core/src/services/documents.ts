@@ -2,7 +2,7 @@
 import type { Readable } from 'node:stream';
 import sharp from 'sharp';
 import type { DocSource, Document, DocumentType, Tx } from '@bluven/db';
-import { actorId, inTx, nowOf, type Ctx } from '../context';
+import { actorId, actorLabel, inTx, nowOf, type Ctx } from '../context';
 import { getConfig } from '../config';
 import { FINANCE_VISIBLE_DOC_TYPES, can, zonedTimeToUtc } from '../domain';
 import { ConflictError, ForbiddenError, GoneError, NotFoundError, ValidationError } from '../errors';
@@ -456,14 +456,25 @@ export async function openDocument(ctx: Ctx, input: { documentId: string; purpos
   const financeInvoice = view === 'FINANCE' && doc.type.key === DOC_TYPE.invoice;
   if (!financeInvoice && !readsOpsSide(ctx) && onOpsSide(doc, doc.type.key)) throw new NotFoundError('Document not found.');
   if (doc.purgedAt) throw new GoneError(`“${doc.fileName}” was deleted and its file has since been removed from storage. Only the record of it remains.`);
-  if (input.purpose === 'download' || input.purpose === 'view') {
+  return recordAccess(ctx, doc, { orderId: order.id, orderNo: order.orderNo, customerId: order.customerId }, input.purpose);
+}
+
+/** Records that a file was opened, and says what is served. The caller has settled who may open it. */
+export async function recordAccess(
+  ctx: Ctx,
+  doc: { id: string; fileName: string; mimeType: string; sizeBytes: number; storageKey: string; thumbKey: string | null; type: { label: string } },
+  of: { orderId: string; orderNo: string; customerId: string },
+  purpose: 'download' | 'view' | 'thumbnail' | 'head',
+): Promise<OpenedDocument> {
+  if (purpose === 'download' || purpose === 'view') {
     // A browser fetches one file several times while showing it (byte ranges, re-renders), so the
     // same person, file and kind of access is recorded once every few minutes. The decision is
     // made here from the log itself, never from anything the request says about itself.
-    const action = input.purpose === 'download' ? 'document.download' : 'document.view';
+    const action = purpose === 'download' ? 'document.download' : 'document.view';
     const since = new Date(nowOf(ctx).getTime() - ACCESS_AUDIT_WINDOW_MS);
     const recent = await ctx.db.auditLog.findFirst({
-      where: { entityType: 'Document', entityId: doc.id, action, actorId: actorId(ctx), at: { gte: since } },
+      // Several people outside have no account: for them it goes by what they came through.
+      where: { entityType: 'Document', entityId: doc.id, action, actorId: actorId(ctx), ...(actorId(ctx) ? {} : { actorLabel: actorLabel(ctx) }), at: { gte: since } },
       select: { id: true },
     });
     if (!recent) {
@@ -471,9 +482,9 @@ export async function openDocument(ctx: Ctx, input: { documentId: string; purpos
         action,
         entityType: 'Document',
         entityId: doc.id,
-        orderId: order.id,
-        customerId: order.customerId,
-        summary: `${order.orderNo}: ${input.purpose === 'download' ? 'downloaded' : 'viewed'} ${doc.type.label} “${doc.fileName}”`,
+        orderId: of.orderId,
+        customerId: of.customerId,
+        summary: `${of.orderNo}: ${purpose === 'download' ? 'downloaded' : 'viewed'} ${doc.type.label} “${doc.fileName}”`,
       });
     }
   }

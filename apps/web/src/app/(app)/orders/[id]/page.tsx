@@ -9,6 +9,7 @@ import {
   canEditOrder,
   canHold,
   canMarkLost,
+  customerPageState,
   dateOnlyString,
   editBlockReason,
   followUpAheadMax,
@@ -40,6 +41,7 @@ import { ClaimLead } from '@/components/claim-lead';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, MENU_ITEM, MENU_ITEM_DANGER, Modal, MoreMenu, SubmitButton } from '@/components/client';
 import { NewsAlert } from '@/components/customer-news';
 import { OrderPricing } from '@/components/order-pricing';
+import { CustomerPageWindow } from '@/components/outside-pages';
 import { ProgressLinesCard } from '@/components/job-lines';
 import { orderRelatedLinks } from '@/components/related';
 import { MilestoneLine, StatusChip } from '@/components/status';
@@ -107,7 +109,10 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
   const now = new Date();
   const idle = order.ownerId && order.sideState === 'NONE' && isIdleTrackedStage(order.stage) ? Math.floor(idleDays(order.lastStaffActivityAt, now)) : 0;
 
-  const [settings, progress, tasks, last, newest, related, news, salespeople, lostReasons, origins, lastReturn, folder] = await Promise.all([
+  // The customer has a page of their own from the day the order goes to operations.
+  const sharesPage = staff && !!order.firstPushedAt && order.sideState !== 'CANCELLED';
+
+  const [settings, progress, tasks, last, newest, related, news, salespeople, lostReasons, origins, lastReturn, folder, customerPage] = await Promise.all([
     getSettings(ctx.db),
     getOrderProgress(ctx, order.id),
     getOrderTasks(ctx, order.id),
@@ -123,6 +128,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
     order.stage === 'RETURNED' ? ctx.db.handoffPackage.findFirst({ where: { orderId: order.id, decision: 'RETURNED' }, orderBy: { version: 'desc' }, include: { decidedBy: { select: { name: true } } } }) : Promise.resolve(null),
     // With the deposit paid, all that is left is to push: the card says what operations would miss.
     order.stage === 'DEPOSIT_PAID' ? getHandoffChecklist(ctx.db, order.id) : Promise.resolve(null),
+    sharesPage ? customerPageState(ctx.db, order.id) : Promise.resolve(null),
   ]);
   // Whether there is a rebate is answered in the form that pushes.
   const missing = folder?.items.filter((i) => !i.ok && i.key !== 'rebate') ?? [];
@@ -202,6 +208,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
                   {t('Take the cancellation back')}
                 </ActionButton>
               )}
+              {customerPage && <CustomerPageWindow orderId={order.id} firstName={order.customer.firstName} state={customerPage} />}
               {/* What is rarely done to an order, and what ends it, behind one button. */}
               {rare && (
                 <MoreMenu label={t('More')}>

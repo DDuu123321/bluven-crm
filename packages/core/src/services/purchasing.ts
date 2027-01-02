@@ -11,9 +11,11 @@ import {
   LINE_KINDS,
   LINE_KIND_LABEL,
   MAX_BATTERY_WH,
+  MAX_INVERTER_WATTS,
   MAX_PANEL_WATTS,
   MIN_BATTERY_WH,
   can,
+  formatCents,
   formatDateOnly,
   fullName,
   keptWithin,
@@ -28,8 +30,10 @@ import {
 import { ConflictError, FieldErrors, ForbiddenError, NotFoundError, ValidationError } from '../errors';
 import { newId } from '../ids';
 import { audit } from './audit';
+import { IN_USE, findEquipment, type EquipmentFound, type EquipmentQuery } from './catalogue';
 import { withJobLock } from './jobs';
 import { lockItems, lockJobs, movePurchaseLinesToStock, moveTransfersToStock, noteOnJobs, times, type JobNote } from './joblist';
+import { joinTheList } from './library';
 import { matchWaitingLines } from './matching';
 import { notifyRoles } from './notify';
 import { lockForOperations } from './operations';
@@ -133,52 +137,109 @@ export interface EquipmentRow {
   category: EquipmentCategory;
   name: string;
   isActive: boolean;
-  /** The maker and the model number, as Pylon has them. Empty: not known. */
+  /** The maker and the model number. Empty: not known. */
   brand: string;
   model: string;
-  /** It came from the designs in Pylon. */
+  /** The product line, and the company whose product it is on the official list. Empty: not known. */
+  series: string;
+  maker: string;
+  /** It is known in Pylon. */
   fromPylon: boolean;
+  /** It is on the official list of approved products, and the last day its approval holds. Null: not known. */
+  listed: boolean;
+  approvedUntil: Date | null;
+  /** The company counts it among the models it works with, and a job, an order, a shelf or a customer's house has it. */
+  inUse: boolean;
+  used: boolean;
   /** What one costs us, without GST. Null: not entered yet. */
   priceCents: number | null;
   /** What one weighs, in grams. Null: not entered yet. */
   weightGrams: number | null;
-  /** A panel's rated power, in W DC. Null: not entered yet, or not a panel. */
+  /** The rated power: of a panel in W DC, of an inverter, or the one built into a battery, in W AC. Null: not entered yet, or there is none. */
   watts: number | null;
   /** What a battery can give, and what stands on its label, in Wh. Null: not entered yet, or not a battery. */
   usableWh: number | null;
   nominalWh: number | null;
+  /** How many years the maker answers for it, and for what it yields. Null: not entered yet. */
+  warrantyYears: number | null;
+  outputWarrantyYears: number | null;
   /** How many jobs have it on their list. */
   jobs: number;
 }
 
 const categoryOf = (value: string): EquipmentCategory => ((EQUIPMENT_CATEGORIES as readonly string[]).includes(value) ? (value as EquipmentCategory) : 'OTHER');
 
-/** The catalogue: panels, inverters, batteries, then the rest, each by name. Without `all`, only what can be chosen today. */
+const EQUIPMENT_ROW = {
+  id: true,
+  category: true,
+  name: true,
+  isActive: true,
+  brand: true,
+  model: true,
+  series: true,
+  maker: true,
+  pylonSku: true,
+  listKey: true,
+  approvedUntil: true,
+  inUse: true,
+  priceCents: true,
+  weightGrams: true,
+  watts: true,
+  usableWh: true,
+  nominalWh: true,
+  warrantyYears: true,
+  outputWarrantyYears: true,
+  _count: { select: { needs: true, lines: true, movements: true, transfers: true, devices: true } },
+} as const satisfies Prisma.EquipmentSelect;
+
+const equipmentRowOf = ({ _count, category, pylonSku, listKey, ...r }: Prisma.EquipmentGetPayload<{ select: typeof EQUIPMENT_ROW }>): EquipmentRow => ({
+  ...r,
+  category: categoryOf(category),
+  fromPylon: pylonSku !== null,
+  listed: listKey !== null,
+  used: _count.needs + _count.lines + _count.movements + _count.transfers + _count.devices > 0,
+  jobs: _count.needs,
+});
+
+/**
+ * The models the company works with: panels, inverters, batteries, then the rest, each by name.
+ * Without `all`, only those that can be chosen today. All the others there are, are searched (see
+ * searchEquipment) and never listed in one go.
+ */
 export async function listEquipment(db: DbOrTx, opts: { all?: boolean } = {}): Promise<EquipmentRow[]> {
-  const rows = await db.equipment.findMany({
-    where: opts.all ? {} : { isActive: true },
-    orderBy: [{ name: 'asc' }, { id: 'asc' }],
-    select: { id: true, category: true, name: true, isActive: true, brand: true, model: true, pylonSku: true, priceCents: true, weightGrams: true, watts: true, usableWh: true, nominalWh: true, _count: { select: { needs: true } } },
-  });
+  const rows = await db.equipment.findMany({ where: opts.all ? IN_USE : { AND: [IN_USE, { isActive: true }] }, orderBy: [{ name: 'asc' }, { id: 'asc' }], select: EQUIPMENT_ROW });
   const place = (c: EquipmentCategory) => EQUIPMENT_CATEGORIES.indexOf(c);
-  return rows.map(({ _count, category, pylonSku, ...r }) => ({ ...r, category: categoryOf(category), fromPylon: pylonSku !== null, jobs: _count.needs })).sort((a, b) => place(a.category) - place(b.category));
+  return rows.map(equipmentRowOf).sort((a, b) => place(a.category) - place(b.category));
+}
+
+/** Looks for models among all there are, a page at a time: what the company works with comes first. */
+export async function searchEquipment(ctx: Ctx, query: EquipmentQuery): Promise<Omit<EquipmentFound, 'ids' | 'ours'> & { rows: EquipmentRow[] }> {
+  const { ids, ours: _, ...found } = await findEquipment(ctx, query);
+  const rows = new Map((await ctx.db.equipment.findMany({ where: { id: { in: ids } }, select: EQUIPMENT_ROW })).map((r) => [r.id, equipmentRowOf(r)]));
+  return { ...found, rows: ids.flatMap((id) => rows.get(id) ?? []) };
 }
 
 export interface EquipmentInput {
   category: string;
   name: string;
+  /** The maker and the model number. Left out: as they are. */
+  brand?: string;
+  model?: string;
   /** What one costs us, without GST. Left out: as it is. Null: not known. */
   priceCents?: number | null;
   /** What one weighs, in grams. Left out: as it is. Null: not known. */
   weightGrams?: number | null;
-  /** A panel's rated power, in W DC. Left out: as it is. Null: not known. Kept for panels only. */
+  /** A panel's rated power in W DC, or an inverter's in W AC. Left out: as it is. Null: not known. */
   watts?: number | null;
   /** What a battery can give, and what stands on its label, in Wh. Left out: as it is. Null: not known. Kept for batteries only. */
   usableWh?: number | null;
   nominalWh?: number | null;
+  /** How many years the maker answers for it, and for what it yields. Left out: as it is. Null: not known. */
+  warrantyYears?: number | null;
+  outputWarrantyYears?: number | null;
 }
 
-type EquipmentFigures = { priceCents: number | null; weightGrams: number | null; watts: number | null; usableWh: number | null; nominalWh: number | null };
+type EquipmentFigures = { category: string; brand: string; model: string; priceCents: number | null; weightGrams: number | null; watts: number | null; usableWh: number | null; nominalWh: number | null; warrantyYears: number | null; outputWarrantyYears: number | null };
 
 async function cleanEquipment(db: DbOrTx, input: EquipmentInput, current: ({ id: string } & EquipmentFigures) | null) {
   const errors = new FieldErrors();
@@ -189,28 +250,39 @@ async function cleanEquipment(db: DbOrTx, input: EquipmentInput, current: ({ id:
   const priceCents = input.priceCents === undefined ? (current?.priceCents ?? null) : input.priceCents;
   const weightGrams = input.weightGrams === undefined ? (current?.weightGrams ?? null) : input.weightGrams;
   // A size belongs to its kind: an entry that becomes something else does not keep it.
-  const watts = input.category !== 'PANEL' ? null : input.watts === undefined ? (current?.watts ?? null) : input.watts;
+  const kept = current && current.category === input.category ? current : null;
+  const watts = input.category === 'PANEL' || input.category === 'INVERTER' ? (input.watts === undefined ? (kept?.watts ?? null) : input.watts) : input.category === 'BATTERY' ? (kept?.watts ?? null) : null;
   const usableWh = input.category !== 'BATTERY' ? null : input.usableWh === undefined ? (current?.usableWh ?? null) : input.usableWh;
   const nominalWh = input.category !== 'BATTERY' ? null : input.nominalWh === undefined ? (current?.nominalWh ?? null) : input.nominalWh;
+  const [brand, model] = [tidy(input.brand ?? current?.brand), tidy(input.model ?? current?.model)];
+  for (const [field, text] of [['brand', brand], ['model', model]] as const) if (text.length > 120) errors.add(field, 'Use at most 120 characters.');
+  const warrantyYears = input.warrantyYears === undefined ? (current?.warrantyYears ?? null) : input.warrantyYears;
+  const outputWarrantyYears = input.outputWarrantyYears === undefined ? (current?.outputWarrantyYears ?? null) : input.outputWarrantyYears;
+  for (const [field, years] of [['warrantyYears', warrantyYears], ['outputWarrantyYears', outputWarrantyYears]] as const) {
+    if (years !== null && (!Number.isInteger(years) || years < 1 || years > 40)) errors.add(field, 'Enter a whole number of years between 1 and 40, or leave it empty.');
+  }
   const stored = (wattHours: number): boolean => Number.isInteger(wattHours) && wattHours >= MIN_BATTERY_WH && wattHours <= MAX_BATTERY_WH;
   if (priceCents !== null && (!Number.isInteger(priceCents) || priceCents < 0 || priceCents > 100_000_000)) errors.add('price', 'Enter the price as an amount, or leave it empty.');
   if (weightGrams !== null && (!Number.isInteger(weightGrams) || weightGrams <= 0 || weightGrams > 10_000_000)) errors.add('weight', 'Enter the weight in kilograms, above 0, or leave it empty.');
-  if (watts !== null && (!Number.isInteger(watts) || watts < 1 || watts > MAX_PANEL_WATTS)) errors.add('watts', 'Enter the rated power as a whole number of watts from 1 to 2,000, or leave it empty.');
+  if (input.category === 'PANEL' && watts !== null && (!Number.isInteger(watts) || watts < 1 || watts > MAX_PANEL_WATTS)) errors.add('watts', 'Enter the rated power as a whole number of watts from 1 to 2,000, or leave it empty.');
+  if (input.category === 'INVERTER' && watts !== null && (!Number.isInteger(watts) || watts < 1 || watts > MAX_INVERTER_WATTS)) errors.add('power', 'Enter the rated power in kW, from 0.001 to 2,000, or leave it empty.');
   if (usableWh !== null && !stored(usableWh)) errors.add('usable', 'Enter the usable size in kWh, from 0.1 to 1,000, or leave it empty.');
   if (nominalWh !== null && !stored(nominalWh)) errors.add('nominal', 'Enter the size on the label in kWh, from 0.1 to 1,000, or leave it empty.');
   else if (nominalWh !== null && usableWh !== null && nominalWh < usableWh) errors.add('nominal', 'The size on the label cannot be smaller than the usable size.');
   if (name && name.length <= 120) {
-    const same = await db.equipment.findFirst({ where: { name: { equals: name, mode: 'insensitive' }, ...(current ? { id: { not: current.id } } : {}) }, select: { isActive: true } });
+    // A model nobody has used yet is no obstacle: the entry becomes that one.
+    const same = await db.equipment.findFirst({ where: { AND: [IN_USE, { name: { equals: name, mode: 'insensitive' } }, ...(current ? [{ id: { not: current.id } }] : [])] }, select: { isActive: true } });
     if (same) errors.add('name', same.isActive ? 'Already in the catalogue.' : 'Already in the catalogue, switched off. Switch that entry on again instead.');
   }
   errors.throwIfAny();
-  return { category: input.category as EquipmentCategory, name, priceCents, weightGrams, watts, usableWh, nominalWh };
+  return { category: input.category as EquipmentCategory, name, brand, model, priceCents, weightGrams, watts, usableWh, nominalWh, warrantyYears, outputWarrantyYears };
 }
 
 async function addEquipment(db: DbOrTx, ctx: Ctx, input: EquipmentInput): Promise<{ id: string; name: string }> {
   const data = await cleanEquipment(db, input, null);
   const id = newId('eqp');
   await db.equipment.create({ data: { id, ...data, createdAt: nowOf(ctx), createdById: actorId(ctx) } });
+  await joinTheList(db, id);
   await audit(db, ctx, { action: 'equipment.create', entityType: 'Equipment', entityId: id, summary: `Added ${data.name} to the catalogue`, after: data });
   return { id, name: data.name };
 }
@@ -218,7 +290,7 @@ async function addEquipment(db: DbOrTx, ctx: Ctx, input: EquipmentInput): Promis
 /** Adds an entry. The lines of jobs that wait for one are looked at again: a line whose words are the new entry is matched to it. */
 export async function createEquipment(ctx: Ctx, input: EquipmentInput): Promise<{ id: string; name: string }> {
   requireOps(ctx);
-  const added = await addEquipment(ctx.db, ctx, input);
+  const added = await inTx(ctx.db, (tx) => addEquipment(tx, ctx, input));
   await matchWaitingLines(ctx);
   return added;
 }
@@ -233,11 +305,15 @@ export async function updateEquipment(ctx: Ctx, input: EquipmentInput & { equipm
   const current = await ctx.db.equipment.findUnique({ where: { id: input.equipmentId } });
   if (!current) throw new NotFoundError('Equipment not found.');
   const data = { ...(await cleanEquipment(ctx.db, input, current)), isActive: input.isActive };
-  const before = { category: current.category, name: current.name, priceCents: current.priceCents, weightGrams: current.weightGrams, watts: current.watts, usableWh: current.usableWh, nominalWh: current.nominalWh, isActive: current.isActive };
+  const before = { category: current.category, name: current.name, brand: current.brand, model: current.model, priceCents: current.priceCents, weightGrams: current.weightGrams, watts: current.watts, usableWh: current.usableWh, nominalWh: current.nominalWh, warrantyYears: current.warrantyYears, outputWarrantyYears: current.outputWarrantyYears, isActive: current.isActive };
   if (JSON.stringify(before) === JSON.stringify(data)) return;
-  await ctx.db.equipment.update({ where: { id: current.id }, data });
+  // Whoever changes a model works with it.
+  await inTx(ctx.db, async (tx) => {
+    await tx.equipment.update({ where: { id: current.id }, data: { ...data, inUse: true } });
+    await joinTheList(tx, current.id);
+  });
   await audit(ctx.db, ctx, { action: 'equipment.update', entityType: 'Equipment', entityId: current.id, summary: `Updated ${data.name} in the catalogue${data.isActive === current.isActive ? '' : data.isActive ? ': switched on again' : ': switched off'}`, before, after: data });
-  if (data.isActive && (data.name !== current.name || !current.isActive)) await matchWaitingLines(ctx);
+  if (data.isActive && (data.name !== current.name || data.model !== current.model || !current.isActive)) await matchWaitingLines(ctx);
 }
 
 // ---------------------------------------------------------------------------
@@ -394,7 +470,7 @@ async function lockListOf(tx: Tx, orderId: string) {
  * Writes a line, new or changed, with its note on the timeline and its audit entry. The caller has
  * locked the job and checked the numbers.
  */
-async function saveLine(tx: Tx, ctx: Ctx, actor: UserActor, order: OrderState, job: { supplyTracked: boolean }, current: LineRow | null, next: LineState, source: LineSource): Promise<string> {
+async function saveLine(tx: Tx, ctx: Ctx, actor: { id: string | null }, order: OrderState, job: { supplyTracked: boolean }, current: LineRow | null, next: LineState, source: LineSource): Promise<string> {
   const before = await supplyStates(tx, [order.id]);
   await checkStockChange(tx, order.id, current ? stateOf(current) : null, next);
   const data = { kind: next.kind, equipmentId: next.equipmentId, text: next.text, quantity: next.quantity, fromStock: next.fromStock, stockWarehouseId: next.stockWarehouseId, otherSupply: next.otherSupply, stockByHand: next.stockByHand, updatedById: actor.id };
@@ -681,6 +757,64 @@ export async function removeJobLine(ctx: Ctx, input: { orderId: string; lineId: 
   await keepStockForJobs(ctx, [item]);
 }
 
+/** A change of a job's list that is part of something bigger: how many of a line there were, and how many there are to be. */
+export interface ListChange {
+  lineId: string | null;
+  equipmentId: string | null;
+  kind: LineKind;
+  name: string;
+  from: number;
+  to: number;
+}
+
+/**
+ * Brings a job's list in line with what the customer agreed to, as part of that step. A line that
+ * reads differently from what it was agreed on, or whose goods have left the warehouse already, is
+ * left as it is: the result says so and why, for somebody to see to by hand, and the step goes
+ * through. What is in line already counts as done. The caller has locked the job, and has the
+ * stock kept for the items afterwards (see keepStockForJobs).
+ */
+export async function applyListChanges(tx: Tx, ctx: Ctx, order: OrderState, changes: readonly ListChange[]): Promise<{ lineId: string | null; applied: boolean; why: string }[]> {
+  const job = await tx.opsJob.findUniqueOrThrow({ where: { orderId: order.id }, select: { supplyTracked: true } });
+  const actor = { id: actorId(ctx) };
+  const out: { lineId: string | null; applied: boolean; why: string }[] = [];
+  for (const c of changes) {
+    const byId = c.lineId ? await tx.jobEquipment.findFirst({ where: { id: c.lineId, orderId: order.id } }) : null;
+    const current = byId ?? (c.equipmentId ? await tx.jobEquipment.findUnique({ where: { orderId_equipmentId: { orderId: order.id, equipmentId: c.equipmentId } } }) : null);
+    const now = current?.quantity ?? 0;
+    if (now === c.to) {
+      out.push({ lineId: current?.id ?? null, applied: true, why: '' });
+      continue;
+    }
+    if (now !== c.from) {
+      out.push({ lineId: current?.id ?? null, applied: false, why: `The list says ${now} now, not ${c.from}.` });
+      continue;
+    }
+    try {
+      if (c.to === 0) {
+        await takeLineOff(tx, ctx, order, current!.id);
+        out.push({ lineId: null, applied: true, why: '' });
+        continue;
+      }
+      const was = current ? stateOf(current) : null;
+      const writtenOff = await writtenOffFor(tx, order.id, c.equipmentId);
+      const numbers = { quantity: c.to, otherSupply: Math.min(was?.otherSupply ?? 0, c.to) };
+      // A person who decides what comes from stock has decided it for the old number: fewer of them take no more than that.
+      const stock = stockOf(was?.stockByHand ?? false, was, numbers, { fromStock: Math.min(was?.fromStock ?? 0, c.to - numbers.otherSupply + writtenOff) }, writtenOff);
+      const next = cleanLine({ ...(was ?? { kind: c.kind, equipmentId: c.equipmentId, text: c.equipmentId ? '' : c.name, stockByHand: false }), ...numbers, ...stock }, writtenOff);
+      const lineId = await saveLine(tx, ctx, actor, order, job, current, next, current?.source === 'QUOTE' ? 'QUOTE' : 'MANUAL');
+      job.supplyTracked = true;
+      out.push({ lineId, applied: true, why: '' });
+    } catch (e) {
+      // Everything is checked before anything of a line is written, so a refusal leaves nothing half done.
+      if (!(e instanceof ValidationError || e instanceof ConflictError)) throw e;
+      const field = e instanceof ValidationError ? Object.values(e.fieldErrors)[0] : undefined;
+      out.push({ lineId: current?.id ?? null, applied: false, why: field ?? e.message });
+    }
+  }
+  return out;
+}
+
 /** Whether some of an item came in at the customer's for a job, from a supplier or from another warehouse. */
 async function arrivedOnSite(tx: Tx, orderId: string, equipmentId: string): Promise<boolean> {
   if ((await tx.purchaseOrderLine.count({ where: { orderId, equipmentId, arrivedPlace: 'SITE' } })) > 0) return true;
@@ -850,6 +984,8 @@ export interface OpenNeed {
   category: EquipmentCategory | null;
   /** How many are neither from stock, nor supplied another way, nor on a purchase order. */
   missing: number;
+  /** What one costs by the catalogue, without GST. Null: not entered there. */
+  priceCents: number | null;
   /** Why it cannot be ordered from here yet: the job's list is to be checked, or it is not in the catalogue. */
   blocked: 'CHECK' | 'UNLINKED' | null;
   /** The catalogue entries the job's list has already. It holds each once, so this line cannot become one of them. */
@@ -868,7 +1004,9 @@ export async function listOpenNeeds(ctx: Ctx): Promise<OpenNeed[]> {
     take: 500,
   });
   const supplies = await jobSupplies(ctx.db, orders.map((o) => o.id));
-  const free = await freeStockOf(ctx.db, [...supplies.values()].flatMap((s) => s.lines.flatMap((n) => (n.equipmentId && n.missing > 0 ? [n.equipmentId] : []))));
+  const wanted = [...new Set([...supplies.values()].flatMap((s) => s.lines.flatMap((n) => (n.equipmentId && n.missing > 0 ? [n.equipmentId] : []))))];
+  const free = await freeStockOf(ctx.db, wanted);
+  const prices = new Map(wanted.length === 0 ? [] : (await ctx.db.equipment.findMany({ where: { id: { in: wanted } }, select: { id: true, priceCents: true } })).map((e) => [e.id, e.priceCents]));
   return orders.flatMap((o) => {
     const job = supplies.get(o.id);
     if (!job) return [];
@@ -885,6 +1023,7 @@ export async function listOpenNeeds(ctx: Ctx): Promise<OpenNeed[]> {
         equipment: n.name,
         category: n.category,
         missing: n.missing,
+        priceCents: n.equipmentId ? (prices.get(n.equipmentId) ?? null) : null,
         blocked: job.supply.checkDue ? ('CHECK' as const) : n.equipmentId ? null : ('UNLINKED' as const),
         onList,
         free: (n.equipmentId && free.get(n.equipmentId)) || [],
@@ -979,6 +1118,11 @@ async function cleanPurchaseOrder(tx: DbOrTx, ctx: Ctx, input: PurchaseOrderInpu
 
 const orderedBody = (po: { poNumber: string; supplierName: string }, items: string[]): string => `PO ${po.poNumber} from ${po.supplierName}: ${items.join(', ')}`;
 
+/** Notes a price on `field` that is no amount. Null is fine: what one costs is then what the catalogue says. */
+function checkPrice(errors: FieldErrors, field: string, priceCents: number | null): void {
+  if (priceCents !== null && (!Number.isInteger(priceCents) || priceCents < 0 || priceCents > 100_000_000)) errors.add(field, 'Enter what one costs, without GST, or leave it empty.');
+}
+
 /**
  * Enters an order that has been placed with a supplier. `needIds` are goods lines of jobs' lists
  * this order covers: for each, what is still missing goes on the order, marked for that job.
@@ -990,9 +1134,18 @@ const orderedBody = (po: { poNumber: string; supplierName: string }, items: stri
  * that. A ticked line that has changed since (stock was kept for it, somebody else ordered it, its
  * job moved on) stops the entry and says so, instead of an order that silently has less on it.
  * `expected`: how many each ticked line had to order on the page, by the line's id.
+ * `prices`: what one of each ticked line costs on this order, without GST, by the line's id. Null or
+ * left out: what the catalogue says.
  */
-export async function createPurchaseOrder(ctx: Ctx, input: PurchaseOrderInput & { needIds?: string[]; expected?: Record<string, number> }): Promise<{ id: string }> {
+export async function createPurchaseOrder(
+  ctx: Ctx,
+  input: PurchaseOrderInput & { needIds?: string[]; expected?: Record<string, number>; prices?: Record<string, number | null> },
+): Promise<{ id: string }> {
   const actor = requireOps(ctx);
+  const priceOf = (needId: string): number | null => input.prices?.[needId] ?? null;
+  const errors = new FieldErrors();
+  for (const needId of new Set(input.needIds ?? [])) checkPrice(errors, `price-${needId}`, priceOf(needId));
+  errors.throwIfAny();
   return inTx(ctx.db, async (tx) => {
     const data = await cleanPurchaseOrder(tx, ctx, input, null);
     const needIds = [...new Set(input.needIds ?? [])];
@@ -1007,7 +1160,7 @@ export async function createPurchaseOrder(ctx: Ctx, input: PurchaseOrderInput & 
     const { supplierName, ...row } = data;
     await tx.purchaseOrder.create({ data: { id, ...row, createdAt: now, createdById: actor.id } });
     const notes: JobNote[] = [];
-    const lines: { equipment: string; quantity: number; orderNo: string }[] = [];
+    const lines: { equipment: string; quantity: number; unitPriceCents: number | null; orderNo: string }[] = [];
     for (const orderId of orderIds) {
       const order = await loadOrderState(tx, orderId);
       if (!order) continue;
@@ -1025,9 +1178,9 @@ export async function createPurchaseOrder(ctx: Ctx, input: PurchaseOrderInput & 
       if (settled) throw new ConflictError(`${order.orderNo}: nothing of ${settled.name} is left to order. Look at what is to order again.`);
       const changed = wanted.find((n) => input.expected?.[n.id] !== undefined && input.expected[n.id] !== n.missing);
       if (changed) throw new ConflictError(`${order.orderNo}: ${changed.missing} of ${changed.name} are left to order now, not ${input.expected![changed.id]}. Look at what is to order again.`);
-      await tx.purchaseOrderLine.createMany({ data: wanted.map((n) => ({ id: newId('pol'), purchaseOrderId: id, equipmentId: n.equipmentId, quantity: n.missing, orderId, createdAt: now })) });
+      await tx.purchaseOrderLine.createMany({ data: wanted.map((n) => ({ id: newId('pol'), purchaseOrderId: id, equipmentId: n.equipmentId, quantity: n.missing, unitPriceCents: priceOf(n.id), orderId, createdAt: now })) });
       notes.push({ orderId, summary: 'Equipment ordered', body: orderedBody({ poNumber: data.poNumber, supplierName }, wanted.map((n) => times(n.missing, n.name))) });
-      lines.push(...wanted.map((n) => ({ equipment: n.name, quantity: n.missing, orderNo: order.orderNo })));
+      lines.push(...wanted.map((n) => ({ equipment: n.name, quantity: n.missing, unitPriceCents: priceOf(n.id), orderNo: order.orderNo })));
     }
     await noteOnJobs(tx, ctx, notes, before);
     await audit(tx, ctx, { action: 'purchase.create', entityType: 'PurchaseOrder', entityId: id, summary: `Entered purchase order ${data.poNumber} with ${supplierName}`, after: { ...row, supplier: supplierName, lines } });
@@ -1061,13 +1214,15 @@ async function lockPurchaseOrder(tx: Tx, purchaseOrderId: string) {
 
 /**
  * Adds a line to a purchase order: so many of one piece of equipment, for a job that is being
- * arranged or for stock.
+ * arranged or for stock, and what one costs there. Without a price, it costs what the catalogue says.
  */
-export async function addPurchaseLine(ctx: Ctx, input: { purchaseOrderId: string; equipmentId: string; quantity: number; orderId: string | null }): Promise<void> {
+export async function addPurchaseLine(ctx: Ctx, input: { purchaseOrderId: string; equipmentId: string; quantity: number; orderId: string | null; unitPriceCents?: number | null }): Promise<void> {
   requireOps(ctx);
+  const unitPriceCents = input.unitPriceCents ?? null;
   const errors = new FieldErrors();
   if (!input.equipmentId) errors.add('equipmentId', 'Choose the equipment.');
   wholeNumber(errors, 'quantity', input.quantity, 1, 9999, 'Enter how many, as a whole number from 1.');
+  checkPrice(errors, 'price', unitPriceCents);
   errors.throwIfAny();
   await inTx(ctx.db, async (tx) => {
     const po = await lockPurchaseOrder(tx, input.purchaseOrderId);
@@ -1085,21 +1240,27 @@ export async function addPurchaseLine(ctx: Ctx, input: { purchaseOrderId: string
     }
     const before = await supplyStates(tx, orderIds);
     const lineId = newId('pol');
-    await tx.purchaseOrderLine.create({ data: { id: lineId, purchaseOrderId: po.id, equipmentId: input.equipmentId, quantity: input.quantity, orderId: order?.id ?? null, createdAt: nowOf(ctx) } });
+    await tx.purchaseOrderLine.create({ data: { id: lineId, purchaseOrderId: po.id, equipmentId: input.equipmentId, quantity: input.quantity, unitPriceCents, orderId: order?.id ?? null, createdAt: nowOf(ctx) } });
     if (order) await noteOnJobs(tx, ctx, [{ orderId: order.id, summary: 'Equipment ordered', body: orderedBody({ poNumber: po.poNumber, supplierName: po.supplier.name }, [times(input.quantity, equipment.name)]) }], before);
-    await audit(tx, ctx, { action: 'purchase.line_add', entityType: 'PurchaseOrder', entityId: po.id, orderId: order?.id, customerId: order?.customerId, summary: `Purchase order ${po.poNumber}: added ${times(input.quantity, equipment.name)} ${order ? `for ${order.orderNo}` : 'for stock'}`, after: { lineId, equipment: equipment.name, quantity: input.quantity, orderNo: order?.orderNo ?? null } });
+    await audit(tx, ctx, { action: 'purchase.line_add', entityType: 'PurchaseOrder', entityId: po.id, orderId: order?.id, customerId: order?.customerId, summary: `Purchase order ${po.poNumber}: added ${times(input.quantity, equipment.name)} ${order ? `for ${order.orderNo}` : 'for stock'}`, after: { lineId, equipment: equipment.name, quantity: input.quantity, unitPriceCents, orderNo: order?.orderNo ?? null } });
   });
 }
 
+/** "$185.00", or what stands in for it while an order does not say what one costs. */
+const priceWords = (priceCents: number | null): string => (priceCents === null ? 'as in the catalogue' : formatCents(priceCents));
+
 /**
- * Corrects how many a line of a purchase order is for, as long as they have not arrived: a number
- * typed wrongly, or one the supplier changed. The job it is for reads the new number at once, and
- * where it gets fewer, what is free in stock is kept for it.
+ * Corrects a line of a purchase order: how many it is for, as long as they have not arrived (a number
+ * typed wrongly, or one the supplier changed), and what one costs, at any time, as the bill may come
+ * after the goods. The job it is for reads both at once, and where it gets fewer, what is free in
+ * stock is kept for it. `unitPriceCents` left out: as it was. `othersToo`: the other lines of the
+ * same equipment on this order cost the same.
  */
-export async function updatePurchaseLine(ctx: Ctx, input: { lineId: string; quantity: number }): Promise<void> {
+export async function updatePurchaseLine(ctx: Ctx, input: { lineId: string; quantity: number; unitPriceCents?: number | null; othersToo?: boolean }): Promise<void> {
   requireOps(ctx);
   const errors = new FieldErrors();
   wholeNumber(errors, 'quantity', input.quantity, 1, 9999, 'Enter how many, as a whole number from 1.');
+  checkPrice(errors, 'price', input.unitPriceCents ?? null);
   errors.throwIfAny();
   const item = await inTx(ctx.db, async (tx) => {
     const found = await tx.purchaseOrderLine.findUnique({ where: { id: input.lineId }, select: { purchaseOrderId: true } });
@@ -1107,7 +1268,17 @@ export async function updatePurchaseLine(ctx: Ctx, input: { lineId: string; quan
     const po = await lockPurchaseOrder(tx, found.purchaseOrderId);
     const line = await tx.purchaseOrderLine.findUnique({ where: { id: input.lineId }, include: { equipment: { select: { name: true } } } });
     if (!line) throw new NotFoundError('This line is no longer on the order.');
-    if (line.arrivedOn) throw new ConflictError('These have arrived. Mark them as not arrived first.');
+    if (line.arrivedOn && line.quantity !== input.quantity) throw new ConflictError('These have arrived. Mark them as not arrived first.');
+    if (input.unitPriceCents !== undefined) {
+      const priceCents = input.unitPriceCents;
+      const lines = await tx.purchaseOrderLine.findMany({ where: { purchaseOrderId: po.id, equipmentId: line.equipmentId, ...(input.othersToo ? {} : { id: line.id }) }, select: { id: true, unitPriceCents: true } });
+      const changed = lines.filter((l) => l.unitPriceCents !== priceCents);
+      if (changed.length > 0) {
+        await tx.purchaseOrderLine.updateMany({ where: { id: { in: changed.map((l) => l.id) } }, data: { unitPriceCents: priceCents } });
+        // Not on the timeline of the job: what things cost is read on the order and on the job's cost.
+        await audit(tx, ctx, { action: 'purchase.line_update', entityType: 'PurchaseOrder', entityId: po.id, orderId: line.orderId, summary: `Purchase order ${po.poNumber}: one ${line.equipment.name} costs ${priceWords(priceCents)}, before ${priceWords(line.unitPriceCents)}`, before: { lines: changed }, after: { unitPriceCents: priceCents } });
+      }
+    }
     if (line.quantity === input.quantity) return null;
     const orderIds = await lockJobs(tx, [line.orderId]);
     const before = await supplyStates(tx, orderIds);
@@ -1122,6 +1293,21 @@ export async function updatePurchaseLine(ctx: Ctx, input: { lineId: string; quan
     return line.orderId ? line.equipmentId : null;
   });
   await keepStockForJobs(ctx, [item]);
+}
+
+/** Operations takes what a purchase order says one costs as the price in the catalogue, where the two differ. */
+export async function takePriceIntoCatalogue(ctx: Ctx, input: { lineId: string }): Promise<void> {
+  requireOps(ctx);
+  await inTx(ctx.db, async (tx) => {
+    const line = await tx.purchaseOrderLine.findUnique({ where: { id: input.lineId }, select: { unitPriceCents: true, equipmentId: true, purchaseOrder: { select: { poNumber: true } } } });
+    if (!line) throw new NotFoundError('This line is no longer on the order.');
+    if (line.unitPriceCents === null) throw new ConflictError('This line has no price of its own.');
+    await lockItems(tx, [line.equipmentId]);
+    const entry = await tx.equipment.findUniqueOrThrow({ where: { id: line.equipmentId }, select: { name: true, priceCents: true } });
+    if (entry.priceCents === line.unitPriceCents) return;
+    await tx.equipment.update({ where: { id: line.equipmentId }, data: { priceCents: line.unitPriceCents } });
+    await audit(tx, ctx, { action: 'equipment.update', entityType: 'Equipment', entityId: line.equipmentId, summary: `Updated ${entry.name} in the equipment list: the price of purchase order ${line.purchaseOrder.poNumber}`, before: { priceCents: entry.priceCents }, after: { priceCents: line.unitPriceCents } });
+  });
 }
 
 /** Takes a line off a purchase order. One that has arrived has to be marked as not arrived first. */
@@ -1467,6 +1653,12 @@ export interface PurchaseOrderView {
     equipment: string;
     category: EquipmentCategory;
     quantity: number;
+    /** What one costs on this order, without GST. Null: the order does not say, and it costs what the catalogue says. */
+    unitPriceCents: number | null;
+    /** What one costs by the catalogue. Null: not entered there. */
+    cataloguePriceCents: number | null;
+    /** How many other lines of this order are for the same equipment. */
+    alike: number;
     arrivedOn: Date | null;
     /** Where they came in: at a warehouse, or on site. */
     arrivedPlace: 'WAREHOUSE' | 'SITE' | null;
@@ -1477,6 +1669,9 @@ export interface PurchaseOrderView {
     /** It has arrived and can be marked as not arrived after all: it is for stock, or for a job that is neither done nor cancelled. */
     canUndo: boolean;
   }[];
+  /** What the goods come to, without GST and freight, and how many of the lines are not in it because nobody has said what one costs. */
+  goodsCents: number;
+  unpriced: number;
   /** Nothing of it has arrived and it is not paid: it can still be removed. */
   canDelete: boolean;
 }
@@ -1491,11 +1686,13 @@ export async function getPurchaseOrder(ctx: Ctx, purchaseOrderId: string): Promi
       lines: {
         select: {
           id: true,
+          equipmentId: true,
           quantity: true,
+          unitPriceCents: true,
           arrivedOn: true,
           arrivedPlace: true,
           arrivedWarehouse: { select: { name: true } },
-          equipment: { select: { name: true, category: true } },
+          equipment: { select: { name: true, category: true, priceCents: true } },
           order: { select: { id: true, orderNo: true, stage: true, sideState: true, jobDoneAt: true, customer: { select: { firstName: true, lastName: true } }, property: { select: { state: true } }, opsJob: { select: { orderId: true } } } },
         },
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
@@ -1504,6 +1701,7 @@ export async function getPurchaseOrder(ctx: Ctx, purchaseOrderId: string): Promi
   });
   if (!po) throw new NotFoundError('Purchase order not found.');
   const enteredBy = po.createdById ? await ctx.db.user.findUnique({ where: { id: po.createdById }, select: { name: true } }) : null;
+  const priced = po.lines.map((l) => ({ quantity: l.quantity, priceCents: l.unitPriceCents ?? l.equipment.priceCents }));
   return {
     id: po.id,
     poNumber: po.poNumber,
@@ -1524,6 +1722,9 @@ export async function getPurchaseOrder(ctx: Ctx, purchaseOrderId: string): Promi
       equipment: l.equipment.name,
       category: categoryOf(l.equipment.category),
       quantity: l.quantity,
+      unitPriceCents: l.unitPriceCents,
+      cataloguePriceCents: l.equipment.priceCents,
+      alike: po.lines.filter((o) => o.equipmentId === l.equipmentId).length - 1,
       arrivedOn: l.arrivedOn,
       arrivedPlace: l.arrivedPlace === 'SITE' ? 'SITE' : l.arrivedPlace === 'WAREHOUSE' ? 'WAREHOUSE' : null,
       warehouse: l.arrivedWarehouse?.name ?? null,
@@ -1532,6 +1733,8 @@ export async function getPurchaseOrder(ctx: Ctx, purchaseOrderId: string): Promi
         : null,
       canUndo: !!l.arrivedOn && (!l.order || isOpenJob(l.order)),
     })),
+    goodsCents: priced.reduce((sum, l) => sum + l.quantity * (l.priceCents ?? 0), 0),
+    unpriced: priced.filter((l) => l.priceCents === null).length,
     canDelete: !po.paidOn && po.lines.every((l) => !l.arrivedOn),
   };
 }

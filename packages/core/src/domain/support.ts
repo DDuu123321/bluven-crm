@@ -39,13 +39,16 @@ export const REQUEST_LINE_LABEL: Record<RequestLine, string> = {
   SALES: 'Sales',
 };
 
-export const REQUEST_CHANNELS = ['PHONE', 'EMAIL', 'WEBSITE', 'OTHER'] as const;
+export const REQUEST_CHANNELS = ['PHONE', 'EMAIL', 'WEBSITE', 'PAGE', 'OTHER'] as const;
 export type RequestChannel = (typeof REQUEST_CHANNELS)[number];
+/** Those somebody takes down by hand. What a customer writes on their own page comes in by itself. */
+export const TAKEN_DOWN_CHANNELS = REQUEST_CHANNELS.filter((c) => c !== 'PAGE');
 
 export const REQUEST_CHANNEL_LABEL: Record<RequestChannel, string> = {
   PHONE: 'By telephone',
   EMAIL: 'By e-mail',
   WEBSITE: 'On the website',
+  PAGE: 'On their own page',
   OTHER: 'Another way',
 };
 

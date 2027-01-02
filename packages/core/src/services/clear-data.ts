@@ -9,6 +9,7 @@ import { can, type Principal } from '../domain';
 import { ConflictError, ForbiddenError, ValidationError } from '../errors';
 import { getStorage, type LocalStorage } from '../storage';
 import { audit } from './audit';
+import { LIBRARY_KEY } from './library';
 import { SOURCE_KEY } from './reference';
 
 /**
@@ -22,11 +23,12 @@ export const CLEARED_TABLES = [
   'HandoffPackage', 'QuoteReading', 'OpsJob', 'JobEquipment', 'JobCost', 'OrderPricing', 'Invoice', 'CustomerNotice',
   'PurchaseOrder', 'PurchaseOrderLine', 'StockMovement', 'StockTransfer',
   'EmailMessage', 'EmailAttachment', 'ServiceRequest', 'IgnoredSender',
+  'Visit', 'VisitMove', 'Formality', 'InstalledDevice', 'Variation', 'ShareLink',
   'AiRun', 'OrderSummary',
 ] as const;
 
 /** Lists that operations has built up for its work. They stay unless the administrator wants them gone as well. */
-export const LIST_TABLES = ['Supplier', 'Equipment', 'Warehouse', 'Installer'] as const;
+export const LIST_TABLES = ['Supplier', 'Equipment', 'EquipmentFile', 'Warehouse', 'Installer'] as const;
 
 /** What stays in any case. Of the log and of Pylon's events a part goes, see below. */
 export const KEPT_TABLES = [
@@ -84,7 +86,7 @@ export async function heldData(db: DbOrTx): Promise<HeldData> {
       (SELECT COUNT(*) FROM "ServiceRequest")::int AS "requests",
       ((SELECT COUNT(*) FROM "Document" WHERE "purgedAt" IS NULL) + (SELECT COUNT(*) FROM "EmailAttachment" WHERE "storageKey" IS NOT NULL))::int AS "files",
       (SELECT COUNT(*) FROM "Supplier")::int AS "suppliers",
-      (SELECT COUNT(*) FROM "Equipment")::int AS "equipment",
+      (SELECT COUNT(*) FROM "Equipment" WHERE "inUse")::int AS "equipment",
       (SELECT COUNT(*) FROM "Warehouse")::int AS "warehouses",
       (SELECT COUNT(*) FROM "Installer")::int AS "installers"`);
   const { suppliers, equipment, warehouses, installers, ...held } = row;
@@ -92,12 +94,14 @@ export async function heldData(db: DbOrTx): Promise<HeldData> {
 }
 
 /** The folders that hold the files of customers and of their e-mails, and those of messages from people who are no customer. */
-async function foldersOfFiles(storage: LocalStorage): Promise<string[]> {
+async function foldersOfFiles(storage: LocalStorage, lists: boolean): Promise<string[]> {
   const named = (names: string[], prefix: string) => names.filter((name) => new RegExp(`^${prefix}_[0-9A-Z]{26}$`).test(name));
   return [
     ...named(await storage.folders(), 'cus'),
     ...named(await storage.folders('mail'), 'cus').map((name) => `mail/${name}`),
     ...named(await storage.folders('mail/unmatched'), 'eml').map((name) => `mail/unmatched/${name}`),
+    // The makers' papers belong to the catalogue, and go when it does.
+    ...(lists ? named(await storage.folders('equipment'), 'eqp').map((name) => `equipment/${name}`) : []),
   ];
 }
 
@@ -133,7 +137,7 @@ export async function clearData(ctx: Ctx, input: ClearDataInput, waitMs: number 
 
   const storage = getStorage();
   // Looked up beforehand: what is filed from here on belongs to whatever comes in next.
-  const folders = await foldersOfFiles(storage);
+  const folders = await foldersOfFiles(storage, input.lists);
   const held = await emptied(ctx, input.lists, waitMs);
 
   // Nothing leads to these files any more, so one that cannot be removed takes up room and no more than that.
@@ -157,6 +161,8 @@ async function emptied(ctx: Ctx, lists: boolean, waitMs: number): Promise<HeldDa
 
         await tx.pylonEvent.updateMany({ data: { payload: {}, orderId: null, status: 'IGNORED', processedAt: at, lastError: null, resultNote: 'From before the data was cleared.' } });
         await tx.emailAccount.updateMany({ data: { problemMessages: {} } });
+        // Without a catalogue the official lists have not been read: the background process does it again.
+        if (lists) await tx.setting.deleteMany({ where: { key: LIBRARY_KEY } });
 
         // The log cannot be changed by anybody, and the database sees to that. What it says about
         // orders and customers goes with them; what it says about accounts and settings stays.

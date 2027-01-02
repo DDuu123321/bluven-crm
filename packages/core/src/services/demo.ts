@@ -1,36 +1,42 @@
 // Sample data for looking around on your own computer: one account per role, twenty-six orders
 // at different points, from a lead in the pool to a job that is installed, paid and closed, with a
-// job at every place operations can have one, and what customers asked about after the sale. It goes through the same services the screens use, so what
-// it leaves behind is what real work would have left. Never for the real system: it only fills
-// a database that has no users and no orders yet.
+// job at every place operations can have one, what customers asked about after the sale, the visits
+// that came of it, and what customers and electricians said on the pages they are given. It goes
+// through the same services the screens use, so what it leaves behind is what real work would have
+// left. Never for the real system: it only fills a database that has no users and no orders yet.
 import { Readable } from 'node:stream';
 import sharp from 'sharp';
 import type { Db, Role } from '@bluven/db';
 import { getConfig } from '../config';
 import { systemCtx, userCtx, type Ctx } from '../context';
-import { parseDateOnly, todayDateOnly } from '../domain';
+import { PAGE_ACTOR, parseDateOnly, todayDateOnly, type PageKind } from '../domain';
 import { newId } from '../ids';
 import { assignOrders } from './assignment';
 import { hashPassword } from './auth';
 import { submitDeposit } from './deposits';
 import { stageUpload, uploadDocument } from './documents';
 import { recordFollowUp, type FollowUpPress } from './followups';
+import { addFormality } from './formalities';
 import { acceptHandoff, pushOrder, returnHandoff } from './handoff';
 import { createInstaller } from './installers';
 import { ingestLeads } from './intake';
+import { customerAsksForDay, customerPageState, electricianComes, makeVisitSheet, pageOpened } from './links';
 import { addOpsNote, confirmFinalPayment, confirmInstallDate, markJobDone, runOperationsReminders, sayBalancePaid, sendScheduleNotice, setRebateApplied, setRebateReceived, updateOpsJob } from './operations';
 import { openJob, setIntent } from './pipeline';
 import { takeInComponents } from './components';
 import { addJobCost } from './costs';
+import { addEquipmentFile, replaceDevice, saveSerials } from './devices';
 import { addPurchaseLine, arrivalGroup, createEquipment, createPurchaseOrder, createSupplier, markListChecked, markPurchaseArrived, markPurchasePaid, setJobEquipment } from './purchasing';
 import { createQuote, markQuoteSent } from './quotes';
 import { BILL_DOC_TYPE, CERTIFICATE_DOC_TYPE, SOURCE_KEY, ensureReferenceData } from './reference';
-import { closeRequest, createRequest, passRequest } from './requests';
+import { closeRequest, createRequest, passRequest, setRequestDevice } from './requests';
 import { holdOrder, markLost } from './sidestate';
 import { createWarehouse, markDelivered, recordStockCount } from './stock';
 import { jobSupplies } from './supply';
 import { createTask, logActivity } from './timeline';
 import { startTransfer } from './transfers';
+import { createVariation } from './variations';
+import { arrangeVisit, finishVisit, setVisitAgreed, setVisitTask } from './visits';
 
 /** Every demo account signs in with this. It is written in the README, so it protects nothing. */
 export const DEMO_PASSWORD = 'Bluven-demo-1';
@@ -118,7 +124,7 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
 
   const website = await db.leadSource.findUniqueOrThrow({ where: { key: SOURCE_KEY.bluven } });
   const typeId = async (key: string): Promise<string> => (await db.documentType.findUniqueOrThrow({ where: { key } })).id;
-  const types = { bill: await typeId(BILL_DOC_TYPE), location: await typeId('install_location'), meter: await typeId('meter_box'), certificate: await typeId(CERTIFICATE_DOC_TYPE) };
+  const types = { bill: await typeId(BILL_DOC_TYPE), location: await typeId('install_location'), meter: await typeId('meter_box'), certificate: await typeId(CERTIFICATE_DOC_TYPE), finished: await typeId('installation_photos') };
   const lostReason = await db.lostReason.findUniqueOrThrow({ where: { key: 'competitor' } });
   const originId = async (key: string): Promise<string> => (await db.leadOrigin.findUniqueOrThrow({ where: { key } })).id;
   const origins = { website: await originId('bluven_website'), partner: await originId('partner'), referral: await originId('customer_referral'), advertising: await originId('advertising') };
@@ -167,6 +173,9 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
     await uploadDocument(ctx, { orderId, typeId: types.location, fileName: 'roof-north-side.jpg', body: stream(await samplePhoto(++photos)) });
     await uploadDocument(ctx, { orderId, typeId: types.meter, fileName: 'meter-box.jpg', body: stream(await samplePhoto(++photos)) });
   };
+  const finishedPhotos = async (orderId: string, when: Date): Promise<void> => {
+    for (const fileName of ['panels-north-side.jpg', 'battery-and-inverter.jpg']) await uploadDocument(as('ops', when), { orderId, typeId: types.finished, fileName, body: stream(await samplePhoto(++photos)) });
+  };
   /** A whole sale up to the push: proposal, deposit, the folder, and the push with its notes. */
   const sell = async (orderId: string, who: Seller, customer: string, q: { title: string; kw: number; kwh: number | null; total: number }, days: { quoted: number; paid: number; files: number; pushed: number }, notes: string): Promise<void> => {
     await quote(orderId, who, ago(days.quoted, 3), q);
@@ -181,16 +190,27 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
   const sunrise = (await createInstaller(as('ops', ago(50, 3)), { name: 'Sunrise Solar Installs', contact: 'jobs@sunrisesolar.example' })).id;
 
   // The suppliers operations orders from, and the equipment they order, on their lists as well.
-  // The prices (without GST) and the weights are made up.
+  // The prices (without GST), the weights, the sizes and the years the makers answer for are made up.
   const southern = (await createSupplier(as('ops', ago(50, 2)), { name: 'Southern Cross Solar Supply', termsDays: 30, contact: 'orders@southerncross-solar.example' })).id;
   const harbour = (await createSupplier(as('ops', ago(50, 2)), { name: 'Harbour Energy Wholesale', termsDays: 14, contact: 'sales@harbour-energy.example' })).id;
-  const stocked = async (category: string, name: string, priceCents: number, weightGrams: number): Promise<string> => (await createEquipment(as('ops', ago(50, 1)), { category, name, priceCents, weightGrams })).id;
-  const panel = await stocked('PANEL', 'Helio 440 W panel', 14_500, 22_000);
-  const inverter8 = await stocked('INVERTER', 'Corona 8 kW inverter', 118_000, 17_000);
-  const hybrid10 = await stocked('INVERTER', 'Corona 10 kW hybrid inverter', 205_000, 24_000);
-  const hybrid15 = await stocked('INVERTER', 'Corona 15 kW three-phase hybrid inverter', 312_000, 31_000);
-  const battery = await stocked('BATTERY', 'Stratus 13.5 kWh battery', 640_000, 118_000);
+  const stocked = async (category: string, name: string, priceCents: number, weightGrams: number, more: { watts?: number; usableWh?: number; warrantyYears?: number; outputWarrantyYears?: number } = {}): Promise<string> =>
+    (await createEquipment(as('ops', ago(50, 1)), { category, name, priceCents, weightGrams, ...more })).id;
+  const panel = await stocked('PANEL', 'Helio 440 W panel', 14_500, 22_000, { warrantyYears: 15, outputWarrantyYears: 25 });
+  const inverter8 = await stocked('INVERTER', 'Corona 8 kW inverter', 118_000, 17_000, { watts: 8_000, warrantyYears: 10 });
+  const hybrid10 = await stocked('INVERTER', 'Corona 10 kW hybrid inverter', 205_000, 24_000, { watts: 10_000, warrantyYears: 10 });
+  const hybrid15 = await stocked('INVERTER', 'Corona 15 kW three-phase hybrid inverter', 312_000, 31_000, { watts: 15_000, warrantyYears: 10 });
+  const battery = await stocked('BATTERY', 'Stratus 13.5 kWh battery', 640_000, 118_000, { usableWh: 12_800, warrantyYears: 10 });
   const bollard = await stocked('OTHER', 'Battery bollard', 9_000, 7_500);
+  // The papers the makers give with them. A customer finds those of their own equipment on their page.
+  const paper = async (equipmentId: string, kind: string, fileName: string, title: string): Promise<void> => {
+    await addEquipmentFile(as('ops', ago(50)), { equipmentId, kind, file: await stageUpload(stream(samplePdf([title, 'Sample file from the demo data.'])), fileName) });
+  };
+  await paper(panel, 'WARRANTY', 'helio-warranty.pdf', 'Helio panels: warranty');
+  await paper(hybrid10, 'MANUAL', 'corona-10k-manual.pdf', 'Corona 10 kW hybrid inverter: owner manual');
+  await paper(hybrid10, 'WARRANTY', 'corona-warranty.pdf', 'Corona inverters: warranty');
+  await paper(battery, 'MANUAL', 'stratus-manual.pdf', 'Stratus 13.5 kWh battery: owner manual');
+  await paper(battery, 'WARRANTY', 'stratus-warranty.pdf', 'Stratus batteries: warranty');
+  await paper(battery, 'DISPOSAL', 'stratus-end-of-life.pdf', 'Stratus batteries: where to take one at the end of its life');
   // What a design in Pylon says of three of them: who makes them, and the model number.
   await takeInComponents(systemCtx(db, 'System', () => ago(49)), [
     { sku: 'DEMO-HX440', kind: 'PANEL', name: 'Helio 440 W panel', brand: 'Helio', model: 'HX-440M' },
@@ -199,9 +219,9 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
   ]);
 
   // The warehouses, each with the states whose jobs it serves, added before the first count, which is the opening stock.
-  const main = (await createWarehouse(as('ops', ago(50, 1)), { name: 'Main warehouse', states: ['NSW', 'ACT'] })).id;
-  const north = (await createWarehouse(as('ops', ago(50, 1)), { name: 'North store', states: ['NSW', 'QLD'] })).id;
-  const perth = (await createWarehouse(as('ops', ago(50, 1)), { name: 'Perth store', states: ['WA'] })).id;
+  const main = (await createWarehouse(as('ops', ago(50, 1)), { name: 'Main warehouse', states: ['NSW', 'ACT'], address: 'Unit 4, 18 Depot Rd, Seven Hills NSW 2147' })).id;
+  const north = (await createWarehouse(as('ops', ago(50, 1)), { name: 'North store', states: ['NSW', 'QLD'], address: '7 Sawmill St, Coffs Harbour NSW 2450' })).id;
+  const perth = (await createWarehouse(as('ops', ago(50, 1)), { name: 'Perth store', states: ['WA'], address: '52 Carob Way, Welshpool WA 6106' })).id;
   await recordStockCount(as('ops', ago(50)), { warehouseId: main, counts: [{ equipmentId: panel, counted: 60 }, { equipmentId: inverter8, counted: 2 }], note: 'Opening stock' });
   await recordStockCount(as('ops', ago(50)), { warehouseId: north, counts: [{ equipmentId: bollard, counted: 4 }], note: 'Opening stock' });
   await recordStockCount(as('ops', ago(50)), { warehouseId: perth, counts: [{ equipmentId: panel, counted: 30 }, { equipmentId: hybrid10, counted: 1 }, { equipmentId: battery, counted: 1 }, { equipmentId: bollard, counted: 2 }], note: 'Opening stock' });
@@ -220,10 +240,14 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
     const accepted = await db.quote.findFirst({ where: { orderId, isAccepted: true }, select: { documentId: true } });
     await db.quoteReading.create({ data: { id: newId('qrd'), orderId, packageId: submission.id, status: 'READ', documentIds: accepted?.documentId ? [accepted.documentId] : [], items, model: 'demo data', createdAt: when } });
   };
-  /** An order placed with a supplier for everything the job still needs, with the day the supplier named for it, if any. */
-  const purchase = async (orderId: string, when: Date, po: { supplierId: string; poNumber: string; quoteNumber: string; expectedOn?: Date }): Promise<string> => {
-    const lines = (await jobSupplies(db, [orderId])).get(orderId)?.lines ?? [];
-    return (await createPurchaseOrder(as('ops', when), { ...po, orderedOn: dateOnly(when), payBy: null, needIds: lines.filter((l) => l.kind === 'GOODS' && l.equipmentId && l.missing > 0).map((l) => l.id) })).id;
+  /**
+   * An order placed with a supplier for everything the job still needs, with the day the supplier
+   * named for it, if any. What it costs is what the catalogue says, unless this supplier `asked` something else for it.
+   */
+  const purchase = async (orderId: string, when: Date, { asked = {}, ...po }: { supplierId: string; poNumber: string; quoteNumber: string; expectedOn?: Date; asked?: Record<string, number> }): Promise<string> => {
+    const lines = ((await jobSupplies(db, [orderId])).get(orderId)?.lines ?? []).filter((l) => l.kind === 'GOODS' && l.equipmentId && l.missing > 0);
+    const prices = Object.fromEntries(lines.map((l) => [l.id, asked[l.equipmentId!] ?? null]));
+    return (await createPurchaseOrder(as('ops', when), { ...po, orderedOn: dateOnly(when), payBy: null, needIds: lines.map((l) => l.id), prices })).id;
   };
   /**
    * Goods of a purchase order come in: all of it, or only the equipment named. What is for a job
@@ -244,6 +268,25 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
     for (const n of await db.customerNotice.findMany({ where: { status: 'PENDING', nextAttemptAt: { lte: by } }, select: { id: true, nextAttemptAt: true } })) {
       await db.customerNotice.update({ where: { id: n.id }, data: { status: 'SENT', sentAt: n.nextAttemptAt, nextAttemptAt: null, attempts: 1 } });
     }
+  };
+  /** What stands in an address of a page behind its last stroke: who opens the page is known by it. */
+  const tokenOf = (link: { url: string } | null): string => link!.url.split('/').pop()!;
+  const customersPage = async (orderId: string): Promise<string> => tokenOf((await customerPageState(db, orderId)).link);
+  const onPage = (who: PageKind, when: Date): Ctx => systemCtx(db, PAGE_ACTOR[who], () => when);
+  /** The electrician of a visit gets the sheet for it, opens it and says that they will be there. */
+  const sheetTaken = async (visitId: string, made: Date, taken: Date): Promise<void> => {
+    const token = tokenOf(await makeVisitSheet(as('ops', made), { visitId }));
+    await pageOpened(onPage('ELECTRICIAN', taken), 'ELECTRICIAN', token);
+    await electricianComes(onPage('ELECTRICIAN', taken), { token });
+  };
+  const installationOf = async (orderId: string): Promise<string> => (await db.visit.findFirstOrThrow({ where: { orderId, kind: 'INSTALL' }, select: { id: true } })).id;
+  /** One piece of what stands at a customer's, by its model. */
+  const deviceOf = async (orderId: string, equipmentId: string): Promise<string> => (await db.installedDevice.findFirstOrThrow({ where: { orderId, equipmentId, state: 'IN_USE' }, select: { id: true } })).id;
+  /** The serial numbers of a job, as the platform for the certificates gives them: for each model the first one and how many. */
+  const numbered = async (orderId: string, when: Date, models: [string, string, number, number][]): Promise<void> => {
+    const lists: Record<string, string> = {};
+    for (const [equipmentId, before, first, count] of models) lists[await deviceOf(orderId, equipmentId)] = Array.from({ length: count }, (_, i) => `${before}${String(first + i).padStart(6, '0')}`).join('\n');
+    await saveSerials(as('ops', when), { orderId, lists });
   };
   /**
    * A job from its enquiry to the order for its goods: sold, pushed, accepted, and everything it
@@ -359,6 +402,7 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
   await confirmInstallDate(as('ops', ago(24, 2)), { orderId: ava, confirmed: true });
   await markJobDone(as('ops', ago(9, 1)), { orderId: ava });
   await certificate(ava, ago(8, 3));
+  await numbered(ava, ago(8, 2), [[panel, 'HX4402608', 11_201, 18], [inverter8, 'CX8-26-', 30_418, 1]]);
   await setRebateApplied(as('ops', ago(7, 3)), { orderId: ava, applied: true, amountCents: 228_000, method: 'STANDARD' });
   await runOperationsReminders(systemCtx(db, 'System', () => ago(1, 2)));
 
@@ -373,7 +417,7 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
   await needs(oliver, ago(47, 3), [[panel, 23], [hybrid10, 1], [battery, 1]], true);
   const oliverPo = await purchase(oliver, ago(47, 2), { supplierId: southern, poNumber: 'PO-1041', quoteNumber: 'SQ-58120' });
   await addPurchaseLine(as('ops', ago(47, 2)), { purchaseOrderId: oliverPo, equipmentId: panel, quantity: 12, orderId: null });
-  const oliverJob = { orderId: oliver, caStatus: 'APPROVED', caReference: 'Endeavour Energy 2026-101207', stcPlatform: 'bridgeselect', stcReference: '', deliveryMode: 'DELIVERY', deliveryEta: dateOnly(ago(31)) };
+  const oliverJob = { orderId: oliver, caStatus: 'APPROVED', caParty: 'Endeavour Energy', caReference: '2026-101207', stcPlatform: 'bridgeselect', stcReference: '', deliveryMode: 'DELIVERY', deliveryEta: dateOnly(ago(31)) };
   await updateOpsJob(as('ops', ago(45, 2)), { ...oliverJob, installerId: '', installDate: null });
   await arrive(oliverPo, ago(31, 3), 18_000, { job: 'SITE', stock: main });
   await updateOpsJob(as('ops', ago(31, 2)), { ...oliverJob, installerId: sunrise, installDate: dateOnly(ago(25)) });
@@ -382,6 +426,8 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
   await markJobDone(as('ops', ago(25, 1)), { orderId: oliver });
   await addJobCost(as('finance', ago(24, 6)), { orderId: oliver, kind: 'INSTALLATION', amountCents: 97_500, note: 'Electrician’s invoice' });
   await certificate(oliver, ago(24, 5));
+  await finishedPhotos(oliver, ago(24, 5));
+  await numbered(oliver, ago(24, 4), [[panel, 'HX4402607', 90_640, 23], [hybrid10, 'CH10-26-', 20_317, 1], [battery, 'ST135-26-', 7_702, 1]]);
   // The salesperson heard from the customer that the balance was paid; finance found it in the account.
   await sayBalancePaid(as('sam', ago(21, 4)), { orderId: oliver, note: 'Paid by transfer this morning.' });
   await setRebateApplied(as('ops', ago(24, 3)), { orderId: oliver, applied: true, amountCents: 285_000, method: 'NEXT_DAY' });
@@ -410,11 +456,11 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
   await markListChecked(as('ops', ago(5, 1)), { orderId: william });
   // The inverter has come in at the warehouse; the battery has not, so nothing is booked yet. The supplier has named a
   // day for it, four days from now.
-  const williamPo = await purchase(william, ago(4, 3), { supplierId: harbour, poNumber: 'PO-1058', quoteNumber: 'HEW-77154', expectedOn: dateOnly(ago(-4)) });
+  const williamPo = await purchase(william, ago(4, 3), { supplierId: harbour, poNumber: 'PO-1058', quoteNumber: 'HEW-77154', expectedOn: dateOnly(ago(-4)), asked: { [battery]: 655_000 } });
   await updateOpsJob(as('ops', ago(3, 2)), {
     orderId: william,
     caStatus: 'APPLIED',
-    caReference: 'Endeavour Energy 2026-118833',
+    caParty: 'Endeavour Energy', caReference: '2026-118833',
     stcPlatform: 'greendeal',
     stcReference: '',
     installerId: '',
@@ -422,6 +468,8 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
     deliveryMode: 'DELIVERY',
     deliveryEta: dateOnly(new Date(today.getTime() + 6 * DAY_MS)),
   });
+  // The supplier of his electricity changes the meter: settled with somebody else, like the connection, and followed like it.
+  await addFormality(as('ops', ago(3, 1)), { orderId: william, kind: 'METER', party: 'His electricity retailer', reference: 'MX-330918', state: 'APPLIED', appliedOn: dateOnly(ago(3)), note: 'Three-phase meter that counts what goes back to the grid.' });
   await arrive(williamPo, ago(1, 3), null, { job: main }, [hybrid15]);
   await addOpsNote(as('ops', ago(1, 2)), { orderId: william, body: 'Battery is on back order with the supplier: confirmed for the delivery date, check again two days before.' });
 
@@ -443,8 +491,11 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
   const finnJob = { orderId: finn.id, caStatus: 'NOT_REQUIRED', caReference: '', stcPlatform: 'formbay', stcReference: 'FB-204603', deliveryMode: 'PICKUP', deliveryEta: null };
   await updateOpsJob(as('ops', ago(32, 2)), { ...finnJob, installerId: '', installDate: null });
   await arrive(finn.po, ago(24, 4), 9_500, { job: main });
-  await updateOpsJob(as('ops', ago(24, 2)), { ...finnJob, installerId: sunrise, installDate: dateOnly(ago(12)) });
+  await updateOpsJob(as('ops', ago(24, 2)), { ...finnJob, installerId: sunrise, installDate: dateOnly(ago(14)) });
   await confirmInstallDate(as('ops', ago(23, 2)), { orderId: finn.id, confirmed: true });
+  // The day was moved once, for the weather.
+  await updateOpsJob(as('ops', ago(15, 4)), { ...finnJob, installerId: sunrise, installDate: dateOnly(ago(12)), moved: { reason: 'WEATHER', note: 'Storm warning for the whole day.' } });
+  await confirmInstallDate(as('ops', ago(15, 2)), { orderId: finn.id, confirmed: true });
   await markJobDone(as('ops', ago(12, 1)), { orderId: finn.id });
   await setRebateApplied(as('ops', ago(10, 3)), { orderId: finn.id, applied: true, amountCents: 228_000, method: 'STANDARD' });
   await delivered(ago(7));
@@ -464,12 +515,25 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
     goods: [[panel, 23], [hybrid10, 1], [battery, 1]],
     po: { supplierId: harbour, poNumber: 'PO-1049', quoteNumber: 'HEW-76802' },
   });
-  const ellaJob = { orderId: ella.id, caStatus: 'APPROVED', caReference: 'Ausgrid 2026-554102', stcPlatform: 'greendeal', stcReference: 'GD-88104', deliveryMode: 'DELIVERY', deliveryEta: dateOnly(ago(9)) };
+  // Something turned up on the site, and the customer agreed to what it costs: the balance follows it.
+  await createVariation(as('ops', ago(12, 3)), {
+    orderId: ella.id,
+    askedBy: 'US',
+    description: 'The switchboard has no room for the battery’s breaker. A new switchboard goes in together with the battery.',
+    lines: [{ kind: 'WORK', text: 'New switchboard', quantity: 1 }],
+    priceCents: 78_000,
+    agreed: { how: 'WRITING', note: 'She agreed by e-mail on the same day.' },
+  });
+  const ellaJob = { orderId: ella.id, caStatus: 'APPROVED', caParty: 'Ausgrid', caReference: '2026-554102', stcPlatform: 'greendeal', stcReference: 'GD-88104', deliveryMode: 'DELIVERY', deliveryEta: dateOnly(ago(9)) };
   await updateOpsJob(as('ops', ago(17, 2)), { ...ellaJob, installerId: '', installDate: null });
   await arrive(ella.po, ago(9, 4), 21_000, { job: 'SITE' });
   await updateOpsJob(as('ops', ago(9, 2)), { ...ellaJob, installerId: voltline, installDate: dateOnly(ago(2)) });
   await confirmInstallDate(as('ops', ago(8, 2)), { orderId: ella.id, confirmed: true });
   await markJobDone(as('ops', ago(2, 1)), { orderId: ella.id });
+  // A part was missing on the day, so the electrician comes back for it.
+  const back = await arrangeVisit(as('ops', ago(1, 4)), { orderId: ella.id, day: inDays(5), installerId: voltline, task: 'Fit the cover of the cable duct on the south wall. It was out of stock on the day.' });
+  await setVisitAgreed(as('ops', ago(1, 3)), { visitId: back.id, agreed: true });
+  await sheetTaken(back.id, ago(1, 3), ago(1, 1));
 
   // Booked for yesterday, and nobody has said that it is done: the first thing operations are shown today.
   const daniel = await soldAndOrdered({
@@ -502,11 +566,16 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
     goods: [[panel, 18], [hybrid10, 1], [battery, 1], [bollard, 1]],
     po: { supplierId: harbour, poNumber: 'PO-1053', quoteNumber: 'HEW-77010' },
   });
-  const charlotteJob = { orderId: charlotte.id, caStatus: 'APPROVED', caReference: 'Endeavour Energy 2026-117420', stcPlatform: 'greendeal', stcReference: 'GD-88213', deliveryMode: 'DELIVERY', deliveryEta: inDays(2) };
+  const charlotteJob = { orderId: charlotte.id, caStatus: 'APPROVED', caParty: 'Endeavour Energy', caReference: '2026-117420', stcPlatform: 'greendeal', stcReference: 'GD-88213', deliveryMode: 'DELIVERY', deliveryEta: inDays(2) };
   await updateOpsJob(as('ops', ago(10, 2)), { ...charlotteJob, installerId: '', installDate: null });
   await arrive(charlotte.po, ago(4, 4), 19_500, { job: main });
-  await updateOpsJob(as('ops', ago(4, 2)), { ...charlotteJob, installerId: voltline, installDate: inDays(3) });
+  await addFormality(as('ops', ago(10, 1)), { orderId: charlotte.id, kind: 'METER', party: 'Her electricity retailer', reference: 'MX-330417', state: 'DONE', appliedOn: dateOnly(ago(10)), doneOn: dateOnly(ago(10)) });
+  await updateOpsJob(as('ops', ago(4, 2)), { ...charlotteJob, installerId: voltline, installDate: inDays(1) });
+  await updateOpsJob(as('ops', ago(3, 3)), { ...charlotteJob, installerId: voltline, installDate: inDays(3), moved: { reason: 'CUSTOMER', note: 'Her parents visit on the first day.' } });
   await confirmInstallDate(as('ops', ago(3, 2)), { orderId: charlotte.id, confirmed: true });
+  const charlottesDay = await installationOf(charlotte.id);
+  await setVisitTask(as('ops', ago(3, 1)), { visitId: charlottesDay, task: 'Mount the battery to the left of the switchboard, so that a second one fits beside it.' });
+  await sheetTaken(charlottesDay, ago(3, 1), ago(2, 4));
 
   // Booked for next week. The dates e-mail has gone out, and the customer has not answered yet.
   const benjamin = await soldAndOrdered({
@@ -520,11 +589,15 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
     goods: [[panel, 23], [hybrid10, 1]],
     po: { supplierId: southern, poNumber: 'PO-1055', quoteNumber: 'SQ-58790' },
   });
-  const benjaminJob = { orderId: benjamin.id, caStatus: 'APPLIED', caReference: 'Endeavour Energy 2026-118290', stcPlatform: 'formbay', stcReference: 'FB-204918', deliveryMode: 'PICKUP', deliveryEta: null };
+  const benjaminJob = { orderId: benjamin.id, caStatus: 'APPLIED', caParty: 'Endeavour Energy', caReference: '2026-118290', stcPlatform: 'formbay', stcReference: 'FB-204918', deliveryMode: 'PICKUP', deliveryEta: null };
   await updateOpsJob(as('ops', ago(8, 2)), { ...benjaminJob, installerId: '', installDate: null });
   await arrive(benjamin.po, ago(3, 4), 11_000, { job: main });
   await updateOpsJob(as('ops', ago(2, 3)), { ...benjaminJob, installerId: sunrise, installDate: inDays(6) });
   await sendScheduleNotice(as('ops', ago(2, 2)), { orderId: benjamin.id });
+  // He asked for two more panels. What they cost is on his page, and he has not answered yet.
+  const benjaminPanels = await db.jobEquipment.findFirstOrThrow({ where: { orderId: benjamin.id, equipmentId: panel }, select: { id: true } });
+  await createVariation(as('ops', ago(1, 3)), { orderId: benjamin.id, askedBy: 'CUSTOMER', description: 'Two more panels, on the roof of the garage.', lines: [{ lineId: benjaminPanels.id, quantity: 25 }], priceCents: 52_000 });
+  await pageOpened(onPage('CUSTOMER', ago(0, 20)), 'CUSTOMER', await customersPage(benjamin.id));
 
   // The goods came in at the warehouse two days ago: they are to be brought to the customer, and the job can be booked. It
   // is in the list beside the schedule. Two batteries for stock came with them.
@@ -538,7 +611,7 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
     goods: [[panel, 15], [hybrid10, 1], [battery, 1]],
     po: { supplierId: harbour, poNumber: 'PO-1056', quoteNumber: 'HEW-77098' },
   });
-  await updateOpsJob(as('ops', ago(6, 2)), { orderId: amelia.id, caStatus: 'APPLIED', caReference: 'Endeavour Energy 2026-118605', stcPlatform: '', stcReference: '', installerId: '', installDate: null, deliveryMode: '', deliveryEta: null });
+  await updateOpsJob(as('ops', ago(6, 2)), { orderId: amelia.id, caStatus: 'APPLIED', caParty: 'Endeavour Energy', caReference: '2026-118605', stcPlatform: '', stcReference: '', installerId: '', installDate: null, deliveryMode: '', deliveryEta: null });
   await addPurchaseLine(as('ops', ago(7)), { purchaseOrderId: amelia.po, equipmentId: battery, quantity: 2, orderId: null });
   await arrive(amelia.po, ago(2, 4), 17_500, { job: main, stock: main });
 
@@ -569,11 +642,12 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
     goods: [[panel, 23], [hybrid10, 1], [battery, 1]],
     po: { supplierId: harbour, poNumber: 'PO-1052', quoteNumber: 'HEW-76955' },
   });
-  const rubyJob = { orderId: ruby.id, caStatus: 'APPROVED', caReference: 'Ausgrid 2026-557318', stcPlatform: 'greendeal', stcReference: 'GD-88190', deliveryMode: 'DELIVERY', deliveryEta: dateOnly(ago(1)) };
+  const rubyJob = { orderId: ruby.id, caStatus: 'APPROVED', caParty: 'Ausgrid', caReference: '2026-557318', stcPlatform: 'greendeal', stcReference: 'GD-88190', deliveryMode: 'DELIVERY', deliveryEta: dateOnly(ago(1)) };
   await updateOpsJob(as('ops', ago(11, 2)), { ...rubyJob, installerId: '', installDate: null });
   await arrive(ruby.po, ago(5, 4), 20_000, { job: main });
   await updateOpsJob(as('ops', ago(5, 2)), { ...rubyJob, installerId: voltline, installDate: businessDay });
   await confirmInstallDate(as('ops', ago(4, 2)), { orderId: ruby.id, confirmed: true });
+  await sheetTaken(await installationOf(ruby.id), ago(4, 1), ago(3, 5));
   await markDelivered(as('ops', ago(1, 2)), { orderId: ruby.id, deliveredOn: dateOnly(ago(1, 2)) });
 
   // In another state. The store there has everything but one of her two batteries: it can be brought over from the main
@@ -591,7 +665,9 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
   ]);
   await acceptHandoff(as('ops', ago(2, 2)), { orderId: zara, depositReceived: true });
   await markListChecked(as('ops', ago(1, 5)), { orderId: zara });
-  await updateOpsJob(as('ops', ago(1, 4)), { orderId: zara, caStatus: 'APPLIED', caReference: 'Western Power 2026-40417', stcPlatform: 'greendeal', stcReference: '', installerId: '', installDate: null, deliveryMode: '', deliveryEta: null });
+  await updateOpsJob(as('ops', ago(1, 4)), { orderId: zara, caStatus: 'APPLIED', caParty: 'Western Power', caReference: '2026-40417', stcPlatform: 'greendeal', stcReference: '', installerId: '', installDate: null, deliveryMode: '', deliveryEta: null });
+
+  await addFormality(as('ops', ago(1, 3)), { orderId: zara, kind: 'METER', party: 'Her electricity retailer', state: 'TODO', note: 'Two electric cars: the meter has to count the nights apart.' });
 
   // Panels for the store in Perth are on the road.
   await startTransfer(as('ops', ago(1, 1)), { equipmentId: panel, quantity: 20, fromWarehouseId: main, to: perth, orderId: null, expectedOn: inDays(3), note: 'With the Monday truck.' });
@@ -616,13 +692,26 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
   await call(henry, 'sam', ago(5, 3), 'Townhouse: he needs the strata committee to approve panels on the shared roof first. Meeting is in two weeks.');
   await holdOrder(as('sam', ago(5, 2)), { orderId: henry, until: dateOnly(new Date(today.getTime() + 14 * DAY_MS)), note: 'Waiting for strata approval.' });
 
-  // After the sale: what customers called about. One request is answered and closed, one is with operations, one is to do.
+  // After the sale: what customers called about. Two requests are answered and closed, the first of them by a visit and a
+  // new inverter. One is with operations, who send the electrician, and one is to do.
   const customerOf = async (orderId: string): Promise<string> => (await db.order.findUniqueOrThrow({ where: { id: orderId }, select: { customerId: true } })).customerId;
+  const inverterStopped = await createRequest(as('support', ago(18, 4)), { customerId: await customerOf(oliver), channel: 'PHONE', subject: 'Nothing from the panels since yesterday', body: 'The app shows zero, and the inverter has a red light.' });
+  const stopped = await deviceOf(oliver, hybrid10);
+  await setRequestDevice(as('support', ago(18, 3)), { requestId: inverterStopped.id, deviceId: stopped });
+  const serviceCall = await arrangeVisit(as('support', ago(18, 3)), { orderId: oliver, requestId: inverterStopped.id, day: dateOnly(ago(16)), installerId: sunrise, task: 'Find out why the inverter does not start, and take a new one along.', deviceId: stopped });
+  await setVisitAgreed(as('support', ago(18, 3)), { visitId: serviceCall.id, agreed: true });
+  await finishVisit(as('support', ago(15, 4)), { visitId: serviceCall.id, doneOn: dateOnly(ago(16)), outcome: 'The inverter did not start any more. It was replaced under the maker’s warranty, and the system runs again.' });
+  await replaceDevice(as('support', ago(15, 4)), { deviceId: stopped, serials: 'CH10-26-024871', on: dateOnly(ago(16)), note: 'Replaced under the maker’s warranty.' });
+  await closeRequest(as('support', ago(15, 3)), { requestId: inverterStopped.id, resolution: 'The inverter was replaced. He sees the panels in the app again.' });
   const app = await createRequest(as('support', ago(12, 4)), { customerId: await customerOf(oliver), channel: 'PHONE', subject: 'The battery is missing in the app', body: 'The app shows what the panels make and nothing about the battery.' });
   await closeRequest(as('support', ago(12, 3)), { requestId: app.id, resolution: 'Added the battery to his account with the supplier. He sees it now.' });
   const rattle = await createRequest(as('support', ago(1, 5)), { customerId: await customerOf(ava), channel: 'PHONE', subject: 'A panel rattles in the wind', body: 'The one at the edge of the roof, above the back door.' });
   await passRequest(as('support', ago(1, 4)), { requestId: rattle.id, line: 'OPERATIONS', note: 'Can the electrician go back and check the clamps?' });
-  await createRequest(as('support', ago(0, 3)), { customerId: await customerOf(oliver), channel: 'PHONE', subject: 'The battery shows an error', body: 'A red light since this morning, and E-204 on the display. The backup circuit still works.' });
+  // The electrician goes there in four days. The day does not suit her, and she says so on her page.
+  const clamps = await arrangeVisit(as('ops', ago(1, 2)), { orderId: ava, requestId: rattle.id, day: inDays(4), installerId: voltline, task: 'Check the clamps of the panel above the back door, and tighten them.', deviceId: await deviceOf(ava, panel) });
+  await customerAsksForDay(onPage('CUSTOMER', ago(0, 2)), { token: await customersPage(ava), visitId: clamps.id, day: inDays(6), note: 'I am at work that day. Two days later would suit me, in the morning.' });
+  const errorShown = await createRequest(as('support', ago(0, 3)), { customerId: await customerOf(oliver), channel: 'PHONE', subject: 'The battery shows an error', body: 'A red light since this morning, and E-204 on the display. The backup circuit still works.' });
+  await setRequestDevice(as('support', ago(0, 3)), { requestId: errorShown.id, deviceId: await deviceOf(oliver, battery) });
   // And somebody who is on no record. The address they name is on Oliver's.
   await createRequest(as('support', ago(0, 1)), { channel: 'PHONE', contactName: 'Harper Reid', contactPhone: '0491 575 789', subject: 'Moving the inverter', body: 'Calls about the system at 8 Scribbly Gum Pl. Wants to know whether the inverter can go into the garage.' });
 

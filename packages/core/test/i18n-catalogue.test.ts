@@ -41,6 +41,8 @@ describe('the Chinese texts', () => {
     // "Goods to order" is not "Goods" and "{missing} to order": a label is one entry of its own.
     const missing = labelTexts().filter((x) => forPeople(x.text.replace(SAME, '')) && !(x.text in everything));
     expect(list(missing)).toEqual([]);
+    const away = labelTexts().filter((x) => x.inBrowser && forPeople(x.text.replace(SAME, '')) && !(x.text in client));
+    expect(list(away)).toEqual([]);
   });
 
   it('keep every value and every link of the English', () => {

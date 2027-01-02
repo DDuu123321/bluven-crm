@@ -18,7 +18,8 @@ function sources(directory: string, wanted: RegExp): Map<string, ts.SourceFile> 
   for (const entry of readdirSync(directory, { withFileTypes: true, recursive: true })) {
     const file = path.join(entry.parentPath, entry.name);
     // The catalogues themselves, generated code, the command-line tools and the demo data are not for readers of the CRM.
-    if (!entry.isFile() || !wanted.test(file) || /[\\/](zh|cli|generated)[\\/]|[\\/]demo\.ts$|[\\/]seed\.ts$/.test(file)) continue;
+    // The pages a customer or an electrician opens without signing in are in English for everybody, like the letters.
+    if (!entry.isFile() || !wanted.test(file) || /[\\/](zh|cli|generated|\(outside\))[\\/]|[\\/]demo\.ts$|[\\/]seed\.ts$/.test(file)) continue;
     found.set(file, ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, file.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS));
   }
   return found;
@@ -29,7 +30,7 @@ const place = (file: string, source: ts.SourceFile, node: ts.Node): string => `$
 const bare = (e: ts.Expression): ts.Expression => (ts.isParenthesizedExpression(e) || ts.isAsExpression(e) || ts.isNonNullExpression(e) || ts.isSatisfiesExpression(e) ? bare(e.expression) : e);
 
 /** Tells a text for people from a class name, a key or an address: it has a word that starts a sentence, or several words. */
-export const forPeople = (text: string): boolean => /[A-Za-z]{2}/.test(text.replace(/\{\w+\}/g, '').replace(/\|[a-z]+$/, ''));
+export const forPeople = (text: string): boolean => /[A-Za-z]{2}/.test(text.replace(/\{\w+\}/g, '').replace(/\|[a-z ]+$/, ''));
 
 const web = sources(WEB, /\.tsx?$/);
 
@@ -79,7 +80,8 @@ export function pageTexts(): (TextInCode & { inBrowser: boolean })[] {
     const visit = (n: ts.Node, table: boolean): void => {
       if (translates(n)) {
         for (const text of literals(n.arguments[0]!)) add(text, n);
-        n.arguments.slice(1).forEach((a) => visit(a, false));
+        // The first one too: rich(t('…')) has the text one step further in.
+        n.arguments.forEach((a) => visit(a, false));
         return;
       }
       if (file.endsWith('.tsx') && ts.isVariableDeclaration(n) && n.parent.parent.parent === source) table = !!n.initializer && (ts.isObjectLiteralExpression(bare(n.initializer)) || ts.isArrayLiteralExpression(bare(n.initializer)));
@@ -187,18 +189,37 @@ export function serviceTexts(): TextInCode[] {
   return found;
 }
 
+const LABELS = /_(LABEL|HINT|OUTCOME)$/;
+
+/** The names of the tables of labels that code in the browser looks something up in. */
+function tablesInBrowser(): Set<string> {
+  const named = new Set<string>();
+  const browser = browserModules();
+  for (const [file, source] of web) {
+    if (!browser.has(file)) continue;
+    const visit = (n: ts.Node): void => {
+      if (ts.isIdentifier(n) && LABELS.test(n.text)) named.add(n.text);
+      ts.forEachChild(n, visit);
+    };
+    visit(source);
+  }
+  return named;
+}
+
 /**
  * The words in the tables of labels (STAGE_LABEL and the like). A page looks one up by its key and
  * hands it to t(), which takes a text as it stands: unlike retell(), it does not put one together
  * from other entries.
  */
-export function labelTexts(): TextInCode[] {
-  const found: TextInCode[] = [];
+export function labelTexts(): (TextInCode & { inBrowser: boolean })[] {
+  const found: (TextInCode & { inBrowser: boolean })[] = [];
+  const browser = tablesInBrowser();
   for (const directory of SERVICES) {
     for (const [file, source] of sources(path.join(ROOT, directory), /\.tsx?$/)) {
       const visit = (n: ts.Node): void => {
-        if (ts.isVariableDeclaration(n) && n.initializer && /_(LABEL|HINT|OUTCOME)$/.test(n.name.getText(source)) && ts.isObjectLiteralExpression(bare(n.initializer))) {
-          for (const p of (bare(n.initializer) as ts.ObjectLiteralExpression).properties) if (ts.isPropertyAssignment(p)) for (const text of literals(p.initializer)) found.push({ text, where: place(file, source, p) });
+        if (ts.isVariableDeclaration(n) && n.initializer && LABELS.test(n.name.getText(source)) && ts.isObjectLiteralExpression(bare(n.initializer))) {
+          const inBrowser = browser.has(n.name.getText(source));
+          for (const p of (bare(n.initializer) as ts.ObjectLiteralExpression).properties) if (ts.isPropertyAssignment(p)) for (const text of literals(p.initializer)) found.push({ text, where: place(file, source, p), inBrowser });
         }
         ts.forEachChild(n, visit);
       };

@@ -29,6 +29,7 @@ export function DeliverySteps({ orderId, view, look }: { orderId: string; view: 
   const { state } = delivery;
   const today = inputDate(new Date());
   if (state === 'NOTHING') return null;
+  const fetched = job.deliveryMode === 'PICKUP';
   if (state === 'DELIVERED') {
     // Goods a supplier brought straight to the customer are taken back where their arrival was entered.
     if (!delivery.on) return null;
@@ -38,9 +39,9 @@ export function DeliverySteps({ orderId, view, look }: { orderId: string; view: 
         variant="link"
         className="text-xs"
         saysOnPage
-        confirm={t('Is the equipment not with the customer after all? What left our warehouses for it is back on their shelves, held for this job.')}
+        confirm={fetched ? t('Has the electrician not picked the goods up after all? What left our warehouses is back on their shelves, held for this job.') : t('Is the equipment not with the customer after all? What left our warehouses for it is back on their shelves, held for this job.')}
       >
-        {t('Not delivered after all')}
+        {fetched ? t('Not picked up after all') : t('Not delivered after all')}
       </ActionButton>
     );
   }
@@ -79,6 +80,20 @@ export function DeliverySteps({ orderId, view, look }: { orderId: string; view: 
       </ActionForm>
     </Modal>
   );
+  // The electrician says so on their own page, or somebody at the warehouse has seen them leave.
+  const pickedUp = here && state === 'PICKUP' && (
+    <Modal trigger={t('Picked up')} title={t('The electrician has the goods')} size="sm" description={t('For when they have picked up everything this job needs. What our warehouses hold for it leaves them with this.')}>
+      <ActionForm action={markDeliveredAction.bind(null, orderId)} className="space-y-4">
+        <input type="hidden" name="pickedUp" value="1" />
+        <div>
+          <Label htmlFor="job-picked-up">{t('Picked up on')}</Label>
+          <Input id="job-picked-up" name="deliveredOn" type="date" required max={today} defaultValue={today} />
+          <FieldError name="deliveredOn" />
+        </div>
+        <Foot label={t('Picked up')} />
+      </ActionForm>
+    </Modal>
+  );
   const delivered = here && (state === 'PLANNED' || state === 'NO_DAY') && (
     <Modal
       trigger={t('Delivered')}
@@ -101,6 +116,7 @@ export function DeliverySteps({ orderId, view, look }: { orderId: string; view: 
     <>
       {arrange}
       {delivered}
+      {pickedUp}
     </>
   ) : (
     <>
@@ -118,7 +134,7 @@ function hintOf(view: OperationsView): string {
   if (!here) return t('Some of the goods are still to come. They go to the customer once all of them are here.');
   if (state === 'OPEN') return t('The goods are at our warehouse. Say on which day they go to the customer, or that the electrician picks them up.');
   if (state === 'NO_DAY') return t('The goods are at our warehouse. Set the day on which they go to the customer.');
-  if (state === 'PICKUP') return t('They leave our warehouse when the installation is done.');
+  if (state === 'PICKUP') return t('They leave our warehouse once the electrician has them: they say so on their page, or you do here. At the latest when the installation is done.');
   return dateOnlyString(view.job.deliveryEta) <= inputDate(new Date()) ? t('Are they there? Say so, and they leave our warehouse.') : t('Once they are there, say that they were delivered.');
 }
 

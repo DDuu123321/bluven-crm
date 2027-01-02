@@ -22,7 +22,8 @@ import { ForbiddenError, NotFoundError } from '../errors';
 import { timelineVisibleTo } from './orders';
 import { TIMELINE_LIMIT, customerOrdersWhere, searchWhere, type Paged, type TimelineEntry } from './queries';
 import { requestsVisibleWhere } from './requests';
-import { STATUS_SELECT, statusesOf } from './status';
+import { STATUS_SELECT } from './reference';
+import { statusesOf } from './status';
 
 function viewer(ctx: Ctx): UserActor {
   const actor = requireUser(ctx);

@@ -332,6 +332,7 @@ model Property {
   orders       Order[]
   documents    Document[]
   billReadings BillReading[]
+  devices      InstalledDevice[]
 
   @@index([customerId])
   @@index([addressKey])
@@ -517,6 +518,11 @@ model Order {
   invoices       Invoice[]
   pricing        OrderPricing?
   requests       ServiceRequest[]
+  visits         Visit[]
+  formalities    Formality[]
+  devices        InstalledDevice[]
+  variations     Variation[]
+  links          ShareLink[]
 
   // ---- document retention (counted from the day the order ended)
   /// Set by "Keep for another year": none of this order's documents expires before this moment.
@@ -577,7 +583,8 @@ model Quote {
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
 
-  contracts Contract[]
+  contracts  Contract[]
+  variations Variation[]
 
   @@unique([orderId, version])
   @@index([pylonDesignId])
@@ -660,40 +667,44 @@ model DocumentType {
 }
 
 model Document {
-  id           String       @id
-  orderId      String
-  order        Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  id             String       @id
+  orderId        String
+  order          Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
   /// Set for property-scope documents so a later order on the same property can reuse them.
-  propertyId   String?
-  property     Property?    @relation(fields: [propertyId], references: [id], onDelete: SetNull)
-  typeId       String
-  type         DocumentType @relation(fields: [typeId], references: [id])
-  fileName     String
-  mimeType     String
-  sizeBytes    Int
-  storageKey   String
-  sha256       String
-  thumbKey     String?
-  source       DocSource    @default(UPLOAD)
-  note         String       @default("")
-  takenAt      DateTime?
+  propertyId     String?
+  property       Property?    @relation(fields: [propertyId], references: [id], onDelete: SetNull)
+  typeId         String
+  type           DocumentType @relation(fields: [typeId], references: [id])
+  fileName       String
+  mimeType       String
+  sizeBytes      Int
+  storageKey     String
+  sha256         String
+  thumbKey       String?
+  source         DocSource    @default(UPLOAD)
+  note           String       @default("")
+  takenAt        DateTime?
   /// The older version this file replaces.
-  replacesId   String?      @unique
-  replaces     Document?    @relation("DocumentVersion", fields: [replacesId], references: [id], onDelete: SetNull)
-  replacedBy   Document?    @relation("DocumentVersion")
+  replacesId     String?      @unique
+  replaces       Document?    @relation("DocumentVersion", fields: [replacesId], references: [id], onDelete: SetNull)
+  replacedBy     Document?    @relation("DocumentVersion")
   /// When reused from an earlier order on the same property.
-  copiedFromId String?
-  uploadedById String?
-  uploadedBy   User?        @relation("DocumentUploader", fields: [uploadedById], references: [id])
+  copiedFromId   String?
+  uploadedById   String?
+  uploadedBy     User?        @relation("DocumentUploader", fields: [uploadedById], references: [id])
   /// Added by operations while the order was with them. The salesperson does not see these,
   /// except what is in the folder for the certificate of compliance.
-  opsSide      Boolean      @default(false)
-  createdAt    DateTime     @default(now())
-  deletedAt    DateTime?
-  deletedById  String?
+  opsSide        Boolean      @default(false)
+  createdAt      DateTime     @default(now())
+  deletedAt      DateTime?
+  deletedById    String?
   /// Set when the contract this file was archived with is removed, or the deposit submission it
   /// proved is rejected or withdrawn. The file stays on record but is no longer a current document.
-  supersededAt DateTime?
+  supersededAt   DateTime?
+  /// Whether the customer finds the file on their page, and the electrician on the sheet of a visit,
+  /// as somebody decided it for this file. Null: as its type has it.
+  forCustomer    Boolean?
+  forElectrician Boolean?
 
   quote            Quote?
   contract         Contract?
@@ -702,6 +713,7 @@ model Document {
   emailAttachments EmailAttachment[]
   billReading      BillReading?
   invoice          Invoice?
+  variations       Variation[]
 
   /// Set when the file left storage, 30 days after the document was deleted. The row stays as the
   /// record. The bytes themselves stay for as long as another document that is not purged uses the
@@ -850,6 +862,10 @@ model OpsJob {
   /// When the approval was recorded as applied for: the day its wait is counted from. Kept once it is
   /// approved, and cleared when the job is set back to "not applied for yet".
   caAppliedAt              DateTime?
+  /// The distributor the connection is applied for with. Empty: not said.
+  caParty                  String     @default("")
+  /// The day the approval came. Null while it has not, and for one recorded before this was kept.
+  caApprovedOn             DateTime?  @db.Date
   /// Where the job was assigned for the certificates: "formbay", "greendeal", "bridgeselect" or "other". Null: not assigned yet.
   stcPlatform              String?
   stcReference             String     @default("")
@@ -898,8 +914,19 @@ model OpsJob {
   /// checkedAt, checkedById, items }`. "Not checked after all" puts them back. Null for a list
   /// marked before this was kept: such a list is to be checked again without a reason.
   listCheckBefore          Json?
+  /// The period of the federal rebate somebody has said the job may be installed in, though the
+  /// customer's price was worked out for another one, such as "2027-04". Another installation date in
+  /// yet another period asks again. Null: nobody had to say so.
+  rebatePeriodOk           String?
+  rebatePeriodOkAt         DateTime?
+  rebatePeriodOkById       String?
 
   // ---- after the installation
+  /// The day the system was switched on, which warranties and the rebate count from. Asked for when
+  /// the installation is marked as done. Null before that.
+  commissionedOn        DateTime? @db.Date
+  /// When the installed equipment was written down from the job's list. Null: not yet.
+  devicesListedAt       DateTime?
   rebateAppliedAt       DateTime?
   rebateAppliedById     String?
   /// What was applied for, where operations noted it.
@@ -953,7 +980,8 @@ model Installer {
   createdAt   DateTime @default(now())
   createdById String?
 
-  jobs OpsJob[]
+  jobs   OpsJob[]
+  visits Visit[]
 }
 
 // ----------------------------------------------------------------------------
@@ -977,34 +1005,73 @@ model Supplier {
 
 /// A piece of equipment by its exact model, as it is ordered and installed.
 model Equipment {
-  id          String   @id
+  id                  String    @id
   /// "PANEL", "INVERTER", "BATTERY" or "OTHER".
-  category    String
+  category            String
   /// Make and model, as operations writes it.
-  name        String
+  name                String
   /// What one costs us, without GST, as operations keeps it. Null: not entered yet.
-  priceCents  Int?
+  priceCents          Int?
   /// What one weighs, in grams. The freight of a purchase order is shared out by weight. Null: not entered yet.
-  weightGrams Int?
-  /// A panel's rated power, in watts DC. The pricing calculator takes sizes and prices per watt from it. Null: not entered, or not a panel.
-  watts       Int?
+  weightGrams         Int?
+  /// The rated power: of a panel in watts DC, from which the pricing calculator takes sizes and prices
+  /// per watt; of an inverter in watts AC, and of the one built into a battery. Null: not entered, or there is none.
+  watts               Int?
   /// What a battery can give, and what stands on its label, in watt-hours. Null: not entered, or not a battery.
-  usableWh    Int?
-  nominalWh   Int?
+  usableWh            Int?
+  nominalWh           Int?
   /// The component of the design tool this is, by its number there. Null: entered by hand, and not
   /// met in a design yet.
-  pylonSku    String?  @unique
-  /// Who makes it and the model number, as the design tool has them. Empty: not known.
-  brand       String   @default("")
-  model       String   @default("")
-  isActive    Boolean  @default(true)
-  createdAt   DateTime @default(now())
-  createdById String?
+  pylonSku            String?   @unique
+  /// Who makes it and the model number, as the design tool or the official list has them. Empty: not known.
+  brand               String    @default("")
+  model               String    @default("")
+  /// The product line it belongs to, and the company whose product it is on the official list.
+  series              String    @default("")
+  maker               String    @default("")
+  /// The model number without spaces and signs, which a wording is looked up by.
+  modelKey            String    @default("")
+  /// What it is on the official list of approved products: kind, brand and model. Null: not met there.
+  listKey             String?   @unique
+  /// The last day its approval holds. Null: not known.
+  approvedUntil       DateTime? @db.Date
+  /// One the company works with. False: it is there to be found, and nobody has used it yet.
+  inUse               Boolean   @default(true)
+  /// For how many years the maker stands by it, and for how many by what it still gives (the output of
+  /// a panel, the size of a battery). Null: not entered.
+  warrantyYears       Int?
+  outputWarrantyYears Int?
+  isActive            Boolean   @default(true)
+  createdAt           DateTime  @default(now())
+  createdById         String?
 
   needs     JobEquipment[]
   lines     PurchaseOrderLine[]
   movements StockMovement[]
   transfers StockTransfer[]
+  files     EquipmentFile[]
+  devices   InstalledDevice[]
+
+  @@index([modelKey])
+}
+
+/// A paper that belongs to a piece of equipment wherever it is installed: its manual, the maker's
+/// warranty, how it is to be disposed of. Every customer who has one finds it on their page.
+model EquipmentFile {
+  id          String    @id
+  equipmentId String
+  equipment   Equipment @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
+  /// "MANUAL", "WARRANTY", "DATASHEET" or "DISPOSAL".
+  kind        String
+  fileName    String
+  mimeType    String
+  sizeBytes   Int
+  storageKey  String
+  sha256      String
+  createdAt   DateTime  @default(now())
+  createdById String?
+
+  @@index([equipmentId])
 }
 
 /// A line of what the customer bought, as the job's list has it: goods, work done on site, or a fee
@@ -1056,6 +1123,8 @@ model Warehouse {
   /// The states whose jobs the CRM keeps this warehouse's stock for by itself, such as "NSW" and
   /// "ACT". None: jobs anywhere. A person can take from any warehouse for any job.
   states      String[] @default([])
+  /// Where it is, for an electrician who picks goods up. Empty: not entered.
+  address     String   @default("")
   isActive    Boolean  @default(true)
   createdAt   DateTime @default(now())
   createdById String?
@@ -1231,6 +1300,8 @@ model PurchaseOrderLine {
   equipmentId        String
   equipment          Equipment     @relation(fields: [equipmentId], references: [id])
   quantity           Int
+  /// What one of them costs on this order, without GST. Null: as the catalogue has it.
+  unitPriceCents     Int?
   /// The job these are for. Null: for stock.
   orderId            String?
   order              Order?        @relation(fields: [orderId], references: [id], onDelete: SetNull)
@@ -1570,6 +1641,8 @@ enum RequestChannel {
   /// The support form or the chat on the company's website.
   WEBSITE
   OTHER
+  /// The customer's own page of their order, which is opened without signing in.
+  PAGE
 }
 
 enum RequestState {
@@ -1583,29 +1656,32 @@ enum RequestState {
 /// A customer got in touch about something, and somebody at Bluven is to see to it. Opened by
 /// mail to the after-sales address or by hand, for example after a telephone call.
 model ServiceRequest {
-  id           String         @id
+  id           String           @id
   /// Human-facing number, e.g. SR-2026-00012.
-  requestNo    String         @unique
+  requestNo    String           @unique
   /// Null while nobody has found out which customer this is.
   customerId   String?
-  customer     Customer?      @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  customer     Customer?        @relation(fields: [customerId], references: [id], onDelete: Cascade)
   /// The order it is about, once that is known.
   orderId      String?
-  order        Order?         @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  order        Order?           @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  /// The piece of installed equipment it is about, once that is known.
+  deviceId     String?
+  device       InstalledDevice? @relation(fields: [deviceId], references: [id], onDelete: SetNull)
   channel      RequestChannel
-  line         RequestLine    @default(SUPPORT)
+  line         RequestLine      @default(SUPPORT)
   /// The salesperson it is with, for one passed on to sales. Null there: the managers see to it.
   assigneeId   String?
-  assignee     User?          @relation("RequestAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
-  state        RequestState   @default(OPEN)
+  assignee     User?            @relation("RequestAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  state        RequestState     @default(OPEN)
   /// When what the state comes from happened. Mail read in later than it was written only changes
   /// the state when it is newer than this.
   stateAt      DateTime
   subject      String
   /// Who got in touch, as they gave it or as their message says.
-  contactName  String         @default("")
-  contactEmail String         @default("")
-  contactPhone String         @default("")
+  contactName  String           @default("")
+  contactEmail String           @default("")
+  contactPhone String           @default("")
   /// When the customer first got in touch about it.
   openedAt     DateTime
   /// When something was last said or done about it.
@@ -1613,19 +1689,247 @@ model ServiceRequest {
   closedAt     DateTime?
   closedById   String?
   /// What was done, in the words of whoever closed it.
-  resolution   String         @default("")
+  resolution   String           @default("")
   createdById  String?
-  createdAt    DateTime       @default(now())
-  updatedAt    DateTime       @updatedAt
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
 
   activities Activity[]
   messages   EmailMessage[]
+  visits     Visit[]
 
   @@index([state, line, lastAt])
   @@index([customerId])
   @@index([orderId])
   @@index([assigneeId, state])
   @@index([contactEmail])
+}
+
+// ---------------------------------------------------------------------------
+// Visits, formalities, changes to what was sold, what is installed, and the two pages for outsiders
+// ---------------------------------------------------------------------------
+
+/// Somebody going to a property: for the installation, to finish it, or for something the customer
+/// got in touch about after the sale. One row for each visit, with every change of its day.
+model Visit {
+  id           String           @id
+  orderId      String
+  order        Order            @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  /// "INSTALL": the installation itself, of which a job has one. Its day, its electrician and the
+  /// customer's word are those of the job (OpsJob), which is where they are changed; this row is kept
+  /// in step with them. "RETURN": coming back for what the installation left open. "SERVICE": after
+  /// the sale.
+  kind         String
+  /// What the customer got in touch about, for a visit that came from a request.
+  requestId    String?
+  request      ServiceRequest?  @relation(fields: [requestId], references: [id], onDelete: SetNull)
+  /// The piece of equipment it is about, where it is about one.
+  deviceId     String?
+  device       InstalledDevice? @relation(fields: [deviceId], references: [id], onDelete: SetNull)
+  /// Null: no day yet.
+  day          DateTime?        @db.Date
+  installerId  String?
+  installer    Installer?       @relation(fields: [installerId], references: [id])
+  /// What is to be done there, for the electrician to read.
+  task         String           @default("")
+  /// When the customer agreed to the day as it stands. Cleared when the day changes.
+  agreedAt     DateTime?
+  agreedById   String?
+  /// They said so themselves, on their page.
+  agreedOnPage Boolean          @default(false)
+  /// When the electrician said on their page that they come on the day as it stands. Cleared when the
+  /// day or the electrician changes.
+  takenAt      DateTime?
+  /// Somebody asked for another day: "CUSTOMER" or "ELECTRICIAN", which day suits them, and why.
+  /// Cleared once the day is moved, or once it is said to stay.
+  wishBy       String?
+  wishDay      DateTime?        @db.Date
+  wishNote     String           @default("")
+  wishAt       DateTime?
+  /// The electrician said on their page that the work is finished, on which day, and whether they have
+  /// to come back. Somebody in the company checks it and closes the visit.
+  saidDoneAt   DateTime?
+  saidDoneOn   DateTime?        @db.Date
+  saidComeBack Boolean          @default(false)
+  saidNote     String           @default("")
+  /// "BOOKED", "DONE" or "CANCELLED".
+  state        String           @default("BOOKED")
+  doneOn       DateTime?        @db.Date
+  /// What was found and done, or why it was called off.
+  outcome      String           @default("")
+  closedAt     DateTime?
+  closedById   String?
+  createdAt    DateTime         @default(now())
+  createdById  String?
+  updatedAt    DateTime         @updatedAt
+
+  moves VisitMove[]
+  link  ShareLink?
+
+  @@index([orderId])
+  @@index([requestId])
+  @@index([deviceId])
+  @@index([installerId])
+  @@index([state, day])
+}
+
+/// A day of a visit that was given up: which day, for which one, who wanted it and why.
+model VisitMove {
+  id      String    @id
+  visitId String
+  visit   Visit     @relation(fields: [visitId], references: [id], onDelete: Cascade)
+  fromDay DateTime  @db.Date
+  /// Null: the day was taken off, and no other was set.
+  toDay   DateTime? @db.Date
+  /// "CUSTOMER", "ELECTRICIAN", "GOODS", "APPROVAL", "WEATHER" or "OTHER". Empty: nobody said.
+  reason  String    @default("")
+  note    String    @default("")
+  at      DateTime  @default(now())
+  byId    String?
+
+  @@index([visitId])
+  @@index([at])
+}
+
+/// Something that has to be settled with somebody outside for a job, beyond the connection approval,
+/// the platform for the certificates, the federal rebate and the certificate of compliance, which
+/// every job has and which are kept on the job itself.
+model Formality {
+  id          String    @id
+  orderId     String
+  order       Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  /// "EWR", "METER", "STATE_REBATE", "REGULATOR", "RETAILER" or "OTHER".
+  kind        String
+  /// What it is called, for one of the kind "OTHER".
+  title       String    @default("")
+  /// Whom it is with: the distributor, the retailer, the state.
+  party       String    @default("")
+  /// Their number for it.
+  reference   String    @default("")
+  /// "TODO", "APPLIED", "DONE" or "NOT_NEEDED".
+  state       String    @default("TODO")
+  appliedOn   DateTime? @db.Date
+  doneOn      DateTime? @db.Date
+  /// Working days the answer may take. Null: as the settings have it. Zero: no limit.
+  waitDays    Int?
+  note        String    @default("")
+  createdAt   DateTime  @default(now())
+  createdById String?
+  updatedAt   DateTime  @updatedAt
+
+  @@index([orderId])
+  @@index([state])
+}
+
+/// A piece of equipment as it stands at a property, from the day it was switched on. The list grows
+/// by itself when an installation is marked as done. An inverter or a battery has a row of its own;
+/// panels have one row together, with all their serial numbers.
+model InstalledDevice {
+  id                  String            @id
+  propertyId          String
+  property            Property          @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  /// The job it was installed with. Null: it was there before, or that order is gone.
+  orderId             String?
+  order               Order?            @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  equipmentId         String?
+  equipment           Equipment?        @relation(fields: [equipmentId], references: [id])
+  /// "PANEL", "INVERTER", "BATTERY" or "OTHER", and its make and model, as they were at the time.
+  category            String
+  name                String
+  quantity            Int               @default(1)
+  serials             String[]          @default([])
+  installedOn         DateTime          @db.Date
+  /// The day its warranties count from: the day it was installed, or for a replacement the day the one
+  /// it took the place of was.
+  warrantyFrom        DateTime          @db.Date
+  /// The maker's years, where they differ from the catalogue's. Null: as the catalogue has them.
+  warrantyYears       Int?
+  outputWarrantyYears Int?
+  /// "IN_USE", "REPLACED" or "REMOVED".
+  state               String            @default("IN_USE")
+  endedOn             DateTime?         @db.Date
+  /// The one it took the place of, and the serial numbers that went, where that was one of several.
+  replacesId          String?
+  replaces            InstalledDevice?  @relation("Replacement", fields: [replacesId], references: [id], onDelete: SetNull)
+  replacedBy          InstalledDevice[] @relation("Replacement")
+  replacedSerials     String[]          @default([])
+  note                String            @default("")
+  createdAt           DateTime          @default(now())
+  createdById         String?
+  updatedAt           DateTime          @updatedAt
+
+  requests ServiceRequest[]
+  visits   Visit[]
+
+  @@index([propertyId])
+  @@index([orderId])
+  @@index([equipmentId])
+  @@index([state, installedOn])
+}
+
+/// A change to what was sold, made while operations has the order: what is added or left out, by how
+/// much the price changes, and how the customer agreed. Once agreed, the job's list, the balance and
+/// the invoice follow it.
+model Variation {
+  id          String    @id
+  orderId     String
+  order       Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  /// 1, 2, 3 on the order.
+  number      Int
+  /// The accepted quote it changes. Once another quote is accepted, it is part of that one and no longer counts.
+  quoteId     String?
+  quote       Quote?    @relation(fields: [quoteId], references: [id], onDelete: SetNull)
+  /// Who wanted it: "CUSTOMER" or "US".
+  askedBy     String
+  /// What changes and why, in words the customer reads.
+  description String
+  /// The lines of the job's list it changes, as `[{ lineId, equipmentId, kind, name, from, to }]`.
+  lines       Json      @default("[]")
+  /// By how much the total changes, with GST. Negative: it gets less.
+  priceCents  Int
+  /// "OPEN", "AGREED", "DECLINED" or "WITHDRAWN".
+  state       String    @default("OPEN")
+  /// How the customer agreed: "PAGE", "WRITING" or "SPOKEN".
+  agreedHow   String?
+  /// The name they typed on their page.
+  agreedName  String    @default("")
+  agreedNote  String    @default("")
+  /// Their letter or the signed paper.
+  documentId  String?
+  document    Document? @relation(fields: [documentId], references: [id], onDelete: SetNull)
+  settledAt   DateTime?
+  settledById String?
+  createdAt   DateTime  @default(now())
+  createdById String?
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([orderId, number])
+  @@index([quoteId])
+  @@index([documentId])
+}
+
+/// A page somebody outside the company opens without signing in, by an address nobody can guess: the
+/// customer's page of their order, or the sheet an electrician has of one visit. The address is kept
+/// as it is, so that it can be given again; the letters that carry it are kept too.
+model ShareLink {
+  id          String    @id
+  token       String    @unique
+  /// "CUSTOMER" or "ELECTRICIAN".
+  kind        String
+  orderId     String
+  order       Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  visitId     String?   @unique
+  visit       Visit?    @relation(fields: [visitId], references: [id], onDelete: Cascade)
+  createdAt   DateTime  @default(now())
+  createdById String?
+  /// When it was last opened, and how often.
+  openedAt    DateTime?
+  opens       Int       @default(0)
+  /// Switched off by somebody in the company.
+  endedAt     DateTime?
+  endedById   String?
+
+  @@index([orderId, kind])
 }
 
 /// Somebody who writes to the after-sales address and is no customer: their mail is left out.

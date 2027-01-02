@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { E2E } from '../env';
-import { expectNothingCutOff, expectRefused, expectSaid, expectStage, jobLine, openMore, openTab, runScript, shot, signIn, state, storyLine, wholeStory } from './helpers';
+import { chooseModel, expectNothingCutOff, expectRefused, expectSaid, expectStage, jobLine, openMore, openTab, runScript, shot, signIn, state, storyLine, wholeStory } from './helpers';
 
 // A click on the wrong order, or on the wrong button: every step that moves an order on is taken
 // back where it was taken, by whoever took it. The salesperson withdraws a push and restores an
@@ -315,7 +315,7 @@ test('a one-click step says why it is refused, and goods that had not left the w
   // ---- what is free is the job's as soon as the job lists it: nobody takes it from the shelf by hand
   await (await openMore(page, 'Add an item')).getByRole('button', { name: 'Goods from the catalogue' }).click();
   const add = page.getByRole('dialog');
-  await add.getByLabel('Goods', { exact: true }).selectOption({ label: `${ITEM} (free: 3 at ${STORE})` });
+  expect(await chooseModel(add.getByLabel('Goods', { exact: true }), ITEM)).toContain('3 free');
   await add.getByLabel('How many').fill('2');
   await add.getByRole('button', { name: 'Add to this job' }).click();
   await expect(list.getByText(`2 × ${ITEM}`, { exact: true })).toBeVisible();
@@ -499,7 +499,7 @@ test('a delivery is marked line by line with nothing ticked beforehand, and a wr
   const addLine = async (item: string, quantity: string) => {
     await page.getByRole('button', { name: 'Add a line' }).click();
     const line = page.getByRole('dialog');
-    await line.getByLabel('Equipment').selectOption({ label: item });
+    await chooseModel(line.getByLabel('Equipment'), item);
     await line.getByLabel('How many').fill(quantity);
     await line.getByRole('button', { name: 'Add the line' }).click();
     await expect(line).toBeHidden();
@@ -555,8 +555,9 @@ test('a delivery is marked line by line with nothing ticked beforehand, and a wr
   await page.getByLabel('For stock', { exact: true }).selectOption({ label: STORE });
   await page.getByRole('button', { name: 'Mark the ticked lines as arrived' }).click();
   await expect(page.getByText('3 of 5 here')).toBeVisible();
-  // What has arrived is not changed any more. One line is left: it is ticked, and there is no box for "all".
-  await expect(row.getByRole('button', { name: 'Change' })).toHaveCount(0);
+  // Of what has arrived only the price is changed, which often comes with the bill. One line is left: it is ticked, and there is no box for "all".
+  await expect(row.getByRole('button', { name: 'Change', exact: true })).toHaveCount(0);
+  await expect(row.getByRole('button', { name: 'Change the price' })).toBeVisible();
   await expect(second).toBeChecked();
   await expect(all).toHaveCount(0);
   await context.close();

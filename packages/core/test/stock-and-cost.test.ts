@@ -185,8 +185,9 @@ describe('the stock', () => {
     expect(await stockAt(store, panel)).toEqual({ onShelf: 24, held: 15, free: 9 });
 
     const view = await getWarehouse(ops(), store);
-    const row = view.items.find((i) => i.equipmentId === panel)!;
-    expect(row).toMatchObject({ onShelf: 24, held: 15, free: 9, heldBy: [{ orderId: a.orderId, quantity: 15 }] });
+    const row = view.stock.items.find((i) => i.equipmentId === panel)!;
+    expect(row).toMatchObject({ onShelf: 24, held: 15, free: 9 });
+    expect(view.held).toMatchObject([{ orderId: a.orderId, quantity: 15 }]);
     expect(view.arrivals.map((x) => [x.quantity, x.orderNo === null])).toEqual(expect.arrayContaining([[11, false], [3, true]]));
     expect(view.movements).toMatchObject([{ reason: 'COUNT', label: 'Counted', quantity: 10, counted: 10, note: 'Opening stock', by: 'Olly Ops' }]);
 

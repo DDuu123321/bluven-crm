@@ -13,6 +13,8 @@ import {
   WAIT_DAYS_MIN,
   WAIT_KEYS,
   can,
+  formalityKindOf,
+  type FormalityKind,
   deliveryState,
   fillTemplate,
   formatAddress,
@@ -38,6 +40,7 @@ export interface StateText {
 import { ConflictError, FieldErrors, ForbiddenError, NotFoundError } from '../errors';
 import { newId } from '../ids';
 import { audit } from './audit';
+import { customerPageSentence } from './links';
 import { supplyOfJob } from './supply';
 
 export interface NoticeText {
@@ -67,6 +70,10 @@ export interface OperationsSettings {
    * at all is decided by the general one.
    */
   welcomeByState: Partial<Record<AuState, StateText>>;
+  /** What a job in a state needs from somebody outside besides what every job has: put on its list when operations accepts the order. */
+  formalitiesByState: Partial<Record<AuState, FormalityKind[]>>;
+  /** Years the company stands for its own work, counted from the day the system was switched on. */
+  workmanshipYears: number;
 }
 
 export const DEFAULT_OPERATIONS_SETTINGS: OperationsSettings = {
@@ -88,6 +95,8 @@ What happens next:
 - We get your equipment ready and book your installer.
 - We write to you again as soon as the date of your installation is set.
 
+{{customer_page}}
+
 If you have any questions in the meantime, just reply to this e-mail.
 
 Regards,
@@ -104,7 +113,9 @@ Your installation at {{address}} is booked for {{install_date}}.
 
 The work will be carried out by {{installer}}. Please make sure that someone is home on the day, and that the meter box and the place where the system goes can be reached.
 
-If the date does not suit you, reply to this e-mail as soon as you can and we will find another one.
+{{customer_page}}
+
+You can also simply reply to this e-mail. If the date does not suit you, tell us as soon as you can and we will find another one.
 
 Regards,
 Bluven Operations`,
@@ -120,6 +131,8 @@ Your installation at {{address}} is complete. Thank you for choosing Bluven. We 
 
 {{payment_details}}
 
+{{customer_page}}
+
 Your tax invoice follows as soon as the payment has arrived, and the certificate of compliance as soon as it is issued. If anything about your installation is not right, or you have a question about the payment, reply to this e-mail and we will look into it straight away.
 
 Regards,
@@ -132,6 +145,8 @@ Bluven Operations`,
 
 Attached is the tax invoice {{invoice_no}} for your installation at {{address}}. The total is {{invoice_total}}, including GST. {{invoice_balance}}
 
+{{customer_page}}
+
 Please keep it with the papers of your system. If anything on it is not right, reply to this e-mail and we will put it right.
 
 Regards,
@@ -139,21 +154,76 @@ Bluven Operations`,
     },
   },
   welcomeByState: {},
+  // The one that was looked up with the network itself. What the other states ask for is for the company to say.
+  formalitiesByState: { QLD: ['EWR'] },
+  workmanshipYears: 5,
 };
 
 /**
- * Texts that were the ready-made ones before and say what no longer holds. A stored text that is
- * still one of them was never rewritten by the company, so the ready-made text of today takes its
- * place. The thank-you used to announce that the salesperson would ask for the balance once the
- * certificate of compliance was ready.
+ * Texts that were the ready-made ones before. A stored text that is still one of them was never
+ * rewritten by the company, so the ready-made text of today takes its place. The thank-you used to
+ * announce that the salesperson would ask for the balance once the certificate of compliance was
+ * ready, and none of them spoke of the customer's own page.
  */
 const SUPERSEDED_BODIES: Partial<Record<NoticeKind, readonly string[]>> = {
+  WELCOME: [
+    `Hi {{first_name}},
+
+Thank you for choosing Bluven. We have received your deposit, and your order {{order_no}} for {{address}} is now with our operations team.
+
+What happens next:
+
+- Where your installation needs it, we apply to the network for approval to connect your system.
+- We get your equipment ready and book your installer.
+- We write to you again as soon as the date of your installation is set.
+
+If you have any questions in the meantime, just reply to this e-mail.
+
+Regards,
+Bluven Operations`,
+  ],
+  SCHEDULE: [
+    `Hi {{first_name}},
+
+Your installation at {{address}} is booked for {{install_date}}.
+
+{{delivery}}
+
+The work will be carried out by {{installer}}. Please make sure that someone is home on the day, and that the meter box and the place where the system goes can be reached.
+
+If the date does not suit you, reply to this e-mail as soon as you can and we will find another one.
+
+Regards,
+Bluven Operations`,
+  ],
   JOB_DONE: [
     `Hi {{first_name}},
 
 Your installation at {{address}} is complete. Thank you for choosing Bluven. We hope you enjoy your new system.
 
 We are now completing the paperwork for your installation. As soon as the certificate of compliance is ready, {{salesperson}} will send it to you, together with the request for the remaining balance. If anything is not right in the meantime, reply to this e-mail and we will look into it straight away.
+
+Regards,
+Bluven Operations`,
+    `Hi {{first_name}},
+
+Your installation at {{address}} is complete. Thank you for choosing Bluven. We hope you enjoy your new system.
+
+{{balance}}
+
+{{payment_details}}
+
+Your tax invoice follows as soon as the payment has arrived, and the certificate of compliance as soon as it is issued. If anything about your installation is not right, or you have a question about the payment, reply to this e-mail and we will look into it straight away.
+
+Regards,
+Bluven Operations`,
+  ],
+  INVOICE: [
+    `Hi {{first_name}},
+
+Attached is the tax invoice {{invoice_no}} for your installation at {{address}}. The total is {{invoice_total}}, including GST. {{invoice_balance}}
+
+Please keep it with the papers of your system. If anything on it is not right, reply to this e-mail and we will put it right.
 
 Regards,
 Bluven Operations`,
@@ -170,6 +240,9 @@ const KEY = 'operations';
 
 /** A limit on a wait: a whole number of working days, within what the rules page takes. */
 const waitDays = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= WAIT_DAYS_MIN && n <= WAIT_DAYS_MAX;
+
+/** Years of a warranty: a whole number that a person would name. */
+const warrantyYears = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= 40;
 
 function sanitize(value: unknown): OperationsSettings {
   const v = (typeof value === 'object' && value !== null ? value : {}) as Partial<Record<keyof OperationsSettings, unknown>>;
@@ -193,6 +266,13 @@ function sanitize(value: unknown): OperationsSettings {
     // Half a text is no text: the general one is used.
     if (s && typeof s.subject === 'string' && s.subject.trim() && typeof s.body === 'string' && s.body.trim()) welcomeByState[state] = { subject: s.subject, body: s.body };
   }
+  const storedFormalities = typeof v.formalitiesByState === 'object' && v.formalitiesByState !== null ? (v.formalitiesByState as Partial<Record<string, unknown>>) : null;
+  const formalitiesByState: Partial<Record<AuState, FormalityKind[]>> = {};
+  for (const state of AU_STATES) {
+    const stored = storedFormalities ? storedFormalities[state] : DEFAULT_OPERATIONS_SETTINGS.formalitiesByState[state];
+    const kinds = Array.isArray(stored) ? [...new Set(stored.flatMap((k) => (typeof k === 'string' ? (formalityKindOf(k) ?? []) : [])))] : [];
+    if (kinds.length > 0) formalitiesByState[state] = kinds;
+  }
   const storedWaits = (typeof v.waits === 'object' && v.waits !== null ? v.waits : {}) as Partial<Record<WaitKey, unknown>>;
   const waits = Object.fromEntries(WAIT_KEYS.map((key) => [key, waitDays(storedWaits[key]) ? storedWaits[key] : DEFAULT_WAIT_LIMITS[key]])) as WaitLimits;
   return {
@@ -202,6 +282,8 @@ function sanitize(value: unknown): OperationsSettings {
     mailboxUserId: typeof v.mailboxUserId === 'string' && v.mailboxUserId ? v.mailboxUserId : null,
     notices,
     welcomeByState,
+    formalitiesByState,
+    workmanshipYears: warrantyYears(v.workmanshipYears) ? v.workmanshipYears : DEFAULT_OPERATIONS_SETTINGS.workmanshipYears,
   };
 }
 
@@ -222,6 +304,7 @@ export async function updateOperationsSettings(ctx: Ctx, next: OperationsSetting
   const days = (n: number) => Number.isInteger(n) && n >= 1 && n <= 60;
   if (!days(next.rebateReminderDays)) errors.add('rebateReminderDays', 'Enter a whole number of working days between 1 and 60.');
   if (!days(next.balanceDays)) errors.add('balanceDays', 'Enter a whole number of working days between 1 and 60.');
+  if (!warrantyYears(next.workmanshipYears)) errors.add('workmanshipYears', 'Enter a whole number of years between 1 and 40.');
   for (const key of WAIT_KEYS) if (!waitDays(next.waits?.[key])) errors.add(`waits.${key}`, 'Enter a whole number of working days between 1 and 90.');
   for (const kind of NOTICE_KINDS) {
     const text = next.notices[kind];
@@ -382,6 +465,8 @@ export async function queueNotice(tx: Tx, ctx: Ctx, orderId: string, kind: Notic
     delivery,
     installer: job?.installer?.name.trim() || 'one of our accredited installers',
     balance_days: String(settings.balanceDays),
+    // Made with the first letter that speaks of it.
+    ...(unfilledTemplateFields(`${text.subject}\n${text.body}`, { customer_page: '' }).length > 0 ? { customer_page: await customerPageSentence(tx, ctx, order.id, kind) } : {}),
     ...options.values,
   };
   const subject = fillTemplate(text.subject, values).slice(0, 250);
@@ -555,7 +640,7 @@ export function deliverySentence(job: Pick<OpsJobFacts, 'supply' | 'deliveryMode
     case 'PICKUP':
       return 'Your installer brings the equipment on the day.';
     case 'DELIVERED':
-      return 'Your equipment has been delivered.';
+      return job.deliveryMode === 'PICKUP' ? 'Your installer brings the equipment on the day.' : 'Your equipment has been delivered.';
     case 'PLANNED':
       return `Your equipment is expected to arrive on ${formatDateOnly(job.deliveryEta!)}.`;
     default:

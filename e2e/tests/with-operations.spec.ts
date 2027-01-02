@@ -321,7 +321,7 @@ test('what comes onto the shelves is kept for the job that waits, and a person c
   /** To the shelves, by the entry for the stock on the menu. */
   const toTheShelves = async () => {
     await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Stock', exact: true }).click();
-    await page.locator('section').filter({ has: page.getByRole('link', { name: 'Main warehouse', exact: true }) }).getByRole('link', { name: 'Open and count' }).click();
+    await page.getByRole('main').getByRole('listitem').filter({ has: page.getByRole('link', { name: 'Main warehouse', exact: true }) }).getByRole('link', { name: 'Open and count' }).click();
   };
 
   // Nothing of it is in stock yet: all fifteen are missing, and the one thing to do is to order them.
@@ -333,9 +333,9 @@ test('what comes onto the shelves is kept for the job that waits, and a person c
   await page.getByRole('button', { name: 'Save the count' }).click();
   await expect(page.getByText('1 item counted. 1 differed from the record, which now reads as counted.')).toBeVisible();
   // Six came onto the shelf, and the job that waits for them has them at once: nobody had to take them.
-  await expect(shelf().nth(1)).toHaveText('6');
   await expect(shelf().nth(2)).toHaveText('6');
-  await expect(shelf().nth(3)).toHaveText('0');
+  await expect(shelf().nth(3)).toHaveText('6');
+  await expect(shelf().nth(4)).toHaveText('0');
 
   // Where goods wait to be ordered, only what stock does not cover is left: nobody orders what is already there.
   await page.goto('/ops/purchasing');
@@ -364,8 +364,8 @@ test('what comes onto the shelves is kept for the job that waits, and a person c
   await page.getByLabel(/^None of them went to a customer/).check();
   await page.getByRole('button', { name: 'Save the count' }).click();
   await expect(page.getByText(/Kept for jobs but not on the shelf: 2\. Those jobs are told/)).toBeVisible();
-  await expect(shelf().nth(1)).toHaveText('4');
   await expect(shelf().nth(2)).toHaveText('4');
+  await expect(shelf().nth(3)).toHaveText('4');
   // The job is told, and eleven are missing.
   await page.goto(`${orderUrl}?tab=goods`);
   await expect(panels.getByText('4 at Main warehouse, kept for this job')).toBeVisible();
@@ -374,7 +374,7 @@ test('what comes onto the shelves is kept for the job that waits, and a person c
   await toTheShelves();
   await counted('6');
   await page.getByRole('button', { name: 'Save the count' }).click();
-  await expect(shelf().nth(2)).toHaveText('6');
+  await expect(shelf().nth(3)).toHaveText('6');
 
   // A person can take the line into their own hands: four from the shelf, and the CRM leaves it at that.
   await page.goto(`${orderUrl}?tab=goods`);

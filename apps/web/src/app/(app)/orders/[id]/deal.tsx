@@ -1,7 +1,8 @@
-import { DEPOSIT_METHOD_LABEL, centsToInput, formatAddress, formatCents, formatKw, formatKwh, fullName, getConfig, getOrderDeal, proposalMeant, unitsToKiloInput, type Ctx, type OrderHeader } from '@bluven/core';
+import { DEPOSIT_METHOD_LABEL, centsToInput, formatAddress, formatCents, formatKw, formatKwh, fullName, getConfig, getOrderDeal, listVariations, proposalMeant, unitsToKiloInput, type Ctx, type OrderHeader } from '@bluven/core';
 import { t } from '#i18n';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
 import { Alert, Badge, Card, CardBody, CardHeader, Dl, EmptyState, Input, Label, Select, Table, Td, Textarea, buttonClass, cx } from '@/components/ui';
+import { VariationsCard } from '@/components/variations';
 import { fmtDate, fmtDateTime, formatDateOnly, inputDate, inputDateTime } from '@/lib/fmt';
 import { pylonDesignLink } from '@/lib/pylon-link';
 import { FileInput } from '@/components/file-input';
@@ -61,7 +62,7 @@ function QuoteFields({ q, idPrefix }: { q?: Quote; idPrefix: string }) {
 
 export async function DealTab({ ctx, header, editable, staff, manager }: { ctx: Ctx; header: OrderHeader; editable: boolean; staff: boolean; manager: boolean }) {
   const { order } = header;
-  const { quotes, contract, deposits, defaultDepositPercent } = await getOrderDeal(ctx, order.id);
+  const [{ quotes, contract, deposits, defaultDepositPercent }, { changes, price }] = await Promise.all([getOrderDeal(ctx, order.id), listVariations(ctx, order.id)]);
   const api = `/api/orders/${order.id}`;
   const now = new Date();
   const accepted = quotes.find((q) => q.isAccepted);
@@ -78,6 +79,8 @@ export async function DealTab({ ctx, header, editable, staff, manager }: { ctx: 
 
   return (
     <div className="space-y-4">
+      {/* What was agreed since stands first: it is what the customer pays by now. Operations writes it down. */}
+      {changes.length > 0 && <VariationsCard changes={changes} price={price} />}
       {/* ------------------------------------------------------------------ quotes */}
       <Card>
         <CardHeader

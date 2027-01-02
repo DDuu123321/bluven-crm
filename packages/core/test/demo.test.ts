@@ -97,13 +97,13 @@ describe('demo data', () => {
     const ops = userCtx(db, users.find((u) => u.roles.includes('OPS'))!, { now: () => today });
     const todo = async (lastName: string) => (await getOperationsView(ops, jobOf(lastName).orderId))!.todo.map((i) => `${i.state} ${i.key}`);
     // Waiting for a battery.
-    expect(await todo('Harris')).toEqual(['WAITING purchase', 'WAITING ca', 'WAITING installer']);
+    expect(await todo('Harris')).toEqual(['WAITING purchase', 'WAITING ca', 'WAITING installer', 'WAITING formality']);
     // Its goods are at the warehouse: they are to be brought to the customer, and it can be booked.
     expect(await todo('Scott')).toEqual(['NOW stc', 'NOW delivery', 'NOW installer', 'NOW installDate', 'WAITING ca']);
     // They were brought over yesterday: it is to be booked.
     expect(await todo('Reed')).toEqual(['NOW installer', 'NOW installDate']);
     // Booked, and the customer has been asked by e-mail.
-    expect(await todo('Hall')).toEqual(['WAITING ca', 'WAITING confirmDate']);
+    expect(await todo('Hall')).toEqual(['WAITING ca', 'WAITING confirmDate', 'WAITING variation']);
     // Booked and agreed: only the goods are still to go to the customer, the day before.
     expect(await todo('Young')).toEqual(['WAITING delivery']);
     // Its day is today, and its day was yesterday.
@@ -117,7 +117,7 @@ describe('demo data', () => {
     const arranged = await orderStatuses(db, jobs.filter((j) => j.order.stage === 'IN_PROGRESS').map((j) => j.orderId), today);
     expect(new Set([...arranged.values()].map((s) => s.key))).toEqual(new Set(ARRANGING_STATUSES));
     // Installed two days ago: the rebate is due today, the certificate is to be filed, and the customer has the balance's days still.
-    expect(await todo('Green')).toEqual(['URGENT rebate', 'NOW certificate', 'WAITING balance']);
+    expect(await todo('Green')).toEqual(['URGENT rebate', 'NOW certificate', 'WAITING balance', 'WAITING visit']);
     // Installed, and the balance is with the salesperson.
     expect(await todo('Mitchell')).toEqual(['WAITING rebate', 'WAITING balance']);
     // Closed with its certificate still to come, and closed with nothing open.
@@ -177,12 +177,13 @@ describe('demo data', () => {
     const requests = await db.serviceRequest.findMany({ orderBy: { createdAt: 'asc' }, select: { id: true, line: true, state: true, customerId: true, orderId: true } });
     expect(requests.map((r) => [r.line, r.state, r.customerId !== null, r.orderId !== null])).toEqual([
       ['SUPPORT', 'CLOSED', true, true],
+      ['SUPPORT', 'CLOSED', true, true],
       ['OPERATIONS', 'OPEN', true, true],
       ['SUPPORT', 'OPEN', true, true],
       ['SUPPORT', 'OPEN', false, false],
     ]);
     const support = users.find((u) => u.roles.includes('SUPPORT'))!;
-    expect(await suggestCustomers(userCtx(db, support), requests[3]!.id)).toMatchObject([{ name: 'Oliver King', reasons: ['address'] }]);
+    expect(await suggestCustomers(userCtx(db, support), requests[4]!.id)).toMatchObject([{ name: 'Oliver King', reasons: ['address'] }]);
 
     // Dated back from the day it runs, so the lists and the report have something to show.
     const oldest = await db.order.findFirstOrThrow({ orderBy: { leadCreatedAt: 'asc' }, select: { leadCreatedAt: true } });

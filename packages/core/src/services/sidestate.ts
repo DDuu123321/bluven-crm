@@ -15,6 +15,7 @@ import { financeHref } from './invoices';
 import { managerIds, notifyFinance, notifyRoles, notifyUsers } from './notify';
 import { accessFacts, lockOrder, lockOrderForStaff, loadOrderState, orderHref, syncOrderStage, touchStaffActivity, type OrderState } from './orders';
 import { keepStockForJobs } from './stockkeep';
+import { keepInstallVisit } from './visits';
 
 function ensure(check: { ok: true } | { ok: false; reason: string }): void {
   if (!check.ok) throw new ConflictError(check.reason);
@@ -243,6 +244,7 @@ export async function cancelOrder(ctx: Ctx, input: { orderId: string; note: stri
       where: { id: order.id },
       data: { sideState: 'CANCELLED', cancelledAt: now, cancelNote: note, refundStatus: refundStatus!, onHoldUntil: null, undo: record as unknown as Prisma.InputJsonValue },
     });
+    await keepInstallVisit(tx, ctx, order.id);
     if (stock.length > 0) {
       await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'HANDOFF', summary: 'Stock after the cancellation', body: stock.join('\n'), payload: { items: ['purchase'] }, opsSide: true });
     }
@@ -346,6 +348,7 @@ export async function restoreCancelled(ctx: Ctx, input: { orderId: string }): Pr
     const record = stepRecord(was.undo, 'CANCELLED');
     const now = nowOf(ctx);
     await tx.order.update({ where: { id: order.id }, data: { sideState: 'NONE', cancelledAt: null, cancelNote: '', refundStatus: 'NOT_REQUIRED', undo: Prisma.DbNull, lastStaffActivityAt: now, idleLevel: 0 } });
+    await keepInstallVisit(tx, ctx, order.id);
     // Back in operations' inbox, if the cancellation took it out of there and nothing was pushed since.
     const withdrawn = record?.handoffId ? await tx.handoffPackage.findFirst({ where: { id: record.handoffId, orderId: order.id, decision: 'WITHDRAWN' }, select: { id: true, version: true } }) : null;
     const backInInbox = !!withdrawn && (await tx.handoffPackage.count({ where: { orderId: order.id, version: { gt: withdrawn.version } } })) === 0;

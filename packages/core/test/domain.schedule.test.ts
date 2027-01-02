@@ -5,6 +5,15 @@ import { INSTALLS_PER_DAY, addDays, bookingState, installKinds, installerLoads, 
 
 const day = (s: string) => parseDateOnly(s)!;
 const entry = (over: Partial<ScheduleEntry> = {}): ScheduleEntry => ({
+  key: over.orderId ?? 'ord_1',
+  kind: 'INSTALL',
+  visitId: 'vis_1',
+  task: '',
+  request: null,
+  canChange: true,
+  wish: null,
+  moves: [],
+  rebate: null,
   orderId: 'ord_1',
   orderNo: 'BLV-2026-00001',
   customer: 'Jane Smith',

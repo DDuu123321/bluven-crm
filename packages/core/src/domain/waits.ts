@@ -6,7 +6,7 @@
 // Pure functions, safe for browser code.
 
 /** The waits that have no day of their own. */
-export const WAIT_KEYS = ['accept', 'goodsDay', 'dateAnswer', 'approval', 'rebate', 'rebateQuick'] as const;
+export const WAIT_KEYS = ['accept', 'goodsDay', 'dateAnswer', 'approval', 'rebate', 'rebateQuick', 'formality'] as const;
 export type WaitKey = (typeof WAIT_KEYS)[number];
 
 /** Working days each of them may take. */
@@ -19,6 +19,7 @@ export const DEFAULT_WAIT_LIMITS: WaitLimits = {
   approval: 10,
   rebate: 20,
   rebateQuick: 3,
+  formality: 10,
 };
 
 /** The fewest and the most working days a limit can be set to. */
@@ -29,20 +30,22 @@ export const WAIT_DAYS_MAX = 90;
 export const WAIT_LABEL: Record<WaitKey, string> = {
   accept: 'Operations accepts or refuses a pushed order within',
   goodsDay: 'The supplier names a day for goods that are ordered within',
-  dateAnswer: 'The customer answers the dates e-mail within',
+  dateAnswer: 'The customer answers the dates e-mail, or what else they are asked, within',
   approval: 'A connection approval that is applied for comes within',
   rebate: 'A rebate applied for the usual way comes in within',
   rebateQuick: 'A rebate applied for the quicker way comes in within',
+  formality: 'Anything else that is applied for outside comes through within',
 };
 
 /** What happens once the limit has passed. */
 export const WAIT_THEN: Record<WaitKey, string> = {
   accept: 'After that the order is marked as late for operations, and the managers see it among the orders to look at.',
   goodsDay: 'After that operations is to ask the supplier, and to enter the day on the purchase order.',
-  dateAnswer: 'After that operations is to call the customer about the date.',
+  dateAnswer: 'After that operations is to call the customer.',
   approval: 'After that operations is to ask the network where it is.',
   rebate: 'After that operations is to ask where the money is.',
   rebateQuick: 'After that operations is to ask where the money is.',
+  formality: 'After that operations is to ask where it stands. A formality can have a limit of its own.',
 };
 
 /** Something that has been waited for since a day, and should have come by another. Both are dates without a time, written as midnight UTC. */

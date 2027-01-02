@@ -1,8 +1,12 @@
 // What operations keeps track of between accepting an order and closing the job, and the
 // working-day arithmetic for the reminders after the installation. Pure functions, safe for
 // browser code.
+import { formalityOpen, pressingFormality, type FormalityFacts } from './formalities';
 import { goodsPlace, supplyDetail, supplyState, type JobSupply } from './purchasing';
+import { periodStart, rebateShiftWords, type RebateShift } from './rebate-period';
 import { waitOver, type Wait } from './waits';
+import { pressingVariation, type VariationFacts } from './variations';
+import { wishWords, pressingVisit, type VisitFacts, type VisitWish } from './visits';
 
 export const CA_STATUSES = ['TODO', 'APPLIED', 'APPROVED', 'NOT_REQUIRED'] as const;
 export type CaStatus = (typeof CA_STATUSES)[number];
@@ -117,11 +121,13 @@ export const deliveryDone = (state: DeliveryState): boolean => state === 'NOTHIN
 export const deliveryArranged = (state: DeliveryState): boolean => deliveryDone(state) || state === 'PLANNED';
 
 /** The delivery in a few words. */
-export function deliveryWords(state: DeliveryState, job: Pick<OpsJobFacts, 'deliveryEta' | 'deliveredOn'>): string {
+export function deliveryWords(state: DeliveryState, job: Pick<OpsJobFacts, 'deliveryMode' | 'deliveryEta' | 'deliveredOn'>): string {
   switch (state) {
     case 'NOTHING':
       return 'Nothing to deliver';
     case 'DELIVERED':
+      // The electrician who fetched it has it with them until the day.
+      if (job.deliveryMode === 'PICKUP' && job.deliveredOn) return `Picked up on ${dateOnly(job.deliveredOn)}`;
       return job.deliveredOn ? `Delivered on ${dateOnly(job.deliveredOn)}` : 'Delivered to the customer';
     case 'PICKUP':
       return DELIVERY_MODE_LABEL.PICKUP;
@@ -236,6 +242,16 @@ export interface OpsTodoFacts {
   /** The automatic e-mails to the customer whose last attempt did not go out. */
   notSent: readonly NoticeKind[];
   rebate: { applies: boolean; applied: boolean; received: boolean; dueOn: Date | null };
+  /** The day falls in a rebate period that brings in less than the price counts on, and nobody has said that it goes ahead. */
+  rebateShift?: RebateShift | null;
+  /** What the customer or the electrician said about the installation on their own page. Left out or null: nothing that is still open. */
+  outside?: { wish: VisitWish | null; saidDone: { comeBack: boolean } | null } | null;
+  /** The visits besides the installation itself: coming back for what it left open. */
+  visits?: readonly VisitFacts[];
+  /** What is to be settled with somebody outside besides what every job has. */
+  formalities?: readonly FormalityFacts[];
+  /** What the customer was asked to agree to since they accepted, and what came of it. */
+  variations?: readonly VariationFacts[];
   /**
    * What is waited for, each with the day it should have come by. Once that day has passed the
    * wait is over: operations has the next move again, and it is the first thing to do.
@@ -271,7 +287,7 @@ export interface JobWaits {
 /** No wait with a day: for a job nothing is known of beyond its own record. */
 export const NO_WAITS: JobWaits = { goodsExpectedOn: null, goodsDay: null, dateAnswer: null, approval: null, rebate: null };
 
-export const OPS_TODO_KEYS = ['notice', 'list', 'purchase', 'ca', 'stc', 'delivery', 'installer', 'installDate', 'confirmDate', 'chaseDate', 'tellDates', 'jobDone', 'rebate', 'certificate', 'balance'] as const;
+export const OPS_TODO_KEYS = ['notice', 'list', 'purchase', 'ca', 'stc', 'delivery', 'installer', 'installDate', 'confirmDate', 'chaseDate', 'tellDates', 'otherDay', 'rebatePeriod', 'jobDone', 'visit', 'formality', 'variation', 'rebate', 'certificate', 'balance'] as const;
 export type OpsTodoKey = (typeof OPS_TODO_KEYS)[number];
 
 export interface OpsTodo {
@@ -316,7 +332,11 @@ export function opsTodo(facts: OpsTodoFacts): OpsTodo[] {
     const supply = job.supply ? supplyState(job.supply) : null;
     // Once the day is over, saying that it is done is the first thing: it settles the delivery with it.
     const overSince = job.installDate && today > job.installDate ? job.installDate : null;
-    if (overSince) now('jobDone', installed(overSince), true);
+    const said = facts.outside?.saidDone ?? null;
+    if (said) now('jobDone', { title: 'The electrician says the installation is finished', detail: said.comeBack ? 'They have to come back: book a return visit for that. Press “Installation done” at the top once you have checked it.' : 'Check it, then press “Installation done” at the top.' }, true);
+    else if (overSince) now('jobDone', installed(overSince), true);
+    const wish = facts.outside?.wish;
+    if (wish && !said) now('otherDay', { title: wish.by === 'CUSTOMER' ? 'The customer asks for another day' : 'The electrician asks for another day', detail: wishWords(wish) }, true);
     if (supply === 'UNLISTED') now('list', { title: 'List what the job needs', detail: 'Everything on the quote: goods, work and fees.' });
     if (supply === 'TO_CHECK') now('list', { title: 'Check the list against the quote', detail: 'Until then nothing can be ordered and nobody booked.' });
     if (supply === 'TO_ORDER' || (!job.supply && open('purchase'))) now('purchase', { title: job.supply ? 'Order the goods or bring them over' : 'Order the goods', detail: record('purchase') });
@@ -333,7 +353,8 @@ export function opsTodo(facts: OpsTodoFacts): OpsTodo[] {
       if (open('installer')) now('installer', { title: 'Choose the electrician' });
       if (!job.installDate) now('installDate', { title: 'Book the installation date' });
     } else if (open('installer') || !job.installDate) waiting('installer', { title: 'The electrician and the date', detail: 'Booked once the goods are here' });
-    if (job.installDate && today <= job.installDate) {
+    // Somebody who asks for another day has answered: the day is moved, or said to stay, before anybody is asked again.
+    if (job.installDate && today <= job.installDate && !wish) {
       if (!job.installDateConfirmed) {
         // The dates e-mail asks the customer. Once it has gone out their answer is waited for, until the day itself.
         if (facts.datesEmail === 'SENT' && !due(job.installDate)) {
@@ -346,8 +367,13 @@ export function opsTodo(facts: OpsTodoFacts): OpsTodo[] {
       // A customer who has agreed knows the date: nothing more is to be sent, unless they were told of a delivery that has changed.
       else if (deliveryArranged(deliveryState(job)) && facts.datesEmail === 'DELIVERY_MOVED') now('tellDates', { title: 'Tell the customer the delivery has changed', detail: 'The dates e-mail they were sent says otherwise.' });
     }
+    // While the day can still be moved: the rebate gets smaller with it. Once the later period has begun, no other day brings it back.
+    if (facts.rebateShift && job.installDate && today <= job.installDate) {
+      const choice = today < periodStart(facts.rebateShift.to) ? 'Move the day, or say that it goes ahead.' : 'Settle the price with the customer as a change, or say that it goes ahead.';
+      now('rebatePeriod', { title: 'Look at the rebate: the day falls in another period', detail: `${rebateShiftWords(facts.rebateShift)} ${choice}` });
+    }
     // On the day itself the job is being done.
-    if (job.installDate && !overSince && due(job.installDate)) now('jobDone', installed(job.installDate));
+    if (job.installDate && !overSince && !said && due(job.installDate)) now('jobDone', installed(job.installDate));
   } else {
     // After the installation. The balance closes the job, and closes nothing else: what is still open then stays on the list.
     approvalAndPlatform();
@@ -366,6 +392,12 @@ export function opsTodo(facts: OpsTodoFacts): OpsTodo[] {
       else waiting('balance', { title: 'The balance', detail: balance.dueOn ? `The customer was asked to pay by ${dateOnly(balance.dueOn)}` : 'The customer was asked to pay' });
     }
   }
+  const visit = pressingVisit(facts.visits ?? [], today);
+  if (visit) add(visit.state, 'visit', visit);
+  const formality = pressingFormality(facts.formalities ?? [], { installed: stage !== 'IN_PROGRESS', today });
+  if (formality) add(formality.state, 'formality', formality);
+  const variation = pressingVariation(facts.variations ?? [], today);
+  if (variation) add(variation.state, 'variation', variation);
   const rank = { URGENT: 0, NOW: 1, WAITING: 2 };
   return out.sort((a, b) => rank[a.state] - rank[b.state]);
 
@@ -396,11 +428,12 @@ export function opsTodo(facts: OpsTodoFacts): OpsTodo[] {
 
 /**
  * A job seen as the lines that run side by side on it: the goods, the approval, the platform for
- * the certificates, the delivery and the installation; then, once it is installed, the rebate, the
- * certificate of compliance and the balance. They stand in the order the list of things to do asks
- * for them, so that the first line with something to do is the first thing the workbench names.
+ * the certificates, the delivery and the installation; then, once it is installed, the visits to
+ * come back for something, what else is to be settled outside, the rebate, the certificate of
+ * compliance and the balance. They stand in the order the list of things to do asks for them, so
+ * that the first line with something to do is the first thing the workbench names.
  */
-export const JOB_TRACK_KEYS = ['goods', 'ca', 'stc', 'delivery', 'install', 'rebate', 'certificate', 'balance'] as const;
+export const JOB_TRACK_KEYS = ['goods', 'ca', 'stc', 'delivery', 'install', 'visits', 'formalities', 'rebate', 'certificate', 'balance'] as const;
 export type JobTrackKey = (typeof JOB_TRACK_KEYS)[number];
 
 /**
@@ -430,7 +463,12 @@ export const TRACK_OF_TODO: Record<OpsTodoKey, JobTrackKey | null> = {
   confirmDate: 'install',
   chaseDate: 'install',
   tellDates: 'install',
+  otherDay: 'install',
+  rebatePeriod: 'install',
   jobDone: 'install',
+  visit: 'visits',
+  formality: 'formalities',
+  variation: 'goods',
   certificate: 'certificate',
   rebate: 'rebate',
   balance: 'balance',
@@ -444,6 +482,10 @@ export interface JobTrackFacts {
   todo: readonly OpsTodo[];
   rebate: { applies: boolean; received: boolean };
   certificateOnFile: boolean;
+  /** The visits besides the installation itself. Left out: there are none. */
+  visits?: readonly Pick<VisitFacts, 'state'>[];
+  /** What else is to be settled outside. Left out: nothing. */
+  formalities?: readonly Pick<FormalityFacts, 'state'>[];
 }
 
 /**
@@ -462,6 +504,8 @@ export function jobTracks(facts: JobTrackFacts): JobTrack[] {
     delivery: done('delivery'),
     // Before the day: booked, with somebody to do it, and the customer has agreed.
     install: installed || (done('installer') && done('installDate')),
+    visits: (facts.visits ?? []).some((v) => v.state === 'DONE') && !(facts.visits ?? []).some((v) => v.state === 'BOOKED'),
+    formalities: (facts.formalities ?? []).length > 0 && !(facts.formalities ?? []).some(formalityOpen),
     certificate: installed && facts.certificateOnFile,
     rebate: installed && rebate.applies && rebate.received,
     balance: stage === 'COMPLETED',

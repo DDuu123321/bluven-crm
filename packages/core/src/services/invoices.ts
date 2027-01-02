@@ -7,6 +7,7 @@ import { Prisma, type DbOrTx, type Invoice, type Tx } from '@bluven/db';
 import { getConfig } from '../config';
 import { actorId, inTx, nowOf, type Ctx } from '../context';
 import {
+  agreedTotalCents,
   NO_COMPANY_DETAILS,
   can,
   companyDetailsComplete,
@@ -37,9 +38,9 @@ import { addActivity } from './activity';
 import { audit } from './audit';
 import { attachStaged, cleanupStaged, stageUpload, supersedeDocuments, type StagedFile } from './documents';
 import { NO_INVOICE_MAILBOX, getOperationsSettings, noticeMailbox, queueNotice, type QueueOutcome } from './notices';
-import { notifyFinance } from './notify';
+import { notifyFinance, notifyRoles } from './notify';
 import { loadOrderState, lockOrder, nextYearlyNo, type OrderState } from './orders';
-import { DOC_TYPE } from './reference';
+import { AGREED_PRICE, DOC_TYPE } from './reference';
 
 // ---------------------------------------------------------------------------
 // The company's details
@@ -114,7 +115,7 @@ async function loadFacts(db: DbOrTx, orderIds: readonly string[]): Promise<Map<s
       customer: { select: { firstName: true, lastName: true } },
       property: true,
       opsJob: { select: { finalAmountCents: true, finalReceivedOn: true, rebateAmountCents: true } },
-      quotes: { where: { isAccepted: true }, take: 1, select: { totalCents: true, title: true } },
+      quotes: { where: { isAccepted: true }, take: 1, select: { ...AGREED_PRICE, title: true } },
       deposits: { where: { status: 'CONFIRMED' }, take: 1, select: { amountCents: true, receivedAmountCents: true, receivedOn: true } },
       equipment: { where: { kind: 'GOODS' }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { quantity: true, text: true, equipment: { select: { name: true } } } },
       invoices: { where: { status: 'ISSUED' }, take: 1 },
@@ -127,7 +128,7 @@ async function loadFacts(db: DbOrTx, orderIds: readonly string[]): Promise<Map<s
       return [
         o.id,
         {
-          payableCents: o.quotes[0]?.totalCents ?? null,
+          payableCents: agreedTotalCents(o.quotes[0]),
           rebateApplies: rebateApplies(o.hasRebate),
           billToName: fullName(o.customer),
           billToAddress: address,
@@ -140,6 +141,23 @@ async function loadFacts(db: DbOrTx, orderIds: readonly string[]): Promise<Map<s
       ];
     }),
   );
+}
+
+/** What was agreed, where an invoice is for something else. */
+const otherThanAgreed = (invoicedCents: number, agreedCents: number | null): number | null => (agreedCents !== null && agreedCents > 0 && agreedCents !== invoicedCents ? agreedCents : null);
+
+/** Tells finance that the invoice of an order is for another amount than the customer has agreed to by now. Called where that amount changes. */
+export async function tellInvoiceDiffers(tx: Tx, ctx: Ctx, order: Pick<OrderState, 'id' | 'orderNo'>): Promise<void> {
+  const facts = (await loadFacts(tx, [order.id])).get(order.id);
+  const agreed = facts?.live ? otherThanAgreed(facts.live.payableCents, facts.payableCents) : null;
+  if (!facts?.live || agreed === null) return;
+  await notifyRoles(tx, ctx, ['FINANCE'], {
+    type: 'invoice.differs',
+    title: `${order.orderNo}: the invoice no longer matches what the customer agreed to`,
+    body: `${facts.live.number} is for ${formatCents(facts.live.payableCents)}, and the price is ${formatCents(agreed)} now. Make a new one in its place.`,
+    href: `/finance/orders/${order.id}`,
+    orderId: order.id,
+  });
 }
 
 /** What will happen with an order's invoice when the final payment is confirmed. */
@@ -570,6 +588,8 @@ export interface InvoiceView {
   sending: boolean;
   /** Why it did not reach the customer when it last should have. Empty: nothing went wrong. */
   problem: string;
+  /** What the customer has agreed to pay, where the invoice says something else. Null: they match, or what was agreed is not known. */
+  agreedCents: number | null;
 }
 
 const INVOICE_WITH_ORDER = { order: { select: { id: true, orderNo: true, stage: true, sideState: true, customer: { select: { firstName: true, lastName: true } }, opsJob: { select: { invoiceHeld: true } } } } } satisfies Prisma.InvoiceInclude;
@@ -615,6 +635,7 @@ async function invoiceViews(db: DbOrTx, rows: Prisma.InvoiceGetPayload<{ include
       voidReason: r.voidReason,
       sentAt: mine.reduce<Date | null>((latest, n) => (n.sentAt && (!latest || n.sentAt > latest) ? n.sentAt : latest), null),
       sending: mine.some((n) => n.status === 'PENDING'),
+      agreedCents: r.status === 'ISSUED' ? otherThanAgreed(r.payableCents, facts.get(r.orderId)!.payableCents) : null,
       problem: r.status !== 'ISSUED' ? '' : problemOf(mine[0], r.order.opsJob?.invoiceHeld ?? ''),
     };
   });
@@ -683,7 +704,7 @@ export async function listInvoicesToMake(ctx: Ctx): Promise<{ rows: InvoiceToMak
   if (ctx.actor.kind !== 'user' || !seesInvoiceLists(ctx.actor)) throw new ForbiddenError();
   const orders = await ctx.db.order.findMany({
     where: WITHOUT_INVOICE,
-    select: { id: true, orderNo: true, stage: true, jobDoneAt: true, customer: { select: { firstName: true, lastName: true } }, quotes: { where: { isAccepted: true }, take: 1, select: { totalCents: true } } },
+    select: { id: true, orderNo: true, stage: true, jobDoneAt: true, customer: { select: { firstName: true, lastName: true } }, quotes: { where: { isAccepted: true }, take: 1, select: AGREED_PRICE } },
     orderBy: [{ jobDoneAt: 'asc' }, { id: 'asc' }],
     take: INVOICE_PAGE + 1,
   });
@@ -694,7 +715,7 @@ export async function listInvoicesToMake(ctx: Ctx): Promise<{ rows: InvoiceToMak
     rows: shown.map((o) => {
       const outlook = outlooks.get(o.id)!;
       const by = !outlook.automatic || o.stage === 'COMPLETED' ? (outlook.missing ?? 'Not made yet.') : outlook.missing;
-      return { orderId: o.id, orderNo: o.orderNo, customerName: fullName(o.customer), stage: o.stage, jobDoneAt: o.jobDoneAt, payableCents: o.quotes[0]?.totalCents ?? null, missing: by };
+      return { orderId: o.id, orderNo: o.orderNo, customerName: fullName(o.customer), stage: o.stage, jobDoneAt: o.jobDoneAt, payableCents: agreedTotalCents(o.quotes[0]), missing: by };
     }),
   };
 }

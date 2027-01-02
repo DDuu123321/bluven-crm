@@ -63,3 +63,26 @@ export function FilterSearch({ id, name, label, value, placeholder, className }:
     </div>
   );
 }
+
+/** A yes or no that narrows a list. Ticking applies it at once. */
+export function FilterCheck({ name, label, checked }: { name: string; label: string; checked: boolean }) {
+  const [value, setValue] = useFromAddress(checked ? '1' : '');
+  return (
+    <label className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-surface px-3 text-sm text-slate-700 shadow-xs transition-[border-color] duration-150 hover:border-slate-400/70">
+      <input
+        type="checkbox"
+        name={name}
+        value="1"
+        checked={value === '1'}
+        onChange={(event) => {
+          const form = event.currentTarget.form;
+          setValue(event.currentTarget.checked ? '1' : '');
+          // The form is read once the box shows what was chosen.
+          setTimeout(() => form?.requestSubmit());
+        }}
+        className="size-4 rounded border-slate-300 accent-brand-600"
+      />
+      {label}
+    </label>
+  );
+}

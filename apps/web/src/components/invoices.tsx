@@ -64,6 +64,16 @@ export function InvoiceCard({ invoice, description, children }: { invoice: Invoi
           </Alert>
         </CardBody>
       )}
+      {invoice.agreedCents !== null && (
+        <CardBody className="border-b border-slate-100">
+          <Alert tone="amber" title={t('It is for another amount than the customer agreed to')}>
+            {t('The invoice asks for {invoiced}, and with the changes agreed since the price is {agreed}. If the price is right, the invoice has to be voided and made anew.', {
+              invoiced: formatCents(invoice.payableCents),
+              agreed: formatCents(invoice.agreedCents),
+            })}
+          </Alert>
+        </CardBody>
+      )}
       <CardBody>
         <InvoiceFacts invoice={invoice} />
       </CardBody>
