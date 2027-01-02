@@ -250,6 +250,8 @@ export interface FinanceWorkFacts {
   invoiceNotDelivered: string | null;
   /** The job is done, has no invoice, and the CRM does not make one by itself: why. Null: none is to be made by hand. */
   invoiceToMake: string | null;
+  /** An invoice could not be made in Xero, or not be taken out of it: why. Null: none is stuck. */
+  invoiceStuckInXero: { leaving: boolean; reason: string } | null;
   /** The job is done and nobody has entered what the installation cost. */
   installationCostMissing: boolean;
 }
@@ -270,6 +272,7 @@ export function financeWork(f: FinanceWorkFacts): WorkAction[] {
   }
   if (f.invoiceNotDelivered) add('invoice', { title: 'Get the invoice to the customer', detail: f.invoiceNotDelivered }, true);
   if (f.invoiceToMake) add('invoice', { title: 'Make the invoice', detail: f.invoiceToMake });
+  if (f.invoiceStuckInXero) add('invoice', { title: f.invoiceStuckInXero.leaving ? 'Take the invoice out of Xero' : 'Get the invoice into Xero', detail: f.invoiceStuckInXero.reason });
   if (f.installationCostMissing) add('cost', { title: 'Enter what the installation cost', detail: 'The job is done.' });
   return out.sort((a, b) => Number(b.urgent) - Number(a.urgent));
 }

@@ -1,9 +1,10 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
-import { INVOICE_PAYMENT_LABEL, formatCents, type InvoiceOutlook, type InvoiceView, type OrderInvoices } from '@bluven/core';
+import { INVOICE_PAYMENT_LABEL, formatCents, type InvoiceOutlook, type InvoiceView, type OrderInvoices, type XeroMark, type XeroStanding } from '@bluven/core';
 import { retell, rich, t } from '#i18n';
 import { fmtDateTime, formatDateOnly } from '@/lib/fmt';
-import { Alert, Badge, Card, CardBody, CardHeader, Dl, buttonClass } from './ui';
+import { RefreshSoon } from './refresh-soon';
+import { Alert, Badge, Card, CardBody, CardHeader, Dl, buttonClass, type Tone } from './ui';
 
 /** Whether the customer has the invoice, or that it no longer counts. */
 export function InvoiceBadge({ invoice }: { invoice: InvoiceView }) {
@@ -11,6 +12,50 @@ export function InvoiceBadge({ invoice }: { invoice: InvoiceView }) {
   if (invoice.sending) return <Badge tone="blue">{t('On its way')}</Badge>;
   if (invoice.problem) return <Badge tone="red">{t('Not sent')}</Badge>;
   return invoice.sentAt ? <Badge tone="green">{t('Sent|letter')}</Badge> : <Badge tone="amber">{t('Not sent yet')}</Badge>;
+}
+
+/** How an invoice stands in Xero. One that is there is named by what Xero says of it. */
+const IN_XERO: Record<XeroStanding, { label: string; tone: Tone }> = {
+  WAITING: { label: 'On its way|xero', tone: 'blue' },
+  MADE: { label: 'In Xero', tone: 'green' },
+  STOPPED: { label: 'Needs a look', tone: 'red' },
+  LEAVING: { label: 'Being taken out', tone: 'blue' },
+  STUCK: { label: 'Still there', tone: 'red' },
+  OUT: { label: 'Taken out', tone: 'slate' },
+  REMOVED_THERE: { label: 'Removed there', tone: 'amber' },
+};
+
+/** In a list whose column says that it is about Xero. Null: the invoice was never meant to be there. */
+export function XeroBadge({ mark }: { mark: XeroMark | null }) {
+  if (!mark) return <span className="text-slate-300">—</span>;
+  const { label, tone } = IN_XERO[mark.standing];
+  // Something holds it up that goes away by itself, or that somebody else sees to.
+  const held = mark.problem !== '' && (mark.standing === 'WAITING' || mark.standing === 'LEAVING');
+  return <Badge tone={held ? 'amber' : tone}>{mark.status ? t(mark.status) : t(label)}</Badge>;
+}
+
+/** The same with everything there is to say about it. `link`: for whoever can open Xero. `children`: what can be done about it. */
+export function XeroState({ mark, link, children }: { mark: XeroMark | null; link?: boolean; children?: ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 text-sm">
+      <div className="min-w-0 space-y-1">
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="text-slate-500">Xero</span>
+          {mark ? <XeroBadge mark={mark} /> : <span className="text-slate-700">{t('Not there')}</span>}
+          {mark?.number && <span className="text-slate-700">{t('as {number}', { number: mark.number })}</span>}
+          {link && mark?.href && (
+            <a href={mark.href} target="_blank" rel="noreferrer" className="font-medium text-brand-700 hover:underline">
+              {t('Open in Xero')}
+            </a>
+          )}
+        </p>
+        {mark?.problem && <p className="max-w-prose text-xs leading-relaxed text-amber-700">{retell(mark.problem)}</p>}
+        {mark?.nextTryAt && <p className="text-xs text-slate-500">{t('Tried again by itself at {time}.', { time: fmtDateTime(mark.nextTryAt) })}</p>}
+        {mark && !mark.problem && (mark.standing === 'WAITING' || mark.standing === 'LEAVING') && <RefreshSoon />}
+      </div>
+      {children && <div className="flex flex-wrap items-center gap-2">{children}</div>}
+    </div>
+  );
 }
 
 /** What stands on an invoice, and where it is. */
@@ -43,8 +88,8 @@ export function InvoiceFacts({ invoice }: { invoice: InvoiceView }) {
   );
 }
 
-/** The invoice of an order that counts, to read. `children`: what can be done with it. */
-export function InvoiceCard({ invoice, description, children }: { invoice: InvoiceView; description?: ReactNode; children?: ReactNode }) {
+/** The invoice of an order that counts, to read. `children`: what can be done with it. `xero`: the same for its place in Xero. */
+export function InvoiceCard({ invoice, description, xero, children }: { invoice: InvoiceView; description?: ReactNode; xero?: ReactNode; children?: ReactNode }) {
   return (
     <Card id="invoice">
       <CardHeader
@@ -77,13 +122,17 @@ export function InvoiceCard({ invoice, description, children }: { invoice: Invoi
       <CardBody>
         <InvoiceFacts invoice={invoice} />
       </CardBody>
+      {(xero || invoice.xero) && <CardBody className="border-t border-slate-100">{xero ?? <XeroState mark={invoice.xero} />}</CardBody>}
       {children && <CardBody className="flex flex-wrap gap-2 border-t border-slate-100">{children}</CardBody>}
     </Card>
   );
 }
 
-/** The invoices of an order that were voided. */
-export function VoidedInvoices({ voided }: { voided: InvoiceView[] }) {
+/** Whether a voided invoice is still on its way out of Xero. Once it is out, there is nothing more to say. */
+const leavesXero = (invoice: InvoiceView): boolean => invoice.xero?.standing === 'LEAVING' || invoice.xero?.standing === 'STUCK';
+
+/** The invoices of an order that were voided. `xero`: what finance sees and does about one that is still in Xero. */
+export function VoidedInvoices({ voided, xero }: { voided: InvoiceView[]; xero?: (invoice: InvoiceView) => ReactNode }) {
   if (voided.length === 0) return null;
   return (
     <Card>
@@ -98,6 +147,7 @@ export function VoidedInvoices({ voided }: { voided: InvoiceView[] }) {
               </span>
             </span>
             <InvoiceFile invoice={v} />
+            {leavesXero(v) && <div className="basis-full">{xero ? xero(v) : <XeroState mark={v.xero} />}</div>}
           </li>
         ))}
       </ul>

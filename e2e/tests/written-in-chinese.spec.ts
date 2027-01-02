@@ -7,7 +7,7 @@ import { shot, signIn, state } from './helpers';
 // as they are. Runs last, on everything the other files left behind.
 const HAN = /\p{Script=Han}/u;
 /** What reads the same in both languages: names, addresses, abbreviations (the states among them) and the switch itself. */
-const SAME = /^(English|Pylon|API token|NMI|ABN|BSB|\{\{\w+\}\}|[A-Z]{2,3}|[^A-Za-z]*|\S+@\S+|Main warehouse|Schedule store|Models store|Pages store|Undo store|Goods store (west|east|10 kWh battery)|Wes Wiring Electrical|Loose ends store|Loose ends 440 W panel|Lou Send Electrical|Mono 440W solar panels|Backup circuit for the fridge|Freight|(\d+ × )?(Corona 6 kW inverter|Helio 440 W panel))$/;
+const SAME = /^(English|Pylon|Xero|Sunny Side Solar Pty Ltd|API token|NMI|ABN|BSB|\{\{\w+\}\}|[A-Z]{2,3}|[^A-Za-z]*|\S+@\S+|Main warehouse|Schedule store|Models store|Pages store|Undo store|Goods store (west|east|10 kWh battery)|Wes Wiring Electrical|Loose ends store|Loose ends 440 W panel|Lou Send Electrical|Mono 440W solar panels|Backup circuit for the fridge|Freight|(\d+ × )?(Corona 6 kW inverter|Helio 440 W panel))$/;
 
 const useChinese = (page: Page) => page.context().addCookies([{ name: 'language', value: 'zh', url: E2E.baseURL }]);
 
@@ -52,7 +52,7 @@ test('Chinese is chosen on the sign-in page and goes along with the account', as
 });
 
 const PAGES = {
-  admin: ['/dashboard', '/settings/users', '/settings/rules', '/settings/assistant', '/settings/email', '/settings/pylon', '/settings/intake-channels', '/settings/lead-sources', '/settings/lost-reasons', '/settings/checklist', '/settings/email-templates', '/settings/operations', '/settings/company', '/audit', '/settings/clear-data'],
+  admin: ['/dashboard', '/settings/users', '/settings/rules', '/settings/assistant', '/settings/email', '/settings/pylon', '/settings/intake-channels', '/settings/lead-sources', '/settings/lost-reasons', '/settings/checklist', '/settings/email-templates', '/settings/operations', '/settings/company', '/settings/xero', '/audit', '/settings/clear-data'],
   manager: ['/work', '/dashboard', '/orders', '/orders/unassigned', '/orders/new', '/leads/import', '/team', '/costs', '/costs?tab=closed', '/invoices', '/pricing', '/pricing?tab=orders', '/pricing?tab=standard', '/reports/delivery', '/ops/schedule', '/notifications'],
   owner: ['/work', '/work?view=board', '/work?side=sales', '/work?side=ops', '/work?side=ops&view=board', '/work?side=finance', '/orders/unassigned', '/orders/unassigned?tab=history'],
   alex: ['/work', '/dashboard', '/orders', '/orders/unassigned', '/orders/unassigned?q=nobody', '/orders/new', '/notifications', '/account/email', '/account/templates', '/account/password'],
@@ -71,7 +71,7 @@ for (const [who, pages] of Object.entries(PAGES) as [keyof typeof PAGES, readonl
     for (const path of pages) {
       const response = await page.goto(path);
       expect(response?.status(), path).toBe(200);
-      expect(await page.locator('main h1').first().textContent(), path).toMatch(path === '/settings/pylon' ? /^Pylon$/ : HAN);
+      expect(await page.locator('main h1').first().textContent(), path).toMatch(/^\/settings\/(pylon|xero)$/.test(path) ? /^(Pylon|Xero)$/ : HAN);
       const texts = await english(page);
       if (texts.length > 0) left[path] = texts;
     }

@@ -10,7 +10,7 @@ const everything = { ...records, ...client, ...pages };
 const list = (texts: TextInCode[]) => [...new Map(texts.map((x) => [x.text, `${x.where}  ${JSON.stringify(x.text)}`])).values()].sort();
 
 /** Names, addresses, settings and technical words that read the same in Chinese. */
-const SAME = /https?:\S*|\/api\/\S*|\b[A-Z]+_[A-Z_]+\b|"\w+"|“[A-Za-z]+”|&lt;token&gt;|\b(Bluven Energy|Connected Apps|already_received|firstName|ID|Bluven|CRM|Pylon|Zoho|Mail|Google|Gemini|Anthropic|CSV|PDF|AI|API|NMI|GST|ex|STC|STCs|kW|kWh|kg|MB|KB|AUD|US|SMS|WhatsApp|URL|HTTPS?|IP|JSON|token|POST|true|false|Authorization|Bearer|English|gemini|anthropic|ASCII|webhook|Webhook|Formbay|GreenDeal|Bridge|Select|Next|Standard|day|PO|NSW|VIC|QLD|ACT|SA|WA|TAS|NT|BLV|Client ID|Secret|Excel|HEIC|JPEG|PNG|WebP|Ctrl|Arial|Georgia|serif|sans-serif|Times New Roman|Verdana|Geneva|Tahoma|Trebuchet MS|Courier New|Sample St|v|x)\b/g;
+const SAME = /https?:\S*|\/api\/\S*|\b[A-Z]+_[A-Z_]+\b|"\w+"|“[A-Za-z]+”|&lt;token&gt;|\b(Bluven Energy|Connected Apps|already_received|firstName|ID|Bluven|CRM|Pylon|Xero|Zoho|Mail|Google|Gemini|Anthropic|CSV|PDF|AI|API|NMI|GST|ex|STC|STCs|kW|kWh|kg|MB|KB|AUD|US|SMS|WhatsApp|URL|HTTPS?|IP|JSON|token|POST|true|false|Authorization|Bearer|English|gemini|anthropic|ASCII|webhook|Webhook|Formbay|GreenDeal|Bridge|Select|Next|Standard|day|PO|NSW|VIC|QLD|ACT|SA|WA|TAS|NT|BLV|Client ID|Secret|Excel|HEIC|JPEG|PNG|WebP|Ctrl|Arial|Georgia|serif|sans-serif|Times New Roman|Verdana|Geneva|Tahoma|Trebuchet MS|Courier New|Sample St|v|x)\b/g;
 
 describe('the Chinese texts', () => {
   it('are there for every text of the pages', () => {

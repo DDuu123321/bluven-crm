@@ -1,10 +1,10 @@
 // The background process. It owns everything that happens without a person clicking:
 // idle reminders, holds that end, task reminders, the day's follow-ups, the reminders after an installation and
 // before a supplier is to be paid, stock kept for the jobs that wait for it, notification emails, the e-mails to
-// customers and Pylon events.
+// customers, the invoices in Xero and Pylon events.
 import { AI_KEY_VARIABLE, AI_PROVIDER_LABEL, getConfig, hostOf, libraryState, listsAreDue, missingOfPair, purgeExpiredSessions, purgePasswordLinks, registerOlderJobs, runDocumentRetention, runFollowUpReminders, runHoldExpiry, runIdleRules, runOperationsReminders, runPurchasingReminders, runTaskReminders, serveWaitingJobs, systemCtx } from '@bluven/core';
 import { getDb } from '@bluven/db';
-import { PylonClient, assistantModel, createPacer, mailApiFactory, pollPylonEvents, processPylonEvents, pullBluvenLeads, purgePylonEvents, readApprovedLists, readUnreadProjects, reconcilePylonEvents, runAssistantWork, sendCustomerNotices, setAsideCustomerNotices, syncAllMailboxes, takeInDesignEquipment, takeInPricedComponents, zohoSettings } from '@bluven/integrations';
+import { PylonClient, assistantModel, createPacer, mailApiFactory, pollPylonEvents, processPylonEvents, pullBluvenLeads, purgePylonEvents, readApprovedLists, readUnreadProjects, reconcilePylonEvents, runAssistantWork, sendCustomerNotices, setAsideCustomerNotices, syncAllMailboxes, syncXeroInvoices, takeInDesignEquipment, takeInPricedComponents, xeroSettings, zohoSettings } from '@bluven/integrations';
 import { describeMailSetup, sendDailySummaries, sendNotificationEmails } from './mailer';
 import { startScheduler, type Job } from './scheduler';
 
@@ -241,6 +241,21 @@ if (assistant) {
   });
 }
 
+const xero = xeroSettings();
+if (xero) {
+  jobs.push({
+    // The invoices of the CRM in the company's accounts in Xero: the new ones made, the voided ones taken out.
+    name: 'xero-invoices',
+    everyMs: MINUTE,
+    run: async () => {
+      const r = await syncXeroInvoices(systemCtx(db, 'Xero'));
+      if (!r) return undefined;
+      const done = some([[r.made, 'invoices made in Xero'], [r.takenOut, 'invoices taken out of Xero'], [r.waiting, 'will be tried again'], [r.stopped, 'have to be looked at by finance']]);
+      return [done, r.trouble ?? ''].filter(Boolean).join('; ') || undefined;
+    },
+  });
+}
+
 const website = config.bluvenLeads;
 if (website.url && website.key) {
   jobs.push({
@@ -259,7 +274,7 @@ console.log(
     mail ? `Zoho (${hostOf(mail.mailUrl)})` : `off (${missingOfPair(['ZOHO_CLIENT_ID', config.zoho.clientId], ['ZOHO_CLIENT_SECRET', config.zoho.clientSecret])})`
   } · assistant: ${describeAssistant()} · website leads: ${
     website.url && website.key ? `pulled from ${hostOf(website.url)}` : `not pulled (${missingOfPair(['BLUVEN_LEADS_URL', website.url], ['BLUVEN_LEADS_KEY', website.key])})`
-  }`,
+  } · Xero: ${xero ? `on (${hostOf(xero.apiUrl)})` : `off (${missingOfPair(['XERO_CLIENT_ID', config.xero.clientId], ['XERO_CLIENT_SECRET', config.xero.clientSecret])})`}`,
 );
 
 const scheduler = startScheduler(jobs);

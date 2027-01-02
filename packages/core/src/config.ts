@@ -33,6 +33,12 @@ export interface AppConfig {
    */
   zoho: { clientId: string; clientSecret: string; accountsUrl: string; mailUrl: string; requestsPerMinute: number };
   /**
+   * Xero, for making the invoices in the company's accounts as well. An administrator connects the
+   * organisation by OAuth; the client id and secret come from one app registered with Xero. Off
+   * unless both are set. The three addresses are only for tests.
+   */
+  xero: { clientId: string; clientSecret: string; loginUrl: string; identityUrl: string; apiUrl: string };
+  /**
    * The assistant: summaries, reply drafts, reading attachments, bills and the accepted quote,
    * the brief for operations. It uses Google's Gemini API or Anthropic's API. AI_PROVIDER names
    * one; without it, Gemini when GEMINI_API_KEY is set, else Anthropic when ANTHROPIC_API_KEY is
@@ -137,6 +143,13 @@ export function getConfig(): AppConfig {
       accountsUrl: (env.ZOHO_ACCOUNTS_URL?.trim() || 'https://accounts.zoho.com.au').replace(/\/+$/, ''),
       mailUrl: (env.ZOHO_MAIL_URL?.trim() || 'https://mail.zoho.com.au').replace(/\/+$/, ''),
       requestsPerMinute: Number.isFinite(zohoRate) && zohoRate >= 1 ? Math.min(120, Math.floor(zohoRate)) : 24,
+    },
+    xero: {
+      clientId: env.XERO_CLIENT_ID?.trim() ?? '',
+      clientSecret: env.XERO_CLIENT_SECRET?.trim() ?? '',
+      loginUrl: (env.XERO_LOGIN_URL?.trim() || 'https://login.xero.com').replace(/\/+$/, ''),
+      identityUrl: (env.XERO_IDENTITY_URL?.trim() || 'https://identity.xero.com').replace(/\/+$/, ''),
+      apiUrl: (env.XERO_API_URL?.trim() || 'https://api.xero.com').replace(/\/+$/, ''),
     },
     ai: assistantSettings(env),
     allowClearingData: switchedOn(env.ALLOW_CLEARING_DATA),

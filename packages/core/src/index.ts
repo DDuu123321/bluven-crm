@@ -54,6 +54,7 @@ export * from './services/components';
 export * from './services/stockkeep';
 export * from './services/quotelist';
 export * from './services/costs';
+export * from './services/xero';
 export * from './services/invoices';
 export * from './invoice-pdf';
 export * from './services/installers';

@@ -1,10 +1,10 @@
-import { NOTICE_KIND_LABEL, formatCents, type OrderInvoices } from '@bluven/core';
+import { NOTICE_KIND_LABEL, formatCents, type InvoiceView, type OrderInvoices } from '@bluven/core';
 import { retell, t } from '#i18n';
 import { ActionButton, ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
-import { CompanyDetailsMissing, InvoiceCard, VoidedInvoices } from '@/components/invoices';
-import { Alert, Card, CardBody, CardHeader, Input, Label, Textarea } from '@/components/ui';
+import { CompanyDetailsMissing, InvoiceCard, VoidedInvoices, XeroState } from '@/components/invoices';
+import { Alert, Card, CardBody, CardHeader, Checkbox, Input, Label, Textarea } from '@/components/ui';
 import { sentences } from '@/lib/fmt';
-import { makeInvoiceAction, sendInvoiceAction, voidInvoiceAction } from '../../actions';
+import { makeInXeroAction, makeInvoiceAction, sendInvoiceAction, takeOutOfXeroAction, tryXeroAgainAction, voidInvoiceAction } from '../../actions';
 
 /** What the invoice's part of the page needs to know of the order. */
 export interface FinanceOrder {
@@ -19,6 +19,36 @@ export interface FinanceOrder {
 }
 
 const dollars = (cents: number | null): string => (cents === null ? '' : (cents / 100).toFixed(2));
+
+/** Whether an invoice is in Xero, or is to be. */
+const meantForXero = (invoice: InvoiceView): boolean => invoice.xero !== null && invoice.xero.standing !== 'OUT' && invoice.xero.standing !== 'LEAVING';
+
+/** How an invoice stands in Xero, and what finance can do about it. */
+function InXero({ invoice, on }: { invoice: InvoiceView; on: boolean }) {
+  const { id, number, isVoid, xero } = invoice;
+  const standing = xero?.standing ?? null;
+  const there = standing === 'MADE' || standing === 'STOPPED' || standing === 'WAITING';
+  return (
+    <XeroState mark={xero} link>
+      {xero && (standing === 'STOPPED' || standing === 'STUCK' || xero.nextTryAt) && (
+        <ActionButton action={tryXeroAgainAction.bind(null, id)} variant={xero.nextTryAt ? 'secondary' : 'primary'} size="sm">
+          {t('Try again')}
+        </ActionButton>
+      )}
+      {/* Xero voids nothing that has been paid. */}
+      {!isVoid && there && !xero?.paid && (
+        <ActionButton action={takeOutOfXeroAction.bind(null, id)} size="sm" confirm={t('Take {number} out of Xero? It stays valid here. In Xero a draft is deleted, and an approved invoice is voided.', { number })}>
+          {t('Take it out of Xero')}
+        </ActionButton>
+      )}
+      {!isVoid && on && !there && standing !== 'LEAVING' && standing !== 'STUCK' && (
+        <ActionButton action={makeInXeroAction.bind(null, id)} size="sm" confirm={t('Make {number} in Xero? Only when nobody has typed it there already.', { number })}>
+          {t('Make it in Xero')}
+        </ActionButton>
+      )}
+    </XeroState>
+  );
+}
 
 /** What finance fills in for an invoice. `from`: the one that is replaced, whose details are the start. */
 function InvoiceForm({ o, invoices, from }: { o: FinanceOrder; invoices: OrderInvoices; from: OrderInvoices['live'] }) {
@@ -77,6 +107,22 @@ function InvoiceForm({ o, invoices, from }: { o: FinanceOrder; invoices: OrderIn
         <p className="mt-1 text-xs text-slate-500">{t('Taken from the list of this job. The customer reads it as it stands here, so keep it in English.')}</p>
         <FieldError name="description" />
       </div>
+      {invoices.xero.on && (
+        <div>
+          {/* A box that is not ticked says nothing: this says that it was there to be ticked. */}
+          <input type="hidden" name="xeroAsked" value="1" />
+          <Checkbox
+            name="inXero"
+            defaultChecked={!from || meantForXero(from)}
+            label={
+              <>
+                {t('Make it in Xero as well')}
+                <span className="block text-xs text-slate-500">{t('Not when somebody has typed this order’s invoice there already.')}</span>
+              </>
+            }
+          />
+        </div>
+      )}
       <FormMessage />
       <div className="flex justify-end gap-2">
         {from && <CancelButton />}
@@ -105,6 +151,7 @@ export function FinanceInvoice({ o, invoices }: { o: FinanceOrder; invoices: Ord
                   ? t('Made by {name}.', { name: live.createdBy })
                   : undefined
           }
+          xero={(live.xero || invoices.xero.on) && <InXero invoice={live} on={invoices.xero.on} />}
         >
           {active && !live.sending && (
             <ActionButton
@@ -162,7 +209,7 @@ export function FinanceInvoice({ o, invoices }: { o: FinanceOrder; invoices: Ord
           </Card>
         </>
       )}
-      <VoidedInvoices voided={voided} />
+      <VoidedInvoices voided={voided} xero={(v) => <InXero invoice={v} on={invoices.xero.on} />} />
       <p className="text-xs text-slate-500">{t('What the e-mail says, whose mailbox it goes out from and whether it goes out by itself is set by an administrator under “Operations and customer e-mails”, “{label}”.', { label: t(NOTICE_KIND_LABEL.INVOICE) })}</p>
     </div>
   );

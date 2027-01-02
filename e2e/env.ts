@@ -29,6 +29,9 @@ export const E2E = {
   /** A stand-in for the language model's service. */
   modelPort: port + 60,
   modelUrl: `http://127.0.0.1:${port + 60}`,
+  /** A stand-in for Xero: its sign-in and the company's accounts there. */
+  xeroPort: port + 70,
+  xeroUrl: `http://127.0.0.1:${port + 70}`,
 };
 
 /** What the application, and the script that reads mailboxes, need to know about the stand-in. */
@@ -49,6 +52,15 @@ export const modelEnv = {
   GEMINI_API_KEY: 'e2e-model-key',
   GEMINI_BASE_URL: E2E.modelUrl,
   AI_MODEL: 'gemini-4-hydrogen',
+};
+
+/** What the application, and the script that makes the invoices in Xero, need to know about the stand-in. */
+export const xeroEnv = {
+  XERO_CLIENT_ID: 'e2e-xero-client',
+  XERO_CLIENT_SECRET: 'e2e-xero-secret',
+  XERO_LOGIN_URL: E2E.xeroUrl,
+  XERO_IDENTITY_URL: E2E.xeroUrl,
+  XERO_API_URL: E2E.xeroUrl,
 };
 
 export interface E2EState {

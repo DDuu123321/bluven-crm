@@ -33,6 +33,7 @@ import { ForbiddenError } from '../errors';
 import { poolWhere } from './assignment';
 import { ordersWithoutInstallationCost } from './costs';
 import { listInvoicesToMake, listUndeliveredInvoices } from './invoices';
+import { stoppedInXero } from './xero';
 import { orderNews } from './news';
 import { getOperationsSettings, type NoticeView } from './notices';
 import { OPS_JOB_WITH_INSTALLER, jobTodo, jobWaits, type JobNotice } from './operations';
@@ -240,20 +241,22 @@ const FINANCE_SELECT = {
 /**
  * What finance has in hand: the jobs that are done and wait for their balance, the cancelled
  * orders whose deposit is to be paid back, and the jobs whose invoice or installation cost is
- * still to be done, whether or not they are paid. To do is what the Payments, Invoices and Costs
+ * still to be done, whether or not they are paid. An invoice that is stuck on its way into Xero or
+ * out of it counts on a cancelled order too. To do is what the Payments, Invoices and Costs
  * pages count in the menu; a balance the customer or the salesperson still has is waited for.
  */
 export async function financeWorkbench(ctx: Ctx): Promise<Workbench> {
   if (!can(user(ctx), 'finance.deposits')) throw new ForbiddenError();
   const now = nowOf(ctx);
   const timeZone = getConfig().timeZone;
-  const [toMake, notDelivered, withoutCost] = await Promise.all([listInvoicesToMake(ctx), listUndeliveredInvoices(ctx), ordersWithoutInstallationCost(ctx.db)]);
+  const [toMake, notDelivered, inXero, withoutCost] = await Promise.all([listInvoicesToMake(ctx), listUndeliveredInvoices(ctx), stoppedInXero(ctx.db), ordersWithoutInstallationCost(ctx.db)]);
   // Only the invoices that need a hand: the others the CRM makes with the final payment.
   const invoiceToMake = new Map(toMake.rows.flatMap((r) => (r.missing ? [[r.orderId, r.missing] as const] : [])));
   const invoiceNotDelivered = new Map(notDelivered.map((i) => [i.orderId, i.reason] as const));
+  const stuckInXero = new Map(inXero.map((i) => [i.orderId, i] as const));
   const withSomething = [...new Set([...invoiceToMake.keys(), ...invoiceNotDelivered.keys(), ...withoutCost])];
   const orders = await ctx.db.order.findMany({
-    where: { OR: [{ stage: 'INSTALLED', sideState: 'NONE' }, { sideState: 'CANCELLED', refundStatus: 'PENDING' }, { id: { in: withSomething }, sideState: 'NONE' }] },
+    where: { OR: [{ stage: 'INSTALLED', sideState: 'NONE' }, { sideState: 'CANCELLED', refundStatus: 'PENDING' }, { id: { in: withSomething }, sideState: 'NONE' }, { id: { in: [...stuckInXero.keys()] } }] },
     select: FINANCE_SELECT,
     orderBy: [{ id: 'asc' }],
     take: MOST,
@@ -269,6 +272,7 @@ export async function financeWorkbench(ctx: Ctx): Promise<Workbench> {
       nothingDue: o.opsJob?.balanceAskedCents === 0,
       invoiceNotDelivered: invoiceNotDelivered.get(o.id) ?? null,
       invoiceToMake: invoiceToMake.get(o.id) ?? null,
+      invoiceStuckInXero: stuckInXero.get(o.id) ?? null,
       installationCostMissing: withoutCost.has(o.id),
     });
     return rowOf(o, status, { actions, waitingFor: [], heardFrom: false, next: null, since: (refund ? o.cancelledAt : o.jobDoneAt) ?? o.lastStaffActivityAt });

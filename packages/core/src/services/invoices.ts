@@ -41,6 +41,7 @@ import { NO_INVOICE_MAILBOX, getOperationsSettings, noticeMailbox, queueNotice, 
 import { notifyFinance, notifyRoles } from './notify';
 import { loadOrderState, lockOrder, nextYearlyNo, type OrderState } from './orders';
 import { AGREED_PRICE, DOC_TYPE } from './reference';
+import { queueForXero, stoppedInXero, withdrawFromXero, xeroMarks, xeroStand, type StoppedInXero, type XeroMark, type XeroStand } from './xero';
 
 // ---------------------------------------------------------------------------
 // The company's details
@@ -248,13 +249,15 @@ interface NewInvoice {
   automatic: boolean;
 }
 
-async function createInvoice(tx: Tx, ctx: Ctx, order: OrderState, company: CompanyDetails, input: NewInvoice, payments: Pick<OrderFacts, 'deposit' | 'final'>, written: StagedFile[]): Promise<Invoice> {
+/** `inXero`: whether it is made in Xero as well, where an organisation is connected. */
+async function createInvoice(tx: Tx, ctx: Ctx, order: OrderState, company: CompanyDetails, input: NewInvoice, payments: Pick<OrderFacts, 'deposit' | 'final'>, written: StagedFile[], inXero = true): Promise<Invoice> {
   const now = nowOf(ctx);
   const { gstCents } = invoiceSums(input);
   const row = await tx.invoice.create({
     data: { id: newId('inv'), orderId: order.id, number: await nextInvoiceNo(tx, now), ...input, gstCents, seller: company as unknown as Prisma.InputJsonValue, createdById: actorId(ctx), createdAt: now },
   });
   const invoice = await writeInvoiceFile(tx, ctx, order, row, paymentsOf(row, payments), written);
+  if (inXero) await queueForXero(tx, ctx, invoice.id);
   await audit(tx, ctx, {
     action: 'invoice.create',
     entityType: 'Invoice',
@@ -275,6 +278,7 @@ async function voidLive(tx: Tx, ctx: Ctx, order: Pick<OrderState, 'id' | 'orderN
     where: { orderId: order.id, kind: 'INVOICE', status: 'PENDING', payload: { path: ['invoiceId'], equals: invoice.id } },
     data: { status: 'SKIPPED', nextAttemptAt: null, note: 'The invoice was voided before this went out.' },
   });
+  await withdrawFromXero(tx, invoice.id);
   await addActivity(tx, ctx, { customerId: order.customerId, orderId: order.id, type: 'DOCUMENT', summary: `Invoice ${invoice.number} voided: ${reason}`, opsSide: true });
   await audit(tx, ctx, { action: 'invoice.void', entityType: 'Invoice', entityId: invoice.id, orderId: order.id, customerId: order.customerId, summary: `${order.orderNo}: invoice ${invoice.number} voided (${reason})`, before: { status: 'ISSUED' }, after: { status: 'VOID', reason } });
 }
@@ -303,6 +307,8 @@ export interface MakeInvoiceInput {
   rebateCents: number | null;
   /** Why the one there is takes the place of another. Needed when the order has an invoice already. */
   replaceReason?: string;
+  /** False: it is not made in Xero, because somebody has done that there already. Otherwise it is, where an organisation is connected. */
+  inXero?: boolean;
 }
 
 /** Finance makes the invoice for an order. One the order has already is voided for it, with the reason. */
@@ -340,7 +346,7 @@ export async function makeInvoice(ctx: Ctx, input: MakeInvoiceInput): Promise<{ 
         if (!reason) throw new ConflictError(`This order already has the invoice ${facts.live.number}. Say why it is replaced.`);
         await voidLive(tx, ctx, order, facts.live, reason);
       }
-      const invoice = await createInvoice(tx, ctx, order, company, { issuedOn, billToName, billToAddress, description, payableCents: input.payableCents!, rebateCents: input.rebateCents!, automatic: false }, facts, written);
+      const invoice = await createInvoice(tx, ctx, order, company, { issuedOn, billToName, billToAddress, description, payableCents: input.payableCents!, rebateCents: input.rebateCents!, automatic: false }, facts, written, input.inXero !== false);
       // It was held back with the final payment, with a note that said to make it by hand. That is done: what is left is to send it.
       await tx.opsJob.updateMany({ where: { orderId: order.id, invoiceHeld: { not: '' } }, data: { invoiceHeld: MADE_SINCE } });
       return { id: invoice.id, number: invoice.number };
@@ -590,6 +596,8 @@ export interface InvoiceView {
   problem: string;
   /** What the customer has agreed to pay, where the invoice says something else. Null: they match, or what was agreed is not known. */
   agreedCents: number | null;
+  /** How it stands in Xero. Null: it was never meant to be there. */
+  xero: XeroMark | null;
 }
 
 const INVOICE_WITH_ORDER = { order: { select: { id: true, orderNo: true, stage: true, sideState: true, customer: { select: { firstName: true, lastName: true } }, opsJob: { select: { invoiceHeld: true } } } } } satisfies Prisma.InvoiceInclude;
@@ -599,11 +607,12 @@ function problemOf(last: { status: string; note: string } | undefined, held: str
   return last && (last.status === 'FAILED' || last.status === 'SKIPPED') ? last.note : held;
 }
 
-async function invoiceViews(db: DbOrTx, rows: Prisma.InvoiceGetPayload<{ include: typeof INVOICE_WITH_ORDER }>[]): Promise<InvoiceView[]> {
+async function invoiceViews(db: DbOrTx, rows: Prisma.InvoiceGetPayload<{ include: typeof INVOICE_WITH_ORDER }>[], now: Date): Promise<InvoiceView[]> {
   const orderIds = [...new Set(rows.map((r) => r.orderId))];
   const facts = await loadFacts(db, orderIds);
   const notices = orderIds.length === 0 ? [] : await db.customerNotice.findMany({ where: { orderId: { in: orderIds }, kind: 'INVOICE' }, select: { status: true, sentAt: true, payload: true, note: true }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
   const users = await db.user.findMany({ where: { id: { in: [...new Set(rows.flatMap((r) => (r.createdById ? [r.createdById] : [])))] } }, select: { id: true, name: true } });
+  const marks = await xeroMarks(db, rows.map((r) => r.id), now);
   return rows.map((r) => {
     const mine = notices.filter((n) => (n.payload as { invoiceId?: string } | null)?.invoiceId === r.id);
     const sums = invoiceSums(r);
@@ -637,6 +646,7 @@ async function invoiceViews(db: DbOrTx, rows: Prisma.InvoiceGetPayload<{ include
       sending: mine.some((n) => n.status === 'PENDING'),
       agreedCents: r.status === 'ISSUED' ? otherThanAgreed(r.payableCents, facts.get(r.orderId)!.payableCents) : null,
       problem: r.status !== 'ISSUED' ? '' : problemOf(mine[0], r.order.opsJob?.invoiceHeld ?? ''),
+      xero: marks.get(r.id) ?? null,
     };
   });
 }
@@ -652,6 +662,8 @@ export interface OrderInvoices {
   companyComplete: boolean;
   /** Why it did not go out by itself with the final payment. Empty: it did, or it is not that far. */
   held: string;
+  /** Whether invoices are made in Xero as well at the moment. */
+  xero: XeroStand;
   /** What the form starts from. */
   prefill: { billToName: string; billToAddress: string; description: string; payableCents: number | null; rebateApplies: boolean; notedRebateCents: number | null };
 }
@@ -663,7 +675,7 @@ export async function getOrderInvoices(ctx: Ctx, orderId: string): Promise<Order
   const facts = (await loadFacts(ctx.db, [orderId])).get(orderId);
   if (!job || !facts) return null;
   const rows = await ctx.db.invoice.findMany({ where: { orderId }, include: INVOICE_WITH_ORDER, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
-  const views = await invoiceViews(ctx.db, rows);
+  const views = await invoiceViews(ctx.db, rows, nowOf(ctx));
   return {
     deposit: facts.deposit,
     final: facts.final,
@@ -672,6 +684,7 @@ export async function getOrderInvoices(ctx: Ctx, orderId: string): Promise<Order
     outlook: (await invoiceOutlooks(ctx.db, [orderId])).get(orderId)!,
     companyComplete: companyDetailsComplete(await getCompanyDetails(ctx.db)),
     held: job.invoiceHeld,
+    xero: await xeroStand(ctx.db, nowOf(ctx)),
     prefill: { billToName: facts.billToName, billToAddress: facts.billToAddress, description: facts.description, payableCents: facts.payableCents, rebateApplies: facts.rebateApplies, notedRebateCents: facts.notedRebateCents },
   };
 }
@@ -683,7 +696,7 @@ export const INVOICE_PAGE = 200;
 export async function listInvoices(ctx: Ctx): Promise<{ rows: InvoiceView[]; more: boolean }> {
   if (ctx.actor.kind !== 'user' || !seesInvoiceLists(ctx.actor)) throw new ForbiddenError();
   const rows = await ctx.db.invoice.findMany({ include: INVOICE_WITH_ORDER, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: INVOICE_PAGE + 1 });
-  return { rows: await invoiceViews(ctx.db, rows.slice(0, INVOICE_PAGE)), more: rows.length > INVOICE_PAGE };
+  return { rows: await invoiceViews(ctx.db, rows.slice(0, INVOICE_PAGE), nowOf(ctx)), more: rows.length > INVOICE_PAGE };
 }
 
 export interface InvoiceToMake {
@@ -749,10 +762,16 @@ export async function listUndeliveredInvoices(ctx: Ctx): Promise<UndeliveredInvo
   return loadUndelivered(ctx.db);
 }
 
+/** The invoices Xero and the CRM do not agree on until somebody has looked at them, and how the connection stands. */
+export async function listStoppedInXero(ctx: Ctx): Promise<{ stand: XeroStand; rows: StoppedInXero[] }> {
+  if (ctx.actor.kind !== 'user' || !seesInvoiceLists(ctx.actor)) throw new ForbiddenError();
+  return { stand: await xeroStand(ctx.db, nowOf(ctx)), rows: await stoppedInXero(ctx.db) };
+}
+
 /**
  * How many invoices wait for finance, for the menu: jobs that are done and need one made by hand,
- * and invoices that did not reach the customer. The ones the CRM makes by itself with the final
- * payment do not count.
+ * invoices that did not reach the customer, and those that somebody has to see to in Xero. The ones
+ * the CRM makes by itself with the final payment do not count.
  */
 export async function invoicesToDoCount(db: DbOrTx): Promise<number> {
   const settings = await getOperationsSettings(db);
@@ -760,5 +779,5 @@ export async function invoicesToDoCount(db: DbOrTx): Promise<number> {
   const toMake = await db.order.count({
     where: byItself ? { ...WITHOUT_INVOICE, OR: [{ stage: 'COMPLETED' }, { hasRebate: true }, { hasRebate: null }, { quotes: { none: { isAccepted: true, totalCents: { gt: 0 } } } }] } : WITHOUT_INVOICE,
   });
-  return toMake + (await loadUndelivered(db)).length;
+  return toMake + (await loadUndelivered(db)).length + (await db.xeroInvoice.count({ where: { state: 'STOPPED' } }));
 }

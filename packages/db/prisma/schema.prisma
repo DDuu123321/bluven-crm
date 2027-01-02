@@ -1381,9 +1381,87 @@ model Invoice {
   voidedAt      DateTime?
   voidedById    String?
   voidReason    String    @default("")
+  /// The same invoice in the company's accounts. None: it was never meant to be there.
+  xero          XeroInvoice?
 
   @@index([orderId])
   @@index([status, createdAt])
+}
+
+/// The organisation in Xero in whose accounts the invoices are made as well. One row at most. It
+/// stays when the connection is cut, without its tokens, so that what was chosen for it is there
+/// when the same organisation is connected again.
+model XeroConnection {
+  /// Always "xero".
+  id                   String    @id @default("xero")
+  /// Xero's id of the organisation, and its name there.
+  tenantId             String
+  tenantName           String
+  /// Xero's id of the permission itself, for withdrawing it.
+  connectionId         String?
+  /// What a link into the organisation is made with.
+  shortCode            String    @default("")
+  /// The currency its books are kept in.
+  currency             String    @default("")
+  /// Xero's own organisation for trying things out.
+  isDemo               Boolean   @default(false)
+  /// The refresh token, encrypted. Never leaves the server. Null: disconnected.
+  refreshTokenEnc      String?
+  accessTokenEnc       String?
+  accessTokenExpiresAt DateTime?
+  /// When the tokens were last replaced. Xero forgets a permission that is not used for sixty days.
+  renewedAt            DateTime?
+  connectedAt          DateTime
+  connectedById        String?
+  /// Xero no longer accepts the permission: an administrator has to connect again.
+  needsReconnect       Boolean   @default(false)
+  lastOkAt             DateTime?
+  lastError            String?
+  /// Xero asked us to wait until then.
+  pausedUntil          DateTime?
+  /// The accounts and the tax rates of the organisation as they were last read, for choosing among.
+  accounts             Json      @default("[]")
+  taxRates             Json      @default("[]")
+  listsReadAt          DateTime?
+  /// When it was last asked what has become of the invoices there.
+  statusesReadAt       DateTime?
+  /// Where the price of a system is booked, and where the discount for the certificates.
+  saleAccount          String    @default("")
+  saleTaxType          String    @default("")
+  rebateAccount        String    @default("")
+  rebateTaxType        String    @default("")
+  /// "DRAFT" or "AUTHORISED": how an invoice arrives there.
+  arriveAs             String    @default("DRAFT")
+  updatedAt            DateTime  @updatedAt
+}
+
+/// An invoice in Xero: whether it is to be there, and how far that has got.
+model XeroInvoice {
+  invoiceId     String    @id
+  invoice       Invoice   @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  /// "PRESENT" or "ABSENT": what is wanted.
+  want          String    @default("PRESENT")
+  /// "WAITING" for the background process, "DONE", or "STOPPED": somebody has to see to it, see `problem`.
+  state         String    @default("WAITING")
+  /// The organisation it was made in, and its id, number and status there. Null and empty: not made yet.
+  tenantId      String?
+  xeroInvoiceId String?
+  /// The CRM's own number, or that with "-2" after it: Xero keeps the number of one that was deleted there.
+  xeroNumber    String    @default("")
+  xeroStatus    String    @default("")
+  /// The customer there.
+  contactId     String?
+  /// When Xero was first asked for anything about it. Null: nothing of it can be there.
+  calledAt      DateTime?
+  /// How often it was tried since it was last asked for.
+  attempts      Int       @default(0)
+  nextAttemptAt DateTime?
+  problem       String    @default("")
+  doneAt        DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([state, nextAttemptAt])
 }
 
 /// An e-mail the CRM sends to the customer by itself at a fixed point: the welcome when operations

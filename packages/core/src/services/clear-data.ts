@@ -20,7 +20,7 @@ export const CLEARED_TABLES = [
   'Order', 'FormerOrderNo', 'Customer', 'CustomerEmail', 'CustomerPhone', 'Property', 'LeadReceipt',
   'Quote', 'Contract', 'Deposit', 'Document', 'BillReading',
   'Activity', 'Task', 'Notification',
-  'HandoffPackage', 'QuoteReading', 'OpsJob', 'JobEquipment', 'JobCost', 'OrderPricing', 'Invoice', 'CustomerNotice',
+  'HandoffPackage', 'QuoteReading', 'OpsJob', 'JobEquipment', 'JobCost', 'OrderPricing', 'Invoice', 'XeroInvoice', 'CustomerNotice',
   'PurchaseOrder', 'PurchaseOrderLine', 'StockMovement', 'StockTransfer',
   'EmailMessage', 'EmailAttachment', 'ServiceRequest', 'IgnoredSender',
   'Visit', 'VisitMove', 'Formality', 'InstalledDevice', 'Variation', 'ShareLink',
@@ -34,7 +34,7 @@ export const LIST_TABLES = ['Supplier', 'Equipment', 'EquipmentFile', 'Warehouse
 export const KEPT_TABLES = [
   'User', 'Session', 'PasswordReset', 'EmailAccount', 'EmailTemplate',
   'LeadSource', 'LeadOrigin', 'LostReason', 'DocumentType', 'Setting', 'Counter',
-  'PylonEvent', 'AuditLog',
+  'PylonEvent', 'XeroConnection', 'AuditLog',
 ] as const;
 
 /** What an administrator types to say that they mean it. */
@@ -68,6 +68,8 @@ export interface HeldData {
   purchaseOrders: number;
   stockEntries: number;
   invoices: number;
+  /** Those of the invoices that are in Xero as well. They stay there. */
+  inXero: number;
   requests: number;
   files: number;
   lists: { suppliers: number; equipment: number; warehouses: number; installers: number };
@@ -83,6 +85,7 @@ export async function heldData(db: DbOrTx): Promise<HeldData> {
       (SELECT COUNT(*) FROM "PurchaseOrder")::int AS "purchaseOrders",
       ((SELECT COUNT(*) FROM "StockMovement") + (SELECT COUNT(*) FROM "StockTransfer"))::int AS "stockEntries",
       (SELECT COUNT(*) FROM "Invoice")::int AS "invoices",
+      (SELECT COUNT(*) FROM "XeroInvoice" WHERE "xeroInvoiceId" IS NOT NULL AND "xeroStatus" NOT IN ('VOIDED', 'DELETED'))::int AS "inXero",
       (SELECT COUNT(*) FROM "ServiceRequest")::int AS "requests",
       ((SELECT COUNT(*) FROM "Document" WHERE "purgedAt" IS NULL) + (SELECT COUNT(*) FROM "EmailAttachment" WHERE "storageKey" IS NOT NULL))::int AS "files",
       (SELECT COUNT(*) FROM "Supplier")::int AS "suppliers",

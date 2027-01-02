@@ -1,4 +1,4 @@
-// Keeping a secret (a mailbox's refresh token) in the database without it being readable there.
+// Keeping a secret (the refresh token of a mailbox or of Xero) in the database without it being readable there.
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto';
 
 const VERSION = 'v1';

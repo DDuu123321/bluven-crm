@@ -119,7 +119,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
       : []),
     ...(can(user, 'admin.users') ? [{ href: '/settings/users', label: t('Users') }] : []),
     ...(can(user, 'admin.leadSources') ? [{ href: '/settings/intake-channels', label: t('Intake channels') }] : []),
-    ...(can(user, 'admin.settings') ? [{ href: '/settings/rules', label: t('Rules') }, { href: '/settings/operations', label: t('Operations and customer e-mails') }, { href: '/settings/company', label: t('Company details') }] : []),
+    ...(can(user, 'admin.settings') ? [{ href: '/settings/rules', label: t('Rules') }, { href: '/settings/operations', label: t('Operations and customer e-mails') }, { href: '/settings/company', label: t('Company details') }, { href: '/settings/xero', label: 'Xero' }] : []),
     ...(can(user, 'admin.pylon') ? [{ href: '/settings/pylon', label: t('Pylon') }] : []),
     ...(isManager(user) ? [{ href: '/settings/email', label: t('Email') }, { href: '/settings/assistant', label: t('AI assistant') }] : []),
     ...(can(user, 'audit.view') ? [{ href: '/audit', label: t('Audit log') }] : []),

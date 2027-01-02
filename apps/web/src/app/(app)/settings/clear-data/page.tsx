@@ -23,6 +23,7 @@ export default async function ClearDataPage() {
     t('Rules, waiting times, company details and the figures of the pricing'),
     t('Suppliers, equipment, warehouses and electricians, unless they are ticked below'),
     t('What is in the mailboxes, in Pylon and on the website'),
+    ...(held.inXero > 0 ? [held.inXero === 1 ? t('{n} invoice in Xero. Remove it there by hand', { n: held.inXero }) : t('{n} invoices in Xero. Remove them there by hand', { n: held.inXero })] : []),
   ];
 
   return (

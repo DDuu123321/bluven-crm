@@ -39,7 +39,9 @@ async function everything(): Promise<Ctx> {
   await db.formerOrderNo.create({ data: { orderId: order.id, orderNo: 'BLV-2026-00001', until: TODAY } });
   await db.billReading.create({ data: { id: newId('bil'), documentId: bill.id, orderId: order.id, propertyId: order.propertyId, isBill: true, model: 'some-model' } });
   await db.contract.create({ data: { id: newId('con'), orderId: order.id, documentId: bill.id, signedOn: TODAY, source: 'UPLOAD' } });
-  await db.invoice.create({ data: { id: newId('inv'), orderId: order.id, number: 'INV-2026-00001', issuedOn: TODAY, seller: {}, billToName: 'Jane Smith', billToAddress: '', description: '', payableCents: 100, gstCents: 9 } });
+  const invoice = await db.invoice.create({ data: { id: newId('inv'), orderId: order.id, number: 'INV-2026-00001', issuedOn: TODAY, seller: {}, billToName: 'Jane Smith', billToAddress: '', description: '', payableCents: 100, gstCents: 9 } });
+  await db.xeroInvoice.create({ data: { invoiceId: invoice.id, state: 'DONE', xeroInvoiceId: 'in-xero', xeroStatus: 'DRAFT' } });
+  await db.xeroConnection.create({ data: { id: 'xero', tenantId: 'the-company', tenantName: 'Sunny Side Solar Pty Ltd', refreshTokenEnc: 'secret', connectedAt: TODAY } });
   await db.pylonEvent.create({ data: { id: newId('pye'), pylonEventId: 'evt_1', name: 'web_proposals.signed', payload: { project: 'prj_1' }, status: 'PENDING', attempts: 2, lastError: 'Pylon could not be reached', orderId: order.id } });
   await db.passwordReset.create({ data: { id: newId('pwl'), tokenHash: 'hash', userId: admin.id, expiresAt: TODAY } });
   await db.session.create({ data: { id: newId('ses'), tokenHash: 'hash', userId: admin.id, expiresAt: TODAY } });
@@ -111,7 +113,7 @@ describe('clearing the data', () => {
     expect(ofMakers).toHaveLength(before.EquipmentFile!);
 
     const held = await clearData(admin, { word: 'clear', lists: false });
-    expect(held).toMatchObject({ customers: 26, orders: 26, fromWebsite: 26, emails: 1, invoices: 1, purchaseOrders: before.PurchaseOrder, stockEntries: before.StockMovement! + before.StockTransfer!, requests: before.ServiceRequest, lists: { suppliers: 2, equipment: 6, warehouses: 3, installers: 2 } });
+    expect(held).toMatchObject({ customers: 26, orders: 26, fromWebsite: 26, emails: 1, invoices: 1, inXero: 1, purchaseOrders: before.PurchaseOrder, stockEntries: before.StockMovement! + before.StockTransfer!, requests: before.ServiceRequest, lists: { suppliers: 2, equipment: 6, warehouses: 3, installers: 2 } });
     expect(held.files).toBe(before.Document! + 1);
     const after = await rows();
     expect(Object.entries(of(after, CLEARED_TABLES)).filter(([, n]) => n !== 0)).toEqual([]);
@@ -121,6 +123,8 @@ describe('clearing the data', () => {
     expect(after.Setting).toBe(before.Setting! + 1);
     // The mailbox stays connected where it was. What it could not read is forgotten.
     expect(await db.emailAccount.findFirstOrThrow()).toMatchObject({ refreshTokenEnc: 'secret', cursors: { inbox: TODAY.toISOString() }, problemMessages: {} });
+    // Xero stays connected too. What the CRM has made there is not its own to take away.
+    expect(await db.xeroConnection.findFirstOrThrow()).toMatchObject({ refreshTokenEnc: 'secret' });
     // An event from Pylon is known by its id and says nothing any more, whatever was to be done about it.
     expect(await db.pylonEvent.findFirstOrThrow()).toMatchObject({ pylonEventId: 'evt_1', payload: {}, status: 'IGNORED', orderId: null, lastError: null, processedAt: clock.current });
 

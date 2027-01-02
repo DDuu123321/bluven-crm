@@ -1,8 +1,8 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { INVOICE_PAGE, can, companyDetailsComplete, financeHref, formatCents, getCompanyDetails, listInvoices, listInvoicesToMake, listUndeliveredInvoices, orderStatuses, seesInvoiceLists } from '@bluven/core';
+import { INVOICE_PAGE, can, companyDetailsComplete, financeHref, formatCents, getCompanyDetails, listInvoices, listInvoicesToMake, listStoppedInXero, listUndeliveredInvoices, orderStatuses, seesInvoiceLists } from '@bluven/core';
 import { retell, t } from '#i18n';
-import { CompanyDetailsMissing, InvoiceBadge, InvoiceBalance, InvoiceFile } from '@/components/invoices';
+import { CompanyDetailsMissing, InvoiceBadge, InvoiceBalance, InvoiceFile, XeroBadge } from '@/components/invoices';
 import { RecordCell } from '@/components/record-cells';
 import { StandingBadge } from '@/components/status';
 import { Alert, Card, CardHeader, EmptyState, LinkButton, PageHeader, Table, Tabs, Td } from '@/components/ui';
@@ -17,12 +17,14 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
   const { user, ctx } = await requireSession();
   if (!seesInvoiceLists(user)) notFound();
   const makes = can(user, 'finance.invoices');
-  const [missing, undelivered] = await Promise.all([listInvoicesToMake(ctx), listUndeliveredInvoices(ctx)]);
+  const [missing, undelivered, inXero] = await Promise.all([listInvoicesToMake(ctx), listUndeliveredInvoices(ctx), listStoppedInXero(ctx)]);
   const requested = one((await searchParams).tab);
   const tab = requested === 'without' || requested === 'made' ? requested : makes && missing.rows.some((r) => r.missing) ? 'without' : 'made';
   const [made, company] = await Promise.all([tab === 'made' ? listInvoices(ctx) : { rows: [], more: false }, getCompanyDetails(ctx.db)]);
   // How far each job without an invoice is, and which of the invoiced orders have left the line since.
   const statuses = await orderStatuses(ctx.db, tab === 'without' ? missing.rows.map((r) => r.orderId) : made.rows.filter((i) => !i.isVoid && i.sideState !== 'NONE').map((i) => i.orderId), new Date());
+  // Once an organisation was connected, its column stays: what is there is there, connected or not.
+  const showsXero = inXero.stand.name !== '';
   /** Where this person reads the order and its invoice. */
   const orderHref = (id: string) => (makes ? financeHref(id) : can(user, 'ops.handoffs') ? `/ops/orders/${id}?tab=invoice` : `/orders/${id}?tab=operations#invoice`);
 
@@ -55,6 +57,30 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
                 </li>
               ))}
             </ul>
+          </Alert>
+        </div>
+      )}
+      {inXero.rows.length > 0 && (
+        <div className="mb-4">
+          <Alert tone="amber" title={inXero.rows.length === 1 ? t('{n} invoice is not right in Xero', { n: inXero.rows.length }) : t('{n} invoices are not right in Xero', { n: inXero.rows.length })}>
+            <ul className="mt-1 space-y-1">
+              {inXero.rows.map((x) => (
+                <li key={x.number}>
+                  {x.number} ·{' '}
+                  <Link href={orderHref(x.orderId)} className="font-medium underline">
+                    {x.orderNo}
+                  </Link>{' '}
+                  · {retell(x.reason)}
+                </li>
+              ))}
+            </ul>
+          </Alert>
+        </div>
+      )}
+      {inXero.stand.on && inXero.stand.hold && (
+        <div className="mb-4">
+          <Alert tone="amber" title={t('No invoice goes to Xero at the moment')}>
+            {retell(inXero.stand.hold)}
           </Alert>
         </div>
       )}
@@ -96,7 +122,7 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
           {made.rows.length === 0 ? (
             <EmptyState title={t('No invoice has been made yet')} />
           ) : (
-            <Table head={[t('Number'), t('Invoice to'), t('Date of issue'), t('Amount'), t('Still open|money'), t('Customer has it'), '']}>
+            <Table head={[t('Number'), t('Invoice to'), t('Date of issue'), t('Amount'), t('Still open|money'), t('Customer has it'), ...(showsXero ? ['Xero'] : []), '']}>
               {made.rows.map((i) => (
                 <tr key={i.id} className={i.isVoid ? 'opacity-60' : ''}>
                   {/* An invoice is read on the page of its order, so its number leads there. */}
@@ -118,6 +144,11 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
                     <InvoiceBadge invoice={i} />
                     <div className="max-w-48 text-xs whitespace-normal text-slate-500">{i.isVoid ? i.voidReason : fmtDate(i.sentAt)}</div>
                   </Td>
+                  {showsXero && (
+                    <Td>
+                      <XeroBadge mark={i.xero} />
+                    </Td>
+                  )}
                   <Td className="text-right">
                     <InvoiceFile invoice={i} />
                   </Td>

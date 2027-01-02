@@ -1,5 +1,5 @@
 import { defineConfig } from '@playwright/test';
-import { E2E, modelEnv, zohoEnv } from './env';
+import { E2E, modelEnv, xeroEnv, zohoEnv } from './env';
 
 export default defineConfig({
   testDir: './tests',
@@ -40,6 +40,15 @@ export default defineConfig({
       stderr: 'pipe',
     },
     {
+      // Xero's sign-in and the company's accounts there, played by a small local server.
+      command: 'pnpm exec tsx scripts/fake-xero.ts',
+      url: `${E2E.xeroUrl}/health`,
+      reuseExistingServer: false,
+      timeout: 60_000,
+      stdout: 'pipe',
+      stderr: 'pipe',
+    },
+    {
       // The same standalone production server the container image runs.
       command: 'pnpm --filter @bluven/web build && pnpm --filter @bluven/web start',
       url: `${E2E.baseURL}/api/intake/health`,
@@ -63,6 +72,7 @@ export default defineConfig({
         ALLOW_CLEARING_DATA: 'yes',
         ...zohoEnv,
         ...modelEnv,
+        ...xeroEnv,
       },
     },
   ],

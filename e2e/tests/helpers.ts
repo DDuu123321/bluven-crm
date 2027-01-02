@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import { expect, type Browser, type BrowserContext, type Locator, type Page } from '@playwright/test';
-import { E2E, modelEnv, zohoEnv, type E2EState } from '../env';
+import { E2E, modelEnv, xeroEnv, zohoEnv, type E2EState } from '../env';
 
 export const state = (): E2EState => JSON.parse(readFileSync(E2E.stateFile, 'utf8')) as E2EState;
 
@@ -47,7 +47,7 @@ export async function signIn(browser: Browser, who: keyof E2EState['users']): Pr
 export function runScript<T>(script: string, args: string[] = []): T {
   const out = execFileSync('pnpm', ['exec', 'tsx', `scripts/${script}`, ...args], {
     cwd: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'),
-    env: { ...process.env, DATABASE_URL: E2E.databaseUrl, STORAGE_DIR: E2E.storageDir, APP_URL: E2E.baseURL, ...zohoEnv, ...modelEnv },
+    env: { ...process.env, DATABASE_URL: E2E.databaseUrl, STORAGE_DIR: E2E.storageDir, APP_URL: E2E.baseURL, ...zohoEnv, ...modelEnv, ...xeroEnv },
     encoding: 'utf8',
   });
   return JSON.parse(out.trim().split('\n').pop()!) as T;

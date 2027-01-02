@@ -37,6 +37,8 @@ test('an administrator clears the data once the word is typed, and nobody else i
   await clear('yes');
   await expect(page.getByText('Type the word exactly as it is shown.')).toBeVisible();
   for (const what of COUNTED) await expect(row(what), what).toHaveText(/^[1-9]/);
+  // What the CRM has made in Xero is not its own to take away.
+  await expect(page.getByText('1 invoice in Xero. Remove it there by hand')).toBeVisible();
   await shot(page, '101-clear-the-data');
 
   await clear('clear');

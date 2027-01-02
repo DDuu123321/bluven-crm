@@ -231,7 +231,7 @@ describe('what operations has to do for a job, on the workbench', () => {
 describe('what finance has to do on an order', () => {
   const money = (stage: OrderStage, more: Partial<FinanceWorkFacts> & { facts?: Partial<StatusFacts> } = {}) => {
     const { facts, ...rest } = more;
-    return financeWork({ status: status(stage, facts), refundSince: null, paidSaid: false, nothingDue: false, invoiceNotDelivered: null, invoiceToMake: null, installationCostMissing: false, ...rest });
+    return financeWork({ status: status(stage, facts), refundSince: null, paidSaid: false, nothingDue: false, invoiceNotDelivered: null, invoiceToMake: null, invoiceStuckInXero: null, installationCostMissing: false, ...rest });
   };
   const installed = (more: Partial<JobStatusFacts> = {}) => ({ job: job({ balanceDueOn: day('2026-11-17'), ...more }) });
 
@@ -436,8 +436,8 @@ describe('the words of the workbench in Chinese', () => {
   });
 
   it('are there for everything finance is told to do', () => {
-    const told = financeWork({ status: status('INSTALLED', { job: job({ balancePaidSaidAt: day('2026-11-10') }) }), refundSince: day('2026-11-09'), paidSaid: true, nothingDue: false, invoiceNotDelivered: null, invoiceToMake: 'Not made yet.', installationCostMissing: true });
-    const closing = financeWork({ status: status('INSTALLED', { job: job({ balanceNothingDue: true }) }), refundSince: null, paidSaid: false, nothingDue: true, invoiceNotDelivered: 'Not made yet.', invoiceToMake: null, installationCostMissing: false });
+    const told = financeWork({ status: status('INSTALLED', { job: job({ balancePaidSaidAt: day('2026-11-10') }) }), refundSince: day('2026-11-09'), paidSaid: true, nothingDue: false, invoiceNotDelivered: null, invoiceToMake: 'Not made yet.', invoiceStuckInXero: null, installationCostMissing: true });
+    const closing = financeWork({ status: status('INSTALLED', { job: job({ balanceNothingDue: true }) }), refundSince: null, paidSaid: false, nothingDue: true, invoiceNotDelivered: 'Not made yet.', invoiceToMake: null, invoiceStuckInXero: null, installationCostMissing: false });
     const words = [...told, ...closing].flatMap((a) => [a.title, a.detail]).filter(Boolean);
     expect(words.length).toBe(12);
     expect(words.map((x) => retell(x)).filter((zh) => /[A-Za-z]{2}/.test(zh))).toEqual([]);

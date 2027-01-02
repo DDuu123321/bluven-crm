@@ -8,6 +8,7 @@ export * from './purchasing';
 export * from './stock';
 export * from './cost';
 export * from './invoice';
+export * from './xero';
 export * from './pricing';
 export * from './rebate-period';
 export * from './library';

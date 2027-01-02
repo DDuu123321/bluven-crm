@@ -1,10 +1,10 @@
 'use server';
 
 import { refresh } from 'next/cache';
-import { ORDER_NO_PREFIXES, ValidationError, addJobCost, makeInvoice, removeJobCost, renumberOldOrders, sendInvoice, setNextOrderNos, setOrderNo, setRefundStatus, updateJobCost, voidInvoice } from '@bluven/core';
+import { ORDER_NO_PREFIXES, ValidationError, addJobCost, makeInXero, makeInvoice, removeJobCost, renumberOldOrders, sendInvoice, setNextOrderNos, setOrderNo, setRefundStatus, takeOutOfXero, tryXeroAgain, updateJobCost, voidInvoice } from '@bluven/core';
 import { INVALID_REQUEST, runAction, validArgs } from '@/lib/action';
 import type { ActionResult } from '@/lib/action-types';
-import { dateOnly, money, str } from '@/lib/form';
+import { bool, dateOnly, money, str } from '@/lib/form';
 
 // Finance decides nothing about deposits: operations confirms one when it accepts the order,
 // and finance is told. Saying that a final payment has arrived is shared with operations and
@@ -88,6 +88,8 @@ export async function makeInvoiceAction(orderId: string, formData: FormData): Pr
       payableCents: money(formData, 'payable'),
       rebateCents: money(formData, 'rebate'),
       replaceReason: str(formData, 'reason'),
+      // Left out where the form did not ask, because nothing was connected when it was opened.
+      inXero: formData.has('xeroAsked') ? bool(formData, 'inXero') : undefined,
     });
     return { message: `Invoice ${number} is made.` };
   });
@@ -115,6 +117,33 @@ export async function sendInvoiceAction(invoiceId: string): Promise<ActionResult
       );
     }
     return { message: 'On its way.' };
+  });
+}
+
+// ---- its place in Xero
+
+export async function makeInXeroAction(invoiceId: string): Promise<ActionResult> {
+  if (!validArgs(invoiceId)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await makeInXero(ctx, { invoiceId });
+    return { message: 'It goes to Xero within a minute or two.' };
+  });
+}
+
+export async function takeOutOfXeroAction(invoiceId: string): Promise<ActionResult> {
+  if (!validArgs(invoiceId)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await takeOutOfXero(ctx, { invoiceId });
+    return { message: 'It is taken out of Xero within a minute or two.' };
+  });
+}
+
+/** Finance has put right what was in the way, or does not want to wait for the next try. */
+export async function tryXeroAgainAction(invoiceId: string): Promise<ActionResult> {
+  if (!validArgs(invoiceId)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await tryXeroAgain(ctx, { invoiceId });
+    return { message: 'Xero is asked again within a minute or two.' };
   });
 }
 
