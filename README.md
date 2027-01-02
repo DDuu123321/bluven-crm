@@ -18,7 +18,7 @@ job closed, tax invoice sent. The customer is written to automatically at four p
 handover the salesperson reads how the job stands, not what operations write or what it costs.
 A step taken by mistake is taken back where it was taken.
 
-**Status (1 January 2027):** the flow is built, and it was deployed on Railway on 20 December; the
+**Status (2 January 2027):** the flow is built, and it was deployed on Railway on 20 December; the
 system is not in use yet. Since 21 December it answers at `https://crm.bluven.com.au`. The
 deployment step still lacks the backups of the database and the disk, a restore drill and a
 spending alert.
@@ -151,8 +151,29 @@ spending alert.
     is kept before the list is checked. What is short is brought over from another warehouse or
     ordered, for just the units that are missing. A warehouse can serve several states. Goods and
     cost are two pages.
-  - The equipment and the address are read from Pylon after its public documentation; they have
-    not been seen with the company's own account yet.
+  - The equipment of a design has since come in from the company's own Pylon account; the address
+    has not been seen from it yet.
+- **Added on 2 January 2027:**
+  - *Pages for people outside.* The customer has a page that opens without signing in: how far
+    the order is, what is to be paid, the day of a visit, what is installed and how long it is
+    under warranty, the papers, and a way to agree to a day or a change and to write to us. The
+    electrician has one for each visit: where, when, what goes in, what was written for them, and
+    buttons to say that they come, need another day, have the goods or have finished. Neither
+    shows costs, suppliers or internal notes, and the electrician's shows no prices. An address
+    can be renewed or switched off at any time.
+  - *Operations and after-sales.* Every visit to a customer is on record with its day, its
+    electrician, what came of it and why it was moved, and after-sales can send somebody from a
+    request. A change to what was sold is put to the customer, and once they agree the job's list,
+    the total and the balance follow. Whatever is settled with others stands on one page with a
+    limit for each wait. What was installed is registered with its serial numbers, warranties and
+    replacements. A purchase order line can have its price. The day a system was switched on is
+    recorded, and a day that falls into the next rebate period is pointed out beforehand.
+  - *Every approved model.* The catalogue holds every solar panel, inverter and battery approved
+    in Australia, read each day from the lists the Clean Energy Regulator publishes, with none in
+    stock until somebody counts or orders it. The models the company uses are starred and stand
+    first. A model is chosen by typing, and the catalogue, the stock and the count were laid out
+    anew for that many. Whether the live server can reach the regulator's site is to be seen after
+    the release; the files can be handed over by hand.
 - **Deployed on Railway on 20 December:** in a project of its own, on the Hobby plan, in Southeast
   Asia, from the `main` branch. On the temporary address: the four start-up markers, the first
   admin, sign-in and password change, the audit log with the right visitor address, a lead, uploads
@@ -247,8 +268,8 @@ spending alert.
   January. The answers heard and the follow-up e-mail are in
   [docs/ringcentral-questions.md](docs/ringcentral-questions.md).
 - **Not built:** a time zone per customer or salesperson,
-  public holidays in working-day counts, a self-service page for customers, creating Pylon projects
-  through the API, converting HEIC photos, a layout for phones, and following which units a job
+  public holidays in working-day counts, signing and paying on the customer's page (both stay in
+  Pylon and with the bank), creating Pylon projects through the API, converting HEIC photos, a layout for phones, and following which units a job
   takes from stock (each unit taken carries the stock's average freight, and a job that is done is
   charged for what its list needs, so in a few cases what the jobs carry adds up to more or less
   than was paid).
@@ -282,10 +303,12 @@ apps/worker             Background process: idle rules, reminders (what people a
                         time), the automatic e-mails to
                         customers, notification emails and daily summaries, Pylon events, collecting
                         the website's leads, reading connected mailboxes, the assistant's
-                        unattended work, document retention
+                        unattended work, document retention, the official lists of approved
+                        products and the prices kept in Pylon
 packages/db             Prisma schema, migrations and the database client
 packages/core           Business rules (src/domain) and application services (src/services)
-packages/integrations   Pylon (API client, webhook verification, event processing), the pull of new
+packages/integrations   Pylon (API client, webhook verification, event processing), the official
+                        lists of approved products, the pull of new
                         leads from the Bluven website, customer e-mail through Zoho Mail, and the
                         AI assistant (src/ai), on Google's Gemini API or, as the alternative,
                         Anthropic's API
@@ -339,6 +362,16 @@ Things worth knowing before changing the code:
   figures it starts from are a row in `Setting` that managers and finance fill in. Tests, documents and
   demo data use made-up figures. `packages/core/test/fixtures/pricing-cases.json` holds answers of the
   calculator it was copied from: a change that breaks them changes what the business agreed on.
+- **The catalogue has some ten thousand entries.** No page, search field or request to the assistant
+  loads it whole: pages and pickers go through `findEquipment` in
+  `packages/core/src/services/catalogue.ts`, and wordings are matched against `catalogueFor`, which
+  fetches the entries a text can mean. `listEquipment` gives only the ones in use. What
+  the company entered itself (name, price, weight, power) is never overwritten by a list.
+- **Two pages open without signing in:** `apps/web/src/app/(outside)`, by the token of a `ShareLink`.
+  They read through `readCustomerPage` and `readVisitSheet` in `packages/core/src/services/links.ts`,
+  which hand out only what the page shows. Costs, suppliers, warehouses, internal notes and, for the
+  electrician, every price stay out of them; `packages/core/test/links.test.ts` holds that. Whatever
+  is added to an order is not on these pages until it is added there on purpose.
 - **Permissions live in the services.** Every function in `packages/core/src/services` checks who is
   acting. Pages and Server Actions only establish the signed-in user and call a service.
 - **Waiting for the server does not hold the page.** React keeps every transition back until an
@@ -619,5 +652,6 @@ docker compose up -d --build
 | `GET /api/intake/health` | Liveness probe | none |
 | `POST /api/webhooks/pylon` | Receives events from Pylon (optional; the worker also reads them itself) | HMAC signature |
 | `GET /api/zoho/connect`, `GET /api/zoho/callback` | Start and finish connecting a salesperson's Zoho mailbox | signed-in session, plus a one-time value kept in a cookie |
+| `/c/<token>`, `/j/<token>` and below them `files/<id>`, `papers/<id>` and `opened` | The customer's page and the electrician's page for a visit, with the files they may open | the address itself, 32 random characters, which can be renewed or switched off; limited per network |
 
 Everything else under `/api` serves the application's own pages and requires a signed-in session.
