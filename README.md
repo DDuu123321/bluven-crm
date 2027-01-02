@@ -181,6 +181,17 @@ spending alert.
     number a state goes on, to change one, and to replace the numbers of the kind there was before;
     an order is still found by every number it had. A project in Pylon that carries the number of
     an order but belongs to another customer is not taken for that order's.
+  - *Stock, the first of four parts.* There is a ledger with a row for every time goods come onto a
+    shelf or leave it, and a shelf holds what its rows add up to. A step taken back adds a row and
+    takes none out. The stock is listed by model, and each model has a page: how many there are, whom
+    they are kept for, what is on its way, and every row with the balance after it. Goods on their way
+    for stock are kept for the jobs that wait for them, so that nothing is ordered twice, and come in
+    for them. A line of a job can take units from several places at once. Goods can be passed from one
+    job to another, also in exchange for what the other still waits for, and back. One sentence above
+    the goods of a job says what is still missing and by when everything can be here. Three parts
+    follow: what is to be ordered put together by supplier, and arrivals booked as what really came;
+    picking, returns and counts; serial numbers, faulty goods, minimum levels and the value of the
+    stock.
 - **Deployed on Railway on 20 December:** in a project of its own, on the Hobby plan, in Southeast
   Asia, from the `main` branch. On the temporary address: the four start-up markers, the first
   admin, sign-in and password change, the audit log with the right visitor address, a lead, uploads
@@ -442,9 +453,13 @@ Things worth knowing before changing the code:
   take, it takes one whose number agrees with the item before the first in the list's order. A
   line written from the quote (`source = 'QUOTE'`) keeps the quote's words, as they pair it with
   the quote whatever kind operations make it: `changeJobLine` refuses new ones.
-- **Stock and costs are derived too.** Nothing stores a balance: `packages/core/src/domain/stock.ts`
-  works out what is on each warehouse's shelf, held for jobs and free from the arrivals, the job
-  lists and `StockMovement` (counts, and goods that left for a job).
+- **Stock and costs are derived too.** Nothing stores a balance. What is on a warehouse's shelf is what
+  the rows of its ledger add up to (`StockMovement`): one row each time goods came onto it or left it.
+  `packages/core/src/services/ledger.ts` is the only file that writes them, and no row is ever changed
+  or deleted: a step that is taken back writes one more, with the opposite sign, that names the first.
+  What is kept for the lines of jobs of the goods that are for stock, on a shelf or still on their way,
+  is in `JobStock`, which only `packages/core/src/services/kept.ts` writes. Who gets what, and what is
+  held for jobs and free, is worked out in `packages/core/src/domain/stock.ts`.
   `packages/core/src/domain/cost.ts` works out what a job costs us, without GST, and names every
   figure that is missing instead of guessing it. Freight is shared out by the catalogue's weights
   each time a cost is worked out. A job that is done or cancelled takes the stock's freight as it
@@ -523,7 +538,7 @@ The first start builds the application and takes several minutes. Then open
 | `support@bluven.demo` | After-sales | The workbench: the requests waiting for an answer and the one passed on to operations; everybody who has bought and their orders |
 | `admin@bluven.demo` | Admin | Users, rules and the integrations |
 
-The sample data is twenty-six orders at different points: two unassigned leads, a lead that is
+The sample data is twenty-seven orders at different points: two unassigned leads, a lead that is
 assigned and not opened yet, five orders being followed up (a customer to ring again today, a
 design to make whose address waits to be confirmed, a proposal without an answer that is due today
 for the third time, one the customer wants changed, and one who said yes and has still to pay the
@@ -531,7 +546,9 @@ deposit), two with a deposit (one ready to push), one
 pushed and waiting for operations (with what the assistant read from its quote), one that
 operations refused and that is back with its salesperson, and one each lost and on hold.
 Operations have a job at every status a job can have: one in another state that is a battery short
-(two are free at the main warehouse, to be brought over, or one is ordered), one waiting for its
+(one is free at the main warehouse, to be brought over, or one is ordered), one accepted this morning
+whose goods come from three places, most of its panels from an order for stock that is still on its
+way, and whose inverter is to be ordered, one waiting for its
 battery (its list came from the quote; the bollard is taken from a warehouse, the panels and the
 inverter have come in, so no electrician can be booked yet), one whose goods are at the warehouse
 and are to be brought to the customer, one booked and agreed whose goods are brought over the day
@@ -539,8 +556,8 @@ before, one with everything at the customer's and nobody booked, one booked and 
 customer's answer to the dates, one that is being installed today, one whose day was yesterday and that nobody has marked as done, one installed two days ago,
 one installed whose balance is overdue and with the salesperson, one paid and closed whose
 certificate is still to come, and one closed with nothing open. There are three warehouses, each
-serving states of its own, with their opening stock and what came in since, and panels on their way
-from one to another. Four times somebody got in touch after the sale: one request is to do, one is with
+serving states of its own, with their opening stock and what came in since, panels on their way
+from one to another, and an order of panels for stock. Four times somebody got in touch after the sale: one request is to do, one is with
 operations, one is closed, and one caller is on no record. Customer e-mail, the AI assistant,
 Pylon and notification e-mails are not connected in the demo; their pages say so. The e-mails to
 customers that were due before today are shown as sent, as real work would have left them, though
