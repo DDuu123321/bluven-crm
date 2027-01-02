@@ -257,8 +257,13 @@ spending alert.
   (purchase prices, commissions, targets) are entered in the CRM and are not in this public repository. How it
   works, and the rules still to be gone through with the business, are in
   [docs/pricing-rules.md](docs/pricing-rules.md).
-- **Decided, not built:** having Xero make the same invoice (23 December); how, and what is needed for it, is
-  in [docs/xero-invoices.md](docs/xero-invoices.md).
+- **Invoices in Xero:** since 2 January an invoice made in the CRM is made in the company's Xero as well, a
+  minute or two later and with the same number, date and amounts, and it is taken out there when it is voided
+  here. Finance sees on each invoice how it stands in Xero, and an invoice that cannot be made or taken out says
+  why. It is switched off until the app's two values are on the server and an administrator has connected the
+  organisation and chosen the accounts and tax rates. So far it has only been tried against a stand-in that
+  behaves as Xero's documentation says. How to connect it, and what to ask the accountant, is in
+  [docs/xero-invoices.md](docs/xero-invoices.md).
 - **Customers and after-sales:** since 23 December one page lists every customer with their orders, done and
   under way, and there is an after-sales role. An e-mail to the after-sales address, and what customers send
   through the website's support form and chat, opens a request by itself, matched to the customer and the order
@@ -298,7 +303,7 @@ What comes before go-live, who does it, and what to have at hand on the day of t
 | [docs/hotline-research.md](docs/hotline-research.md) | Everyone: connecting the company hotline to the CRM: the research, what was decided on 18 December and what is still open; not built | 中文 |
 | [docs/ringcentral-questions.md](docs/ringcentral-questions.md) | Whoever meets RingCentral: how to introduce the business, every question to ask with the answer hoped for, the answers heard on 21 December and the follow-up e-mail | 中文 |
 | [docs/pricing-rules.md](docs/pricing-rules.md) | Managers and finance: how the pricing calculator works, what the calculation of an order starts from, and what is still to be settled | 中文 |
-| [docs/xero-invoices.md](docs/xero-invoices.md) | Everyone, the accountant included: how invoices work now, how Xero is to make them later, what to prepare and what to ask; not built | 中文 |
+| [docs/xero-invoices.md](docs/xero-invoices.md) | Everyone, the accountant included: how the CRM's invoices get into Xero, how to connect it, what each state means and what to ask | 中文 |
 
 ## Repository layout
 
@@ -311,13 +316,13 @@ apps/worker             Background process: idle rules, reminders (what people a
                         customers, notification emails and daily summaries, Pylon events, collecting
                         the website's leads, reading connected mailboxes, the assistant's
                         unattended work, document retention, the official lists of approved
-                        products and the prices kept in Pylon
+                        products, the prices kept in Pylon, and making the invoices in Xero
 packages/db             Prisma schema, migrations and the database client
 packages/core           Business rules (src/domain) and application services (src/services)
 packages/integrations   Pylon (API client, webhook verification, event processing), the official
                         lists of approved products, the pull of new
-                        leads from the Bluven website, customer e-mail through Zoho Mail, and the
-                        AI assistant (src/ai), on Google's Gemini API or, as the alternative,
+                        leads from the Bluven website, customer e-mail through Zoho Mail, the
+                        invoices in Xero, and the AI assistant (src/ai), on Google's Gemini API or, as the alternative,
                         Anthropic's API
 e2e                     Playwright tests that drive the built application through the whole journey
 deploy                  Start script of the single-container image; Caddyfile, environment template
@@ -593,9 +598,9 @@ pnpm e2e        # builds the app and drives it in a browser; uses its own databa
 `pnpm e2e` needs Chromium for Playwright once: `pnpm --filter @bluven/e2e exec playwright install chromium`.
 It leaves full-page screenshots of the main screens in `e2e/screenshots`.
 
-No test talks to an outside service. Zoho and the language model are played by small local servers
-(`e2e/scripts/fake-zoho.ts`, `e2e/scripts/fake-model.ts`) that speak the same HTTP as the real
-ones, so the application's own client code runs against them unchanged. The browser tests always
+No test talks to an outside service. Zoho, Xero and the language model are played by small local
+servers (`fake-zoho.ts`, `fake-xero.ts` and `fake-model.ts` in `e2e/scripts`) that speak the same
+HTTP as the real ones, so the application's own client code runs against them unchanged. The browser tests always
 use Gemini: the model's stand-in answers Gemini's `generateContent` for them. It also still
 answers Anthropic's Messages API, but no test uses that. The Anthropic client is tested on its own
 in `packages/integrations/test/assistant.test.ts`, with a fetch in place of the network; the
@@ -647,6 +652,7 @@ docker compose up -d --build
 | `ZOHO_CLIENT_ID`, `ZOHO_CLIENT_SECRET` | Customer e-mail: the Zoho application through which each salesperson connects their own mailbox (redirect address `<APP_URL>/api/zoho/callback`). The automatic e-mails to customers go out through a connected mailbox too. The secret also protects the stored mailbox tokens | off |
 | `ZOHO_ACCOUNTS_URL`, `ZOHO_MAIL_URL` | Zoho's sign-in and mail addresses, for an account outside the Australian data centre | `accounts.zoho.com.au`, `mail.zoho.com.au` |
 | `ZOHO_REQUESTS_PER_MINUTE` | The most requests the worker sends Zoho in a minute while reading mailboxes, all mailboxes together. Zoho blocks an application that passes 30 | `24` |
+| `XERO_CLIENT_ID`, `XERO_CLIENT_SECRET` | The invoices in Xero: the app registered at developer.xero.com for the company's own organisation (redirect address `<APP_URL>/api/xero/callback`). An administrator then connects the organisation under Administration → Xero. The secret also protects the stored tokens, so after a new one the organisation has to be connected again | off |
 | `GEMINI_API_KEY` | The AI assistant: order summaries, drafts for e-mails, recognising attachments, reading electricity bills, the brief for operations, reading the accepted quote for the job's list. A key for Google's Gemini API from Google AI Studio, made in a Google Cloud project with a billing account linked (without one, Google's terms for unpaid use apply, which allow people at Google to read what is sent) | off |
 | `ANTHROPIC_API_KEY` | The alternative: the same assistant on Anthropic's API. Used with `AI_PROVIDER=anthropic`, or when no Gemini key is set | off |
 | `AI_PROVIDER` | Which service the assistant uses: `gemini` or `anthropic`. Unset: Gemini when `GEMINI_API_KEY` is set, else Anthropic when `ANTHROPIC_API_KEY` is set. Any other value switches the assistant off, which the AI assistant page and the worker's log say | unset |
