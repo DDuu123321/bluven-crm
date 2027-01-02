@@ -61,6 +61,10 @@ export interface EquipmentQuery {
   except?: readonly string[];
   /** These come before the others, also where one of them was switched off. */
   first?: readonly string[];
+  /** These are found also where one of them was switched off, in the place they have. */
+  also?: readonly string[];
+  /** Of each kind these come before the others. */
+  ahead?: readonly string[];
   /** Also what was switched off. */
   all?: boolean;
   page?: number;
@@ -105,15 +109,16 @@ function conditions(ctx: Ctx, query: EquipmentQuery): Prisma.Sql[] {
   if (query.inUse) where.push(IN_USE_SQL);
   if (query.ids) where.push(Prisma.sql`e."id" = ANY(${[...query.ids]}::text[])`);
   if (query.except?.length) where.push(Prisma.sql`NOT e."id" = ANY(${[...query.except]}::text[])`);
-  if (!query.all) where.push(Prisma.sql`(e."isActive" OR e."id" = ANY(${[...(query.first ?? [])]}::text[]))`);
+  if (!query.all) where.push(Prisma.sql`(e."isActive" OR e."id" = ANY(${[...(query.first ?? []), ...(query.also ?? [])]}::text[]))`);
   return where;
 }
 
 const KIND_PLACE = Prisma.sql`array_position(${[...EQUIPMENT_CATEGORIES]}::text[], e."category")`;
 
 /**
- * Looks for models: `first` before the others, then what the company works with, then by kind, maker
- * and name. Returns their ids, so that each list reads of them what it shows.
+ * Looks for models: `first` before the others, then what the company works with, then by kind, and
+ * of each kind `ahead` before the others, then by maker and name. Returns their ids, so that each
+ * list reads of them what it shows.
  */
 export async function findEquipment(ctx: Ctx, query: EquipmentQuery): Promise<EquipmentFound> {
   const where = conditions(ctx, query);
@@ -127,9 +132,15 @@ export async function findEquipment(ctx: Ctx, query: EquipmentQuery): Promise<Eq
   if (one) where.push(Prisma.sql`e."category" = ${one}`);
   const rows = await ctx.db.$queryRaw<{ id: string; ours: boolean }[]>(Prisma.sql`
     SELECT e."id", ${IN_USE_SQL} AS "ours" FROM "Equipment" e WHERE ${Prisma.join(where, ' AND ')}
-    ORDER BY (e."id" = ANY(${[...(query.first ?? [])]}::text[])) DESC, ${IN_USE_SQL} DESC, e."isActive" DESC, ${KIND_PLACE}, lower(coalesce(nullif(e."brand", ''), e."name")), lower(e."name"), e."id"
+    ORDER BY (e."id" = ANY(${[...(query.first ?? [])]}::text[])) DESC, ${IN_USE_SQL} DESC, e."isActive" DESC, ${KIND_PLACE}, (e."id" = ANY(${[...(query.ahead ?? [])]}::text[])) DESC, lower(coalesce(nullif(e."brand", ''), e."name")), lower(e."name"), e."id"
     LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`);
   return { ids: rows.map((r) => r.id), ours: new Set(rows.filter((r) => r.ours).map((r) => r.id)), total, page, pageSize, pageCount, kinds };
+}
+
+/** How many approved models there are that the company does not work with. */
+export async function modelsNotInUse(ctx: Ctx): Promise<number> {
+  const [counted] = await ctx.db.$queryRaw<{ n: number }[]>(Prisma.sql`SELECT COUNT(*)::int AS "n" FROM "Equipment" e WHERE ${Prisma.join([...conditions(ctx, {}), Prisma.sql`NOT ${IN_USE_SQL}`], ' AND ')}`);
+  return counted?.n ?? 0;
 }
 
 export interface BrandCount {

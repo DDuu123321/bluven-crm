@@ -537,10 +537,10 @@ export async function markJobDone(ctx: Ctx, input: JobDoneInput): Promise<void> 
     const items = await itemsOfJob(tx, order.id);
     // While the job still holds its goods: what it used leaves the warehouse, the rest is free stock.
     // What goes to stock does so at the moment written as the job done.
-    const { said: stock, released, transfers } = await settleStockAtJobDone(tx, ctx, order.id, now);
+    const { said: stock, released, transfers, coming } = await settleStockAtJobDone(tx, ctx, order.id, now);
     const asked = input.balanceCents === undefined ? (await expectedBalance(tx, order.id)).balanceCents : input.balanceCents;
     // What the step moved elsewhere is kept with it, for taking it back.
-    const record: StepRecord = { step: 'DONE', poLines: released, transfers, stock: [], tasks: [], handoffId: null, notices: [] };
+    const record: StepRecord = { step: 'DONE', poLines: released, transfers, stock: [], coming, tasks: [], handoffId: null, notices: [] };
     await tx.order.update({ where: { id: order.id }, data: { jobDoneAt: now, jobDoneById: actor.id, undo: record as unknown as Prisma.InputJsonValue } });
     await tx.opsJob.update({
       where: { orderId: order.id },
@@ -599,9 +599,10 @@ export async function markJobNotDone(ctx: Ctx, input: { orderId: string }): Prom
   const actor = requireOps(ctx);
   // Read before anything is locked, to know which jobs to lock with this one.
   const before = await ctx.db.order.findUnique({ where: { id: input.orderId }, select: { undo: true } });
-  const items = await itemsToReclaim(ctx.db, input.orderId, stepRecord(before?.undo, 'DONE'));
+  const letGo = stepRecord(before?.undo, 'DONE');
+  const items = await itemsToReclaim(ctx.db, input.orderId, letGo);
   const result = await inTx(ctx.db, async (tx) => {
-    const locked = await lockForReopening(tx, input.orderId, items);
+    const locked = await lockForReopening(tx, input.orderId, items, letGo);
     const order = await loadOrderState(tx, input.orderId);
     if (!order || !order.firstPushedAt) throw new NotFoundError('Order not found.');
     if (order.sideState !== 'NONE') throw new ConflictError(`This order is ${order.sideState === 'CANCELLED' ? 'cancelled' : 'not active'}.`);

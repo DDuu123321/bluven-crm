@@ -161,9 +161,12 @@ describe('demo data', () => {
       ['Perth store', 'Stratus 13.5 kWh battery', 1, 1, 0],
     ]);
     expect((await listTransfers(ops)).map((x) => [x.quantity, x.equipment, x.from.name, x.to?.name])).toEqual([[20, 'Helio 440 W panel', 'Main warehouse', 'Perth store']]);
-    // The opening counts, what was brought to one customer, and what two jobs had from the warehouse when they were done: panels and an inverter each.
+    // The opening counts, every line that came in at a warehouse, the panels that left for Perth, what was brought to one
+    // customer, and what two jobs had from the warehouse when they were done: panels and an inverter each.
     expect((await db.stockMovement.groupBy({ by: ['reason'], _count: { _all: true }, orderBy: { reason: 'asc' } })).map((g) => [g.reason, g._count._all])).toEqual([
       ['COUNT', 7],
+      ['MOVED_OUT', 1],
+      ['RECEIVED', 19],
       ['SENT', 3],
       ['USED', 4],
     ]);

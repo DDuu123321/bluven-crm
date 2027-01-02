@@ -193,16 +193,19 @@ describe('a job with too few in the warehouse that serves it', () => {
   it('is served by goods for stock that come over as well, like by any other arrival', async () => {
     const orderId = await short();
     const { id } = await move(null, { quantity: 3 });
-    expect(await status(orderId)).toMatchObject({ key: 'TO_ORDER' });
-    expect((await getWarehouse(ops(), perth)).transfers).toMatchObject([{ id, quantity: 3, arrivedOn: null }]);
+    // One of the three is kept for the job from the moment they leave: nothing is left to order, and it waits for them.
+    expect(await status(orderId)).toMatchObject({ key: 'TO_WAREHOUSE' });
+    const waits = { fromStock: 1, missing: 0, awaited: 1, kept: [{ kind: 'SHELF', id: perth, quantity: 1 }, { kind: 'TRANSFER', id, quantity: 1, from: 'Adelaide store' }] };
+    expect(await lineOf(orderId, battery)).toMatchObject(waits);
+    expect((await getWarehouse(ops(), perth)).transfers).toMatchObject([{ id, quantity: 3, arrivedOn: null, kept: [{ orderId, quantity: 1 }] }]);
     await markTransferArrived(ops(), { transferId: id, arrivedOn: day('2026-11-10') });
     // One of the three is the job's now, the other two are free.
     expect(await stockAt(perth, battery)).toEqual([4, 2, 2]);
     expect(await lineOf(orderId, battery)).toMatchObject({ fromStock: 2, missing: 0 });
-    // So it cannot be taken back any more without taking it from the job.
+    // They had not come in after all: the job waits for its one again.
     await undoTransferArrival(ops(), { transferId: id });
     expect(await stockAt(perth, battery)).toEqual([1, 1, 0]);
-    expect(await lineOf(orderId, battery)).toMatchObject({ fromStock: 1, missing: 1 });
+    expect(await lineOf(orderId, battery)).toMatchObject(waits);
   });
 
   it('leaves from and comes to warehouses that are in use', async () => {

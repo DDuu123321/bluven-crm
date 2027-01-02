@@ -223,8 +223,13 @@ describe('the stock of thousands of models', () => {
     expect((await getWarehouse(ops(), store, { q: 'stack' })).stock.items.map((i) => i.equipment)).toEqual(['Stratus ST-STACK-10']);
     const overview = await getStockOverview(ops(), { category: 'PANEL' });
     expect(overview.warehouses).toMatchObject([{ name: 'Main warehouse', models: 1, onShelf: 30, free: 30 }]);
-    expect(overview.stock).toMatchObject({ total: 5 });
-    expect(overview.stock.items[0]).toMatchObject({ equipment: panel.name, at: [{ warehouseId: store, onShelf: 30, held: 0, free: 30 }] });
+    // The overview is of the models the company works with: the other approved ones are counted, and found by their name.
+    expect(overview.stock).toMatchObject({ total: 1, items: [{ equipment: panel.name, inUse: true, at: [{ warehouseId: store, warehouse: 'Main warehouse', onShelf: 30, held: 0, free: 30 }], steps: [] }] });
+    expect(overview.notInUse).toBe(8);
+    const found = await getStockOverview(ops(), { category: 'PANEL', q: 'helio' });
+    expect(found.stock.items.map((i) => [i.equipment, i.inUse])[0]).toEqual([panel.name, true]);
+    expect(found.stock.total).toBeGreaterThan(1);
+    expect(found.stock.items.slice(1).every((i) => !i.inUse && i.onShelf === 0 && i.at.length === 0)).toBe(true);
     // What was counted is one of the models the company works with.
     expect((await listEquipment(db)).map((e) => e.name)).toEqual([panel.name]);
   });

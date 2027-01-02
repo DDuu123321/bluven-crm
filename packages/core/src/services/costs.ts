@@ -63,9 +63,11 @@ export async function loadJobCosts(db: DbOrTx, orderIds: readonly string[]): Pro
   const oldestFirst = [{ createdAt: 'asc' as const }, { id: 'asc' as const }];
   const allLines = await db.jobEquipment.findMany({
     where: { orderId: { in: ids }, kind: 'GOODS' },
-    select: { orderId: true, equipmentId: true, text: true, quantity: true, fromStock: true, otherSupply: true, unitPriceCents: true, equipment: { select: { name: true, category: true, priceCents: true } } },
+    select: { orderId: true, equipmentId: true, text: true, quantity: true, fromStock: true, otherSupply: true, unitPriceCents: true, equipment: { select: { name: true, category: true, priceCents: true } }, kept: { where: { warehouseId: null }, select: { quantity: true } } },
     orderBy: oldestFirst,
   });
+  // Units of stock are that wherever they are kept for the line: on a shelf, or still on their way to one.
+  const keptFor = (l: (typeof allLines)[number]) => l.fromStock + l.kept.reduce((sum, k) => sum + k.quantity, 0);
   const allPurchased = await db.purchaseOrderLine.findMany({ where: { orderId: { in: ids } }, select: { orderId: true, purchaseOrderId: true, equipmentId: true, quantity: true, arrivedOn: true, arrivedPlace: true, unitPriceCents: true }, orderBy: oldestFirst });
   // What left a warehouse for each job, per item: written off, and sent to its site or used.
   const allGone = await db.stockMovement.groupBy({ by: ['orderId', 'equipmentId', 'reason'], where: { orderId: { in: ids }, reason: { in: ['SENT', 'USED', 'LOST'] } }, _sum: { quantity: true } });
@@ -84,7 +86,7 @@ export async function loadJobCosts(db: DbOrTx, orderIds: readonly string[]): Pro
     // The items whose units carry the freight of their stock orders: those taken from stock or
     // brought over, and for a cancelled order, those that had left a warehouse for it.
     const fromStock = new Set(
-      lines.filter((l) => l.equipmentId && (cancelled ? out(l.equipmentId, ['SENT', 'USED', 'LOST']) + moved(l.equipmentId, 'AT_CUSTOMER') > 0 : l.fromStock + moved(l.equipmentId, 'ALL') > 0)).map((l) => l.equipmentId!),
+      lines.filter((l) => l.equipmentId && (cancelled ? out(l.equipmentId, ['SENT', 'USED', 'LOST']) + moved(l.equipmentId, 'AT_CUSTOMER') > 0 : keptFor(l) + moved(l.equipmentId, 'ALL') > 0)).map((l) => l.equipmentId!),
     );
     return { order, lines, mine, cancelled, out, moved, fromStock };
   });
@@ -134,7 +136,7 @@ export async function loadJobCosts(db: DbOrTx, orderIds: readonly string[]): Pro
         equipmentId: l.equipmentId,
         category: (l.equipment?.category ?? 'OTHER') as EquipmentCategory,
         quantity: l.quantity,
-        fromStock: l.fromStock + (l.equipmentId ? moved(l.equipmentId, 'ALL') : 0),
+        fromStock: keptFor(l) + (l.equipmentId ? moved(l.equipmentId, 'ALL') : 0),
         otherSupply: l.otherSupply,
         ordered: l.equipmentId ? ordered(l.equipmentId) : 0,
         writtenOff: l.equipmentId ? out(l.equipmentId, ['LOST']) : 0,

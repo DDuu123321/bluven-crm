@@ -163,6 +163,47 @@ export function supplyDetail(supply: JobSupply): string {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/** When everything a job needs can be here, as far as anybody knows. */
+export interface GoodsOutlook {
+  /** How many of its items are not complete: some units are missing, or still on their way. */
+  open: number;
+  /** For how many of those something is still to be found: units that are neither here nor on their way. */
+  missing: number;
+  /** The day the last of what it waits for is expected on. Null: it waits for nothing that has a day. */
+  by: Date | null;
+  /** Some of what it waits for has no day yet. */
+  undated: boolean;
+  /** A day was given, it has passed, and the goods have not come in. */
+  late: boolean;
+  /** The Monday after the last of them is expected: what a customer who asks can be told. Null: it cannot be told yet. */
+  weekOf: Date | null;
+}
+
+/**
+ * Works out when everything a job needs can be here. `coming`: what is on its way for an item, and
+ * the day it is expected. Only what the item still waits for counts, and what comes first is taken
+ * first: units beyond what the job needs hold nothing up.
+ */
+export function goodsOutlook(items: readonly { missing: number; awaited: number; coming: readonly { units: number; expectedOn: Date | null }[] }[], today: Date): GoodsOutlook {
+  let by: Date | null = null;
+  let undated = false;
+  let late = false;
+  for (const item of items) {
+    let rest = item.awaited;
+    for (const c of [...item.coming].sort((a, b) => (a.expectedOn?.getTime() ?? Infinity) - (b.expectedOn?.getTime() ?? Infinity) || 0)) {
+      if (rest <= 0) break;
+      rest -= c.units;
+      if (!c.expectedOn) undated = true;
+      else {
+        if (c.expectedOn < today) late = true;
+        if (!by || c.expectedOn > by) by = c.expectedOn;
+      }
+    }
+  }
+  const weekOf = by && !undated && !late ? new Date(by.getTime() + (7 - ((by.getUTCDay() + 6) % 7)) * DAY_MS) : null;
+  return { open: items.filter((i) => i.missing > 0 || i.awaited > 0).length, missing: items.filter((i) => i.missing > 0).length, by, undated, late, weekOf };
+}
+
 /**
  * The day by which a supplier is to be paid: so many days after the day of the order. Calendar
  * days, as suppliers count them. Both are dates without a time, written as midnight UTC.

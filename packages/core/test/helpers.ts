@@ -161,5 +161,5 @@ export async function goodsFromStock(orderId: string): Promise<void> {
   const warehouse = (await d.warehouse.findFirst({ where: { name: 'Test shelf' } })) ?? (await d.warehouse.create({ data: { id: newId('whs'), name: 'Test shelf' } }));
   if ((await d.jobEquipment.count({ where: { orderId, equipmentId: equipment.id } })) > 0) return;
   await d.stockMovement.create({ data: { id: newId('stk'), equipmentId: equipment.id, warehouseId: warehouse.id, reason: 'COUNT', quantity: 12, counted: 12 } });
-  await d.jobEquipment.create({ data: { id: newId('jeq'), orderId, equipmentId: equipment.id, quantity: 12, fromStock: 12, stockWarehouseId: warehouse.id } });
+  await d.jobEquipment.create({ data: { id: newId('jeq'), orderId, equipmentId: equipment.id, quantity: 12, fromStock: 12, stockWarehouseId: warehouse.id, kept: { create: { id: newId('jst'), warehouseId: warehouse.id, quantity: 12 } } } });
 }

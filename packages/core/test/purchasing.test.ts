@@ -1258,7 +1258,7 @@ describe('the list of what the customer bought', () => {
     ]);
     expect(await db.auditLog.findFirstOrThrow({ where: { orderId, action: 'ops.line_unlink' } })).toMatchObject({
       summary: expect.stringContaining('not Helio 440 W panel after all: 15 × Helio 440W Mono (black)'),
-      before: expect.objectContaining({ equipmentId: panel, fromStock: 3, stockWarehouseId: store, name: 'Helio 440 W panel' }),
+      before: expect.objectContaining({ equipmentId: panel, fromStock: 3, onTheWay: 0, name: 'Helio 440 W panel' }),
       after: expect.objectContaining({ equipmentId: null, fromStock: 0, purchaseLinesMovedToStock: 2 }),
     });
     // Still the quote's item by its words: nothing to add or take off.

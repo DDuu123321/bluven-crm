@@ -4,6 +4,7 @@ import {
   differenceWords,
   entryFor,
   giveBackKept,
+  goodsOutlook,
   jobCost,
   keepFreeStock,
   keptWithin,
@@ -12,6 +13,9 @@ import {
   likelyWatts,
   lineKey,
   matchQuoteItems,
+  mostToPass,
+  onShelves,
+  onTheWay,
   partsWords,
   quantityOf,
   quoteItemsOf,
@@ -19,21 +23,26 @@ import {
   sameItems,
   sameReadings,
   servesState,
+  sourceKey,
+  sourceOf,
   splitFreight,
   stockBalances,
   stockFreightOf,
   stockKey,
+  stockRowLabel,
+  stockSteps,
+  trimKept,
   usedAtJobDone,
   warehouseFor,
   type ArrivedFreightOrder,
   type CatalogueEntry,
   type ComparedLine,
   type CostLine,
-  type FreeUnits,
   type FreightOrder,
   type JobClosed,
   type JobCostBreakdown,
   type JobCostInput,
+  type KeptUnits,
   type LineKind,
   type ManualCost,
   type MatchedItem,
@@ -41,6 +50,7 @@ import {
   type StockBalance,
   type StockFact,
   type StockFacts,
+  type StockSource,
   type WaitingLine,
 } from '../src/domain';
 
@@ -68,7 +78,9 @@ describe('stock per warehouse', () => {
   const fact = (equipmentId: string, warehouseId: string, orderId: string | null, quantity: number): StockFact => ({ equipmentId, warehouseId, orderId, quantity });
   /** A count: the difference it made to what is on record. */
   const count = (quantity: number, equipmentId = PANEL, warehouseId = NORTH) => fact(equipmentId, warehouseId, null, quantity);
-  const balances = (facts: Partial<StockFacts>) => stockBalances({ arrivals: [], taken: [], movements: [], openJobs: new Set(), ...facts });
+  /** What came in on a purchase order or from another warehouse. Whose it is, if a job's, is said by a claim. */
+  const cameIn = (quantity: number, equipmentId = PANEL, warehouseId = NORTH) => fact(equipmentId, warehouseId, null, quantity);
+  const balances = (facts: Partial<StockFacts>) => stockBalances({ claims: [], movements: [], openJobs: new Set(), ...facts });
   /** One item at one warehouse, with what each job holds as a plain object. */
   const at = (all: Map<string, StockBalance>, equipmentId: string, warehouseId: string) => {
     const b = all.get(stockKey(equipmentId, warehouseId));
@@ -80,31 +92,31 @@ describe('stock per warehouse', () => {
   });
 
   it('puts an opening count and what arrives for stock on the shelf, all of it free', () => {
-    const all = balances({ movements: [count(10)], arrivals: [fact(PANEL, NORTH, null, 5)] });
+    const all = balances({ movements: [count(10), cameIn(5)] });
     expect(at(all, PANEL, NORTH)).toEqual({ onShelf: 15, held: 0, free: 15, heldBy: {} });
     expect(all.get(stockKey(PANEL, NORTH))).toMatchObject({ equipmentId: PANEL, warehouseId: NORTH });
   });
 
   it('holds what a job takes from stock without taking it off the shelf', () => {
     // Taking from stock earmarks goods: they stay on the shelf until they leave for the site.
-    const all = balances({ movements: [count(10)], taken: [fact(PANEL, NORTH, JOB, 4)], openJobs: new Set([JOB]) });
+    const all = balances({ movements: [count(10)], claims: [fact(PANEL, NORTH, JOB, 4)], openJobs: new Set([JOB]) });
     expect(at(all, PANEL, NORTH)).toEqual({ onShelf: 10, held: 4, free: 6, heldBy: { [JOB]: 4 } });
   });
 
   it('holds goods that arrive for an open job, so they never show as free', () => {
-    const all = balances({ movements: [count(10)], arrivals: [fact(PANEL, NORTH, JOB, 6)], openJobs: new Set([JOB]) });
+    const all = balances({ movements: [count(10), cameIn(6)], claims: [fact(PANEL, NORTH, JOB, 6)], openJobs: new Set([JOB]) });
     expect(at(all, PANEL, NORTH)).toEqual({ onShelf: 16, held: 6, free: 10, heldBy: { [JOB]: 6 } });
   });
 
   it('takes goods sent to the site off the shelf and out of what the job holds', () => {
-    const facts = { taken: [fact(PANEL, NORTH, JOB, 4)], arrivals: [fact(PANEL, NORTH, JOB, 6)], openJobs: new Set([JOB]) };
-    expect(at(balances({ ...facts, movements: [count(10), fact(PANEL, NORTH, JOB, -7)] }), PANEL, NORTH)).toEqual({ onShelf: 9, held: 3, free: 6, heldBy: { [JOB]: 3 } });
+    const facts = { claims: [fact(PANEL, NORTH, JOB, 4), fact(PANEL, NORTH, JOB, 6)], openJobs: new Set([JOB]) };
+    expect(at(balances({ ...facts, movements: [count(10), cameIn(6), fact(PANEL, NORTH, JOB, -7)] }), PANEL, NORTH)).toEqual({ onShelf: 9, held: 3, free: 6, heldBy: { [JOB]: 3 } });
     // Once all ten have gone the job holds nothing here, and is no longer listed.
-    expect(at(balances({ ...facts, movements: [count(10), fact(PANEL, NORTH, JOB, -10)] }), PANEL, NORTH)).toEqual({ onShelf: 6, held: 0, free: 6, heldBy: {} });
+    expect(at(balances({ ...facts, movements: [count(10), cameIn(6), fact(PANEL, NORTH, JOB, -10)] }), PANEL, NORTH)).toEqual({ onShelf: 6, held: 0, free: 6, heldBy: {} });
   });
 
   it('frees what a done or cancelled job still had, which stays on the shelf', () => {
-    const facts = { movements: [count(10), fact(PANEL, NORTH, JOB, -7)], taken: [fact(PANEL, NORTH, JOB, 4)], arrivals: [fact(PANEL, NORTH, JOB, 6)] };
+    const facts = { movements: [count(10), cameIn(6), fact(PANEL, NORTH, JOB, -7)], claims: [fact(PANEL, NORTH, JOB, 4), fact(PANEL, NORTH, JOB, 6)] };
     expect(at(balances({ ...facts, openJobs: new Set([JOB]) }), PANEL, NORTH)).toEqual({ onShelf: 9, held: 3, free: 6, heldBy: { [JOB]: 3 } });
     // The same record once the job is no longer open: the three it had left are anyone's.
     expect(at(balances({ ...facts, openJobs: new Set() }), PANEL, NORTH)).toEqual({ onShelf: 9, held: 0, free: 9, heldBy: {} });
@@ -112,12 +124,12 @@ describe('stock per warehouse', () => {
 
   it('takes a count lower than the record off the shelf and out of what is free', () => {
     // Two panels were found missing at the stocktake: what the job holds is still held.
-    const all = balances({ movements: [count(10), count(-2)], taken: [fact(PANEL, NORTH, JOB, 4)], openJobs: new Set([JOB]) });
+    const all = balances({ movements: [count(10), count(-2)], claims: [fact(PANEL, NORTH, JOB, 4)], openJobs: new Set([JOB]) });
     expect(at(all, PANEL, NORTH)).toEqual({ onShelf: 8, held: 4, free: 4, heldBy: { [JOB]: 4 } });
   });
 
   it('comes to the same whether movements come one by one or summed per item, warehouse and job', () => {
-    const rest = { taken: [fact(PANEL, NORTH, JOB, 6)], openJobs: new Set([JOB]) };
+    const rest = { claims: [fact(PANEL, NORTH, JOB, 6)], openJobs: new Set([JOB]) };
     const oneByOne = balances({ ...rest, movements: [count(10), count(-2), fact(PANEL, NORTH, JOB, -3), fact(PANEL, NORTH, JOB, -1)] });
     const summed = balances({ ...rest, movements: [count(8), fact(PANEL, NORTH, JOB, -4)] });
     expect(at(oneByOne, PANEL, NORTH)).toEqual({ onShelf: 4, held: 2, free: 2, heldBy: { [JOB]: 2 } });
@@ -126,9 +138,8 @@ describe('stock per warehouse', () => {
 
   it('keeps warehouses, and items, apart', () => {
     const all = balances({
-      movements: [count(10, PANEL, NORTH), count(3, PANEL, SOUTH), count(2, BATTERY, NORTH)],
-      taken: [fact(PANEL, SOUTH, JOB, 2)],
-      arrivals: [fact(PANEL, NORTH, JOB, 5)],
+      movements: [count(10, PANEL, NORTH), count(3, PANEL, SOUTH), count(2, BATTERY, NORTH), cameIn(5)],
+      claims: [fact(PANEL, SOUTH, JOB, 2), fact(PANEL, NORTH, JOB, 5)],
       openJobs: new Set([JOB]),
     });
     expect(at(all, PANEL, NORTH)).toEqual({ onShelf: 15, held: 5, free: 10, heldBy: { [JOB]: 5 } });
@@ -139,9 +150,8 @@ describe('stock per warehouse', () => {
 
   it('counts what each job holds at one warehouse', () => {
     const facts = {
-      movements: [count(20), fact(PANEL, NORTH, JOB, -2)],
-      taken: [fact(PANEL, NORTH, JOB, 6), fact(PANEL, NORTH, OTHER_JOB, 4)],
-      arrivals: [fact(PANEL, NORTH, OTHER_JOB, 3)],
+      movements: [count(20), cameIn(3), fact(PANEL, NORTH, JOB, -2)],
+      claims: [fact(PANEL, NORTH, JOB, 6), fact(PANEL, NORTH, OTHER_JOB, 4), fact(PANEL, NORTH, OTHER_JOB, 3)],
     };
     expect(at(balances({ ...facts, openJobs: new Set([JOB, OTHER_JOB]) }), PANEL, NORTH)).toEqual({ onShelf: 21, held: 11, free: 10, heldBy: { [JOB]: 4, [OTHER_JOB]: 7 } });
     // The other job is cancelled: what it held is free, what the first job holds is not.
@@ -153,7 +163,7 @@ describe('stock per warehouse', () => {
       // Counted in, then counted out again.
       movements: [count(3, PANEL, SOUTH), count(-3, PANEL, SOUTH)],
       // A job that is no longer open was to take a battery; an open one takes two inverters that are not there.
-      taken: [fact(BATTERY, NORTH, OTHER_JOB, 1), fact(INVERTER, SOUTH, JOB, 2)],
+      claims: [fact(BATTERY, NORTH, OTHER_JOB, 1), fact(INVERTER, SOUTH, JOB, 2)],
       openJobs: new Set([JOB]),
     });
     expect(new Set(all.keys())).toEqual(new Set([stockKey(PANEL, SOUTH), stockKey(BATTERY, NORTH), stockKey(INVERTER, SOUTH)]));
@@ -165,6 +175,14 @@ describe('stock per warehouse', () => {
 
   it('has no entries when nothing is on record', () => {
     expect(balances({}).size).toBe(0);
+  });
+
+  it('says of a row what it was, and of one that takes a step back that it did not happen', () => {
+    expect(stockRowLabel({ reason: 'RECEIVED', takesBack: false })).toBe('Came in');
+    expect(stockRowLabel({ reason: 'RECEIVED', takesBack: true })).toBe('Not arrived after all');
+    expect(stockRowLabel({ reason: 'LOST', takesBack: true })).toBe('Not damaged or lost after all');
+    // The other half of goods passed on is no step that was taken back.
+    expect(stockRowLabel({ reason: 'PASSED', takesBack: false })).toBe('Passed between jobs');
   });
 });
 
@@ -1433,13 +1451,15 @@ describe('the size a name states', () => {
 });
 
 describe('free stock kept for the lines that wait', () => {
-  const line = (lineId: string, over: Partial<WaitingLine> = {}): WaitingLine => ({ lineId, orderId: `job-${lineId}`, equipmentId: 'panel', missing: 10, warehouseId: null, state: 'NSW', ...over });
-  const shelf = (warehouseId: string, free: number, over: Partial<FreeUnits> = {}): FreeUnits => ({ equipmentId: 'panel', warehouseId, states: [], free, ...over });
-  const kept = (waiting: WaitingLine[], free: FreeUnits[]) => keepFreeStock(waiting, free).map((k) => [k.lineId, k.quantity, k.warehouseId]);
+  const line = (lineId: string, over: Partial<WaitingLine> = {}): WaitingLine => ({ lineId, orderId: `job-${lineId}`, equipmentId: 'panel', missing: 10, kept: [], state: 'NSW', ...over });
+  const shelf = (id: string, free: number, over: Partial<StockSource> = {}): StockSource => ({ kind: 'SHELF', id, equipmentId: 'panel', states: [], free, expectedOn: null, ...over });
+  const ordered = (id: string, free: number, expectedOn: string | null, over: Partial<StockSource> = {}): StockSource => ({ kind: 'ORDER', id, equipmentId: 'panel', states: [], free, expectedOn: expectedOn ? day(expectedOn) : null, ...over });
+  const on = (id: string, quantity: number, kind: KeptUnits['kind'] = 'SHELF'): KeptUnits => ({ kind, id, quantity });
+  const kept = (waiting: WaitingLine[], sources: StockSource[]) => keepFreeStock(waiting, sources).map((k) => [k.lineId, k.quantity, k.id]);
 
   it('goes to the lines in the order they are given, as far as it reaches', () => {
     expect(kept([line('a'), line('b'), line('c')], [shelf('main', 15)])).toEqual([['a', 10, 'main'], ['b', 5, 'main']]);
-    expect(keepFreeStock([line('a')], [shelf('main', 3)])).toEqual([{ lineId: 'a', orderId: 'job-a', equipmentId: 'panel', warehouseId: 'main', quantity: 3 }]);
+    expect(keepFreeStock([line('a')], [shelf('main', 3)])).toEqual([{ lineId: 'a', orderId: 'job-a', equipmentId: 'panel', kind: 'SHELF', id: 'main', quantity: 3 }]);
     // Nothing wanted, nothing free, or free of something else.
     expect(kept([line('a', { missing: 0 })], [shelf('main', 5)])).toEqual([]);
     expect(kept([line('a')], [])).toEqual([]);
@@ -1451,7 +1471,7 @@ describe('free stock kept for the lines that wait', () => {
     expect(free[0]!.free).toBe(15);
   });
 
-  it('takes a line from one warehouse: one that covers it, the state’s own first, then the fuller', () => {
+  it('comes from one warehouse where one covers the line: the state’s own first, then the fuller', () => {
     // One covers the line, the other does not.
     expect(kept([line('a')], [shelf('main', 6), shelf('north', 12)])).toEqual([['a', 10, 'north']]);
     // Both cover it: the warehouse of the job's state before one for jobs anywhere.
@@ -1459,10 +1479,20 @@ describe('free stock kept for the lines that wait', () => {
     // Both cover it and are alike: the fuller one, and of two equals the one given first.
     expect(kept([line('a')], [shelf('main', 12), shelf('north', 30)])).toEqual([['a', 10, 'north']]);
     expect(kept([line('a')], [shelf('main', 12), shelf('north', 12)])).toEqual([['a', 10, 'main']]);
-    // Neither covers it: the fuller shelf gives what it has, the rest stays to order. The state's own has no say here.
-    expect(kept([line('a')], [shelf('sydney', 4, { states: ['NSW'] }), shelf('main', 7)])).toEqual([['a', 7, 'main']]);
+  });
+
+  it('comes from several where none covers the line by itself', () => {
+    // The fuller shelf gives what it has, the rest comes from the next. The state's own has no say here.
+    expect(kept([line('a')], [shelf('sydney', 4, { states: ['NSW'] }), shelf('main', 7)])).toEqual([['a', 7, 'main'], ['a', 3, 'sydney']]);
+    expect(kept([line('a')], [shelf('sydney', 4), shelf('main', 5)])).toEqual([['a', 5, 'main'], ['a', 4, 'sydney']]);
     // What an earlier line took is gone for the next.
-    expect(kept([line('a'), line('b')], [shelf('main', 12), shelf('north', 9)])).toEqual([['a', 10, 'main'], ['b', 9, 'north']]);
+    expect(kept([line('a'), line('b')], [shelf('main', 12), shelf('north', 9)])).toEqual([['a', 10, 'main'], ['b', 9, 'north'], ['b', 1, 'main']]);
+  });
+
+  it('is counted for each item by itself, also where they stand on the same shelf', () => {
+    const inverter = { equipmentId: 'inverter' };
+    expect(kept([line('a', { missing: 8 }), line('b', { missing: 1, ...inverter })], [shelf('main', 10), shelf('main', 1, inverter)])).toEqual([['a', 8, 'main'], ['b', 1, 'main']]);
+    expect(kept([line('a', { missing: 1, ...inverter }), line('b')], [shelf('main', 10), shelf('main', 1, inverter)])).toEqual([['a', 1, 'main'], ['b', 10, 'main']]);
   });
 
   it('leaves a warehouse that serves another state alone', () => {
@@ -1489,10 +1519,78 @@ describe('free stock kept for the lines that wait', () => {
     expect(warehouseFor([], 'SA')).toBeNull();
   });
 
-  it('keeps to the warehouse a line takes from already, whichever state that serves', () => {
-    expect(kept([line('a', { warehouseId: 'north', missing: 4 })], [shelf('main', 50), shelf('north', 3)])).toEqual([['a', 3, 'north']]);
-    expect(kept([line('a', { warehouseId: 'north', missing: 4 })], [shelf('main', 50)])).toEqual([]);
-    expect(kept([line('a', { warehouseId: 'perth', missing: 4 })], [shelf('perth', 9, { states: ['WA'] })])).toEqual([['a', 4, 'perth']]);
+  it('comes from the warehouse a line takes from already before another one that is as good', () => {
+    const from = (id: string) => line('a', { kept: [on(id, 6)], missing: 4 });
+    expect(kept([from('north')], [shelf('main', 50), shelf('north', 5)])).toEqual([['a', 4, 'north']]);
+    // It does not cover the line: one that does comes first, so that the goods lie in no more places than they have to.
+    expect(kept([from('north')], [shelf('main', 50), shelf('north', 3)])).toEqual([['a', 4, 'main']]);
+    // What a person took from a warehouse for another state is what they said: more of it is not the CRM's to take.
+    expect(kept([from('perth')], [shelf('perth', 9, { states: ['WA'] })])).toEqual([]);
+  });
+
+  it('comes from what is on its way to a warehouse once the shelves have no more, the day it is expected first', () => {
+    expect(kept([line('a')], [ordered('later', 20, '2027-01-12'), ordered('soon', 3, '2027-01-06'), shelf('main', 4)])).toEqual([['a', 4, 'main'], ['a', 3, 'soon'], ['a', 3, 'later']]);
+    // No day at all comes last.
+    expect(kept([line('a')], [ordered('some day', 20, null), ordered('later', 8, '2027-01-12')])).toEqual([['a', 8, 'later'], ['a', 2, 'some day']]);
+    // What goes to a warehouse that serves another state is for the jobs there.
+    expect(kept([line('a')], [ordered('west', 20, '2027-01-06', { states: ['WA'] })])).toEqual([]);
+    // The job accepted first has what comes first.
+    expect(kept([line('a', { missing: 3 }), line('b', { missing: 3 })], [ordered('later', 20, '2027-01-12'), ordered('soon', 3, '2027-01-06')])).toEqual([['a', 3, 'soon'], ['b', 3, 'later']]);
+  });
+
+  it('lets a line have what comes onto a shelf instead of what is still on its way, and the next one has that', () => {
+    const waits = (id: string, ...has: KeptUnits[]) => line(id, { missing: 0, kept: has });
+    expect(kept([waits('a', on('soon', 4, 'ORDER'), on('later', 6, 'ORDER'))], [shelf('main', 7), ordered('soon', 0, '2027-01-06'), ordered('later', 0, '2027-01-12')])).toEqual([['a', 7, 'main'], ['a', -6, 'later'], ['a', -1, 'soon']]);
+    // What it lets go of is for the one that misses some: here the job accepted before it.
+    expect(kept([line('first', { missing: 5, state: 'WA' }), waits('a', on('soon', 5, 'ORDER'))], [shelf('main', 5, { states: ['NSW'] }), ordered('soon', 0, '2027-01-06')])).toEqual([['a', 5, 'main'], ['a', -5, 'soon'], ['first', 5, 'soon']]);
+    // Nothing on a shelf: it goes on waiting for the same goods, also where others come sooner.
+    expect(kept([waits('a', on('later', 5, 'ORDER'))], [ordered('soon', 9, '2027-01-06'), ordered('later', 0, '2027-01-12')])).toEqual([]);
+  });
+
+  it('never gives more than is there or more than is wanted, and leaves nothing free that a line could have', () => {
+    // Numbers that are made up the same way each time.
+    let seed = 7;
+    const upTo = (n: number) => {
+      seed = (seed * 48_271) % 2_147_483_647;
+      return seed % n;
+    };
+    const states = [[], ['NSW'], ['WA'], ['NSW', 'WA']];
+    const items = ['panel', 'inverter'];
+    for (let round = 0; round < 400; round++) {
+      // A shelf with both items on it, or an order for one of them.
+      const sources = Array.from({ length: 1 + upTo(5) }, (_, i) => {
+        const serves = { states: states[upTo(4)]! };
+        return upTo(2) === 0 ? items.map((equipmentId) => shelf(`s${i}`, upTo(12), { ...serves, equipmentId })) : [ordered(`o${i}`, upTo(12), upTo(3) === 0 ? null : `2027-01-${10 + upTo(9)}`, { ...serves, equipmentId: items[upTo(2)]! })];
+      }).flat();
+      const lines = Array.from({ length: 1 + upTo(5) }, (_, i) => {
+        const equipmentId = items[upTo(2)]!;
+        const has = sources.filter((s) => s.equipmentId === equipmentId && upTo(3) === 0).map((s) => on(s.id, 1 + upTo(6), s.kind));
+        return line(`l${i}`, { equipmentId, missing: upTo(9), state: upTo(2) === 0 ? 'NSW' : 'WA', kept: has });
+      });
+      const changes = keepFreeStock(lines, sources);
+      const given = (source: StockSource) => changes.filter((c) => c.id === source.id && c.equipmentId === source.equipmentId).reduce((sum, c) => sum + c.quantity, 0);
+      for (const s of sources) expect(s.free - given(s)).toBeGreaterThanOrEqual(0);
+      for (const l of lines) {
+        const mine = changes.filter((c) => c.lineId === l.lineId);
+        // It has as much as before or more, and no more than it wanted.
+        const more = mine.reduce((sum, c) => sum + c.quantity, 0);
+        expect(more).toBeGreaterThanOrEqual(0);
+        expect(more).toBeLessThanOrEqual(l.missing);
+        for (const k of l.kept) expect(k.quantity + (mine.find((c) => c.id === k.id)?.quantity ?? 0)).toBeGreaterThanOrEqual(0);
+        // Nothing on a shelf that serves it stays free while it misses some or waits for some.
+        const has = l.kept.map((k) => ({ ...k, quantity: k.quantity + (mine.find((c) => c.id === k.id)?.quantity ?? 0) })).concat(mine.filter((c) => !l.kept.some((k) => k.id === c.id)));
+        const left = (kind: 'SHELF' | 'ORDER') => sources.filter((s) => s.kind === kind && s.equipmentId === l.equipmentId && servesState(s.states, l.state)).reduce((sum, s) => sum + s.free - given(s), 0);
+        if (l.missing - more > 0) expect(left('SHELF') + left('ORDER')).toBe(0);
+        else if (onTheWay(has) > 0) expect(left('SHELF')).toBe(0);
+      }
+      // Gone through again, nothing moves any more.
+      const after = lines.map((l) => {
+        const mine = changes.filter((c) => c.lineId === l.lineId);
+        const all = new Map([...l.kept, ...mine].map((k) => [sourceKey(k), { kind: k.kind, id: k.id, quantity: (l.kept.find((x) => x.id === k.id)?.quantity ?? 0) + (mine.find((x) => x.id === k.id)?.quantity ?? 0) }]));
+        return { ...l, missing: l.missing - mine.reduce((sum, c) => sum + c.quantity, 0), kept: [...all.values()].filter((k) => k.quantity > 0) };
+      });
+      expect(keepFreeStock(after, sources.map((s) => ({ ...s, free: s.free - given(s) })))).toEqual([]);
+    }
   });
 
   it('is given back by the lines in the order they are given, up to what is short', () => {
@@ -1505,14 +1603,112 @@ describe('free stock kept for the lines that wait', () => {
   });
 
   it('never stays above what the line needs once its numbers change', () => {
-    expect(keptWithin({ quantity: 10, fromStock: 10, otherSupply: 0 }, 0)).toBe(10);
+    expect(keptWithin({ quantity: 10, kept: 10, otherSupply: 0 }, 0)).toBe(10);
     // Fewer are needed, or more come another way: the line lets go of the rest.
-    expect(keptWithin({ quantity: 6, fromStock: 10, otherSupply: 0 }, 0)).toBe(6);
-    expect(keptWithin({ quantity: 6, fromStock: 10, otherSupply: 4 }, 0)).toBe(2);
-    expect(keptWithin({ quantity: 2, fromStock: 5, otherSupply: 4 }, 0)).toBe(0);
+    expect(keptWithin({ quantity: 6, kept: 10, otherSupply: 0 }, 0)).toBe(6);
+    expect(keptWithin({ quantity: 6, kept: 10, otherSupply: 4 }, 0)).toBe(2);
+    expect(keptWithin({ quantity: 2, kept: 5, otherSupply: 4 }, 0)).toBe(0);
     // Units written off for the job are replaced from stock on top of what it needs.
-    expect(keptWithin({ quantity: 6, fromStock: 10, otherSupply: 0 }, 2)).toBe(8);
+    expect(keptWithin({ quantity: 6, kept: 10, otherSupply: 0 }, 2)).toBe(8);
     // It never takes more than it took.
-    expect(keptWithin({ quantity: 20, fromStock: 10, otherSupply: 0 }, 0)).toBe(10);
+    expect(keptWithin({ quantity: 20, kept: 10, otherSupply: 0 }, 0)).toBe(10);
+  });
+
+  it('lets go of what is on its way first, the day it is expected last before the rest, then of the shelf with the fewest', () => {
+    const has = [
+      { ...on('main', 6), expectedOn: null },
+      { ...on('north', 2), expectedOn: null },
+      { ...on('soon', 3, 'ORDER'), expectedOn: day('2027-01-06') },
+      { ...on('later', 4, 'TRANSFER'), expectedOn: day('2027-01-12') },
+    ];
+    const left = (upTo: number, gone?: (k: KeptUnits) => number) => trimKept(has, upTo, gone).map((k) => [k.id, k.quantity]);
+    expect(left(15)).toEqual([['main', 6], ['north', 2], ['soon', 3], ['later', 4]]);
+    expect(left(12)).toEqual([['main', 6], ['north', 2], ['soon', 3], ['later', 1]]);
+    expect(left(9)).toEqual([['main', 6], ['north', 2], ['soon', 1]]);
+    expect(left(7)).toEqual([['main', 6], ['north', 1]]);
+    expect(left(0)).toEqual([]);
+    // What has left the shelf cannot be let go of.
+    expect(left(0, (k) => (k.id === 'main' ? 5 : 0))).toEqual([['main', 5]]);
+  });
+
+  it('is named by where it is', () => {
+    expect(sourceOf(sourceKey({ kind: 'TRANSFER', id: 'trf_1' }))).toEqual({ kind: 'TRANSFER', id: 'trf_1' });
+    expect([sourceOf(''), sourceOf('SHELF:'), sourceOf('ELSEWHERE:1'), sourceOf('SHELF')]).toEqual([null, null, null, null]);
+    expect([onShelves([on('main', 6), on('soon', 3, 'ORDER')]), onTheWay([on('main', 6), on('soon', 3, 'ORDER')])]).toEqual([6, 3]);
+  });
+});
+
+describe('goods passed from one job to another', () => {
+  const most = (over: Partial<Parameters<typeof mostToPass>[0]>) => mostToPass({ there: 10, tooMany: 0, missing: 0, coming: 0, ...over });
+
+  it('are as many as the other job misses, and as many again as it waits for, in exchange', () => {
+    expect(most({ missing: 4 })).toBe(4);
+    expect(most({ missing: 4, coming: 3 })).toBe(7);
+    expect(most({ coming: 8 })).toBe(8);
+    // Never more than are there, and none where the other job has all it needs.
+    expect(most({ missing: 20 })).toBe(10);
+    expect(most({})).toBe(0);
+  });
+
+  it('are no exchange where the job that passes them on has more than it needs', () => {
+    expect(most({ tooMany: 5, missing: 2, coming: 8 })).toBe(2);
+    expect(most({ tooMany: 5, coming: 8 })).toBe(0);
+    // What it has too many goes first; for the rest it wants what the other waits for.
+    expect(most({ tooMany: 2, missing: 2, coming: 8 })).toBe(10);
+  });
+});
+
+describe('what is to be done about an item jobs miss', () => {
+  const need = (orderNo: string, missing: number) => ({ orderNo, missing });
+
+  it('is brought over from where it stands free, for the job that comes first, and ordered for the rest', () => {
+    expect(stockSteps([need('WA-0050', 1)], 2)).toEqual([{ kind: 'BRING', units: 1, jobs: ['WA-0050'] }]);
+    expect(stockSteps([need('SA-0049', 1)], 0)).toEqual([{ kind: 'ORDER', units: 1, jobs: ['SA-0049'] }]);
+    expect(stockSteps([need('WA-0050', 3), need('SA-0049', 4)], 5)).toEqual([{ kind: 'BRING', units: 5, jobs: ['WA-0050', 'SA-0049'] }, { kind: 'ORDER', units: 2, jobs: ['SA-0049'] }]);
+    expect(stockSteps([], 5)).toEqual([]);
+    expect(stockSteps([need('WA-0050', 0)], 5)).toEqual([]);
+  });
+});
+
+describe('the day everything a job needs can be here', () => {
+  const today = day('2027-01-04'); // a Monday
+  const item = (missing: number, awaited: number, ...coming: [units: number, expectedOn: string | null][]) => ({ missing, awaited, coming: coming.map(([units, on]) => ({ units, expectedOn: on === null ? null : day(on) })) });
+  const nothing = { by: null, undated: false, late: false, weekOf: null };
+
+  it('is not asked where nothing is open', () => {
+    expect(goodsOutlook([], today)).toEqual({ open: 0, missing: 0, ...nothing });
+    expect(goodsOutlook([item(0, 0), item(0, 0)], today)).toEqual({ open: 0, missing: 0, ...nothing });
+  });
+
+  it('is not known where something is missing and nothing is on its way', () => {
+    expect(goodsOutlook([item(1, 0), item(0, 0)], today)).toEqual({ open: 1, missing: 1, ...nothing });
+  });
+
+  it('is the last day of what it waits for, and the customer is told the week after', () => {
+    // 8 January 2027 is a Friday: the week after begins on the 11th.
+    expect(goodsOutlook([item(0, 8, [8, '2027-01-08']), item(0, 1, [1, '2027-01-06'])], today)).toEqual({ open: 2, missing: 0, by: day('2027-01-08'), undated: false, late: false, weekOf: day('2027-01-11') });
+    // Also where the goods come on a Monday or a Sunday: never the week they come in themselves.
+    expect(goodsOutlook([item(0, 8, [8, '2027-01-11'])], today).weekOf).toEqual(day('2027-01-18'));
+    expect(goodsOutlook([item(0, 8, [8, '2027-01-10'])], today).weekOf).toEqual(day('2027-01-11'));
+  });
+
+  it('is the earliest there can be while something is missing besides', () => {
+    expect(goodsOutlook([item(1, 0), item(2, 8, [8, '2027-01-08'])], today)).toEqual({ open: 2, missing: 2, by: day('2027-01-08'), undated: false, late: false, weekOf: day('2027-01-11') });
+  });
+
+  it('cannot be told while some of it has no day, or is late', () => {
+    expect(goodsOutlook([item(0, 8, [8, '2027-01-08']), item(0, 1, [1, null])], today)).toEqual({ open: 2, missing: 0, by: day('2027-01-08'), undated: true, late: false, weekOf: null });
+    expect(goodsOutlook([item(0, 8, [8, '2027-01-08']), item(0, 1, [1, '2027-01-03'])], today)).toEqual({ open: 2, missing: 0, by: day('2027-01-08'), undated: false, late: true, weekOf: null });
+    // Expected today is not late.
+    expect(goodsOutlook([item(0, 1, [1, '2027-01-04'])], today)).toMatchObject({ late: false, weekOf: day('2027-01-11') });
+  });
+
+  it('does not wait for units beyond what the job needs: what comes first is taken first', () => {
+    expect(goodsOutlook([item(0, 4, [10, '2027-01-20'], [4, '2027-01-08'])], today)).toMatchObject({ by: day('2027-01-08'), weekOf: day('2027-01-11') });
+    // What has a day comes before what has none.
+    expect(goodsOutlook([item(0, 4, [4, null], [4, '2027-01-08'])], today)).toMatchObject({ by: day('2027-01-08'), undated: false });
+    expect(goodsOutlook([item(0, 5, [4, null], [4, '2027-01-08'])], today)).toMatchObject({ undated: true, weekOf: null });
+    // Nothing is waited for any more: what still comes is no matter of this item.
+    expect(goodsOutlook([item(0, 0, [4, '2027-01-20'])], today)).toEqual({ open: 0, missing: 0, ...nothing });
   });
 });

@@ -2,18 +2,22 @@
 // own warehouse does not have enough gets the rest from where there is some, instead of a purchase
 // order for what stands on another shelf. From the moment a transfer is entered its goods are off
 // the shelf they leave. Once they have arrived they are at the other warehouse, held for the job
-// they were brought for or free, or they are with the customer. Operations' side only.
+// they were brought for or free, or they are with the customer. What is brought over for stock is
+// kept for the jobs that wait for it while it is still on its way, like goods on a purchase order.
+// Operations' side only.
 import type { DbOrTx, Tx } from '@bluven/db';
 import { inTx, nowOf, type Ctx, type UserActor } from '../context';
 import { getConfig } from '../config';
-import { can, formatDateOnly, fullName, stockKey, supplyDetail, todayDateOnly } from '../domain';
+import { can, formatDateOnly, fullName, stockKey, supplyDetail, todayDateOnly, type SourceRef } from '../domain';
 import { ConflictError, FieldErrors, ForbiddenError, NotFoundError, ValidationError } from '../errors';
 import { newId } from '../ids';
 import { audit } from './audit';
-import { lockItems, lockJobs, noteOnJobs, times, transferWords } from './joblist';
+import { lockItems, lockJobs, noteOnJobs, times, transferWords, type JobNote } from './joblist';
+import { keptOf, placeOfKept } from './kept';
+import { book, takeBackOf } from './ledger';
 import { lockForOperations } from './operations';
-import { giveBackKeptStock, jobsKeptFor, keepStockForJobs } from './stockkeep';
-import { isOpenJob, jobLines, jobSupplies, loadStockBalances, supplyStates } from './supply';
+import { jobsKeptFor, jobsKeptOn, keepStockForJobs, keptCameIn, keptNotIn, letGoOfComing, type KeptTurned } from './stockkeep';
+import { OPEN_JOB, isOpenJob, jobLines, jobSupplies, loadStockBalances, supplyStates } from './supply';
 
 function requireOps(ctx: Ctx): UserActor {
   if (ctx.actor.kind !== 'user' || !can(ctx.actor, 'ops.handoffs')) throw new ForbiddenError('Only operations keeps the stock.');
@@ -35,7 +39,10 @@ export interface StockTransferInput {
   note?: string;
 }
 
-const WITH_NAMES = { equipment: { select: { name: true } }, fromWarehouse: { select: { name: true, isActive: true } }, toWarehouse: { select: { name: true, isActive: true } } } as const;
+const WITH_NAMES = { equipment: { select: { name: true } }, fromWarehouse: { select: { name: true, isActive: true } }, toWarehouse: { select: { id: true, name: true, states: true, isActive: true } } } as const;
+
+/** Goods that are brought over as a place units are kept at. */
+const moving = (transferId: string): SourceRef => ({ kind: 'TRANSFER', id: transferId });
 
 /** Where goods that are brought over come in, for the timeline. */
 const placeWords = (t: { toWarehouse: { name: string } | null }): string => (t.toWarehouse ? `at ${t.toWarehouse.name}` : 'at the customer’s');
@@ -43,7 +50,8 @@ const placeWords = (t: { toWarehouse: { name: string } | null }): string => (t.t
 /**
  * Sends goods on their way from one warehouse to another, or to the customer. They have to be free
  * on the shelf they leave. For a job that is being arranged, no more than it still has to order:
- * from now on they count for it like goods on a purchase order.
+ * from now on they count for it like goods on a purchase order. What is brought over for stock can
+ * be kept for a job from now on.
  */
 export async function startTransfer(ctx: Ctx, input: StockTransferInput): Promise<{ id: string }> {
   const actor = requireOps(ctx);
@@ -59,7 +67,7 @@ export async function startTransfer(ctx: Ctx, input: StockTransferInput): Promis
   if (input.expectedOn && input.expectedOn.getTime() < today(ctx).getTime()) errors.add('expectedOn', 'This day is past.');
   if (note.length > 500) errors.add('note', 'Use at most 500 characters.');
   errors.throwIfAny();
-  return inTx(ctx.db, async (tx) => {
+  const started = await inTx(ctx.db, async (tx) => {
     const order = input.orderId ? await lockForOperations(tx, input.orderId, ['IN_PROGRESS']) : null;
     await lockItems(tx, [input.equipmentId]);
     const equipment = await tx.equipment.findUnique({ where: { id: input.equipmentId }, select: { name: true } });
@@ -82,6 +90,7 @@ export async function startTransfer(ctx: Ctx, input: StockTransferInput): Promis
     const id = newId('trf');
     const sentOn = today(ctx);
     await tx.stockTransfer.create({ data: { id, equipmentId: input.equipmentId, quantity: input.quantity, orderId: order?.id ?? null, fromWarehouseId: from.id, toWarehouseId: to?.id ?? null, sentOn, expectedOn: input.expectedOn, note, createdAt: nowOf(ctx), createdById: actor.id } });
+    await book(tx, ctx, [{ equipmentId: input.equipmentId, warehouseId: from.id, reason: 'MOVED_OUT', quantity: -input.quantity, note: to ? `To ${to.name}` : 'To the customer', transferId: id, happenedOn: sentOn }]);
     const words = transferWords({ quantity: input.quantity, equipment, fromWarehouse: from, toWarehouse: to });
     if (order) {
       const supply = (await jobSupplies(tx, [order.id])).get(order.id)!.supply;
@@ -90,6 +99,8 @@ export async function startTransfer(ctx: Ctx, input: StockTransferInput): Promis
     await audit(tx, ctx, { action: 'stock.transfer', entityType: 'StockTransfer', entityId: id, orderId: order?.id, customerId: order?.customerId, summary: `${order ? `${order.orderNo}: ` : ''}goods sent on their way: ${words}`, after: { equipment: equipment.name, quantity: input.quantity, from: from.name, to: to?.name ?? 'the customer', orderNo: order?.orderNo ?? null, expectedOn: input.expectedOn, note } });
     return { id };
   });
+  if (!input.orderId) await keepStockForJobs(ctx, [input.equipmentId]);
+  return started;
 }
 
 /** Locks the job a transfer is for, those of `also`, and its item, in the one order, and reads the transfer again. */
@@ -103,16 +114,17 @@ async function lockTransfer(tx: Tx, transferId: string, also: (t: { equipmentId:
   return { transfer, locked };
 }
 
-/** Notes what happened to goods that are brought over on the job they are for. */
-async function noteTransfer(tx: Tx, ctx: Ctx, orderId: string | null, before: Awaited<ReturnType<typeof supplyStates>>, summary: string, said: string): Promise<void> {
-  if (!orderId) return;
-  const supply = (await jobSupplies(tx, [orderId])).get(orderId)!.supply;
-  await noteOnJobs(tx, ctx, [{ orderId, summary, body: `${said}\nGoods: ${supplyDetail(supply)}` }], before);
+/** Notes what happened to goods that are brought over on the job they are for, and on those some of them are kept for. */
+async function noteTransfer(tx: Tx, ctx: Ctx, notes: readonly (Omit<JobNote, 'orderId'> & { orderId: string | null })[], before: Awaited<ReturnType<typeof supplyStates>>): Promise<void> {
+  const told = notes.flatMap((n) => (n.orderId ? [{ ...n, orderId: n.orderId }] : []));
+  const supplies = await jobSupplies(tx, told.map((n) => n.orderId));
+  await noteOnJobs(tx, ctx, told.map((n) => ({ ...n, body: `${n.body}\nGoods: ${supplyDetail(supplies.get(n.orderId)!.supply)}` })), before);
 }
 
 /**
  * The goods have arrived where they were going. At a warehouse they are held for the job they were
- * brought for; without one they are free there, and kept for the jobs that wait for them.
+ * brought for. Those for stock are on its shelf: what was kept of them for jobs is kept there, and
+ * the rest is free for the jobs that wait for them.
  */
 export async function markTransferArrived(ctx: Ctx, input: { transferId: string; arrivedOn: Date | null }): Promise<void> {
   const actor = requireOps(ctx);
@@ -120,13 +132,19 @@ export async function markTransferArrived(ctx: Ctx, input: { transferId: string;
   if (!arrivedOn) throw new ValidationError('Please correct the highlighted fields.', { arrivedOn: 'Enter the day the goods arrived.' });
   if (arrivedOn.getTime() > today(ctx).getTime()) throw new ValidationError('Please correct the highlighted fields.', { arrivedOn: 'This day is still to come.' });
   const forStock = await inTx(ctx.db, async (tx) => {
-    const { transfer: t } = await lockTransfer(tx, input.transferId);
+    const { transfer: t, locked } = await lockTransfer(tx, input.transferId, () => jobsKeptOn(tx, [moving(input.transferId)]));
     if (t.arrivedOn) throw new ConflictError('These are already marked as arrived.');
     if (arrivedOn.getTime() < t.sentOn.getTime()) throw new ValidationError('Please correct the highlighted fields.', { arrivedOn: `They left on ${formatDateOnly(t.sentOn)}. They cannot have arrived before that.` });
     if (t.toWarehouse && !t.toWarehouse.isActive) throw new ConflictError(`${t.toWarehouse.name} is no longer in use. Switch it on again first.`);
-    const before = await supplyStates(tx, t.orderId ? [t.orderId] : []);
+    const before = await supplyStates(tx, [...locked]);
     await tx.stockTransfer.update({ where: { id: t.id }, data: { arrivedOn, arrivedMarkedById: actor.id } });
-    await noteTransfer(tx, ctx, t.orderId, before, 'Goods arrived', `Brought over from ${t.fromWarehouse.name}, arrived ${placeWords(t)} on ${formatDateOnly(arrivedOn)}: ${times(t.quantity, t.equipment.name)}`);
+    let turned: KeptTurned[] = [];
+    if (t.toWarehouse) {
+      await book(tx, ctx, [{ equipmentId: t.equipmentId, warehouseId: t.toWarehouse.id, reason: 'MOVED_IN', quantity: t.quantity, note: `From ${t.fromWarehouse.name}`, transferId: t.id, happenedOn: arrivedOn }]);
+      if (!t.orderId) turned = await keptCameIn(tx, ctx, { source: moving(t.id), meantFor: t.toWarehouse.id, warehouse: t.toWarehouse }, locked);
+    }
+    const came = `Brought over from ${t.fromWarehouse.name}, arrived ${placeWords(t)} on ${formatDateOnly(arrivedOn)}`;
+    await noteTransfer(tx, ctx, [{ orderId: t.orderId, summary: 'Goods arrived', body: `${came}: ${times(t.quantity, t.equipment.name)}` }, ...turned.map((k) => ({ orderId: k.orderId, summary: 'Goods arrived', body: `${came}: ${k.goods}`, cameIn: true }))], before);
     await audit(tx, ctx, { action: 'stock.transfer_arrived', entityType: 'StockTransfer', entityId: t.id, orderId: t.orderId, summary: `${t.order ? `${t.order.orderNo}: ` : ''}goods brought over arrived: ${transferWords(t)}`, after: { arrivedOn } });
     return t.orderId ? null : t.equipmentId;
   });
@@ -135,31 +153,36 @@ export async function markTransferArrived(ctx: Ctx, input: { transferId: string;
 
 /**
  * The goods have not arrived after all: they are on their way again. What came in at a warehouse
- * goes off its shelf, so it has to be there still. What the CRM kept of it for jobs by itself
- * comes back first, and those jobs are told; what a person took for a job stays.
+ * goes off its shelf, so it has to be there still. What came in for stock and is kept for jobs by
+ * now is kept for them on its way instead, and those jobs are told.
  */
 export async function undoTransferArrival(ctx: Ctx, input: { transferId: string }): Promise<void> {
   requireOps(ctx);
-  await inTx(ctx.db, async (tx) => {
-    const { transfer: t, locked } = await lockTransfer(tx, input.transferId, async (f) => (!f.orderId && f.toWarehouseId ? jobsKeptFor(tx, [f.equipmentId], f.toWarehouseId) : []));
-    if (!t.arrivedOn) return;
+  const item = await inTx(ctx.db, async (tx) => {
+    const { transfer: t, locked } = await lockTransfer(tx, input.transferId, async (f) => (!f.orderId && f.toWarehouseId ? jobsKeptFor(tx, [f.equipmentId], f.toWarehouseId, true) : []));
+    if (!t.arrivedOn) return null;
     if (t.order && !isOpenJob(t.order)) throw new ConflictError(`${t.order.orderNo} is ${t.order.sideState === 'CANCELLED' ? 'cancelled' : 'done'}: what was brought over for it has been used, or is free stock by now.`);
-    if (t.toWarehouseId) {
-      const warehouseId = t.toWarehouseId;
-      const balance = async () => (await loadStockBalances(tx, { equipmentIds: [t.equipmentId], warehouseId })).get(stockKey(t.equipmentId, warehouseId));
-      let b = await balance();
-      if (!t.orderId && (b?.free ?? 0) < t.quantity) {
-        const back = await giveBackKeptStock(tx, ctx, { equipmentId: t.equipmentId, warehouseId, short: t.quantity - (b?.free ?? 0), why: 'Goods from another warehouse that were marked as arrived had not arrived after all.' }, locked);
-        if (back > 0) b = await balance();
+    const before = await supplyStates(tx, [...locked]);
+    let turned: KeptTurned[] = [];
+    if (t.toWarehouse) {
+      const warehouse = t.toWarehouse;
+      if (t.orderId) {
+        const held = (await loadStockBalances(tx, { equipmentIds: [t.equipmentId], warehouseId: warehouse.id })).get(stockKey(t.equipmentId, warehouse.id))?.heldBy.get(t.orderId) ?? 0;
+        if (held < t.quantity) throw new ConflictError(`Some of these have already left ${warehouse.name} for the job, so they cannot be taken off its shelf.`);
+      } else {
+        const back = await keptNotIn(tx, ctx, { source: moving(t.id), equipmentId: t.equipmentId, warehouseId: warehouse.id, quantity: t.quantity }, locked);
+        if (back.short > 0) throw new ConflictError(`Only ${t.quantity - back.short} of these are still at ${warehouse.name}: the rest has left it for jobs since.`);
+        turned = back.turned;
       }
-      const there = t.orderId ? (b?.heldBy.get(t.orderId) ?? 0) : (b?.free ?? 0);
-      if (there < t.quantity) throw new ConflictError(t.orderId ? `Some of these have already left ${t.toWarehouse!.name} for the job, so they cannot be taken off its shelf.` : `Only ${Math.max(0, there)} of these are free at ${t.toWarehouse!.name}: the rest has been taken for jobs since.`);
+      await takeBackOf(tx, ctx, { transferId: t.id, reason: 'MOVED_IN' });
     }
-    const before = await supplyStates(tx, t.orderId ? [t.orderId] : []);
     await tx.stockTransfer.update({ where: { id: t.id }, data: { arrivedOn: null, arrivedMarkedById: null } });
-    await noteTransfer(tx, ctx, t.orderId, before, 'Operations updated the job', `Not arrived after all: ${transferWords(t)}`);
+    const summary = 'Operations updated the job';
+    await noteTransfer(tx, ctx, [{ orderId: t.orderId, summary, body: `Not arrived after all: ${transferWords(t)}` }, ...turned.map((k) => ({ orderId: k.orderId, summary, body: `Not arrived after all, still ${placeOfKept({ kind: 'TRANSFER', warehouse: null, order: null, from: t.fromWarehouse.name })}: ${k.goods}` }))], before);
     await audit(tx, ctx, { action: 'stock.transfer_arrival_undone', entityType: 'StockTransfer', entityId: t.id, orderId: t.orderId, summary: `${t.order ? `${t.order.orderNo}: ` : ''}goods brought over not arrived after all: ${transferWords(t)}`, before: { arrivedOn: t.arrivedOn }, after: { arrivedOn: null } });
+    return t.orderId ? null : t.equipmentId;
   });
+  await keepStockForJobs(ctx, [item]);
 }
 
 /** Changes the day goods that are on their way are expected on. */
@@ -177,18 +200,20 @@ export async function setTransferDay(ctx: Ctx, input: { transferId: string; expe
 
 /**
  * The goods never left, or came back: the entry is taken out, and they are on the shelf they were
- * taken from again, free. The job they were for waits for them again, and what is free is kept for
- * the jobs that wait.
+ * taken from again, free. The job they were for, and those some of them were kept for, wait for
+ * them again, and what is free is kept for the jobs that wait.
  */
 export async function cancelTransfer(ctx: Ctx, input: { transferId: string }): Promise<void> {
   requireOps(ctx);
   const item = await inTx(ctx.db, async (tx) => {
-    const { transfer: t } = await lockTransfer(tx, input.transferId);
+    const { transfer: t, locked } = await lockTransfer(tx, input.transferId, () => jobsKeptOn(tx, [moving(input.transferId)]));
     if (t.arrivedOn) throw new ConflictError('These have arrived. Mark them as not arrived first.');
     if (!t.fromWarehouse.isActive) throw new ConflictError(`${t.fromWarehouse.name} is no longer in use. Switch it on again first.`);
     const before = await supplyStates(tx, t.orderId ? [t.orderId] : []);
+    await letGoOfComing(tx, ctx, { source: moving(t.id), place: placeOfKept({ kind: 'TRANSFER', warehouse: null, order: null, from: t.fromWarehouse.name }), upTo: 0, why: `Goods from ${t.fromWarehouse.name} are not brought over after all.` }, locked);
+    await takeBackOf(tx, ctx, { transferId: t.id, reason: 'MOVED_OUT' });
     await tx.stockTransfer.delete({ where: { id: t.id } });
-    await noteTransfer(tx, ctx, t.orderId, before, 'Operations updated the job', `Not brought over after all, back at ${t.fromWarehouse.name}: ${times(t.quantity, t.equipment.name)}`);
+    await noteTransfer(tx, ctx, [{ orderId: t.orderId, summary: 'Operations updated the job', body: `Not brought over after all, back at ${t.fromWarehouse.name}: ${times(t.quantity, t.equipment.name)}` }], before);
     await audit(tx, ctx, { action: 'stock.transfer_cancel', entityType: 'StockTransfer', entityId: t.id, orderId: t.orderId, summary: `${t.order ? `${t.order.orderNo}: ` : ''}goods not brought over after all: ${transferWords(t)}`, before: { equipment: t.equipment.name, quantity: t.quantity, from: t.fromWarehouse.name, to: t.toWarehouse?.name ?? 'the customer', expectedOn: t.expectedOn } });
     return t.equipmentId;
   });
@@ -208,6 +233,8 @@ export interface TransferRow {
   to: { id: string; name: string } | null;
   /** The job they are brought over for. Null: for stock. */
   job: { orderId: string; orderNo: string; customerName: string } | null;
+  /** For stock and on their way: the jobs some of them are kept for. */
+  kept: { orderId: string; orderNo: string; customerName: string; quantity: number }[];
   sentOn: Date;
   expectedOn: Date | null;
   arrivedOn: Date | null;
@@ -225,6 +252,7 @@ export async function transferRows(ctx: Ctx, filter: { warehouseId?: string; ope
   const open = await ctx.db.stockTransfer.findMany({ where: { ...where, arrivedOn: null }, include, orderBy: [{ expectedOn: { sort: 'asc', nulls: 'last' } }, { createdAt: 'asc' }, { id: 'asc' }], take: 200 });
   const done = filter.openOnly ? [] : await ctx.db.stockTransfer.findMany({ where: { ...where, arrivedOn: { not: null } }, include, orderBy: [{ arrivedOn: 'desc' }, { id: 'desc' }], take: 30 });
   const day = today(ctx).getTime();
+  const kept = await keptOf(ctx.db, open.filter((t) => !t.order).map((t) => moving(t.id)), OPEN_JOB);
   return [...open, ...done].map((t) => ({
     id: t.id,
     equipment: t.equipment.name,
@@ -232,6 +260,7 @@ export async function transferRows(ctx: Ctx, filter: { warehouseId?: string; ope
     from: t.fromWarehouse,
     to: t.toWarehouse,
     job: t.order ? { orderId: t.order.id, orderNo: t.order.orderNo, customerName: fullName(t.order.customer) } : null,
+    kept: kept.filter((k) => k.id === t.id).map((k) => ({ orderId: k.orderId, orderNo: k.orderNo, customerName: fullName(k.customer), quantity: k.quantity })),
     sentOn: t.sentOn,
     expectedOn: t.expectedOn,
     arrivedOn: t.arrivedOn,

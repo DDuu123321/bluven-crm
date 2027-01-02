@@ -420,7 +420,8 @@ describe('job done', () => {
     // As it was before the click.
     expect(await stockAt(panel)).toEqual({ onShelf: 17, held: 17, free: 0 });
     expect(await line(orderId)).toMatchObject({ fromStock: 12, at: store, missing: 0 });
-    expect(await db.stockMovement.count({ where: { orderId, reason: 'USED' } })).toBe(0);
+    // What it had used is in the ledger twice: off the shelf, and back on it.
+    expect((await db.stockMovement.findMany({ where: { orderId, reason: 'USED' }, orderBy: { id: 'asc' } })).map((m) => [m.quantity, m.reversesId !== null])).toEqual([[-17, false], [17, true]]);
     expect(await db.purchaseOrderLine.findUniqueOrThrow({ where: { id: coming.lineId } })).toMatchObject({ orderId, stockSince: null });
     expect(await db.purchaseOrderLine.findUniqueOrThrow({ where: { id: cameIn.lineId } })).toMatchObject({ orderId, stockSince: null });
     const [stock] = await said(orderId, 'Stock after the job was opened again');

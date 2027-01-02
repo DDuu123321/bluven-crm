@@ -113,7 +113,7 @@ describe('clearing the data', () => {
     expect(ofMakers).toHaveLength(before.EquipmentFile!);
 
     const held = await clearData(admin, { word: 'clear', lists: false });
-    expect(held).toMatchObject({ customers: 26, orders: 26, fromWebsite: 26, emails: 1, invoices: 1, inXero: 1, purchaseOrders: before.PurchaseOrder, stockEntries: before.StockMovement! + before.StockTransfer!, requests: before.ServiceRequest, lists: { suppliers: 2, equipment: 6, warehouses: 3, installers: 2 } });
+    expect(held).toMatchObject({ customers: 26, orders: 26, fromWebsite: 26, emails: 1, invoices: 1, inXero: 1, purchaseOrders: before.PurchaseOrder, stockEntries: before.StockMovement, requests: before.ServiceRequest, lists: { suppliers: 2, equipment: 6, warehouses: 3, installers: 2 } });
     expect(held.files).toBe(before.Document! + 1);
     const after = await rows();
     expect(Object.entries(of(after, CLEARED_TABLES)).filter(([, n]) => n !== 0)).toEqual([]);

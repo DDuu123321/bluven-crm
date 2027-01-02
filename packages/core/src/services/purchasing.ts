@@ -19,13 +19,21 @@ import {
   formatDateOnly,
   fullName,
   keptWithin,
+  onShelves,
+  onTheWay,
   payByFor,
+  servesState,
+  sourceKey,
+  sourceOf,
   stockKey,
   supplyDetail,
   todayDateOnly,
+  trimKept,
   type EquipmentCategory,
+  type KeptUnits,
   type LineKind,
   type LineSource,
+  type SourceRef,
 } from '../domain';
 import { ConflictError, FieldErrors, ForbiddenError, NotFoundError, ValidationError } from '../errors';
 import { newId } from '../ids';
@@ -33,14 +41,16 @@ import { audit } from './audit';
 import { IN_USE, findEquipment, type EquipmentFound, type EquipmentQuery } from './catalogue';
 import { withJobLock } from './jobs';
 import { lockItems, lockJobs, movePurchaseLinesToStock, moveTransfersToStock, noteOnJobs, times, type JobNote } from './joblist';
+import { KEPT_SELECT, keptOf, keptOfRows, noLongerWaits, placeOfKept, setKept, type KeptAt, type KeptRow } from './kept';
+import { STANDING, book, takeBackOf } from './ledger';
 import { joinTheList } from './library';
 import { matchWaitingLines } from './matching';
 import { notifyRoles } from './notify';
 import { lockForOperations } from './operations';
 import { loadOrderState, type OrderState } from './orders';
 import { acceptedQuoteReading, quoteDifferences } from './quotelist';
-import { giveBackKeptStock, jobsKeptFor, keepStockForJobs } from './stockkeep';
-import { isOpenJob, jobSupplies, loadStockBalances, supplyStates } from './supply';
+import { jobsKeptFor, jobsKeptOn, keepStockForJobs, keptCameIn, keptNotIn, letGoOfComing, type KeptTurned } from './stockkeep';
+import { OPEN_JOB, isOpenJob, jobSupplies, loadStockBalances, supplyStates } from './supply';
 import { freeStockOf, type FreeAt } from './transfers';
 
 function requireOps(ctx: Ctx): UserActor {
@@ -320,7 +330,8 @@ export async function updateEquipment(ctx: Ctx, input: EquipmentInput & { equipm
 // The job's list: what the customer bought
 // ---------------------------------------------------------------------------
 
-type LineRow = { id: string; orderId: string; kind: string; equipmentId: string | null; text: string; source: string; quantity: number; fromStock: number; stockWarehouseId: string | null; otherSupply: number; stockByHand: boolean };
+type LineRow = { id: string; orderId: string; kind: string; equipmentId: string | null; text: string; source: string; quantity: number; otherSupply: number; stockByHand: boolean; kept: KeptRow[] };
+const WITH_KEPT = { kept: { select: KEPT_SELECT } } as const;
 
 /** What a line is to become. */
 interface LineState {
@@ -328,8 +339,8 @@ interface LineState {
   equipmentId: string | null;
   text: string;
   quantity: number;
-  fromStock: number;
-  stockWarehouseId: string | null;
+  /** What it takes of the goods that are for stock, place by place: on shelves, and on their way to one. */
+  kept: readonly KeptUnits[];
   otherSupply: number;
   /** A person decides what the line takes from stock. False: the CRM keeps free stock for it by itself (see stockkeep.ts). */
   stockByHand: boolean;
@@ -340,35 +351,89 @@ const stateOf = (row: LineRow): LineState => ({
   equipmentId: row.equipmentId,
   text: row.text,
   quantity: row.quantity,
-  fromStock: row.fromStock,
-  stockWarehouseId: row.stockWarehouseId,
+  kept: keptOfRows(row.kept),
   otherSupply: row.otherSupply,
   stockByHand: row.stockByHand,
 });
 
-const sameLine = (a: LineState, b: LineState): boolean =>
-  a.kind === b.kind && a.equipmentId === b.equipmentId && a.text === b.text && a.quantity === b.quantity && a.fromStock === b.fromStock && a.stockWarehouseId === b.stockWarehouseId && a.otherSupply === b.otherSupply && a.stockByHand === b.stockByHand;
+/** How many of a place are kept, of what is kept for a line. */
+const keptAtPlace = (kept: readonly KeptUnits[], s: SourceRef): number => kept.find((k) => sourceKey(k) === sourceKey(s))?.quantity ?? 0;
+const sameKept = (a: readonly KeptUnits[], b: readonly KeptUnits[]): boolean => a.length === b.length && a.every((k) => keptAtPlace(b, k) === k.quantity);
+const total = (kept: readonly KeptUnits[]): number => onShelves(kept) + onTheWay(kept);
 
-/**
- * What a line takes from stock once its other numbers are `next`. A line a person decides takes
- * what the person says. One the CRM keeps stock for takes what it took, cut down to what it still
- * needs: more comes to it by itself afterwards (see keepStockForJobs), and what it no longer needs
- * is free again at once.
- */
-function stockOf(byHand: boolean, was: LineState | null, next: { quantity: number; otherSupply: number }, said: { fromStock?: number; stockWarehouseId?: string | null }, writtenOff: number): { fromStock: number; stockWarehouseId: string | null } {
-  if (byHand) return { fromStock: said.fromStock ?? was?.fromStock ?? 0, stockWarehouseId: said.stockWarehouseId === undefined ? (was?.stockWarehouseId ?? null) : said.stockWarehouseId };
-  return { fromStock: keptWithin({ quantity: next.quantity, fromStock: was?.fromStock ?? 0, otherSupply: next.otherSupply }, writtenOff), stockWarehouseId: was?.stockWarehouseId ?? null };
+/** A line for the log: the places only by what they come to. */
+const logged = ({ kept, ...line }: LineState) => ({ ...line, fromStock: onShelves(kept), onTheWay: onTheWay(kept) });
+
+const sameLine = (a: LineState, b: LineState): boolean =>
+  a.kind === b.kind && a.equipmentId === b.equipmentId && a.text === b.text && a.quantity === b.quantity && sameKept(a.kept, b.kept) && a.otherSupply === b.otherSupply && a.stockByHand === b.stockByHand;
+
+/** What a person says a line takes from stock: so many of each of several places, or so many at one warehouse. */
+interface SaidOfStock {
+  kept?: readonly { source: string; quantity: number }[];
+  fromStock?: number;
+  stockWarehouseId?: string | null;
+}
+
+/** What a person says, as places. A warehouse that was not chosen has an empty id: cleanLine says so. */
+function placesSaid(said: SaidOfStock, was: readonly KeptUnits[]): readonly KeptUnits[] {
+  if (said.kept) {
+    return said.kept.flatMap(({ source, quantity }) => {
+      const place = sourceOf(source);
+      if (!place) throw new ValidationError('Please correct the highlighted fields.', { fromStock: 'Something changed on this page. Look at it again.' });
+      return quantity === 0 ? [] : [{ ...place, quantity }];
+    });
+  }
+  if (said.fromStock === undefined && said.stockWarehouseId === undefined) return was;
+  const quantity = said.fromStock ?? onShelves(was);
+  const warehouseId = said.stockWarehouseId === undefined ? (was.find((k) => k.kind === 'SHELF')?.id ?? '') : (said.stockWarehouseId ?? '');
+  return quantity === 0 ? [] : [{ kind: 'SHELF', id: warehouseId, quantity }];
+}
+
+/** How many of what a line has at a warehouse left the shelf for the job already: those it cannot let go of any more. */
+async function goneFrom(tx: Tx, orderId: string, line: LineState | null): Promise<(k: KeptUnits) => number> {
+  if (!line?.equipmentId || onShelves(line.kept) === 0) return () => 0;
+  const { equipmentId } = line;
+  await lockItems(tx, [equipmentId]);
+  const balances = await loadStockBalances(tx, { equipmentIds: [equipmentId] });
+  return (k) => (k.kind === 'SHELF' ? Math.max(0, k.quantity - Math.max(0, balances.get(stockKey(equipmentId, k.id))?.heldBy.get(orderId) ?? 0)) : 0);
 }
 
 /**
- * A line the CRM keeps stock for has no field for what comes from stock, so what is wrong with
- * that number is said at how many the job needs: it is the number the person changed.
+ * What a line has of what it had once its other numbers are `next`: no more than it still wants.
+ * What is on its way goes first. Units that have left the shelf stay where there is another way;
+ * where there is none the change is refused later, in so many words.
  */
-async function atQuantity<T>(byHand: boolean, run: () => Promise<T>): Promise<T> {
+async function cutDown(tx: Tx, orderId: string, was: LineState | null, next: { quantity: number; otherSupply: number }, writtenOff: number): Promise<readonly KeptUnits[]> {
+  const had = (was?.kept ?? []) as readonly KeptAt[];
+  const upTo = keptWithin({ quantity: next.quantity, kept: total(had), otherSupply: next.otherSupply }, writtenOff);
+  if (total(had) <= upTo) return had;
+  const left = trimKept(had, upTo, await goneFrom(tx, orderId, was));
+  return total(left) > upTo ? trimKept(had, upTo) : left;
+}
+
+/** Whether a person says anything of where the units come from. */
+const saysOfStock = (said: SaidOfStock): boolean => said.kept !== undefined || said.fromStock !== undefined || said.stockWarehouseId !== undefined;
+
+/**
+ * What a line takes from stock once its other numbers are `next`. A line a person decides takes
+ * what the person says. Where nobody says anything of it, and on a line the CRM keeps stock for, it
+ * takes what it took, cut down to what it still needs: more comes to a line of the CRM's by itself
+ * afterwards (see keepStockForJobs), and what a line no longer needs is free again at once.
+ */
+async function stockOf(tx: Tx, orderId: string, byHand: boolean, was: LineState | null, next: { quantity: number; otherSupply: number }, said: SaidOfStock, writtenOff: number): Promise<readonly KeptUnits[]> {
+  return byHand && saysOfStock(said) ? placesSaid(said, was?.kept ?? []) : cutDown(tx, orderId, was, next, writtenOff);
+}
+
+/**
+ * Where a person only says how many the job needs, there is no field for what comes from stock: what
+ * is wrong with that number is said at how many the job needs. `asked`: they said where the units
+ * come from, so it is said there.
+ */
+async function atQuantity<T>(asked: boolean, run: () => Promise<T>): Promise<T> {
   try {
     return await run();
   } catch (e) {
-    if (byHand || !(e instanceof ValidationError)) throw e;
+    if (asked || !(e instanceof ValidationError)) throw e;
     const { fromStock, stockWarehouseId, ...rest } = e.fieldErrors;
     const moved = fromStock ?? stockWarehouseId;
     if (!moved || rest.quantity) throw e;
@@ -397,25 +462,27 @@ function cleanLine(next: LineState, writtenOff: number): LineState {
   if (!next.equipmentId && !text) errors.add('text', next.kind === 'GOODS' ? 'Say what it is, or choose it from the catalogue.' : 'Say what it is.');
   else if (text.length > 200) errors.add('text', 'Use at most 200 characters.');
   wholeNumber(errors, 'quantity', next.quantity, 1, 9999, 'Enter how many, as a whole number from 1.');
-  wholeNumber(errors, 'fromStock', next.fromStock, 0, 9999, 'Enter how many come from stock, as a whole number.');
+  for (const k of next.kept) wholeNumber(errors, 'fromStock', k.quantity, 0, 9999, 'Enter how many come from stock, as a whole number.');
   wholeNumber(errors, 'otherSupply', next.otherSupply, 0, 9999, 'Enter how many come another way, as a whole number.');
-  if (next.kind !== 'GOODS' && (next.fromStock > 0 || next.otherSupply > 0)) errors.add('kind', 'Only goods come from stock or another way.');
-  if (next.kind === 'GOODS' && !next.equipmentId && next.fromStock > 0) errors.add('fromStock', 'Match it to the catalogue before taking it from stock.');
-  if (next.fromStock > 0 && !next.stockWarehouseId) errors.add('stockWarehouseId', 'Choose the warehouse they come from.');
+  const fromStock = total(next.kept);
+  if (next.kind !== 'GOODS' && (fromStock > 0 || next.otherSupply > 0)) errors.add('kind', 'Only goods come from stock or another way.');
+  if (next.kind === 'GOODS' && !next.equipmentId && fromStock > 0) errors.add('fromStock', 'Match it to the catalogue before taking it from stock.');
+  if (next.kept.some((k) => !k.id)) errors.add('stockWarehouseId', 'Choose the warehouse they come from.');
   if (!errors.has('quantity') && !errors.has('fromStock') && !errors.has('otherSupply')) {
     if (next.otherSupply > next.quantity) errors.add('otherSupply', 'No more can come another way than the job needs.');
-    else if (next.fromStock + next.otherSupply > next.quantity + writtenOff) {
+    else if (fromStock + next.otherSupply > next.quantity + writtenOff) {
       errors.add('fromStock', writtenOff > 0 ? `No more can come from stock and another way than the job needs and the ${writtenOff} written off.` : 'No more can come from stock and another way than the job needs.');
     }
   }
   errors.throwIfAny();
   // Only goods of the catalogue are in stock, so only there is there anything for a person to decide.
-  return { ...next, text, stockWarehouseId: next.fromStock > 0 ? next.stockWarehouseId : null, stockByHand: next.stockByHand && next.kind === 'GOODS' && !!next.equipmentId };
+  return { ...next, text, kept: next.kept.filter((k) => k.quantity > 0), stockByHand: next.stockByHand && next.kind === 'GOODS' && !!next.equipmentId };
 }
 
 /**
- * Whether the stock allows the change: units taken at a warehouse have to be free there, and a
- * job cannot take fewer from a warehouse than has already left it for the job. Locks the item.
+ * Whether the stock allows the change: units taken at a warehouse have to be free there, units of
+ * goods on their way must not be another job's, and a job cannot take fewer from a warehouse than
+ * has already left it for the job. Locks the item.
  */
 async function checkStockChange(tx: Tx, orderId: string, before: LineState | null, after: LineState): Promise<void> {
   const items = [before?.equipmentId ?? null, after.equipmentId];
@@ -423,38 +490,65 @@ async function checkStockChange(tx: Tx, orderId: string, before: LineState | nul
   await lockItems(tx, items);
   const balances = await loadStockBalances(tx, { equipmentIds: items.filter((id): id is string => !!id) });
   const errors = new FieldErrors();
-  const sameSpot = (a: LineState | null, b: LineState) => !!a && a.equipmentId === b.equipmentId && a.stockWarehouseId === b.stockWarehouseId;
-  if (after.equipmentId && after.fromStock > 0 && after.stockWarehouseId) {
-    const warehouse = await tx.warehouse.findUnique({ where: { id: after.stockWarehouseId }, select: { name: true, isActive: true } });
-    if (!warehouse || (!warehouse.isActive && !sameSpot(before, after))) errors.add('stockWarehouseId', 'Choose a warehouse from the list.');
-    else {
-      const free = balances.get(stockKey(after.equipmentId, after.stockWarehouseId))?.free ?? 0;
-      const already = sameSpot(before, after) ? before!.fromStock : 0;
-      // Only taking more at a spot needs free stock there: a line that keeps or lowers what it
-      // takes is let through, even where the record shows less free than nothing.
-      const more = after.fromStock - already;
-      if (more > 0 && more > free) {
-        const most = already + Math.max(0, free);
-        errors.add('fromStock', most <= 0 ? `None are free at ${warehouse.name}.` : `Only ${most} of them can be taken at ${warehouse.name}.`);
+  const sameItem = before?.equipmentId === after.equipmentId;
+  for (const k of after.equipmentId ? after.kept : []) {
+    const already = sameItem ? keptAtPlace(before!.kept, k) : 0;
+    // Only taking more at a place needs something free there: a line that keeps or lowers what it
+    // takes is let through, even where the record shows less free than nothing.
+    const more = k.quantity - already;
+    if (k.kind !== 'SHELF') {
+      if (more <= 0) continue;
+      const coming = await comingForStock(tx, k, after.equipmentId!);
+      if (more > coming.free) {
+        const most = already + Math.max(0, coming.free);
+        errors.add('fromStock', most <= 0 ? `None of those ${coming.place} are free.` : `Only ${most} of those ${coming.place} can be taken.`);
       }
+      continue;
+    }
+    const warehouse = await tx.warehouse.findUnique({ where: { id: k.id }, select: { name: true, isActive: true } });
+    if (!warehouse || (!warehouse.isActive && already === 0)) {
+      errors.add('stockWarehouseId', 'Choose a warehouse from the list.');
+      continue;
+    }
+    const free = balances.get(stockKey(after.equipmentId!, k.id))?.free ?? 0;
+    if (more > 0 && more > free) {
+      const most = already + Math.max(0, free);
+      errors.add('fromStock', most <= 0 ? `None are free at ${warehouse.name}.` : `Only ${most} of them can be taken at ${warehouse.name}.`);
     }
   }
-  if (before?.equipmentId && before.fromStock > 0 && before.stockWarehouseId) {
-    const held = balances.get(stockKey(before.equipmentId, before.stockWarehouseId))?.heldBy.get(orderId) ?? 0;
-    const keeps = sameSpot(before, after) ? after.fromStock : 0;
-    if (held - before.fromStock + keeps < 0) {
-      const gone = before.fromStock - held;
+  for (const k of before?.equipmentId ? before.kept.filter((b) => b.kind === 'SHELF') : []) {
+    const held = balances.get(stockKey(before!.equipmentId!, k.id))?.heldBy.get(orderId) ?? 0;
+    const keeps = sameItem ? keptAtPlace(after.kept, k) : 0;
+    if (held - k.quantity + keeps < 0) {
+      const gone = k.quantity - held;
       errors.add('fromStock', `${gone} of the units taken from stock for this job have already left the warehouse, so it cannot take fewer than ${gone} from there.`);
     }
   }
   errors.throwIfAny();
 }
 
+/** Goods on their way for stock that a line is to have some of: how many of them no job has yet. Refused where they are not what they were on the page. */
+async function comingForStock(tx: Tx, source: SourceRef, equipmentId: string): Promise<{ free: number; place: string }> {
+  const gone = () => new ConflictError('Those goods are no longer on their way for stock. Look at the page again.');
+  const notKept = (row: { quantity: number; kept: { quantity: number }[] }) => row.quantity - row.kept.reduce((sum, k) => sum + k.quantity, 0);
+  if (source.kind === 'ORDER') {
+    const line = await tx.purchaseOrderLine.findFirst({ where: { id: source.id, equipmentId, orderId: null, arrivedOn: null }, select: { quantity: true, kept: { select: { quantity: true } }, purchaseOrder: { select: { id: true, poNumber: true, orderedOn: true, supplier: { select: { name: true } } } } } });
+    if (!line) throw gone();
+    return { free: notKept(line), place: placeOfKept({ kind: 'ORDER', warehouse: null, order: { ...line.purchaseOrder, supplier: line.purchaseOrder.supplier.name }, from: null }) };
+  }
+  const moving = await tx.stockTransfer.findFirst({ where: { id: source.id, equipmentId, orderId: null, arrivedOn: null }, select: { quantity: true, kept: { select: { quantity: true } }, fromWarehouse: { select: { name: true } } } });
+  if (!moving) throw gone();
+  return { free: notKept(moving), place: placeOfKept({ kind: 'TRANSFER', warehouse: null, order: null, from: moving.fromWarehouse.name }) };
+}
+
 /** What the timeline says about a line. */
 function lineWords(state: LineState, name: string): string {
   if (state.kind !== 'GOODS') return `${times(state.quantity, name)} (${LINE_KIND_LABEL[state.kind].toLowerCase()})`;
   const parts: string[] = [];
-  if (state.fromStock > 0) parts.push(state.fromStock === state.quantity ? 'from stock' : `${state.fromStock} from stock`);
+  const fromStock = onShelves(state.kept);
+  const coming = onTheWay(state.kept);
+  if (fromStock > 0) parts.push(fromStock === state.quantity ? 'from stock' : `${fromStock} from stock`);
+  if (coming > 0) parts.push(coming === state.quantity ? 'on their way already' : `${coming} on their way already`);
   if (state.otherSupply > 0) parts.push(state.otherSupply === state.quantity ? 'supplied another way' : `${state.otherSupply} supplied another way`);
   return `${times(state.quantity, name)}${parts.length > 0 ? `, ${parts.join(', ')}` : ''}${state.equipmentId ? '' : ' (not in the catalogue yet)'}`;
 }
@@ -473,10 +567,13 @@ async function lockListOf(tx: Tx, orderId: string) {
 async function saveLine(tx: Tx, ctx: Ctx, actor: { id: string | null }, order: OrderState, job: { supplyTracked: boolean }, current: LineRow | null, next: LineState, source: LineSource): Promise<string> {
   const before = await supplyStates(tx, [order.id]);
   await checkStockChange(tx, order.id, current ? stateOf(current) : null, next);
-  const data = { kind: next.kind, equipmentId: next.equipmentId, text: next.text, quantity: next.quantity, fromStock: next.fromStock, stockWarehouseId: next.stockWarehouseId, otherSupply: next.otherSupply, stockByHand: next.stockByHand, updatedById: actor.id };
+  const data = { kind: next.kind, equipmentId: next.equipmentId, text: next.text, quantity: next.quantity, otherSupply: next.otherSupply, stockByHand: next.stockByHand, updatedById: actor.id };
   const id = current?.id ?? newId('jeq');
+  // What a line has is of the entry it is matched to, so it lets go of that before it becomes another.
+  if (current && current.equipmentId !== next.equipmentId) await setKept(tx, ctx, id, []);
   if (current) await tx.jobEquipment.update({ where: { id }, data });
   else await tx.jobEquipment.create({ data: { id, orderId: order.id, ...data, source, createdAt: nowOf(ctx) } });
+  await setKept(tx, ctx, id, next.kept);
   if (!job.supplyTracked) await tx.opsJob.update({ where: { orderId: order.id }, data: { supplyTracked: true, updatedById: actor.id } });
   const name = next.equipmentId ? ((await tx.equipment.findUnique({ where: { id: next.equipmentId }, select: { name: true } }))?.name ?? next.text) : next.text;
   const supply = (await jobSupplies(tx, [order.id])).get(order.id)!.supply;
@@ -488,8 +585,8 @@ async function saveLine(tx: Tx, ctx: Ctx, actor: { id: string | null }, order: O
     orderId: order.id,
     customerId: order.customerId,
     summary: `${order.orderNo}: ${current ? 'changed on the list' : 'listed'}: ${lineWords(next, name)}`,
-    before: current ? stateOf(current) : undefined,
-    after: { ...next, name },
+    before: current ? logged(stateOf(current)) : undefined,
+    after: { ...logged(next), name },
   });
   return id;
 }
@@ -505,7 +602,12 @@ export interface JobEquipmentInput {
    * CRM keeps free stock for it by itself. Left out: as the line is; a new line is the CRM's.
    */
   stockByHand?: boolean;
-  /** For a line a person decides: how many of them are taken from stock, at `stockWarehouseId`. Left out: as it is. */
+  /**
+   * For a line a person decides: how many it takes of which place, by sourceKey: of the shelves of
+   * warehouses, and of goods that are on their way for stock. Left out: as it is, or as the two below say.
+   */
+  kept?: readonly { source: string; quantity: number }[];
+  /** The same where all of them are at one warehouse: how many of them are taken from stock, at `stockWarehouseId`. Left out: as it is. */
   fromStock?: number;
   /** Where the units from stock are taken. Needed when some are. */
   stockWarehouseId?: string | null;
@@ -522,7 +624,7 @@ export async function setJobEquipment(ctx: Ctx, input: JobEquipmentInput): Promi
   if (!input.equipmentId) throw new ValidationError('Please correct the highlighted fields.', { equipmentId: 'Choose the equipment.' });
   await inTx(ctx.db, async (tx) => {
     const { order, job } = await lockListOf(tx, input.orderId);
-    const current = await tx.jobEquipment.findUnique({ where: { orderId_equipmentId: { orderId: order.id, equipmentId: input.equipmentId } } });
+    const current = await tx.jobEquipment.findUnique({ where: { orderId_equipmentId: { orderId: order.id, equipmentId: input.equipmentId } }, include: WITH_KEPT });
     const equipment = await tx.equipment.findUnique({ where: { id: input.equipmentId }, select: { name: true, isActive: true } });
     // What was switched off stays on the jobs that have it, and cannot be put on another.
     if (!equipment || (!equipment.isActive && !current)) throw new ValidationError('Please correct the highlighted fields.', { equipmentId: 'Choose the equipment from the catalogue.' });
@@ -530,9 +632,9 @@ export async function setJobEquipment(ctx: Ctx, input: JobEquipmentInput): Promi
     const byHand = input.stockByHand ?? was?.stockByHand ?? false;
     const writtenOff = await writtenOffFor(tx, order.id, input.equipmentId);
     const numbers = { quantity: input.quantity, otherSupply: input.otherSupply ?? 0 };
-    const stock = stockOf(byHand, was, numbers, input, writtenOff);
-    await atQuantity(byHand, async () => {
-      const next = cleanLine({ kind: 'GOODS', equipmentId: input.equipmentId, text: current?.text ?? '', quantity: numbers.quantity, fromStock: stock.fromStock, stockWarehouseId: stock.stockWarehouseId, otherSupply: numbers.otherSupply, stockByHand: byHand }, writtenOff);
+    const kept = await stockOf(tx, order.id, byHand, was, numbers, input, writtenOff);
+    await atQuantity(byHand && saysOfStock(input), async () => {
+      const next = cleanLine({ kind: 'GOODS', equipmentId: input.equipmentId, text: current?.text ?? '', ...numbers, kept, stockByHand: byHand }, writtenOff);
       if (was && sameLine(was, next)) return;
       await saveLine(tx, ctx, actor, order, job, current, next, 'MANUAL');
     });
@@ -552,7 +654,7 @@ export interface JobLineInput {
 export async function addJobLine(ctx: Ctx, input: JobLineInput): Promise<{ id: string }> {
   const actor = requireOps(ctx);
   // Nothing of it is in the catalogue, so nothing of it was written off at a warehouse.
-  const next = cleanLine({ kind: input.kind as LineKind, equipmentId: null, text: input.text, quantity: input.quantity, fromStock: 0, stockWarehouseId: null, otherSupply: 0, stockByHand: false }, 0);
+  const next = cleanLine({ kind: input.kind as LineKind, equipmentId: null, text: input.text, quantity: input.quantity, kept: [], otherSupply: 0, stockByHand: false }, 0);
   const added = await inTx(ctx.db, async (tx) => {
     const { order, job } = await lockListOf(tx, input.orderId);
     return { id: await saveLine(tx, ctx, actor, order, job, null, next, 'MANUAL') };
@@ -564,7 +666,8 @@ export async function addJobLine(ctx: Ctx, input: JobLineInput): Promise<{ id: s
 export interface JobLineChange {
   orderId: string;
   lineId: string;
-  quantity: number;
+  /** How many the job needs. Left out: as many as it says. */
+  quantity?: number;
   /** The wording. Left out: as it is. A line from the quote keeps the quote's words. */
   text?: string;
   /** What kind of line it is. Only a line that is not in the catalogue can change. Left out: as it is. */
@@ -572,7 +675,9 @@ export interface JobLineChange {
   otherSupply?: number;
   /** True: a person decides what the line takes from stock. False: the CRM keeps free stock for it by itself. Left out: as it is. */
   stockByHand?: boolean;
-  /** For a line a person decides: how many come from stock, and where. Left out: as they are. */
+  /** For a line a person decides: how many it takes of which place, by sourceKey. Left out: as it is, or as the two below say. */
+  kept?: readonly { source: string; quantity: number }[];
+  /** The same where all of them are at one warehouse: how many come from stock, and where. Left out: as they are. */
   fromStock?: number;
   stockWarehouseId?: string | null;
 }
@@ -586,17 +691,17 @@ export async function changeJobLine(ctx: Ctx, input: JobLineChange): Promise<voi
   const actor = requireOps(ctx);
   const item = await inTx(ctx.db, async (tx) => {
     const { order, job } = await lockListOf(tx, input.orderId);
-    const current = await tx.jobEquipment.findFirst({ where: { id: input.lineId, orderId: order.id } });
+    const current = await tx.jobEquipment.findFirst({ where: { id: input.lineId, orderId: order.id }, include: WITH_KEPT });
     if (!current) throw new NotFoundError('This line is no longer on the list.');
     const was = stateOf(current);
     if (input.kind !== undefined && input.kind !== was.kind && was.equipmentId) throw new ConflictError('This line is in the catalogue as goods. Take it off the catalogue entry first to change what kind of line it is.');
     if (current.source === 'QUOTE' && input.text !== undefined && tidy(input.text) !== was.text) throw new ConflictError('A line from the quote keeps the quote’s words.');
     const byHand = input.stockByHand ?? was.stockByHand;
     const writtenOff = await writtenOffFor(tx, order.id, was.equipmentId);
-    const numbers = { quantity: input.quantity, otherSupply: input.otherSupply ?? was.otherSupply };
-    const stock = stockOf(byHand, was, numbers, input, writtenOff);
-    await atQuantity(byHand, async () => {
-      const next = cleanLine({ ...was, kind: (input.kind ?? was.kind) as LineKind, text: input.text ?? was.text, quantity: numbers.quantity, fromStock: stock.fromStock, stockWarehouseId: stock.stockWarehouseId, otherSupply: numbers.otherSupply, stockByHand: byHand }, writtenOff);
+    const numbers = { quantity: input.quantity ?? was.quantity, otherSupply: input.otherSupply ?? was.otherSupply };
+    const kept = await stockOf(tx, order.id, byHand, was, numbers, input, writtenOff);
+    await atQuantity(byHand && saysOfStock(input), async () => {
+      const next = cleanLine({ ...was, kind: (input.kind ?? was.kind) as LineKind, text: input.text ?? was.text, ...numbers, kept, stockByHand: byHand }, writtenOff);
       if (sameLine(was, next)) return;
       await saveLine(tx, ctx, actor, order, job, current, next, current.source === 'QUOTE' ? 'QUOTE' : 'MANUAL');
     });
@@ -610,29 +715,36 @@ export async function changeJobLine(ctx: Ctx, input: JobLineChange): Promise<voi
  * line takes stays, and what is free at a warehouse that serves the job is kept for the rest.
  */
 export async function letStockBeKept(ctx: Ctx, input: { orderId: string; lineId: string }): Promise<void> {
-  requireOps(ctx);
-  const line = await ctx.db.jobEquipment.findFirst({ where: { id: input.lineId, orderId: input.orderId }, select: { quantity: true } });
-  if (!line) throw new NotFoundError('This line is no longer on the list.');
-  await changeJobLine(ctx, { ...input, quantity: line.quantity, stockByHand: false });
+  await changeJobLine(ctx, { ...input, stockByHand: false });
 }
 
 /**
- * Takes units of a goods line from stock at a warehouse, on top of what the line takes there
- * already: the one step for goods that are on the shelf. Everything else about the line stays.
- * The units have to be free at the warehouse, and the line can take from one warehouse only.
+ * Takes units of a goods line from a place it names, on top of what the line has already: from the
+ * shelf of a warehouse, or of goods that are on their way for stock. Everything else about the line
+ * stays. The units have to be free there. Where the line then has more than it wants, it lets go of
+ * as many that are on their way, those expected last first: another job can have them.
  */
-export async function takeJobLineFromStock(ctx: Ctx, input: { orderId: string; lineId: string; warehouseId: string; count: number }): Promise<void> {
+export async function takeJobLineFromStock(ctx: Ctx, input: { orderId: string; lineId: string; source: string; count: number }): Promise<void> {
   const actor = requireOps(ctx);
-  await inTx(ctx.db, async (tx) => {
+  const item = await inTx(ctx.db, async (tx) => {
     const { order, job } = await lockListOf(tx, input.orderId);
-    const current = await tx.jobEquipment.findFirst({ where: { id: input.lineId, orderId: order.id } });
+    const current = await tx.jobEquipment.findFirst({ where: { id: input.lineId, orderId: order.id }, include: WITH_KEPT });
     if (!current) throw new NotFoundError('This line is no longer on the list.');
     const was = stateOf(current);
+    const source = sourceOf(input.source);
+    if (!source) throw new ValidationError('Choose where they come from.');
     if (!Number.isInteger(input.count) || input.count < 1) throw new ValidationError('Enter how many come from stock, as a whole number.');
-    if (was.fromStock > 0 && was.stockWarehouseId && was.stockWarehouseId !== input.warehouseId) throw new ConflictError('This line takes from another warehouse already. Use Change to move it.');
-    const next = cleanLine({ ...was, fromStock: was.fromStock + input.count, stockWarehouseId: input.warehouseId }, await writtenOffFor(tx, order.id, was.equipmentId));
+    const writtenOff = await writtenOffFor(tx, order.id, was.equipmentId);
+    const had = was.kept as readonly KeptAt[];
+    const others = had.filter((k) => sourceKey(k) !== sourceKey(source));
+    const here = { ...source, quantity: keptAtPlace(had, source) + input.count };
+    const room = was.quantity + writtenOff - was.otherSupply - here.quantity - onShelves(others);
+    const kept = [...others.filter((k) => k.kind === 'SHELF'), here, ...trimKept(others.filter((k) => k.kind !== 'SHELF'), room)];
+    const next = cleanLine({ ...was, kept }, writtenOff);
     await saveLine(tx, ctx, actor, order, job, current, next, current.source === 'QUOTE' ? 'QUOTE' : 'MANUAL');
+    return was.equipmentId;
   });
+  await keepStockForJobs(ctx, [item]);
 }
 
 /**
@@ -663,15 +775,15 @@ export async function linkJobLineToNew(ctx: Ctx, input: EquipmentInput & { order
 /** Returns the catalogue entries whose stock the change may have freed, or that a job now waits for. */
 async function linkLine(tx: Tx, ctx: Ctx, actor: UserActor, input: { orderId: string; lineId: string; equipmentId: string | null }): Promise<(string | null)[]> {
   const { order, job } = await lockListOf(tx, input.orderId);
-  const current = await tx.jobEquipment.findFirst({ where: { id: input.lineId, orderId: order.id } });
+  const current = await tx.jobEquipment.findFirst({ where: { id: input.lineId, orderId: order.id }, include: WITH_KEPT });
   if (!current) throw new NotFoundError('This line is no longer on the list.');
   if (current.equipmentId === input.equipmentId) return [];
   if (current.kind !== 'GOODS') throw new ConflictError('Only goods are in the catalogue.');
   if (current.equipmentId) {
     const ordered = await tx.purchaseOrderLine.count({ where: { orderId: order.id, equipmentId: current.equipmentId } });
-    const moved = await tx.stockMovement.count({ where: { orderId: order.id, equipmentId: current.equipmentId } });
+    const moved = await tx.stockMovement.count({ where: { orderId: order.id, equipmentId: current.equipmentId, ...STANDING } });
     const broughtOver = await tx.stockTransfer.count({ where: { orderId: order.id, equipmentId: current.equipmentId } });
-    if (ordered > 0 || moved > 0 || broughtOver > 0 || current.fromStock > 0) {
+    if (ordered > 0 || moved > 0 || broughtOver > 0 || current.kept.length > 0) {
       if (input.equipmentId) throw new ConflictError('Some of this has been ordered or taken from stock as it is. Use Not this entry first, then match it to the right one.');
       await notThisEntry(tx, ctx, actor, order, current, current.equipmentId);
       return [current.equipmentId];
@@ -706,7 +818,7 @@ async function linkLine(tx: Tx, ctx: Ctx, actor: UserActor, input: { orderId: st
 async function notThisEntry(tx: Tx, ctx: Ctx, actor: UserActor, order: OrderState, current: LineRow, equipmentId: string): Promise<void> {
   await lockItems(tx, [equipmentId]);
   if (await arrivedOnSite(tx, order.id, equipmentId)) throw new ConflictError('Some of these arrived on site for this job, so the line stays that entry.');
-  const gone = await tx.stockMovement.count({ where: { orderId: order.id, equipmentId } });
+  const gone = await tx.stockMovement.count({ where: { orderId: order.id, equipmentId, ...STANDING } });
   if (gone > 0) throw new ConflictError('Some of these left a warehouse for this job, so the line stays that entry.');
   const before = await supplyStates(tx, [order.id]);
   const name = (await tx.equipment.findUnique({ where: { id: equipmentId }, select: { name: true } }))?.name ?? current.text;
@@ -717,17 +829,17 @@ async function notThisEntry(tx: Tx, ctx: Ctx, actor: UserActor, order: OrderStat
   });
   const toStock = await movePurchaseLinesToStock(tx, ctx, order.id, { equipmentId });
   const turned = await moveTransfersToStock(tx, order.id, equipmentId);
-  const warehouse = current.stockWarehouseId ? await tx.warehouse.findUnique({ where: { id: current.stockWarehouseId }, select: { name: true } }) : null;
   const was = stateOf(current);
   // A line that has no words of its own keeps the entry's name as its words.
-  const next: LineState = { ...was, equipmentId: null, text: current.text || name, fromStock: 0, stockWarehouseId: null, stockByHand: false };
-  await tx.jobEquipment.update({ where: { id: current.id }, data: { equipmentId: null, text: next.text, fromStock: 0, stockWarehouseId: null, stockByHand: false, matchByHand: true, unitPriceCents: null, updatedById: actor.id } });
+  const next: LineState = { ...was, equipmentId: null, text: current.text || name, kept: [], stockByHand: false };
+  await setKept(tx, ctx, current.id, []);
+  await tx.jobEquipment.update({ where: { id: current.id }, data: { equipmentId: null, text: next.text, stockByHand: false, matchByHand: true, unitPriceCents: null, updatedById: actor.id } });
   const supply = (await jobSupplies(tx, [order.id])).get(order.id)!.supply;
   const said = [
     `Not ${name} after all: ${lineWords(next, next.text)}`,
     ordered.length > 0 ? `What was ordered for this job is for stock now: ${ordered.map((l) => `PO ${l.purchaseOrder.poNumber}: ${times(l.quantity, name)}`).join(', ')}` : '',
     turned.length > 0 ? `What was brought over for this job is for stock now: ${turned.map((t) => t.words).join(', ')}` : '',
-    was.fromStock > 0 ? `Back in free stock: ${times(was.fromStock, name)} at ${warehouse?.name ?? 'the warehouse'}` : '',
+    ...keptOfRows(current.kept).map((k) => (k.kind === 'SHELF' ? `Back in free stock: ${times(k.quantity, name)} ${placeOfKept(k)}` : noLongerWaits(placeOfKept(k), times(k.quantity, name)))),
   ].filter(Boolean);
   await noteOnJobs(tx, ctx, [{ orderId: order.id, summary: 'Operations updated the job', body: [`Goods: ${supplyDetail(supply)}`, ...said].join('\n') }], before);
   await audit(tx, ctx, {
@@ -737,8 +849,8 @@ async function notThisEntry(tx: Tx, ctx: Ctx, actor: UserActor, order: OrderStat
     orderId: order.id,
     customerId: order.customerId,
     summary: `${order.orderNo}: not ${name} after all: ${lineWords(next, next.text)}`,
-    before: { ...was, name },
-    after: { ...next, purchaseLinesMovedToStock: toStock },
+    before: { ...logged(was), name },
+    after: { ...logged(next), purchaseLinesMovedToStock: toStock },
   });
 }
 
@@ -779,8 +891,8 @@ export async function applyListChanges(tx: Tx, ctx: Ctx, order: OrderState, chan
   const actor = { id: actorId(ctx) };
   const out: { lineId: string | null; applied: boolean; why: string }[] = [];
   for (const c of changes) {
-    const byId = c.lineId ? await tx.jobEquipment.findFirst({ where: { id: c.lineId, orderId: order.id } }) : null;
-    const current = byId ?? (c.equipmentId ? await tx.jobEquipment.findUnique({ where: { orderId_equipmentId: { orderId: order.id, equipmentId: c.equipmentId } } }) : null);
+    const byId = c.lineId ? await tx.jobEquipment.findFirst({ where: { id: c.lineId, orderId: order.id }, include: WITH_KEPT }) : null;
+    const current = byId ?? (c.equipmentId ? await tx.jobEquipment.findUnique({ where: { orderId_equipmentId: { orderId: order.id, equipmentId: c.equipmentId } }, include: WITH_KEPT }) : null);
     const now = current?.quantity ?? 0;
     if (now === c.to) {
       out.push({ lineId: current?.id ?? null, applied: true, why: '' });
@@ -800,8 +912,8 @@ export async function applyListChanges(tx: Tx, ctx: Ctx, order: OrderState, chan
       const writtenOff = await writtenOffFor(tx, order.id, c.equipmentId);
       const numbers = { quantity: c.to, otherSupply: Math.min(was?.otherSupply ?? 0, c.to) };
       // A person who decides what comes from stock has decided it for the old number: fewer of them take no more than that.
-      const stock = stockOf(was?.stockByHand ?? false, was, numbers, { fromStock: Math.min(was?.fromStock ?? 0, c.to - numbers.otherSupply + writtenOff) }, writtenOff);
-      const next = cleanLine({ ...(was ?? { kind: c.kind, equipmentId: c.equipmentId, text: c.equipmentId ? '' : c.name, stockByHand: false }), ...numbers, ...stock }, writtenOff);
+      const kept = await cutDown(tx, order.id, was, numbers, writtenOff);
+      const next = cleanLine({ ...(was ?? { kind: c.kind, equipmentId: c.equipmentId, text: c.equipmentId ? '' : c.name, stockByHand: false }), ...numbers, kept }, writtenOff);
       const lineId = await saveLine(tx, ctx, actor, order, job, current, next, current?.source === 'QUOTE' ? 'QUOTE' : 'MANUAL');
       job.supplyTracked = true;
       out.push({ lineId, applied: true, why: '' });
@@ -823,12 +935,12 @@ async function arrivedOnSite(tx: Tx, orderId: string, equipmentId: string): Prom
 
 /** Returns the catalogue entry of the line taken off: what it took from stock, and what was ordered for it, is for others now. */
 async function takeLineOff(tx: Tx, ctx: Ctx, order: OrderState, lineId: string): Promise<string | null> {
-  const current = await tx.jobEquipment.findFirst({ where: { id: lineId, orderId: order.id }, include: { equipment: { select: { name: true } } } });
+  const current = await tx.jobEquipment.findFirst({ where: { id: lineId, orderId: order.id }, include: { ...WITH_KEPT, equipment: { select: { name: true } } } });
   if (!current) return null;
   if (current.equipmentId) {
     await lockItems(tx, [current.equipmentId]);
     if (await arrivedOnSite(tx, order.id, current.equipmentId)) throw new ConflictError('Some of these arrived on site for this job, so the line stays. Change the number instead.');
-    const gone = await tx.stockMovement.count({ where: { orderId: order.id, equipmentId: current.equipmentId } });
+    const gone = await tx.stockMovement.count({ where: { orderId: order.id, equipmentId: current.equipmentId, ...STANDING } });
     if (gone > 0) throw new ConflictError('Some of these left a warehouse for this job, so the line stays. Change the number instead.');
   }
   const before = await supplyStates(tx, [order.id]);
@@ -846,7 +958,7 @@ async function takeLineOff(tx: Tx, ctx: Ctx, order: OrderState, lineId: string):
     orderId: order.id,
     customerId: order.customerId,
     summary: `${order.orderNo}: taken off the list: ${lineWords(stateOf(current), name)}`,
-    before: { ...stateOf(current), name },
+    before: { ...logged(stateOf(current)), name },
     after: { purchaseLinesMovedToStock: toStock },
   });
   return current.equipmentId;
@@ -867,13 +979,13 @@ export async function applyQuoteDifference(ctx: Ctx, input: { orderId: string; k
     if (!d) return null;
     if (d.type === 'TAKE_OFF') return takeLineOff(tx, ctx, order, d.lineId);
     if (d.type === 'SET' || d.type === 'UNSURE') {
-      const current = await tx.jobEquipment.findFirst({ where: { id: d.lineId, orderId: order.id } });
+      const current = await tx.jobEquipment.findFirst({ where: { id: d.lineId, orderId: order.id }, include: WITH_KEPT });
       if (!current) return null;
       const was = stateOf(current);
       const writtenOff = await writtenOffFor(tx, order.id, current.equipmentId);
       // A line the CRM keeps stock for gives back by itself what the quote's number no longer needs.
-      const stock = stockOf(was.stockByHand, was, { quantity: d.to, otherSupply: was.otherSupply }, {}, writtenOff);
-      const next = cleanLine({ ...was, quantity: d.to, fromStock: stock.fromStock, stockWarehouseId: stock.stockWarehouseId }, writtenOff);
+      const kept = await stockOf(tx, order.id, was.stockByHand, was, { quantity: d.to, otherSupply: was.otherSupply }, {}, writtenOff);
+      const next = cleanLine({ ...was, quantity: d.to, kept }, writtenOff);
       await saveLine(tx, ctx, actor, order, job, current, next, current.source === 'QUOTE' ? 'QUOTE' : 'MANUAL');
       return current.equipmentId;
     }
@@ -883,7 +995,7 @@ export async function applyQuoteDifference(ctx: Ctx, input: { orderId: string; k
     if (item.equipmentId && (await tx.jobEquipment.findUnique({ where: { orderId_equipmentId: { orderId: order.id, equipmentId: item.equipmentId } }, select: { id: true } }))) {
       throw new ConflictError(`${item.name} is on the list already. Change its number on that line.`);
     }
-    const next = cleanLine({ kind: item.kind, equipmentId: item.equipmentId, text: item.text, quantity: item.quantity, fromStock: 0, stockWarehouseId: null, otherSupply: 0, stockByHand: false }, await writtenOffFor(tx, order.id, item.equipmentId));
+    const next = cleanLine({ kind: item.kind, equipmentId: item.equipmentId, text: item.text, quantity: item.quantity, kept: [], otherSupply: 0, stockByHand: false }, await writtenOffFor(tx, order.id, item.equipmentId));
     await saveLine(tx, ctx, actor, order, job, null, next, 'QUOTE');
     return item.equipmentId;
   });
@@ -1188,24 +1300,40 @@ export async function createPurchaseOrder(
   });
 }
 
-/** Corrects the particulars of a purchase order, or the freight noted on it. Moving the day the payment falls due brings its reminder back. */
+/** A line of a purchase order as a place goods for stock are kept at. */
+const onOrder = (lineId: string): SourceRef => ({ kind: 'ORDER', id: lineId });
+
+/**
+ * Corrects the particulars of a purchase order, or the freight noted on it. Moving the day the
+ * payment falls due brings its reminder back. Where the goods go decides which jobs can have what
+ * is for stock on it: those the new warehouse does not serve let go of it, and others get it.
+ */
 export async function updatePurchaseOrder(ctx: Ctx, input: PurchaseOrderInput & { purchaseOrderId: string; freightCents: number | null }): Promise<void> {
   requireOps(ctx);
   if (input.freightCents !== null && (!Number.isInteger(input.freightCents) || input.freightCents < 0 || input.freightCents > 100_000_000)) throw new ValidationError('Please correct the highlighted fields.', { freight: 'Enter the freight as an amount, or leave it empty.' });
-  await inTx(ctx.db, async (tx) => {
+  const items = await inTx(ctx.db, async (tx) => {
     const current = await lockPurchaseOrder(tx, input.purchaseOrderId);
     const { supplierName, ...row } = await cleanPurchaseOrder(tx, ctx, input, current);
     const next = { ...row, freightCents: input.freightCents };
     const before = { supplierId: current.supplierId, poNumber: current.poNumber, quoteNumber: current.quoteNumber, orderedOn: current.orderedOn, payBy: current.payBy, expectedOn: current.expectedOn, shipTo: current.shipTo, shipToWarehouseId: current.shipToWarehouseId, note: current.note, freightCents: current.freightCents };
-    if (JSON.stringify(before) === JSON.stringify(next)) return;
+    if (JSON.stringify(before) === JSON.stringify(next)) return [];
     const moved = current.payBy.getTime() !== next.payBy.getTime();
+    const elsewhere = current.shipTo !== next.shipTo || current.shipToWarehouseId !== next.shipToWarehouseId;
+    const forStock = elsewhere ? await tx.purchaseOrderLine.findMany({ where: { purchaseOrderId: current.id, orderId: null, arrivedOn: null }, select: { id: true, equipmentId: true } }) : [];
+    const locked = new Set(await lockJobs(tx, await jobsKeptOn(tx, forStock.map((l) => onOrder(l.id)))));
+    await lockItems(tx, forStock.map((l) => l.equipmentId));
     await tx.purchaseOrder.update({ where: { id: current.id }, data: { ...next, ...(moved ? { payRemindedAt: null } : {}) } });
+    const to = forStock.length > 0 && next.shipToWarehouseId ? await tx.warehouse.findUnique({ where: { id: next.shipToWarehouseId }, select: { name: true, states: true } }) : null;
+    const why = to ? `PO ${next.poNumber} goes to ${to.name} now.` : `PO ${next.poNumber} does not go to a warehouse now.`;
+    for (const l of forStock) await letGoOfComing(tx, ctx, { source: onOrder(l.id), place: `on PO ${next.poNumber}`, upTo: 0, why, only: (k) => !k.byHand && !(to && servesState(to.states, k.state)) }, locked);
     await audit(tx, ctx, { action: 'purchase.update', entityType: 'PurchaseOrder', entityId: current.id, summary: `Updated purchase order ${next.poNumber} with ${supplierName}`, before, after: next });
+    return forStock.map((l) => l.equipmentId);
   });
+  await keepStockForJobs(ctx, items);
 }
 
-/** Locks a purchase order, so that two people working on it take turns. */
-async function lockPurchaseOrder(tx: Tx, purchaseOrderId: string) {
+/** Locks a purchase order, so that two people working on it take turns, and reads it. Always before any job. */
+export async function lockPurchaseOrder(tx: Tx, purchaseOrderId: string) {
   await tx.$queryRaw`SELECT "id" FROM "PurchaseOrder" WHERE "id" = ${purchaseOrderId} FOR UPDATE`;
   const po = await tx.purchaseOrder.findUnique({ where: { id: purchaseOrderId }, include: { supplier: { select: { name: true } } } });
   if (!po) throw new NotFoundError('Purchase order not found.');
@@ -1215,6 +1343,7 @@ async function lockPurchaseOrder(tx: Tx, purchaseOrderId: string) {
 /**
  * Adds a line to a purchase order: so many of one piece of equipment, for a job that is being
  * arranged or for stock, and what one costs there. Without a price, it costs what the catalogue says.
+ * What is for stock and goes to a warehouse is kept for the jobs that wait for it, while it is on its way.
  */
 export async function addPurchaseLine(ctx: Ctx, input: { purchaseOrderId: string; equipmentId: string; quantity: number; orderId: string | null; unitPriceCents?: number | null }): Promise<void> {
   requireOps(ctx);
@@ -1244,6 +1373,7 @@ export async function addPurchaseLine(ctx: Ctx, input: { purchaseOrderId: string
     if (order) await noteOnJobs(tx, ctx, [{ orderId: order.id, summary: 'Equipment ordered', body: orderedBody({ poNumber: po.poNumber, supplierName: po.supplier.name }, [times(input.quantity, equipment.name)]) }], before);
     await audit(tx, ctx, { action: 'purchase.line_add', entityType: 'PurchaseOrder', entityId: po.id, orderId: order?.id, customerId: order?.customerId, summary: `Purchase order ${po.poNumber}: added ${times(input.quantity, equipment.name)} ${order ? `for ${order.orderNo}` : 'for stock'}`, after: { lineId, equipment: equipment.name, quantity: input.quantity, unitPriceCents, orderNo: order?.orderNo ?? null } });
   });
+  if (!input.orderId) await keepStockForJobs(ctx, [input.equipmentId]);
 }
 
 /** "$185.00", or what stands in for it while an order does not say what one costs. */
@@ -1253,8 +1383,9 @@ const priceWords = (priceCents: number | null): string => (priceCents === null ?
  * Corrects a line of a purchase order: how many it is for, as long as they have not arrived (a number
  * typed wrongly, or one the supplier changed), and what one costs, at any time, as the bill may come
  * after the goods. The job it is for reads both at once, and where it gets fewer, what is free in
- * stock is kept for it. `unitPriceCents` left out: as it was. `othersToo`: the other lines of the
- * same equipment on this order cost the same.
+ * stock is kept for it. Of a line for stock, the jobs some of it is kept for let go of what it no
+ * longer has. `unitPriceCents` left out: as it was. `othersToo`: the other lines of the same
+ * equipment on this order cost the same.
  */
 export async function updatePurchaseLine(ctx: Ctx, input: { lineId: string; quantity: number; unitPriceCents?: number | null; othersToo?: boolean }): Promise<void> {
   requireOps(ctx);
@@ -1280,17 +1411,20 @@ export async function updatePurchaseLine(ctx: Ctx, input: { lineId: string; quan
       }
     }
     if (line.quantity === input.quantity) return null;
-    const orderIds = await lockJobs(tx, [line.orderId]);
+    const locked = new Set(await lockJobs(tx, [line.orderId, ...(line.orderId ? [] : await jobsKeptOn(tx, [onOrder(line.id)]))]));
+    await lockItems(tx, [line.equipmentId]);
+    const orderIds = line.orderId ? [line.orderId] : [];
     const before = await supplyStates(tx, orderIds);
     await tx.purchaseOrderLine.update({ where: { id: line.id }, data: { quantity: input.quantity } });
     const was = times(line.quantity, line.equipment.name);
+    if (!line.orderId) await letGoOfComing(tx, ctx, { source: onOrder(line.id), place: `on PO ${po.poNumber}`, upTo: input.quantity, why: `PO ${po.poNumber} is for fewer now.` }, locked);
     if (line.orderId) {
       const supply = (await jobSupplies(tx, orderIds)).get(line.orderId)!.supply;
       await noteOnJobs(tx, ctx, [{ orderId: line.orderId, summary: 'Operations updated the job', body: `Goods: ${supplyDetail(supply)}\nChanged on PO ${po.poNumber}: ${was} to ${input.quantity}` }], before);
     }
     await audit(tx, ctx, { action: 'purchase.line_update', entityType: 'PurchaseOrder', entityId: po.id, orderId: line.orderId, summary: `Purchase order ${po.poNumber}: changed ${was} to ${input.quantity}`, before: { lineId: line.id, equipment: line.equipment.name, quantity: line.quantity }, after: { lineId: line.id, equipment: line.equipment.name, quantity: input.quantity } });
-    // A job that gets fewer waits for the rest again: what is free in stock is its.
-    return line.orderId ? line.equipmentId : null;
+    // A job that gets fewer waits for the rest again: what is free in stock is its. And more for stock are more that a job can have.
+    return line.equipmentId;
   });
   await keepStockForJobs(ctx, [item]);
 }
@@ -1320,16 +1454,19 @@ export async function removePurchaseLine(ctx: Ctx, input: { lineId: string }): P
     const line = await tx.purchaseOrderLine.findUnique({ where: { id: input.lineId }, include: { equipment: { select: { name: true } } } });
     if (!line) return null;
     if (line.arrivedOn) throw new ConflictError('These have arrived. Mark them as not arrived first.');
-    const orderIds = await lockJobs(tx, [line.orderId]);
+    const locked = new Set(await lockJobs(tx, [line.orderId, ...(line.orderId ? [] : await jobsKeptOn(tx, [onOrder(line.id)]))]));
+    await lockItems(tx, [line.equipmentId]);
+    const orderIds = line.orderId ? [line.orderId] : [];
     const before = await supplyStates(tx, orderIds);
+    if (!line.orderId) await letGoOfComing(tx, ctx, { source: onOrder(line.id), place: `on PO ${po.poNumber}`, upTo: 0, why: `They were taken off PO ${po.poNumber}.` }, locked);
     await tx.purchaseOrderLine.delete({ where: { id: line.id } });
     if (line.orderId) {
       const supply = (await jobSupplies(tx, orderIds)).get(line.orderId)!.supply;
       await noteOnJobs(tx, ctx, [{ orderId: line.orderId, summary: 'Operations updated the job', body: `Goods: ${supplyDetail(supply)}\nTaken off PO ${po.poNumber}: ${times(line.quantity, line.equipment.name)}` }], before);
     }
     await audit(tx, ctx, { action: 'purchase.line_remove', entityType: 'PurchaseOrder', entityId: po.id, orderId: line.orderId, summary: `Purchase order ${po.poNumber}: removed ${times(line.quantity, line.equipment.name)}`, before: { lineId: line.id, equipment: line.equipment.name, quantity: line.quantity, orderId: line.orderId } });
-    // The job these were ordered for waits for them again: what is free in stock is its.
-    return line.orderId ? line.equipmentId : null;
+    // The jobs these were for wait for them again: what is free in stock is theirs.
+    return line.equipmentId;
   });
   await keepStockForJobs(ctx, [item]);
 }
@@ -1355,8 +1492,9 @@ export const arrivalGroup = (orderId: string | null): string => orderId ?? 'stoc
  * Operations says that goods of a purchase order have arrived, and where: all of it, or the lines
  * that came. Goods for a job arrive at a warehouse or on its site; goods for stock at a warehouse.
  * The freight is noted here, when the bill for it is at hand. Nothing tracks a delivery for them:
- * it is marked by hand. A job whose goods are all here from this moment can have its electrician
- * and its customer booked, and operations is told so.
+ * it is marked by hand. What was kept for jobs while it was on its way for stock is kept for them on
+ * the shelf. A job whose goods are all here from this moment can have its electrician and its
+ * customer booked, and operations is told so.
  */
 export async function markPurchaseArrived(ctx: Ctx, input: ArrivalInput): Promise<void> {
   const actor = requireOps(ctx);
@@ -1373,11 +1511,12 @@ export async function markPurchaseArrived(ctx: Ctx, input: ArrivalInput): Promis
     if (arrivedOn.getTime() < po.orderedOn.getTime()) throw new ValidationError('Please correct the highlighted fields.', { arrivedOn: 'The goods cannot have arrived before they were ordered.' });
     const ticked = await tx.purchaseOrderLine.findMany({ where: { purchaseOrderId: po.id, id: { in: input.lineIds }, arrivedOn: null }, select: { id: true, orderId: true } });
     if (ticked.length === 0) throw new ConflictError('These are already marked as arrived.');
-    const orderIds = await lockJobs(tx, ticked.map((l) => l.orderId));
+    const orderIds = await lockJobs(tx, [...ticked.map((l) => l.orderId), ...(await jobsKeptOn(tx, ticked.map((l) => onOrder(l.id))))]);
+    const locked = new Set(orderIds);
     // Read again now that the jobs are locked: a line taken off a job's list meanwhile is for stock now.
     const lines = await tx.purchaseOrderLine.findMany({ where: { id: { in: ticked.map((l) => l.id) }, arrivedOn: null }, include: { equipment: { select: { name: true } } }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
     if (lines.length === 0) throw new ConflictError('These are already marked as arrived.');
-    const warehouses = new Map((await tx.warehouse.findMany({ select: { id: true, name: true, isActive: true } })).map((w) => [w.id, w]));
+    const warehouses = new Map((await tx.warehouse.findMany({ select: { id: true, name: true, states: true, isActive: true } })).map((w) => [w.id, w]));
     const placeOf = new Map<string, { place: 'SITE' | 'WAREHOUSE'; warehouseId: string | null }>();
     for (const line of lines) {
       const group = arrivalGroup(line.orderId);
@@ -1400,20 +1539,35 @@ export async function markPurchaseArrived(ctx: Ctx, input: ArrivalInput): Promis
     }
     await lockItems(tx, lines.map((l) => l.equipmentId));
     const before = await supplyStates(tx, orderIds);
-    for (const line of lines) {
-      const at = placeOf.get(line.id)!;
-      await tx.purchaseOrderLine.update({ where: { id: line.id }, data: { arrivedOn, arrivedMarkedById: actor.id, arrivedPlace: at.place, arrivedWarehouseId: at.warehouseId } });
-    }
-    if (input.freightCents !== null) await tx.purchaseOrder.update({ where: { id: po.id }, data: { freightCents: input.freightCents } });
     const whereWords = (lineId: string): string => {
       const at = placeOf.get(lineId)!;
       return at.place === 'SITE' ? 'on site' : `at ${warehouses.get(at.warehouseId!)?.name ?? 'the warehouse'}`;
     };
-    const jobIds = [...new Set(lines.flatMap((l) => (l.orderId ? [l.orderId] : [])))];
+    // What was kept for jobs of the lines for stock, and is on a shelf now.
+    const turned: (KeptTurned & { place: string })[] = [];
+    for (const line of lines) {
+      const at = placeOf.get(line.id)!;
+      await tx.purchaseOrderLine.update({ where: { id: line.id }, data: { arrivedOn, arrivedMarkedById: actor.id, arrivedPlace: at.place, arrivedWarehouseId: at.warehouseId } });
+      if (!at.warehouseId) continue;
+      await book(tx, ctx, [{ equipmentId: line.equipmentId, warehouseId: at.warehouseId, reason: 'RECEIVED', quantity: line.quantity, document: po.poNumber, purchaseOrderLineId: line.id, happenedOn: arrivedOn }]);
+      if (!line.orderId) turned.push(...(await keptCameIn(tx, ctx, { source: onOrder(line.id), meantFor: po.shipToWarehouseId, warehouse: warehouses.get(at.warehouseId)! }, locked)).map((t) => ({ ...t, place: whereWords(line.id) })));
+    }
+    if (input.freightCents !== null) await tx.purchaseOrder.update({ where: { id: po.id }, data: { freightCents: input.freightCents } });
+    const jobIds = [...new Set([...lines.flatMap((l) => (l.orderId ? [l.orderId] : [])), ...turned.map((t) => t.orderId)])];
+    const on = formatDateOnly(arrivedOn);
     const notes: JobNote[] = jobIds.map((orderId) => {
       const mine = lines.filter((l) => l.orderId === orderId);
       const places = [...new Set(mine.map((l) => whereWords(l.id)))];
-      return { orderId, summary: 'Goods arrived', body: `PO ${po.poNumber} from ${po.supplier.name}, arrived ${places.join(' and ')} on ${formatDateOnly(arrivedOn)}: ${mine.map((l) => times(l.quantity, l.equipment.name)).join(', ')}` };
+      const kept = turned.filter((t) => t.orderId === orderId);
+      return {
+        orderId,
+        summary: 'Goods arrived',
+        body: [
+          ...(mine.length > 0 ? [`PO ${po.poNumber} from ${po.supplier.name}, arrived ${places.join(' and ')} on ${on}: ${mine.map((l) => times(l.quantity, l.equipment.name)).join(', ')}`] : []),
+          ...kept.map((t) => (t.stillKept ? `Kept for the job of PO ${po.poNumber}, arrived ${t.place} on ${on}: ${t.goods}` : `Arrived ${t.place}, which does not serve this job, so no longer kept for it: ${t.goods}`)),
+        ].join('\n'),
+        cameIn: kept.some((t) => t.stillKept),
+      };
     });
     await noteOnJobs(tx, ctx, notes, before);
     const units = lines.reduce((sum, l) => sum + l.quantity, 0);
@@ -1433,10 +1587,9 @@ export async function markPurchaseArrived(ctx: Ctx, input: ArrivalInput): Promis
 
 /**
  * It turns out a line has not arrived after all. The job it is for waits for its goods again.
- * Goods that came in at a warehouse go off its shelf again, so they have to be there still: not
- * taken by another job, and not gone out for the job they came for. What the CRM kept of them for
- * jobs by itself comes back first, and those jobs are told; what a person took for a job stays. A job that is done or
- * cancelled waits for nothing any more: what came in for it has been used, is counted in what it
+ * Goods that came in at a warehouse go off its shelf again, so they have to be there still, and not
+ * have gone out for a job. What came in for stock and is kept for jobs by now is kept for them on
+ * its way instead, and those jobs are told. A job that is done or cancelled waits for nothing any more: what came in for it has been used, is counted in what it
  * cost, or is free stock by now, so its lines stay as they are. A line that was ordered for a job
  * and is stock by now keeps the moment it became stock, so that marking it as arrived again, which
  * is also how the warehouse of an arrival is corrected, does not change what a job closed before
@@ -1444,14 +1597,14 @@ export async function markPurchaseArrived(ctx: Ctx, input: ArrivalInput): Promis
  */
 export async function undoPurchaseArrival(ctx: Ctx, input: { lineId: string }): Promise<void> {
   requireOps(ctx);
-  await inTx(ctx.db, async (tx) => {
+  const item = await inTx(ctx.db, async (tx) => {
     const found = await tx.purchaseOrderLine.findUnique({ where: { id: input.lineId }, select: { purchaseOrderId: true, orderId: true, equipmentId: true, arrivedPlace: true, arrivedWarehouseId: true } });
     if (!found) throw new NotFoundError('Purchase order not found.');
     const po = await lockPurchaseOrder(tx, found.purchaseOrderId);
-    // Units that came in for stock may have been kept for jobs since: those jobs are locked too, in case they have to give them back.
-    const keptFor = !found.orderId && found.arrivedPlace === 'WAREHOUSE' && found.arrivedWarehouseId ? await jobsKeptFor(tx, [found.equipmentId], found.arrivedWarehouseId) : [];
-    const locked = new Set(await lockJobs(tx, [found.orderId, ...keptFor]));
-    const orderIds = found.orderId ? [found.orderId] : [];
+    // Units that came in for stock may be kept for jobs by now: those jobs are locked too, as they wait for them again.
+    const keptFor = !found.orderId && found.arrivedPlace === 'WAREHOUSE' && found.arrivedWarehouseId ? await jobsKeptFor(tx, [found.equipmentId], found.arrivedWarehouseId, true) : [];
+    const orderIds = await lockJobs(tx, [found.orderId, ...keptFor]);
+    const locked = new Set(orderIds);
     // Read again now that the job is locked: the line may be for stock by now.
     const line = await tx.purchaseOrderLine.findUnique({
       where: { id: input.lineId },
@@ -1461,7 +1614,7 @@ export async function undoPurchaseArrival(ctx: Ctx, input: { lineId: string }): 
         order: { select: { orderNo: true, sideState: true, jobDoneAt: true, opsJob: { select: { orderId: true } } } },
       },
     });
-    if (!line || !line.arrivedOn) return;
+    if (!line || !line.arrivedOn) return null;
     if (line.order && !isOpenJob(line.order)) {
       const closed = line.order.sideState === 'CANCELLED' ? `${line.order.orderNo} was cancelled` : `${line.order.orderNo} is done`;
       throw new ConflictError(
@@ -1471,35 +1624,30 @@ export async function undoPurchaseArrival(ctx: Ctx, input: { lineId: string }): 
       );
     }
     await lockItems(tx, [line.equipmentId]);
+    const before = await supplyStates(tx, orderIds);
+    let turned: KeptTurned[] = [];
     if (line.arrivedPlace === 'WAREHOUSE' && line.arrivedWarehouseId) {
       const warehouseId = line.arrivedWarehouseId;
-      const balanceNow = async () => (await loadStockBalances(tx, { equipmentIds: [line.equipmentId] })).get(stockKey(line.equipmentId, warehouseId));
-      let balance = await balanceNow();
-      if (!line.orderId && (balance?.free ?? 0) < line.quantity) {
-        const back = await giveBackKeptStock(tx, ctx, { equipmentId: line.equipmentId, warehouseId, short: line.quantity - (balance?.free ?? 0), why: 'A delivery for stock that was marked as arrived at the warehouse had not arrived after all.' }, locked);
-        if (back > 0) balance = await balanceNow();
+      const warehouse = line.arrivedWarehouse?.name ?? 'the warehouse';
+      if (line.orderId) {
+        // The open job holds what came in for it, less what has left for it since.
+        const held = (await loadStockBalances(tx, { equipmentIds: [line.equipmentId], warehouseId })).get(stockKey(line.equipmentId, warehouseId))?.heldBy.get(line.orderId) ?? 0;
+        if (held < line.quantity) throw new ConflictError(`Some of these have already left ${warehouse} for the job, so they cannot be taken off its shelf.`);
+      } else {
+        const back = await keptNotIn(tx, ctx, { source: onOrder(line.id), equipmentId: line.equipmentId, warehouseId, quantity: line.quantity }, locked);
+        if (back.short > 0) throw new ConflictError(`Only ${line.quantity - back.short} of these are still at ${warehouse}: the rest has left it for jobs since.`);
+        turned = back.turned;
       }
-      // The open job holds what came in for it, less what has left for it since; what came in for
-      // stock is free stock, less what jobs have taken since.
-      const there = line.orderId ? (balance?.heldBy.get(line.orderId) ?? 0) : (balance?.free ?? 0);
-      if (there < line.quantity) {
-        throw new ConflictError(
-          line.orderId
-            ? `Some of these have already left ${line.arrivedWarehouse?.name ?? 'the warehouse'} for the job, so they cannot be taken off its shelf.`
-            : `Only ${Math.max(0, there)} of these are free at ${line.arrivedWarehouse?.name ?? 'the warehouse'}: the rest has been taken for jobs since.`,
-        );
-      }
+      await takeBackOf(tx, ctx, { purchaseOrderLineId: line.id });
     }
-    const before = await supplyStates(tx, orderIds);
     // `stockSince` stays: marked as arrived again, the line counts in the stock's freight for every
     // open job, and for a job closed after it became stock, or the order whose cancellation made
     // it stock, only when the day it is marked as arrived on is on or before the day that job was
     // closed.
     await tx.purchaseOrderLine.update({ where: { id: line.id }, data: { arrivedOn: null, arrivedMarkedById: null, arrivedPlace: null, arrivedWarehouseId: null } });
-    if (line.orderId) {
-      const supply = (await jobSupplies(tx, [line.orderId])).get(line.orderId)!.supply;
-      await noteOnJobs(tx, ctx, [{ orderId: line.orderId, summary: 'Operations updated the job', body: `Goods: ${supplyDetail(supply)}\nNot arrived after all, PO ${po.poNumber}: ${times(line.quantity, line.equipment.name)}` }], before);
-    }
+    const waits = [...(line.orderId ? [{ orderId: line.orderId, goods: times(line.quantity, line.equipment.name) }] : []), ...turned];
+    const supplies = await jobSupplies(tx, waits.map((w) => w.orderId));
+    await noteOnJobs(tx, ctx, waits.map((w) => ({ orderId: w.orderId, summary: 'Operations updated the job', body: `Goods: ${supplyDetail(supplies.get(w.orderId)!.supply)}\nNot arrived after all, PO ${po.poNumber}: ${w.goods}` })), before);
     await audit(tx, ctx, {
       action: 'purchase.arrival_undone',
       entityType: 'PurchaseOrder',
@@ -1509,7 +1657,10 @@ export async function undoPurchaseArrival(ctx: Ctx, input: { lineId: string }): 
       before: { arrivedOn: line.arrivedOn, place: line.arrivedPlace, warehouse: line.arrivedWarehouse?.name ?? null },
       after: { arrivedOn: null },
     });
+    return line.orderId ? null : line.equipmentId;
   });
+  // What is on its way again and nobody's yet is for the jobs that wait.
+  await keepStockForJobs(ctx, [item]);
 }
 
 /** Operations says the supplier has been paid, or that this was said by mistake. A paid order is no longer reminded about. */
@@ -1537,15 +1688,18 @@ export async function deletePurchaseOrder(ctx: Ctx, input: { purchaseOrderId: st
     const lines = await tx.purchaseOrderLine.findMany({ where: { purchaseOrderId: po.id }, include: { equipment: { select: { name: true } } }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
     if (lines.some((l) => l.arrivedOn)) throw new ConflictError('Goods of this order have arrived, so it stays on record.');
     if (po.paidOn) throw new ConflictError('This order is marked as paid, so it stays on record.');
-    const orderIds = await lockJobs(tx, lines.map((l) => l.orderId));
+    const orderIds = [...new Set(lines.flatMap((l) => (l.orderId ? [l.orderId] : [])))].sort();
+    const locked = new Set(await lockJobs(tx, [...orderIds, ...(await jobsKeptOn(tx, lines.map((l) => onOrder(l.id))))]));
+    await lockItems(tx, lines.map((l) => l.equipmentId));
     const before = await supplyStates(tx, orderIds);
+    for (const l of lines.filter((l) => !l.orderId)) await letGoOfComing(tx, ctx, { source: onOrder(l.id), place: `on PO ${po.poNumber}`, upTo: 0, why: `PO ${po.poNumber} was removed.` }, locked);
     await tx.purchaseOrder.delete({ where: { id: po.id } });
     const supplies = await jobSupplies(tx, orderIds);
     const notes = orderIds.map((orderId) => ({ orderId, summary: 'Operations updated the job', body: `Goods: ${supplyDetail(supplies.get(orderId)!.supply)}\nPO ${po.poNumber} was removed: ${lines.filter((l) => l.orderId === orderId).map((l) => times(l.quantity, l.equipment.name)).join(', ')}` }));
     await noteOnJobs(tx, ctx, notes, before);
     await audit(tx, ctx, { action: 'purchase.delete', entityType: 'PurchaseOrder', entityId: po.id, summary: `Removed purchase order ${po.poNumber} with ${po.supplier.name}`, before: { poNumber: po.poNumber, quoteNumber: po.quoteNumber, orderedOn: po.orderedOn, payBy: po.payBy, lines: lines.map((l) => ({ equipment: l.equipment.name, quantity: l.quantity, orderId: l.orderId })) } });
-    // The jobs these were ordered for wait for them again: what is free in stock is theirs.
-    return lines.filter((l) => l.orderId).map((l) => l.equipmentId);
+    // The jobs these were for wait for them again: what is free in stock is theirs.
+    return lines.map((l) => l.equipmentId);
   });
   await keepStockForJobs(ctx, items);
 }
@@ -1579,7 +1733,7 @@ export interface PurchaseOrderRow {
   /** How many units are on the order, and how many of them have arrived. */
   units: number;
   unitsArrived: number;
-  /** The jobs it has something for, by their order number. */
+  /** The jobs it has something for, by their order number: what was ordered for them, and what is kept for them of what is for stock. */
   jobs: string[];
   /** Some of it is for stock. */
   forStock: boolean;
@@ -1606,7 +1760,7 @@ export async function listPurchaseOrders(ctx: Ctx, which: 'OPEN' | 'DONE'): Prom
       paidOn: true,
       freightCents: true,
       supplier: { select: { name: true } },
-      lines: { select: { quantity: true, arrivedOn: true, order: { select: { orderNo: true } } } },
+      lines: { select: { quantity: true, arrivedOn: true, order: { select: { orderNo: true } }, kept: { where: { line: { order: OPEN_JOB } }, select: { line: { select: { order: { select: { orderNo: true } } } } } } } },
     },
     orderBy: which === 'OPEN' ? [{ payBy: 'asc' }, { id: 'asc' }] : [{ orderedOn: 'desc' }, { id: 'desc' }],
     take: which === 'OPEN' ? 500 : 100,
@@ -1625,7 +1779,7 @@ export async function listPurchaseOrders(ctx: Ctx, which: 'OPEN' | 'DONE'): Prom
     payment: paymentState(po, today),
     units: po.lines.reduce((sum, l) => sum + l.quantity, 0),
     unitsArrived: po.lines.reduce((sum, l) => sum + (l.arrivedOn ? l.quantity : 0), 0),
-    jobs: [...new Set(po.lines.flatMap((l) => (l.order ? [l.order.orderNo] : [])))].sort(),
+    jobs: [...new Set(po.lines.flatMap((l) => (l.order ? [l.order.orderNo] : l.kept.map((k) => k.line.order.orderNo))))].sort(),
     forStock: po.lines.some((l) => !l.order),
     freightCents: po.freightCents,
   }));
@@ -1650,6 +1804,7 @@ export interface PurchaseOrderView {
   enteredBy: string | null;
   lines: {
     id: string;
+    equipmentId: string;
     equipment: string;
     category: EquipmentCategory;
     quantity: number;
@@ -1666,6 +1821,8 @@ export interface PurchaseOrderView {
     /** The job these are for. Null: for stock. */
     /** `state`: where the job is, which says to which warehouse its goods are brought. */
     job: { orderId: string; orderNo: string; customerName: string; active: boolean; state: string } | null;
+    /** For stock and on its way: the jobs some of it is kept for. */
+    kept: { orderId: string; orderNo: string; customerName: string; quantity: number }[];
     /** It has arrived and can be marked as not arrived after all: it is for stock, or for a job that is neither done nor cancelled. */
     canUndo: boolean;
   }[];
@@ -1702,6 +1859,7 @@ export async function getPurchaseOrder(ctx: Ctx, purchaseOrderId: string): Promi
   if (!po) throw new NotFoundError('Purchase order not found.');
   const enteredBy = po.createdById ? await ctx.db.user.findUnique({ where: { id: po.createdById }, select: { name: true } }) : null;
   const priced = po.lines.map((l) => ({ quantity: l.quantity, priceCents: l.unitPriceCents ?? l.equipment.priceCents }));
+  const kept = await keptOf(ctx.db, po.lines.filter((l) => !l.order && !l.arrivedOn).map((l) => onOrder(l.id)), OPEN_JOB);
   return {
     id: po.id,
     poNumber: po.poNumber,
@@ -1719,6 +1877,7 @@ export async function getPurchaseOrder(ctx: Ctx, purchaseOrderId: string): Promi
     enteredBy: enteredBy?.name ?? null,
     lines: po.lines.map((l) => ({
       id: l.id,
+      equipmentId: l.equipmentId,
       equipment: l.equipment.name,
       category: categoryOf(l.equipment.category),
       quantity: l.quantity,
@@ -1731,6 +1890,7 @@ export async function getPurchaseOrder(ctx: Ctx, purchaseOrderId: string): Promi
       job: l.order
         ? { orderId: l.order.id, orderNo: l.order.orderNo, customerName: fullName(l.order.customer), active: l.order.sideState === 'NONE' && l.order.stage === 'IN_PROGRESS', state: l.order.property.state }
         : null,
+      kept: kept.filter((k) => k.id === l.id).map((k) => ({ orderId: k.orderId, orderNo: k.orderNo, customerName: fullName(k.customer), quantity: k.quantity })),
       canUndo: !!l.arrivedOn && (!l.order || isOpenJob(l.order)),
     })),
     goodsCents: priced.reduce((sum, l) => sum + l.quantity * (l.priceCents ?? 0), 0),

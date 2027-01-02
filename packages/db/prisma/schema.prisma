@@ -1114,7 +1114,8 @@ model JobEquipment {
   /// "QUOTE": written from the reading of the quote. "MANUAL": put on by operations.
   source           String     @default("MANUAL")
   quantity         Int
-  /// How many of them are taken from stock, at `stockWarehouseId`.
+  /// How many of them are kept for the line on our shelves, and the warehouse most of those are at:
+  /// what the rows of `kept` say, in short. Written only together with them (see kept.ts).
   fromStock        Int        @default(0)
   stockWarehouseId String?
   stockWarehouse   Warehouse? @relation(fields: [stockWarehouseId], references: [id], onDelete: Restrict)
@@ -1128,9 +1129,40 @@ model JobEquipment {
   createdAt        DateTime   @default(now())
   updatedById      String?
 
+  kept JobStock[]
+
   @@unique([orderId, equipmentId])
   @@index([equipmentId])
   @@index([stockWarehouseId])
+}
+
+/// What is kept for a line of a job of the goods that are for stock: units on the shelf of a
+/// warehouse, or units that are still on their way to one, on a line of a purchase order or from
+/// another warehouse. One row for each line and place, so a line can take from several. Exactly one
+/// of the three places is set. Goods that were ordered or brought over for the job itself are not
+/// here: they say so on their own line (`orderId`).
+model JobStock {
+  id                  String             @id
+  jobEquipmentId      String
+  line                JobEquipment       @relation(fields: [jobEquipmentId], references: [id], onDelete: Cascade)
+  /// On the shelf of this warehouse.
+  warehouseId         String?
+  warehouse           Warehouse?         @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  /// On this line of a purchase order, which is for stock and has not arrived.
+  purchaseOrderLineId String?
+  purchaseOrderLine   PurchaseOrderLine? @relation(fields: [purchaseOrderLineId], references: [id], onDelete: Cascade)
+  /// On their way from another warehouse, for stock.
+  transferId          String?
+  transfer            StockTransfer?     @relation(fields: [transferId], references: [id], onDelete: Cascade)
+  quantity            Int
+  createdAt           DateTime           @default(now())
+
+  @@unique([jobEquipmentId, warehouseId])
+  @@unique([jobEquipmentId, purchaseOrderLineId])
+  @@unique([jobEquipmentId, transferId])
+  @@index([warehouseId])
+  @@index([purchaseOrderLineId])
+  @@index([transferId])
 }
 
 /// A place where goods are kept. Operations adds one the first time and chooses it afterwards.
@@ -1149,6 +1181,7 @@ model Warehouse {
   createdById String?
 
   stockLines     JobEquipment[]
+  kept           JobStock[]
   arrivals       PurchaseOrderLine[]
   movements      StockMovement[]
   purchaseOrders PurchaseOrder[]
@@ -1181,38 +1214,61 @@ model StockTransfer {
   createdAt         DateTime   @default(now())
   createdById       String?
 
+  kept      JobStock[]
+  movements StockMovement[]
+
   @@index([orderId])
   @@index([equipmentId])
   @@index([fromWarehouseId])
   @@index([toWarehouseId])
 }
 
-/// What the stock records besides the arrivals and the units jobs take from it, which are read from
-/// the lines themselves: a count, and goods that left a warehouse for a job. How much is on the
-/// shelf, held for jobs and free is worked out from these and those lines (see stock.ts).
+/// The ledger of the stock: one row for every time units of an item come onto the shelf of a
+/// warehouse or leave it. What is on a shelf is what its rows add up to, and nothing else. A row is
+/// never changed and never deleted: a step that is taken back writes another row, with the opposite
+/// sign. What of a shelf is held for jobs is worked out beside it (see supply.ts).
 model StockMovement {
-  id          String    @id
-  equipmentId String
-  equipment   Equipment @relation(fields: [equipmentId], references: [id])
-  warehouseId String
-  warehouse   Warehouse @relation(fields: [warehouseId], references: [id])
-  /// The job the goods were held for. Null for a count.
-  orderId     String?
-  order       Order?    @relation(fields: [orderId], references: [id], onDelete: SetNull)
-  /// "COUNT": a stocktake. "SENT": went to the site. "USED": used by the job when it was marked done.
-  /// "LOST": damaged or lost.
-  reason      String
+  id                  String             @id
+  equipmentId         String
+  equipment           Equipment          @relation(fields: [equipmentId], references: [id])
+  warehouseId         String
+  warehouse           Warehouse          @relation(fields: [warehouseId], references: [id])
+  /// The job goods left for: they were held for it. Null for everything else. Whose the goods of an
+  /// arrival are is said by the line of the purchase order or by the transfer.
+  orderId             String?
+  order               Order?             @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  /// "COUNT": a stocktake. "RECEIVED": came in on a purchase order. "PASSED": part of a line that had
+  /// come in is another job's now, as two rows that add up to nothing: off the one line and onto the
+  /// other. "MOVED_OUT" and "MOVED_IN": left for another warehouse or for a customer, and came in
+  /// from another warehouse. "SENT": went to the site. "USED": used by the job when it was marked
+  /// done. "LOST": damaged or lost.
+  reason              String
   /// Units in (positive) or out (negative).
-  quantity    Int
+  quantity            Int
   /// For a count: what was on the shelf.
-  counted     Int?
-  note        String    @default("")
-  createdAt   DateTime  @default(now())
-  createdById String?
+  counted             Int?
+  note                String             @default("")
+  /// The number of the paper it goes by, such as that of the purchase order. It stays when the
+  /// paper is gone. Empty: there is none.
+  document            String             @default("")
+  purchaseOrderLineId String?
+  purchaseOrderLine   PurchaseOrderLine? @relation(fields: [purchaseOrderLineId], references: [id], onDelete: SetNull)
+  transferId          String?
+  transfer            StockTransfer?     @relation(fields: [transferId], references: [id], onDelete: SetNull)
+  /// The row this one takes back: it has the same reason and the opposite sign.
+  reversesId          String?            @unique
+  reverses            StockMovement?     @relation("Reversal", fields: [reversesId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  reversedBy          StockMovement?     @relation("Reversal")
+  /// The day it happened, as somebody entered it. Null: the day of the row.
+  happenedOn          DateTime?          @db.Date
+  createdAt           DateTime           @default(now())
+  createdById         String?
 
   @@index([equipmentId, warehouseId])
   @@index([orderId])
   @@index([warehouseId, createdAt])
+  @@index([purchaseOrderLineId])
+  @@index([transferId])
 }
 
 /// A cost of a job that is not goods from the catalogue: the delivery from our warehouse to the
@@ -1340,6 +1396,9 @@ model PurchaseOrderLine {
   /// stock from the start.
   stockSince         DateTime?
   createdAt          DateTime      @default(now())
+
+  kept      JobStock[]
+  movements StockMovement[]
 
   @@index([purchaseOrderId])
   @@index([orderId])

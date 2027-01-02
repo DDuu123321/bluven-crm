@@ -60,7 +60,7 @@ const state = async (orderId: string) => (await view(orderId)).state;
 /** A line of a job as far as stock goes: [from stock, at which warehouse, still to order]. */
 const lineOf = async (orderId: string, equipmentId: string) => {
   const l = (await view(orderId)).lines.find((x) => x.equipmentId === equipmentId)!;
-  return { id: l.id, fromStock: l.fromStock, at: l.stockWarehouseId, missing: l.missing, byHand: l.stockByHand };
+  return { id: l.id, fromStock: l.fromStock, at: l.stockWarehouseId, missing: l.missing, byHand: l.stockByHand, kept: l.kept, awaited: l.awaited };
 };
 const taken = async (orderId: string, equipmentId: string) => {
   const l = await lineOf(orderId, equipmentId);
@@ -143,7 +143,7 @@ describe('free stock is kept for the jobs that wait for it', () => {
     expect(await listOpenNeeds(ops())).toEqual([]);
   });
 
-  it('a line takes from one warehouse: the one that covers it, otherwise the fuller, and more from the same one later', async () => {
+  it('comes from one warehouse where one covers the line, otherwise from the fuller one first and the rest from the next', async () => {
     await count(store, { [panel]: 6 });
     await count(north, { [panel]: 12 });
     const a = await accepted();
@@ -152,14 +152,14 @@ describe('free stock is kept for the jobs that wait for it', () => {
     expect(await taken(a, panel)).toEqual([10, north, 0]);
     const b = await accepted(second);
     await list(b, panel, 9);
-    // Neither covers nine now: the fuller shelf gives what it has, and the rest is to order.
-    expect(await taken(b, panel)).toEqual([6, store, 3]);
-    expect(await stockAt(north, panel)).toEqual({ onShelf: 12, held: 10, free: 2 });
-    // More at the line's own warehouse goes to it. What is free elsewhere is not the CRM's to take for it.
+    // Neither covers nine now: the fuller shelf gives what it has, the other one what it has left, and the rest is to order.
+    expect(await taken(b, panel)).toEqual([8, store, 1]);
+    expect((await lineOf(b, panel)).kept).toMatchObject([{ id: store, quantity: 6 }, { id: north, quantity: 2 }]);
+    expect(await stockAt(north, panel)).toEqual({ onShelf: 12, held: 12, free: 0 });
+    expect((await notes(b, 'Stock kept for the job'))[0]).toBe('Kept at Main warehouse: 6 × Helio 440 W panel\nKept at North store: 2 × Helio 440 W panel\nGoods: Still missing');
+    // What is counted later comes to the line as well.
     await count(store, { [panel]: 7 });
-    expect(await taken(b, panel)).toEqual([7, store, 2]);
-    // The one-click step does not take from a second warehouse either: a line is moved in its Change window, by hand.
-    await expect(takeJobLineFromStock(ops(), { orderId: b, lineId: (await lineOf(b, panel)).id, warehouseId: north, count: 2 })).rejects.toMatchObject({ code: 'conflict' });
+    expect(await taken(b, panel)).toEqual([9, store, 0]);
   });
 
   it('before the list is checked too, and never for a line a person decides', async () => {
@@ -205,8 +205,8 @@ describe('free stock is kept for the jobs that wait for it', () => {
     await count(perth, { [inverter]: 2 });
     await list(wa, inverter, 1);
     expect(await taken(wa, inverter)).toEqual([1, perth, 0]);
-    // A person can take from Perth for the job in New South Wales all the same, and the line stays there.
-    await takeJobLineFromStock(ops(), { orderId: nsw, lineId: (await lineOf(nsw, panel)).id, warehouseId: perth, count: 1 });
+    // A person can take from Perth for the job in New South Wales all the same: as many as they say, and no more come by themselves.
+    await takeJobLineFromStock(ops(), { orderId: nsw, lineId: (await lineOf(nsw, panel)).id, source: `SHELF:${perth}`, count: 1 });
     expect(await taken(nsw, panel)).toEqual([1, perth, 3]);
     // Once the warehouse serves jobs in both states, what is free there goes to the jobs that wait in either.
     await updateWarehouse(ops(), { warehouseId: perth, name: 'Perth store', states: ['WA', 'NSW', 'nsw'], isActive: true });
@@ -362,17 +362,12 @@ describe('stock that was kept and is not there', () => {
     const lineId = await stockArrives(panel, 5, store);
     expect(await taken(a, panel)).toEqual([5, store, 0]);
     expect(await state(a)).toBe('ARRIVED');
-    // Marked as arrived by mistake: the five were never on the shelf, so the job does not have them.
+    // Marked as arrived by mistake: the five were never on the shelf. They are still on their way, and still the job's.
     await undoPurchaseArrival(ops(), { lineId });
-    expect(await taken(a, panel)).toEqual([0, null, 5]);
-    expect(await state(a)).toBe('TO_ORDER');
+    expect(await taken(a, panel)).toEqual([0, null, 0]);
+    expect(await lineOf(a, panel)).toMatchObject({ kept: [{ kind: 'ORDER', quantity: 5 }], awaited: 5 });
+    expect(await state(a)).toBe('ORDERED');
     expect(await stockAt(store, panel)).toEqual({ onShelf: 0, held: 0, free: 0 });
-    expect((await notes(a, 'Stock no longer kept for the job'))[0]).toContain('A delivery for stock that was marked as arrived at the warehouse had not arrived after all.');
-    // Units a person took for a job stay that job's, and the undoing is refused as before.
-    const again = await stockArrives(panel, 5, store);
-    expect(await taken(a, panel)).toEqual([5, store, 0]);
-    await changeJobLine(ops(), { orderId: a, lineId: (await lineOf(a, panel)).id, quantity: 5, stockByHand: true, fromStock: 5, stockWarehouseId: store });
-    await expect(undoPurchaseArrival(ops(), { lineId: again })).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('Only 0 of these are free') });
   });
 });
 

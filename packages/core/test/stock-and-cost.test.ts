@@ -188,13 +188,16 @@ describe('the stock', () => {
     const row = view.stock.items.find((i) => i.equipmentId === panel)!;
     expect(row).toMatchObject({ onShelf: 24, held: 15, free: 9 });
     expect(view.held).toMatchObject([{ orderId: a.orderId, quantity: 15 }]);
-    expect(view.arrivals.map((x) => [x.quantity, x.orderNo === null])).toEqual(expect.arrayContaining([[11, false], [3, true]]));
-    expect(view.movements).toMatchObject([{ reason: 'COUNT', label: 'Counted', quantity: 10, counted: 10, note: 'Opening stock', by: 'Olly Ops' }]);
+    // Every time something came or went, with how many there were after it. What goes to a site is in no ledger.
+    expect(view.ledger.rows.map((r) => [r.reason, r.quantity, r.job?.orderId ?? null]).sort()).toEqual([['COUNT', 10, null], ['RECEIVED', 11, a.orderId], ['RECEIVED', 3, null]].sort());
+    expect(view.ledger.rows.at(-1)).toMatchObject({ reason: 'COUNT', label: 'Stock count', quantity: 10, counted: 10, balance: 10, note: 'Opening stock', document: '', purchaseOrderId: null, by: 'Olly Ops' });
+    expect(view.ledger.rows[0]).toMatchObject({ label: 'Came in', balance: 24, purchaseOrderId: id, by: 'Olly Ops' });
+    expect(view.ledger).toMatchObject({ total: 3, page: 1, pageCount: 1 });
 
     // Counted again: one is missing. The difference comes off the free stock.
     expect(await count(store, { [panel]: 23 })).toEqual({ counted: 1, changed: 1, givenBack: 0 });
     expect(await stockAt(store, panel)).toEqual({ onShelf: 23, held: 15, free: 8 });
-    expect((await getWarehouse(ops(), store)).movements[0]).toMatchObject({ quantity: -1, counted: 23 });
+    expect((await getWarehouse(ops(), store)).ledger.rows[0]).toMatchObject({ quantity: -1, counted: 23, balance: 23 });
     // What is held for jobs is on the shelf too. Fewer than that is said on the jobs first.
     const orderNo = (await db.order.findUniqueOrThrow({ where: { id: a.orderId } })).orderNo;
     await expect(count(store, { [panel]: 14 })).rejects.toMatchObject({ fieldErrors: { [`count-${panel}`]: expect.stringContaining(`15 are held here for ${orderNo}`) } });
@@ -203,12 +206,12 @@ describe('the stock', () => {
 
   it('lets a job take what is on the shelf in one step, up to what is free and what it needs', async () => {
     await count(store, { [panel]: 6 });
-    await count(north, { [panel]: 3 });
+    await count(north, { [panel]: 5 });
     const a = await orderAt(w, 'ACCEPTED');
     await need(a.orderId, panel, 10);
     const line = async () => (await getOperationsView(ops(), a.orderId))!.supply.lines.find((l) => l.equipmentId === panel)!;
     const lineId = (await line()).id;
-    const take = (warehouseId: string, n: number, who = ops()) => takeJobLineFromStock(who, { orderId: a.orderId, lineId, warehouseId, count: n });
+    const take = (warehouseId: string, n: number, who = ops()) => takeJobLineFromStock(who, { orderId: a.orderId, lineId, source: `SHELF:${warehouseId}`, count: n });
     expect(await line()).toMatchObject({ quantity: 10, fromStock: 0, missing: 10 });
 
     await expect(take(store, 4, as(w.sam, w.clock))).rejects.toMatchObject({ code: 'forbidden' });
@@ -225,23 +228,24 @@ describe('the stock', () => {
     expect(await line()).toMatchObject({ fromStock: 6, missing: 4 });
     expect(await stockAt(store, panel)).toEqual({ onShelf: 6, held: 6, free: 0 });
     await expect(take(store, 1)).rejects.toMatchObject({ fieldErrors: { fromStock: 'Only 6 of them can be taken at Main warehouse.' } });
-    // A line takes from one warehouse: the other one is for the Change form to move it to.
-    await expect(take(north, 3)).rejects.toThrow('This line takes from another warehouse already. Use Change to move it.');
-    expect(await stockAt(north, panel)).toEqual({ onShelf: 3, held: 0, free: 3 });
+    // What one warehouse does not have comes from the next. In short a line names the one it has most from.
+    await take(north, 2);
+    expect(await line()).toMatchObject({ fromStock: 8, stockWarehouseId: store, missing: 2, kept: [{ kind: 'SHELF', id: store, quantity: 6 }, { kind: 'SHELF', id: north, quantity: 2 }] });
+    expect(await stockAt(north, panel)).toEqual({ onShelf: 5, held: 2, free: 3 });
 
     // The rest is ordered; nothing more can come from the shelf than the job needs.
     const b = await orderAt(w, 'ACCEPTED', second);
     await need(b.orderId, panel, 2);
     const other = (await getOperationsView(ops(), b.orderId))!.supply.lines[0]!;
-    await expect(takeJobLineFromStock(ops(), { orderId: b.orderId, lineId: other.id, warehouseId: north, count: 3 })).rejects.toMatchObject({ fieldErrors: { fromStock: 'No more can come from stock and another way than the job needs.' } });
-    await takeJobLineFromStock(ops(), { orderId: b.orderId, lineId: other.id, warehouseId: north, count: 2 });
+    await expect(takeJobLineFromStock(ops(), { orderId: b.orderId, lineId: other.id, source: `SHELF:${north}`, count: 3 })).rejects.toMatchObject({ fieldErrors: { fromStock: 'No more can come from stock and another way than the job needs.' } });
+    await takeJobLineFromStock(ops(), { orderId: b.orderId, lineId: other.id, source: `SHELF:${north}`, count: 2 });
     expect(await state(b.orderId)).toBe('ARRIVED');
     // Each step is on the record like any other change of the list.
-    expect(await db.auditLog.count({ where: { action: 'ops.line_change', orderId: a.orderId } })).toBe(2);
+    expect(await db.auditLog.count({ where: { action: 'ops.line_change', orderId: a.orderId } })).toBe(3);
     // A line that is not in the catalogue has no shelf to come from.
     const loose = await addJobLine(ops(), { orderId: a.orderId, kind: 'GOODS', text: 'Mounting rails', quantity: 2 });
-    await expect(takeJobLineFromStock(ops(), { orderId: a.orderId, lineId: loose.id, warehouseId: store, count: 1 })).rejects.toMatchObject({ fieldErrors: { fromStock: 'Match it to the catalogue before taking it from stock.' } });
-    await expect(takeJobLineFromStock(ops(), { orderId: a.orderId, lineId: 'jeq_none', warehouseId: store, count: 1 })).rejects.toThrow('This line is no longer on the list.');
+    await expect(takeJobLineFromStock(ops(), { orderId: a.orderId, lineId: loose.id, source: `SHELF:${store}`, count: 1 })).rejects.toMatchObject({ fieldErrors: { fromStock: 'Match it to the catalogue before taking it from stock.' } });
+    await expect(takeJobLineFromStock(ops(), { orderId: a.orderId, lineId: 'jeq_none', source: `SHELF:${store}`, count: 1 })).rejects.toThrow('This line is no longer on the list.');
   });
 
   it('lets goods held for a job leave for the site, or be written off and replaced', async () => {
@@ -386,10 +390,17 @@ describe('the stock', () => {
     await arrive(forStock, store);
     const a = await orderAt(w, 'ACCEPTED');
     await need(a.orderId, panel, 5, 5);
-    await expect(undoPurchaseArrival(ops(), { lineId: (await lineIds(forStock))[0]! })).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('Only 0 of these are free') });
-    await need(a.orderId, panel, 5, 0);
+    const line = async () => (await getOperationsView(ops(), a.orderId))!.supply.lines[0]!;
+    expect(await line()).toMatchObject({ fromStock: 5, missing: 0, awaited: 0 });
+    // A job has taken them since: they had not come in after all, so it waits for the same five.
     await undoPurchaseArrival(ops(), { lineId: (await lineIds(forStock))[0]! });
     expect(await stockAt(store, panel)).toEqual({ onShelf: 0, held: 0, free: 0 });
+    expect(await line()).toMatchObject({ fromStock: 0, stockWarehouseId: null, missing: 0, awaited: 5, kept: [{ kind: 'ORDER', quantity: 5 }] });
+    // One that has left the warehouse for the job has come in, whatever somebody says now.
+    await arrive(forStock, store);
+    await recordHeldGoodsOut(ops(), { orderId: a.orderId, equipmentId: panel, warehouseId: store, quantity: 1, reason: 'SENT' });
+    await expect(undoPurchaseArrival(ops(), { lineId: (await lineIds(forStock))[0]! })).rejects.toMatchObject({ code: 'conflict', message: 'Only 4 of these are still at Main warehouse: the rest has left it for jobs since.' });
+    expect(await stockAt(store, panel)).toEqual({ onShelf: 4, held: 4, free: 0 });
 
     // For a job: as long as nothing of them left for it.
     const b = await orderAt(w, 'ACCEPTED', third);
