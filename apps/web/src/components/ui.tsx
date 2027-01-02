@@ -310,10 +310,17 @@ export function FilledDl({ rows, className }: { rows: [label: string, value: Rea
   );
 }
 
-export function Stat({ label, value, hint, href, tone }: { label: string; value: ReactNode; hint?: ReactNode; href?: string; tone?: 'warn' | 'bad' }) {
+export function Stat({ label, value, hint, href, tone, icon }: { label: string; value: ReactNode; hint?: ReactNode; href?: string; tone?: 'warn' | 'bad'; /** A small picture of what it is about, in the corner. */ icon?: ReactNode }) {
   const body = (
     <>
-      <p className="text-xs font-medium text-slate-500">{label}</p>
+      <p className="flex items-start justify-between gap-3 text-xs font-medium text-slate-500">
+        {label}
+        {icon && (
+          <span aria-hidden className={cx('-my-0.5 shrink-0 [&>svg]:size-[18px]', tone === 'bad' ? 'text-red-500' : tone === 'warn' ? 'text-amber-500' : 'text-slate-400')}>
+            {icon}
+          </span>
+        )}
+      </p>
       <p className={cx('mt-2 text-[26px] leading-none font-semibold tracking-tight tabular-nums', tone === 'bad' ? 'text-red-700' : tone === 'warn' ? 'text-amber-700' : 'text-slate-900')}>
         {value}
       </p>

@@ -1,28 +1,36 @@
-// What a job needs and where it is, drawn the one way for everybody who sees a job: operations,
-// who work on it, and the managers and after-sales, who read it. Each item is one row that says
-// how many the job needs and where they are now: with the customer, at a warehouse, on the way, or
-// still missing. Goods at a warehouse are never said to have arrived: they are not with the customer.
+// What a job needs and where it comes from, drawn the one way for everybody who sees a job:
+// operations, who work on it, and the managers and after-sales, who read it. Each item is one row
+// that says how many the job needs, where they are now, and how the item stands: with the customer,
+// on a shelf, on the way, or still missing. Goods at a warehouse are never said to have arrived:
+// they are not with the customer.
 import type { ReactNode } from 'react';
 import Link from 'next/link';
-import { ArrowRightLeft, Check, Truck } from 'lucide-react';
-import { LINE_KIND_LABEL, dateOnlyString, goodsPlace, lineKey, supplyLabel, type JobLine, type JobSupplyView } from '@bluven/core';
+import { ArrowRightLeft, Check, PackageX, ShoppingCart, Truck, UserRound, Warehouse, type LucideIcon } from 'lucide-react';
+import { LINE_KIND_LABEL, comingForLine, goodsPlace, lineKey, needOnSite, supplyLabel, type JobLine, type JobSupplyView } from '@bluven/core';
 import { t } from '#i18n';
-import { formatDateOnly, inputDate } from '@/lib/fmt';
+import { formatDateOnly } from '@/lib/fmt';
+import { isPast, unitsWords } from './stock-places';
 import { Badge, cx, type Tone } from './ui';
 
-/** Where units are, each place in the colour it has everywhere: green with the customer, violet at a warehouse, blue on the way. */
-type PlaceTone = 'green' | 'violet' | 'blue' | 'amber' | 'red' | 'slate';
-const DOT: Record<PlaceTone, string> = { green: 'bg-emerald-500', violet: 'bg-violet-500', blue: 'bg-blue-500', amber: 'bg-amber-500', red: 'bg-red-500', slate: 'bg-slate-400' };
-const WORDS: Record<PlaceTone, string> = { green: 'text-slate-700', violet: 'text-slate-700', blue: 'text-slate-700', amber: 'font-medium text-amber-800', red: 'font-medium text-red-700', slate: 'text-slate-500' };
+/** Where units are, each place with its picture and in the colour it has everywhere: green with the customer, violet on a shelf, blue on the way, red missing. */
+type PlaceLook = 'site' | 'other' | 'shelf' | 'coming' | 'late' | 'lost' | 'missing';
+const LOOK: Record<PlaceLook, { icon: LucideIcon; tint: string; words: string }> = {
+  site: { icon: Check, tint: 'text-emerald-600', words: 'text-slate-700' },
+  other: { icon: UserRound, tint: 'text-slate-400', words: 'text-slate-500' },
+  shelf: { icon: Warehouse, tint: 'text-violet-500', words: 'text-slate-700' },
+  coming: { icon: Truck, tint: 'text-blue-500', words: 'text-slate-700' },
+  late: { icon: Truck, tint: 'text-red-600', words: 'font-medium text-red-700' },
+  lost: { icon: PackageX, tint: 'text-red-600', words: 'font-medium text-red-700' },
+  missing: { icon: ShoppingCart, tint: 'text-red-600', words: 'font-medium text-red-700' },
+};
 
 interface Place {
   key: string;
-  tone: PlaceTone;
+  look: PlaceLook;
   words: string;
+  /** The page of what they come with. */
+  href?: string;
 }
-
-/** A day that was given for goods has passed. */
-const isPast = (day: Date | null): boolean => !!day && dateOnlyString(day) < inputDate(new Date());
 
 /** How a job stands for its goods, in the colour of where they are. Nothing for a job that does not follow its list. */
 export function SupplyBadge({ supply }: { supply: JobSupplyView }) {
@@ -31,43 +39,58 @@ export function SupplyBadge({ supply }: { supply: JobSupplyView }) {
   return <Badge tone={tone}>{t(supplyLabel(supply.supply))}</Badge>;
 }
 
-/** Where the units of a goods line are, the furthest along first, and what is missing of them last. */
-function placesOf(line: JobLine, supply: JobSupplyView): Place[] {
+/** Where the units of a goods line are, the furthest along first, and what is missing of them last. `linked`: for operations, who can open a purchase order. */
+function placesOf(line: JobLine, supply: JobSupplyView, linked?: boolean): Place[] {
   const places: Place[] = [];
-  const add = (key: string, tone: PlaceTone, words: string) => places.push({ key, tone, words });
-  const ofLine = (row: { equipmentId: string }) => row.equipmentId === line.equipmentId;
-  if (line.onSite > 0) add('site', 'green', t('{n} with the customer', { n: line.onSite }));
-  if (line.otherSupply > 0) add('other', 'slate', line.otherSupply === 1 ? t('{n} comes another way', { n: line.otherSupply }) : t('{n} come another way', { n: line.otherSupply }));
+  const add = (key: string, look: PlaceLook, words: string, href?: string) => places.push({ key, look, words, href });
+  if (line.onSite > 0) add('site', 'site', t('{n} with the customer', { n: line.onSite }));
+  if (line.otherSupply > 0) add('other', 'other', line.otherSupply === 1 ? t('{n} comes another way', { n: line.otherSupply }) : t('{n} come another way', { n: line.otherSupply }));
   if (!supply.closed) {
-    for (const h of supply.held.filter(ofLine)) add(`held-${h.warehouseId}`, 'violet', t('{n} at {warehouse}, kept for this job', { n: h.quantity, warehouse: h.warehouse }));
-    for (const move of supply.transfers.filter((x) => ofLine(x) && !x.arrivedOn)) {
-      const words = { n: move.quantity, warehouse: move.from, date: formatDateOnly(move.expectedOn) };
-      if (isPast(move.expectedOn)) add(move.id, 'red', t('{n} on the way from {warehouse}, should have come {date}', words));
-      else add(move.id, 'blue', move.expectedOn ? t('{n} on the way from {warehouse}, expected {date}', words) : t('{n} on the way from {warehouse}', words));
-    }
-    for (const po of supply.purchaseOrders) {
-      const n = po.lines.filter((x) => ofLine(x) && !x.arrivedOn).reduce((sum, x) => sum + x.quantity, 0);
-      if (n === 0) continue;
-      const words = { n, date: formatDateOnly(po.expectedOn) };
-      if (isPast(po.expectedOn)) add(po.id, 'red', t('{n} ordered, should have come {date}', words));
-      else add(po.id, 'blue', po.expectedOn ? t('{n} ordered, expected {date}', words) : t('{n} ordered, no day from the supplier yet', words));
+    for (const h of supply.held) if (h.equipmentId === line.equipmentId) add(`held-${h.warehouseId}`, 'shelf', unitsWords(h.quantity, { kind: 'SHELF', warehouse: h.warehouse, expectedOn: null, order: null, from: null }));
+    for (const c of comingForLine(supply, line)) {
+      const words = unitsWords(c.units, { kind: c.poNumber ? 'ORDER' : 'TRANSFER', warehouse: null, expectedOn: c.expectedOn, order: c.poNumber ? { poNumber: c.poNumber } : null, from: c.from });
+      add(c.id, isPast(c.expectedOn) ? 'late' : 'coming', words, linked && c.poNumber ? `/ops/purchasing/${c.id}` : undefined);
     }
   }
-  if (line.lost > 0) add('lost', 'red', t('{n} damaged or lost', { n: line.lost }));
-  if (!supply.closed && line.missing > 0) add('missing', 'amber', t('{n} missing', { n: line.missing }));
+  if (line.lost > 0) add('lost', 'lost', t('{n} damaged or lost', { n: line.lost }));
+  if (!supply.closed && line.missing > 0) add('missing', 'missing', t('{n} missing', { n: line.missing }));
   return places;
 }
 
 function Places({ places }: { places: Place[] }) {
   return (
     <ul className="space-y-1">
-      {places.map((p) => (
-        <li key={p.key} className={cx('flex items-baseline gap-2 text-sm', WORDS[p.tone])}>
-          <span aria-hidden className={cx('size-1.5 shrink-0 -translate-y-0.5 rounded-full', DOT[p.tone])} />
-          <span className="min-w-0">{p.words}</span>
-        </li>
-      ))}
+      {places.map((p) => {
+        const { icon: Icon, tint, words } = LOOK[p.look];
+        return (
+          <li key={p.key} className={cx('flex items-start gap-2 text-sm', words)}>
+            <Icon aria-hidden className={cx('mt-0.5 size-4 shrink-0', tint)} />
+            {p.href ? (
+              <Link href={p.href} className={cx('min-w-0 hover:underline', p.look === 'late' ? '' : 'text-brand-700')}>
+                {p.words}
+              </Link>
+            ) : (
+              <span className="min-w-0">{p.words}</span>
+            )}
+          </li>
+        );
+      })}
     </ul>
+  );
+}
+
+/** How an item stands, in a word and how many: missing, waited for, or here. */
+function ItemState({ line: l }: { line: JobLine }) {
+  const toBring = needOnSite(l);
+  if (l.missing === 0 && l.awaited === 0) {
+    if (toBring === 0) return <Badge>{t('Nothing to order')}</Badge>;
+    return <Badge tone="green">{l.onSite >= toBring ? t('With the customer') : t('Here|the goods')}</Badge>;
+  }
+  return (
+    <>
+      {l.missing > 0 && <Badge tone="red">{t('Missing {n}', { n: l.missing })}</Badge>}
+      {l.awaited > 0 && <Badge tone="amber">{t('Waiting for {n}', { n: l.awaited })}</Badge>}
+    </>
   );
 }
 
@@ -77,54 +100,73 @@ function ownWords(l: JobLine): string {
   return l.source === 'QUOTE' ? t('On the quote: {text}', { text: l.text }) : t('Listed as: {text}', { text: l.text });
 }
 
+/** The columns of the goods, where there is room for them: what it is, how many, where from, how it stands, and what can be done. */
+const COLUMNS = {
+  closed: '@2xl:grid-cols-[minmax(0,5fr)_2.75rem_minmax(0,6fr)]',
+  read: '@2xl:grid-cols-[minmax(0,5fr)_2.75rem_minmax(0,6fr)_7rem]',
+  work: '@2xl:grid-cols-[minmax(0,5fr)_2.75rem_minmax(0,6fr)_7rem_8.5rem]',
+};
+
 /**
- * The goods of a job, one row each: what it is and how many, and where they are, with what is to
- * do about it under it. The rows share their columns, so that where the goods are is read from top
- * to bottom; the menu of a row is at its end.
+ * The goods of a job, one row each: what it is and how many, where they come from, with what is to
+ * do about it under that, and how the item stands. The rows share their columns, so that each is
+ * read from top to bottom. Where there is no room for columns, the parts of a row stand below each
+ * other.
  */
 export function GoodsRows({
   supply,
   ownNames,
+  linked,
   under,
-  menu,
+  actions,
 }: {
   supply: JobSupplyView;
   /** Say what the quote calls each item: while the list is set against the quote, and not after. */
   ownNames?: boolean;
+  /** For operations, who can open a purchase order. */
+  linked?: boolean;
   /** For operations: under where the units are, a few words and the next step of the line. */
   under?: (line: JobLine) => ReactNode;
-  /** For operations: the menu of a line. */
-  menu?: (line: JobLine) => ReactNode;
+  /** For operations: what can be done with a line, at the end of its row. */
+  actions?: (line: JobLine) => ReactNode;
 }) {
   const goods = supply.lines.filter((l) => l.kind === 'GOODS');
   if (goods.length === 0) return null;
-  const columns = menu ? 'grid-cols-[minmax(0,1fr)_1.75rem] md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_1.75rem]' : 'md:grid-cols-2';
+  const columns = COLUMNS[supply.closed ? 'closed' : actions ? 'work' : 'read'];
   return (
-    <div>
-      <div aria-hidden className="hidden border-b border-slate-100 bg-slate-50/70 px-5 py-1.5 text-[11px] font-semibold tracking-wide text-slate-500 uppercase md:block">
-        <div className={cx('grid gap-x-6', columns)}>
-          <span>{t('Goods')}</span>
-          <span>{t('Where they are')}</span>
+    <div className="@container">
+      <div aria-hidden className="hidden border-b border-slate-100 bg-slate-50/70 px-5 py-2 text-xs font-medium text-slate-500 @2xl:block">
+        <div className={cx('grid gap-x-5', columns)}>
+          <span>{t('Model|equipment')}</span>
+          <span className="text-right">{t('Needs|how many')}</span>
+          <span>{t('Where from')}</span>
+          {!supply.closed && <span>{t('How it stands')}</span>}
         </div>
       </div>
       <ul className="divide-y divide-slate-100">
         {goods.map((l) => {
           const own = ownNames ? ownWords(l) : '';
           return (
-            <li key={l.id} className={cx('grid items-start gap-x-6 gap-y-2 px-5 py-3.5', columns)}>
-              <div className="min-w-0">
+            <li key={l.id} className={cx('grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-5 gap-y-2.5 px-5 py-3.5', columns)}>
+              <div className="col-span-2 min-w-0 @2xl:col-span-1">
                 <p className="text-sm font-medium break-words text-slate-900">
-                  {l.quantity} × {l.name}
+                  <span className="@2xl:hidden">{l.quantity} × </span>
+                  {l.name}
                 </p>
                 {own && <p className="mt-0.5 text-xs text-slate-500">{own}</p>}
                 {!l.equipmentId && <p className="mt-0.5 text-xs text-amber-700">{t('Not matched to the catalogue yet')}</p>}
               </div>
-              {/* On a phone the menu stays beside the name, and where the goods are goes under both. */}
-              {menu && <div className="-my-1 justify-self-end md:order-last">{menu(l)}</div>}
-              <div className={cx('min-w-0', menu && 'col-span-2 md:col-span-1')}>
-                <Places places={placesOf(l, supply)} />
+              <p className="hidden text-right text-sm font-medium text-slate-900 tabular-nums @2xl:block">{l.quantity}</p>
+              <div className="col-span-2 min-w-0 @2xl:col-span-1">
+                <Places places={placesOf(l, supply, linked)} />
                 {under?.(l)}
               </div>
+              {!supply.closed && (
+                <div className="flex flex-wrap items-center gap-1.5 @2xl:flex-col @2xl:items-start">
+                  <ItemState line={l} />
+                </div>
+              )}
+              {actions && <div className="-my-1 flex items-center justify-end gap-1">{actions(l)}</div>}
             </li>
           );
         })}
@@ -270,7 +312,7 @@ export function SupplyLines({ supply, linked }: { supply: JobSupplyView; /** For
   if (supply.lines.length === 0) return <p className="px-5 py-3 text-sm text-slate-500">{supply.tracked ? t('Nothing is listed yet.') : t('This job was accepted before its goods were listed here.')}</p>;
   return (
     <>
-      <GoodsRows supply={supply} />
+      <GoodsRows supply={supply} linked={linked} />
       <WorkAndFees supply={supply} />
       {(supply.purchaseOrders.length > 0 || supply.transfers.length > 0) && (
         <div className="border-t border-slate-100">

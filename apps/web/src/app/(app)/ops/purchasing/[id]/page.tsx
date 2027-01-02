@@ -34,6 +34,27 @@ const ARRIVALS = 'arrivals';
 
 type Line = PurchaseOrderView['lines'][number];
 
+/** Whom units of a line for stock are kept for: the jobs that wait for them, each with how many. */
+function KeptFor({ line: l }: { line: Line }) {
+  const spare = l.quantity - l.kept.reduce((sum, k) => sum + k.quantity, 0);
+  return (
+    <ul className="mt-0.5 space-y-0.5 text-xs text-slate-500">
+      {l.kept.map((k) => (
+        <li key={k.orderId}>
+          {rich(t('{n} kept for <a>{orderNo}</a>, {customer}', { n: k.quantity, orderNo: k.orderNo, customer: k.customerName }), {
+            a: (text) => (
+              <Link href={`/ops/orders/${k.orderId}?tab=goods#equipment`} className="font-medium text-brand-700 hover:underline">
+                {text}
+              </Link>
+            ),
+          })}
+        </li>
+      ))}
+      {spare > 0 && <li>{t('{n} nobody waits for', { n: spare })}</li>}
+    </ul>
+  );
+}
+
 /** What one of a line costs: as the order says, or else as the catalogue does; and the way to take a new price into the catalogue. */
 function LinePrice({ line }: { line: Line }) {
   const own = line.unitPriceCents;
@@ -224,7 +245,10 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
                     </Td>
                     <Td>
                       <div className="font-medium text-slate-900">
-                        {l.quantity} × {l.equipment}
+                        {l.quantity} ×{' '}
+                        <Link href={`/ops/purchasing/stock/models/${l.equipmentId}`} className="hover:text-brand-700">
+                          {l.equipment}
+                        </Link>
                       </div>
                       <div className="text-xs text-slate-500">
                         {l.job ? (
@@ -241,6 +265,7 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
                           t('For stock')
                         )}
                       </div>
+                      {l.kept.length > 0 && <KeptFor line={l} />}
                     </Td>
                     <Td className="whitespace-nowrap">
                       <LinePrice line={l} />

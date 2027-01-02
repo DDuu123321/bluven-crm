@@ -34,6 +34,7 @@ import {
   markPurchaseArrived,
   markPurchasePaid,
   markTransferArrived,
+  passGoods,
   recordHeldGoodsOut,
   rebateShiftWords,
   recordStockCount,
@@ -384,22 +385,11 @@ export async function retryNoticeAction(noticeId: string): Promise<ActionResult>
 
 // ---- what the customer bought: the job's list
 
-/**
- * Where the units of a goods line come from, as the form gives it. Work and fees come from
- * nowhere. What comes from stock is the CRM's to keep, unless the box that a person decides it is
- * ticked: then the two fields under it say how many and where.
- */
-const lineSupply = (formData: FormData) => {
-  const stockByHand = bool(formData, 'stockByHand');
-  const fromStock = int(formData, 'fromStock') ?? 0;
-  return { stockByHand, fromStock, stockWarehouseId: fromStock > 0 ? str(formData, 'stockWarehouseId') || null : null, otherSupply: int(formData, 'otherSupply') ?? 0 };
-};
-
 /** Puts goods from the catalogue on the job's list. */
 export async function setJobEquipmentAction(orderId: string, formData: FormData): Promise<ActionResult> {
   if (!validArgs(orderId, formData)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
-    await setJobEquipment(ctx, { orderId, equipmentId: str(formData, 'equipmentId'), quantity: int(formData, 'quantity') ?? 0, ...lineSupply(formData) });
+    await setJobEquipment(ctx, { orderId, equipmentId: str(formData, 'equipmentId'), quantity: int(formData, 'quantity') ?? 0 });
   });
 }
 
@@ -411,7 +401,7 @@ export async function addJobLineAction(orderId: string, formData: FormData): Pro
   });
 }
 
-/** Changes a line: how many, where goods come from, what it says, and for a line not in the catalogue what kind it is. */
+/** Changes a line: how many, how many of them come another way, what it says, and for a line not in the catalogue what kind it is. */
 export async function changeJobLineAction(orderId: string, lineId: string, formData: FormData): Promise<ActionResult> {
   if (!validArgs(orderId, lineId, formData)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
@@ -424,25 +414,41 @@ export async function changeJobLineAction(orderId: string, lineId: string, formD
       quantity: int(formData, 'quantity') ?? 0,
       ...(formData.has('text') ? { text: str(formData, 'text') } : {}),
       ...(kind !== undefined ? { kind } : {}),
-      ...(formData.has('fromStock') ? lineSupply(formData) : {}),
       ...(formData.has('otherSupply') ? { otherSupply: goods ? (int(formData, 'otherSupply') ?? 0) : 0 } : {}),
     });
   });
 }
 
-/** A line a person had set by hand is the CRM's to keep stock for again. */
-export async function letStockBeKeptAction(orderId: string, lineId: string): Promise<ActionResult> {
-  if (!validArgs(orderId, lineId)) return INVALID_REQUEST;
+/** What the name of a field for a place begins with, in the window that says where a line's units come from. The place follows, as `sourceKey` has it. */
+const FROM_PLACE = 'from-';
+
+/**
+ * Says where the units of a line come from: the CRM keeps them by itself, or a person says how many
+ * from which shelf, and how many of what is on its way.
+ */
+export async function setLineSourcesAction(orderId: string, lineId: string, formData: FormData): Promise<ActionResult> {
+  if (!validArgs(orderId, lineId, formData)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
-    await letStockBeKept(ctx, { orderId, lineId });
+    if (!bool(formData, 'stockByHand')) return letStockBeKept(ctx, { orderId, lineId });
+    const places = [...new Set(formData.keys())].filter((name) => name.startsWith(FROM_PLACE));
+    await changeJobLine(ctx, { orderId, lineId, stockByHand: true, kept: places.map((name) => ({ source: name.slice(FROM_PLACE.length), quantity: int(formData, name) ?? 0 })) });
   });
 }
 
-/** Units that stand free at the warehouse of a line a person decides on are taken for it: one click, for as many as are missing. */
-export async function takeFromStockAction(orderId: string, lineId: string, warehouseId: string, count: string): Promise<ActionResult> {
-  if (!validArgs(orderId, lineId, warehouseId, count) || !/^[0-9]{1,4}$/.test(count)) return INVALID_REQUEST;
+/** Units that are free, on a shelf or on their way, are taken for a line a person decides on: one click, for as many as are missing. `source`: the place, as `sourceKey` has it. */
+export async function takeFromStockAction(orderId: string, lineId: string, source: string, count: string): Promise<ActionResult> {
+  if (!validArgs(orderId, lineId, count) || !validWords(source) || !/^[0-9]{1,4}$/.test(count)) return INVALID_REQUEST;
   return runAction(async (ctx) => {
-    await takeJobLineFromStock(ctx, { orderId, lineId, warehouseId, count: Number(count) });
+    await takeJobLineFromStock(ctx, { orderId, lineId, source, count: Number(count) });
+  });
+}
+
+/** Units one job has go to another. */
+export async function passGoodsAction(formData: FormData): Promise<ActionResult> {
+  if (!validArgs(formData)) return INVALID_REQUEST;
+  return runAction(async (ctx) => {
+    await passGoods(ctx, { equipmentId: str(formData, 'equipmentId'), from: str(formData, 'from'), source: str(formData, 'source'), to: str(formData, 'to'), count: int(formData, 'count') ?? 0 });
+    return { message: 'Passed on. Both jobs say so on their timelines.' };
   });
 }
 

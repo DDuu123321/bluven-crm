@@ -4,8 +4,8 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import {
-  Bell, Building2, Calculator, CalendarDays, ChartColumn, ChartNoAxesGantt, ChevronDown, Circle, CircleDollarSign, ClipboardList, Contact, Eraser, FileClock, FileText, HardHat, Hash, Headset, Landmark, LayoutDashboard, ListChecks, Mail, Package, PanelsTopLeft, Plug, ReceiptText, ScrollText, Settings2, Signpost,
-  SlidersHorizontal, SolarPanel, Sparkles, Sun, Truck, Upload, UserCog, UserPlus, Users, Wallet, Warehouse, Wrench, CircleX, type LucideIcon,
+  Bell, Building2, Calculator, CalendarDays, ChartColumn, ChartNoAxesGantt, ChevronDown, Circle, CircleDollarSign, ClipboardList, Contact, Eraser, Factory, FileClock, FileText, HardHat, Hash, Headset, Landmark, LayoutDashboard, ListChecks, Mail, PanelsTopLeft, Plug, ReceiptText, ScrollText, Settings2, ShoppingCart, Signpost,
+  SlidersHorizontal, SolarPanel, Sparkles, Sun, Upload, UserCog, UserPlus, Users, Wallet, Warehouse, Wrench, CircleX, type LucideIcon,
 } from 'lucide-react';
 import { t } from '#i18n';
 import { NAV_FOLDED_COOKIE, foldedCookie, type NavGroup } from '@/lib/nav-folded';
@@ -23,10 +23,10 @@ const ICONS: Record<string, LucideIcon> = {
   '/finance': Wallet,
   '/ops': Wrench,
   '/ops/schedule': CalendarDays,
-  '/ops/purchasing': Package,
+  '/ops/purchasing': ShoppingCart,
   '/ops/purchasing/stock': Warehouse,
   '/ops/purchasing/equipment': SolarPanel,
-  '/ops/purchasing/suppliers': Truck,
+  '/ops/purchasing/suppliers': Factory,
   '/ops/installers': HardHat,
   '/customers': Contact,
   '/support': Headset,

@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useRef, useSyncExternalStore, type KeyboardEvent } from 'react';
+import Link from 'next/link';
 import { X } from 'lucide-react';
 import { t } from '#i18n';
 import { ActionForm, FieldError, FormMessage, SubmitButton, WhenFieldError } from '@/components/client';
@@ -114,7 +115,7 @@ export function CountForm({ warehouseId, rows, counting, counted }: { warehouseI
               {t('On record')}
             </th>
             <th scope="col" className="hidden px-3 py-2.5 text-right font-medium sm:table-cell">
-              {t('Held for jobs')}
+              {t('Kept for jobs')}
             </th>
             <th scope="col" className="hidden px-3 py-2.5 text-right font-medium sm:table-cell">
               {t('Free')}
@@ -210,7 +211,9 @@ function Row({ row: r, heading, counting, children }: { row: CountRow; heading: 
       )}
       <tr className={cx('transition-colors hover:bg-slate-50/70', !r.isActive && 'opacity-60')}>
         <td className="py-2.5 pr-3 pl-5 align-top">
-          <span className="font-medium break-words text-slate-900">{r.name}</span>
+          <Link href={`/ops/purchasing/stock/models/${r.id}`} className="font-medium break-words text-slate-900 hover:text-brand-700">
+            {r.name}
+          </Link>
           {!r.isActive && (
             <span className="ml-1.5">
               <Badge>{t('Switched off')}</Badge>
@@ -222,7 +225,7 @@ function Row({ row: r, heading, counting, children }: { row: CountRow; heading: 
               {r.facts}
             </span>
           )}
-          {(r.held !== 0 || r.free !== 0) && <span className="block text-xs text-slate-500 sm:hidden">{t('{held} held for jobs, {free} free', { held: r.held, free: r.free })}</span>}
+          {(r.held !== 0 || r.free !== 0) && <span className="block text-xs text-slate-500 sm:hidden">{t('{held} kept for jobs, {free} free', { held: r.held, free: r.free })}</span>}
           <FieldError name={`count-${r.id}`} />
         </td>
         <td className="hidden px-3 py-2.5 align-top text-slate-600 lg:table-cell">{r.size ?? <span className="text-slate-300">—</span>}</td>

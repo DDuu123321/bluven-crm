@@ -4,7 +4,7 @@
 export const NAV_FOLDED_COOKIE = 'navfolded';
 
 /** The keys of the groups a menu can have. Anything else in the cookie is left out. */
-export const NAV_GROUPS = ['sales', 'finance', 'ops', 'care', 'admin'] as const;
+export const NAV_GROUPS = ['sales', 'finance', 'ops', 'stock', 'care', 'admin'] as const;
 export type NavGroup = (typeof NAV_GROUPS)[number];
 
 /** What the cookie says when somebody has opened every group. An empty cookie could not be told from none. */

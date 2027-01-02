@@ -84,11 +84,17 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
       items: [
         { href: '/ops', label: t('Orders and jobs'), countKey: 'handoffs', urgent: true },
         { href: '/ops/schedule', label: t('Schedule') },
-        { href: '/ops/purchasing', label: t('Purchasing'), countKey: 'purchasing' },
+        { href: '/ops/installers', label: t('Electricians') },
+      ],
+    });
+    sections.push({
+      key: 'stock',
+      title: t('Stock and purchasing'),
+      items: [
         { href: '/ops/purchasing/stock', label: t('Stock') },
+        { href: '/ops/purchasing', label: t('Purchasing'), countKey: 'purchasing' },
         { href: '/ops/purchasing/equipment', label: t('Equipment') },
         { href: '/ops/purchasing/suppliers', label: t('Suppliers') },
-        { href: '/ops/installers', label: t('Electricians') },
       ],
     });
   } else if (isManager(user)) {

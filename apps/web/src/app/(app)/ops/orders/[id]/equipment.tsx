@@ -6,12 +6,15 @@ import {
   STOCK_REASON_LABEL,
   differenceWords,
   keepFreeStock,
+  sourceKey,
   warehouseFor,
   type AcceptedReading,
   type FreeAt,
   type JobLine,
   type JobSupplyView,
+  type NamedSource,
   type OperationsView,
+  type PassingChoice,
   type QuoteDifference,
   type WarehouseRow,
 } from '@bluven/core';
@@ -26,7 +29,6 @@ import {
   applyQuoteDifferenceAction,
   changeJobLineAction,
   heldGoodsOutAction,
-  letStockBeKeptAction,
   markListCheckedAction,
   markListNotCheckedAction,
   removeJobLineAction,
@@ -36,10 +38,9 @@ import {
   unlinkJobLineAction,
 } from '../../actions';
 import { MatchLine } from '../../catalogue';
+import { PassOn, TakeOver, passFrom } from '../../passing';
 import { BringOver } from '../../transfers';
-
-/** For each item: where it is free, at the warehouses in use. */
-export type FreeStock = Map<string, FreeAt[]>;
+import { ChangeSources, canChangeSources } from './sources';
 
 /** What the list was made from, in a sentence: the reading of the quote, its design in Pylon, or both. */
 export function readingWords(reading: AcceptedReading | null): string {
@@ -74,6 +75,13 @@ export function AssistantNotes({ notes, className }: { notes: string; className?
   );
 }
 
+/** The button that takes units for a line from where they are free. */
+function takeWords(n: number, source: NamedSource): string {
+  if (source.kind === 'SHELF') return t('Take {n} from {warehouse}', { n, warehouse: source.warehouse });
+  if (source.order) return t('Take {n} of PO {poNumber}', { n, poNumber: source.order.poNumber });
+  return t('Take {n} on the way from {warehouse}', { n, warehouse: source.from ?? source.warehouse });
+}
+
 function FormButtons({ label, pending }: { label: string; pending?: string }) {
   return (
     <>
@@ -86,76 +94,12 @@ function FormButtons({ label, pending }: { label: string; pending?: string }) {
   );
 }
 
-/**
- * Who says what a line takes from stock. What is free is kept for the job by the CRM itself, so
- * nothing is to be filled in for it. A person who wants it otherwise takes the second choice, and
- * then says how many come from stock and where; the CRM leaves the line alone from then on.
- */
-function FromStock({ line, warehouses, free }: { line: JobLine; warehouses: WarehouseRow[]; free: FreeAt[] }) {
-  const id = `line-${line.id}`;
-  const options = [...warehouses];
-  // A warehouse that was switched off stays a choice on the line that takes from it.
-  if (line.stockWarehouseId && !options.some((w) => w.id === line.stockWarehouseId)) options.push({ id: line.stockWarehouseId, name: t('{stockWarehouse} (switched off)', { stockWarehouse: line.stockWarehouse ?? t('Warehouse') }), states: [], address: '', isActive: false });
-  const freeAt = (warehouseId: string): string => {
-    const n = free.find((f) => f.warehouseId === warehouseId)?.free ?? 0;
-    const mine = line.stockWarehouseId === warehouseId ? line.fromStock : 0;
-    return mine > 0 ? t('({n} free, besides the {mine} this job takes)', { n, mine }) : t('({n} free)', { n });
-  };
-  // The choices, their labels and the fields are siblings: the fields show while the second choice is taken.
-  return (
-    <fieldset>
-      <legend className="mb-1.5 text-xs font-medium text-slate-600">{t('From stock')}</legend>
-      <input type="radio" id={`${id}-by-itself`} name="stockByHand" value="" defaultChecked={!line.stockByHand} className="mr-2 size-4 align-middle accent-brand-600" />
-      <label htmlFor={`${id}-by-itself`} className="align-middle text-sm text-slate-700">
-        {t('What is free is kept for this job by itself')}
-      </label>
-      <br />
-      <input type="radio" id={`${id}-by-hand`} name="stockByHand" value="on" defaultChecked={line.stockByHand} className="peer mt-1.5 mr-2 size-4 align-middle accent-brand-600" />
-      <label htmlFor={`${id}-by-hand`} className="align-middle text-sm text-slate-700">
-        {t('I say how many, and from which warehouse')}
-      </label>
-      <div className="mt-3 hidden gap-3 pl-6 peer-checked:grid sm:grid-cols-[7rem_1fr]">
-        <div>
-          <Label htmlFor={`${id}-stock`}>{t('How many')}</Label>
-          <Input id={`${id}-stock`} name="fromStock" defaultValue={line.fromStock} required inputMode="numeric" />
-          {line.lost > 0 && <p className="mt-1 text-xs text-slate-500">{t('{lost} written off: that many more can come from stock, to replace them.', { lost: line.lost })}</p>}
-          <FieldError name="fromStock" />
-        </div>
-        <div>
-          <Label htmlFor={`${id}-warehouse`}>{t('Warehouse')}</Label>
-          {options.length === 0 ? (
-            <p className="mt-2 text-sm text-slate-600">
-              {rich(t('No warehouse is on the list yet. <a>Add one</a> to take goods from stock.'), {
-                a: (text) => (
-                  <Link href="/ops/purchasing/stock" className="font-medium text-brand-700 hover:underline">
-                    {text}
-                  </Link>
-                ),
-              })}
-            </p>
-          ) : (
-            <Select id={`${id}-warehouse`} name="stockWarehouseId" defaultValue={line.stockWarehouseId ?? ''}>
-              <option value="">{t('Only when some come from stock')}</option>
-              {options.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.name} {freeAt(w.id)}
-                </option>
-              ))}
-            </Select>
-          )}
-          <FieldError name="stockWarehouseId" />
-        </div>
-      </div>
-    </fieldset>
-  );
-}
-
-/** Changes a line: what it is, where it is not in the catalogue, how many, and where they come from. */
-function ChangeLine({ orderId, line: l, warehouses, free }: { orderId: string; line: JobLine; warehouses: WarehouseRow[]; free: FreeAt[] }) {
+/** Changes a line: what it is, where it is not in the catalogue, how many, and how many of them come another way. */
+function ChangeLine({ orderId, line: l }: { orderId: string; line: JobLine }) {
   return (
     <Modal trigger={t('Change')} title={l.name} size="sm" triggerClassName={MENU_ITEM}>
       {/* Keyed by what the line is: once it has changed, by this form or by itself, the window starts from the new numbers. */}
-      <ActionForm key={[l.kind, l.text, l.quantity, l.fromStock, l.stockWarehouseId, l.otherSupply, l.stockByHand].join('|')} action={changeJobLineAction.bind(null, orderId, l.id)} keepValues className="space-y-4">
+      <ActionForm key={[l.kind, l.text, l.quantity, l.otherSupply].join('|')} action={changeJobLineAction.bind(null, orderId, l.id)} keepValues className="space-y-4">
         {!l.equipmentId && (
           <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
             <div>
@@ -200,7 +144,6 @@ function ChangeLine({ orderId, line: l, warehouses, free }: { orderId: string; l
             </div>
           )}
         </div>
-        {l.kind === 'GOODS' && l.equipmentId && <FromStock line={l} warehouses={warehouses} free={free} />}
         <FormButtons label={t('Save')} />
       </ActionForm>
     </Modal>
@@ -213,13 +156,14 @@ function ChangeLine({ orderId, line: l, warehouses, free }: { orderId: string; l
  * the job: that line stays its entry, and the click is told why.
  */
 function notThisEntryWords(l: JobLine, supply: JobSupplyView): string | undefined {
-  if (l.ordered === 0 && l.fromStock === 0) return undefined;
+  const kept = l.kept.length > 0;
+  if (l.ordered === 0 && !kept) return undefined;
   const goneOut = supply.goneOut.some((g) => g.equipmentId === l.equipmentId);
   if (l.onSite > 0 || goneOut) return undefined;
   return sentences(
     t('Not {name} after all?', { name: l.name }),
     l.ordered > 0 ? t('What was ordered for this job as {name} stays on its purchase order and comes in for stock.', { name: l.name }) : '',
-    l.fromStock > 0 ? t('What it took from stock is free again.') : '',
+    kept ? t('What it took from stock is free again.') : '',
     l.source === 'QUOTE' ? t('The line stays with the quote’s words, to be matched again.') : t('The line stays on the list, to be matched again.'),
   );
 }
@@ -292,28 +236,44 @@ function checkWords(supply: JobSupplyView): string {
   return supply.lines.some((l) => l.source === 'QUOTE') ? t('The list was written from the quote the customer accepted.') : t('The list is to say what the quote the customer accepted says.');
 }
 
+/** What a job can take units from, and who else has some. All of it empty where the list cannot be changed. */
+export interface GoodsAround {
+  /** The warehouses in use. */
+  warehouses: WarehouseRow[];
+  /** For each item, the places the CRM keeps goods at: the shelves, and what is on its way to them for stock. */
+  sources: NamedSource[];
+  /** What could be passed from which job to which, of the items on the list. */
+  passing: PassingChoice[];
+}
+
+/** Where an item is free on a shelf, the one with the most first: what can be brought over from there. */
+export const freeOnShelves = (sources: readonly NamedSource[], equipmentId: string | null): FreeAt[] =>
+  sources
+    .filter((s) => s.kind === 'SHELF' && s.equipmentId === equipmentId && s.free > 0)
+    .map((s) => ({ warehouseId: s.warehouseId, warehouse: s.warehouse, free: s.free }))
+    .sort((a, b) => b.free - a.free);
+
 /**
- * The goods of a job: each with how many it needs, where they are, and the one step that is next
- * with it. What is free in stock is kept for the job by itself, so a step is there only for what is
- * missing: bring it over from another warehouse, or order it. Operations keeps the list while the
- * job is being arranged. Afterwards it is there to read.
+ * The goods of a job: each with how many it needs, where they come from, and the one step that is
+ * next with it. What is free in stock is kept for the job by itself, so a step is there only for
+ * what is missing: bring it over from another warehouse, or order it. Operations keeps the list
+ * while the job is being arranged. Afterwards it is there to read.
  */
 export function JobListCard({
   orderId,
+  orderNo,
   view,
   canChange,
-  warehouses,
-  freeStock,
+  around,
   jobState,
   quote,
   legacyStock,
 }: {
   orderId: string;
+  orderNo: string;
   view: OperationsView;
   canChange: boolean;
-  /** The warehouses in use. */
-  warehouses: WarehouseRow[];
-  freeStock: FreeStock;
+  around: GoodsAround;
   /** The state the job's address is in. Empty when the address does not say. */
   jobState: string;
   /** The reading of the quote operations accepted, and where it and the list differ: lines in doubt as well, while the list is to be checked. */
@@ -325,64 +285,69 @@ export function JobListCard({
   const listed = supply.lines.flatMap((l) => (l.equipmentId ? [l.equipmentId] : []));
   const short = supply.lines.filter((l) => l.missing > 0 && l.equipmentId);
   const checking = canChange && supply.checkDue;
-  const freeOf = (l: JobLine): FreeAt[] => (l.equipmentId ? (freeStock.get(l.equipmentId) ?? []) : []);
+  const { warehouses, sources, passing } = around;
+  const freeOf = (l: JobLine): FreeAt[] => freeOnShelves(sources, l.equipmentId);
 
   /**
-   * What is missing of a line: taken from a warehouse that serves the job, which only happens where
-   * a person decides what comes from stock, brought over from another that has it free, or ordered.
-   * The warehouse to take it from is the one the CRM itself would keep it at.
+   * What is missing of a line: taken from a place that serves the job, which only happens where a
+   * person decides what comes from stock, or brought over from another warehouse that has it free.
+   * The place to take it from is the one the CRM itself would keep it at. Ordering it is offered
+   * beside these, and where several items are short; else the card above has that step.
    */
   const supplyIt = (l: JobLine): ReactNode => {
-    if (l.missing <= 0 || supply.checkDue) return null;
+    const { equipmentId } = l;
+    if (l.missing <= 0 || supply.checkDue || !equipmentId) return null;
     const own = (l.stockWarehouseId && warehouses.find((w) => w.id === l.stockWarehouseId)) || warehouseFor(warehouses, jobState);
+    const places = sources.filter((s) => s.equipmentId === equipmentId);
+    const take = keepFreeStock([{ lineId: l.id, orderId, equipmentId, missing: l.missing, kept: l.kept, state: jobState }], places).find((c) => c.quantity > 0);
+    const source = take && places.find((s) => sourceKey(s) === sourceKey(take));
     const free = freeOf(l);
-    const equipmentId = l.equipmentId ?? '';
-    const [shelf] = keepFreeStock(
-      [{ lineId: l.id, orderId, equipmentId, missing: l.missing, warehouseId: l.stockWarehouseId, state: jobState }],
-      free.map((f) => ({ equipmentId, warehouseId: f.warehouseId, states: warehouses.find((w) => w.id === f.warehouseId)?.states ?? [], free: f.free })),
-    );
-    const here = free.find((f) => f.warehouseId === shelf?.warehouseId);
     // A warehouse that covers the whole of it first.
     const from = [...free.filter((f) => f.free >= l.missing), ...free.filter((f) => f.free < l.missing)];
-    const first = here ? undefined : from[0];
-    const n = Math.min(l.missing, (here ?? first)?.free ?? 0);
+    const first = source ? undefined : from[0];
+    const choice = !!source || !!first;
+    if (!choice && short.length < 2) return null;
     return (
       <>
-        {here && (
-          <ActionButton action={takeFromStockAction.bind(null, orderId, l.id, here.warehouseId, String(n))} size="sm" variant="primary">
-            {t('Take {n} from {warehouse}', { n, warehouse: here.warehouse })}
+        {take && source && (
+          <ActionButton action={takeFromStockAction.bind(null, orderId, l.id, sourceKey(source), String(take.quantity))} size="sm" variant="primary">
+            {takeWords(take.quantity, source)}
           </ActionButton>
         )}
         {first && (
           <BringOver
             id={`bring-${l.id}`}
-            trigger={t('Bring {n} over from {warehouse}', { n, warehouse: first.warehouse })}
+            trigger={t('Bring {n} over from {warehouse}', { n: Math.min(l.missing, first.free), warehouse: first.warehouse })}
             title={t('{equipment} from another warehouse', { equipment: l.name })}
-            equipmentId={l.equipmentId!}
+            equipmentId={equipmentId}
             orderId={orderId}
             from={from}
             to={warehouses}
             toFirst={own?.id ?? 'SITE'}
             toCustomer
-            quantity={n}
+            quantity={Math.min(l.missing, first.free)}
+            variant="primary"
           />
         )}
-        <LinkButton href={`/ops/purchasing/new?need=${l.id}`} size="sm" variant={here || first ? 'secondary' : 'primary'}>
+        <LinkButton href={`/ops/purchasing/new?need=${l.id}`} size="sm">
           {t('Order {n}', { n: l.missing })}
         </LinkButton>
       </>
     );
   };
 
+  const ofItem = (l: JobLine): PassingChoice[] => passing.filter((c) => c.from.equipmentId === l.equipmentId);
+
   const lineMenu = (l: JobLine): ReactNode => {
     const held = l.equipmentId ? supply.held.filter((h) => h.equipmentId === l.equipmentId) : [];
     return (
       <MoreMenu quiet label={t('More on {name}', { name: l.name })}>
-        <ChangeLine orderId={orderId} line={l} warehouses={warehouses} free={freeOf(l)} />
-        {l.stockByHand && (
-          <ActionButton inMenu action={letStockBeKeptAction.bind(null, orderId, l.id)}>
-            {t('Keep stock by itself again')}
-          </ActionButton>
+        <ChangeLine orderId={orderId} line={l} />
+        {l.equipmentId && (
+          <>
+            <PassOn id={`pass-${l.id}`} equipmentId={l.equipmentId} equipment={l.name} from={passFrom(ofItem(l), { from: orderId })} triggerClassName={MENU_ITEM} />
+            <TakeOver id={`take-${l.id}`} equipmentId={l.equipmentId} equipment={l.name} job={orderNo} from={passFrom(ofItem(l), { to: orderId })} triggerClassName={MENU_ITEM} />
+          </>
         )}
         {l.equipmentId && (
           <ActionButton inMenu action={unlinkJobLineAction.bind(null, orderId, l.id)} confirm={notThisEntryWords(l, supply)}>
@@ -408,8 +373,8 @@ export function JobListCard({
 
   /**
    * Under where the units are: what is to do about the line, and while nothing can be ordered yet,
-   * where more of it is free. That a person decides what comes from stock is said where the line is
-   * short: there it is why free stock is not kept by itself.
+   * where more of it is free. That a person decides where the units come from is said where the line
+   * is short: there it is why free stock is not kept by itself.
    */
   const under = (l: JobLine): ReactNode => {
     const free = checking && l.missing > 0 ? freeOf(l) : [];
@@ -417,9 +382,9 @@ export function JobListCard({
     const next = l.equipmentId ? supplyIt(l) : <MatchLine orderId={orderId} lineId={l.id} text={l.text} taken={listed} variant="primary" />;
     if (!next && !byHand && free.length === 0) return null;
     return (
-      <div className="pl-3.5">
+      <div className="pl-6">
         {free.length > 0 && <p className="mt-1 text-xs text-slate-500">{t('Free: {places}', { places: free.map((f) => t('{free} at {warehouse}', { free: f.free, warehouse: f.warehouse })).join(t(', ')) })}</p>}
-        {byHand && <p className="mt-1 text-xs text-slate-500">{t('What comes from stock was set by hand, so nothing is kept by itself.')}</p>}
+        {byHand && <p className="mt-1 text-xs text-slate-500">{t('Where they come from was set by hand, so nothing is kept by itself.')}</p>}
         {next && <div className="mt-2 flex flex-wrap items-center gap-2">{next}</div>}
       </div>
     );
@@ -475,14 +440,10 @@ export function JobListCard({
     <Card id="equipment">
       <CardHeader
         title={t('What this job needs')}
+        description={canChange && supply.tracked ? t('Kept for it by itself: what is on a shelf first, then what is on its way. Only what neither has is still to order.') : undefined}
         actions={
           <>
             {supply.tracked && !supply.closed && supply.lines.length > 0 && <SupplyBadge supply={supply} />}
-            {canChange && !supply.checkDue && short.length > 1 && (
-              <LinkButton href={`/ops/purchasing/new?order=${orderId}`} size="sm">
-                {t('Order all that is missing')}
-              </LinkButton>
-            )}
             {addMenu}
           </>
         }
@@ -520,7 +481,22 @@ export function JobListCard({
       {supply.tracked && supply.lines.length === 0 && (
         <CardBody className="text-sm text-slate-600">{canChange ? t('Nothing is listed yet. Put everything on the quote here: the goods, work such as a backup circuit, and fees such as freight.') : t('Nothing is listed yet.')}</CardBody>
       )}
-      <GoodsRows supply={supply} ownNames={checking} under={canChange ? under : undefined} menu={canChange ? lineMenu : undefined} />
+      <GoodsRows
+        supply={supply}
+        ownNames={checking}
+        linked
+        under={canChange ? under : undefined}
+        actions={
+          canChange
+            ? (l) => (
+                <>
+                  {canChangeSources(l) && <ChangeSources orderId={orderId} line={l} sources={sources} />}
+                  {lineMenu(l)}
+                </>
+              )
+            : undefined
+        }
+      />
       <WorkAndFees supply={supply} open={checking} actions={canChange ? lineMenu : undefined} />
     </Card>
   );
