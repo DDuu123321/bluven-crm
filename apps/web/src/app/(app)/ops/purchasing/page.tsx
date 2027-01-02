@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { can, formatCents, listOpenNeeds, listPurchaseOrders, listWarehouses, purchasingCounts, warehouseFor, type OpenNeed, type PurchaseOrderRow, type WarehouseRow } from '@bluven/core';
 import { rich, t } from '#i18n';
-import { formatDateOnly } from '@/lib/fmt';
+import { clauses, formatDateOnly } from '@/lib/fmt';
 import { PaymentBadge } from '@/components/operations';
 import { RecordCell } from '@/components/record-cells';
 import { Badge, Card, EmptyState, LinkButton, PageHeader, Table, Tabs, Td, buttonClass } from '@/components/ui';
@@ -37,7 +37,7 @@ function Orders({ rows, empty }: { rows: PurchaseOrderRow[]; empty: string }) {
               </span>
             )}
             {po.units > 0 && po.unitsArrived < po.units && (po.expectedOn || po.shipTo) && (
-              <div className="text-xs text-slate-500">{[po.expectedOn ? t('Expected {date}', { date: formatDateOnly(po.expectedOn) }) : '', po.shipTo === 'SITE' ? t('to the customer') : po.shipTo ? t('to {warehouse}', { warehouse: po.shipTo }) : ''].filter(Boolean).join(t(', '))}</div>
+              <div className="text-xs text-slate-500">{clauses(po.expectedOn ? t('Expected {date}', { date: formatDateOnly(po.expectedOn) }) : '', po.shipTo === 'SITE' ? t('to the customer') : po.shipTo ? t('to {warehouse}', { warehouse: po.shipTo }) : '')}</div>
             )}
             {po.freightCents !== null && <div className="text-xs text-slate-500">{t('Freight {amount} ex GST', { amount: formatCents(po.freightCents) })}</div>}
           </Td>

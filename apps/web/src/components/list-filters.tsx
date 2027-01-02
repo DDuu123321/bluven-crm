@@ -68,7 +68,7 @@ export function FilterSearch({ id, name, label, value, placeholder, className }:
 export function FilterCheck({ name, label, checked }: { name: string; label: string; checked: boolean }) {
   const [value, setValue] = useFromAddress(checked ? '1' : '');
   return (
-    <label className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-surface px-3 text-sm text-slate-700 shadow-xs transition-[border-color] duration-150 hover:border-slate-400/70">
+    <label className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg whitespace-nowrap border border-slate-300 bg-surface px-3 text-sm text-slate-700 shadow-xs transition-[border-color] duration-150 hover:border-slate-400/70">
       <input
         type="checkbox"
         name={name}

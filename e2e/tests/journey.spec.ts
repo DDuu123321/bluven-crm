@@ -479,12 +479,12 @@ test('operations accepts the order, arranges the job and marks it as done', asyn
     expect(reads.includes('3 free')).toBe(name === 'Corona 6 kW inverter');
     await need.getByLabel('How many').fill(needed);
     // Nothing is filled in about stock: what is free on a shelf is kept for the job by the CRM itself.
-    await expect(need.getByText('From stock')).toBeHidden();
+    await expect(need.getByText(/from stock|warehouse/i)).toHaveCount(0);
     await need.getByRole('button', { name: 'Add to this job' }).click();
     await expect(equipment.getByText(`${needed} × ${name}`, { exact: true })).toBeVisible();
   }
   // An inverter was on the shelf: it is the job's without anybody taking it, and only the panels are to order.
-  await expect(equipment.getByText('1 at Main warehouse, kept for this job')).toBeVisible();
+  await expect(equipment.getByText('1 on the shelf at Main warehouse')).toBeVisible();
   await (await openMore(page, 'Add an item')).getByRole('button', { name: 'Work, a fee or other goods' }).click();
   const work = page.getByRole('dialog');
   await work.getByLabel('What it is').selectOption({ label: 'Work on site' });
@@ -501,7 +501,7 @@ test('operations accepts the order, arranges the job and marks it as done', asyn
   await shot(page, '09a-ops-equipment');
 
   // ---- the order placed with the supplier is entered, for what this job is missing
-  await equipment.getByRole('link', { name: 'Order 15', exact: true }).click();
+  await page.locator('#outlook').getByRole('link', { name: 'Order what is missing' }).click();
   await expect(page.getByRole('heading', { name: 'Enter a purchase order' })).toBeVisible();
   await expect(page.getByRole('checkbox', { name: `${orderNo}: 15 × Helio 440 W panel` })).toBeChecked();
   // The menu says how many jobs still need something ordered.
@@ -564,7 +564,7 @@ test('operations accepts the order, arranges the job and marks it as done', asyn
   await expect(page.getByRole('navigation', { name: 'Related' }).getByRole('link', { name: /^Purchase orders\s*1\s*all in$/ })).toBeVisible();
   // At the warehouse is not with the customer, and is not said to be.
   await expect(equipment.getByText('In the warehouse', { exact: true })).toBeVisible();
-  await expect(equipment.getByText('15 at Main warehouse, kept for this job')).toBeVisible();
+  await expect(equipment.getByText('15 on the shelf at Main warehouse')).toBeVisible();
   const coming = page.locator('#purchase-orders');
   await expect(coming.getByRole('link', { name: 'PO PO-1001' })).toBeVisible();
   await expect(coming.getByText(/^came in .* at Main warehouse$/)).toBeVisible();

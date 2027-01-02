@@ -142,14 +142,27 @@ export function mostOf(from: JobShare, place: SharePlace, to: JobShare): number 
 export interface PassingChoice {
   from: JobShare;
   place: SharePlace;
-  /** The jobs that can have them, the one accepted first at the top: how many at most, and how many of those it misses. Beyond that it is an exchange. */
+  /**
+   * The jobs that can have them: how many at most, and how many of those it misses. Beyond that it is an exchange. Jobs that
+   * miss some come first, and among them the one accepted first.
+   */
   to: { job: JobShare; most: number; missing: number }[];
 }
 
 /** What could be passed from which job to which, of the jobs given. */
 export const passingChoices = (shares: readonly JobShare[]): PassingChoice[] =>
   shares.flatMap((from) =>
-    from.places.map((place) => ({ from, place, to: shares.filter((to) => to.equipmentId === from.equipmentId).map((job) => ({ job, most: mostOf(from, place, job), missing: job.missing })).filter((t) => t.most > 0) })).filter((c) => c.to.length > 0),
+    from.places
+      .map((place) => ({
+        from,
+        place,
+        to: shares
+          .filter((to) => to.equipmentId === from.equipmentId)
+          .map((job) => ({ job, most: mostOf(from, place, job), missing: job.missing }))
+          .filter((t) => t.most > 0)
+          .sort((a, b) => Number(b.missing > 0) - Number(a.missing > 0)),
+      }))
+      .filter((c) => c.to.length > 0),
   );
 
 // ---------------------------------------------------------------------------

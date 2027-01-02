@@ -39,8 +39,8 @@ const warehouseId = place ? ((await again.warehouse.findFirst({ where: { name: p
 for (const item of items) {
   const category = /battery/i.test(item) ? 'BATTERY' : 'PANEL';
   const equipmentId = (await again.equipment.findFirst({ where: { name: item }, select: { id: true } }))?.id ?? (await createEquipment(ops, { category, name: item, priceCents: 14_000, weightGrams: 20_000 })).id;
-  const kept = await again.jobEquipment.aggregate({ where: { equipmentId, stockWarehouseId: warehouseId }, _sum: { fromStock: true } });
-  await recordStockCount(ops, { warehouseId, counts: [{ equipmentId, counted: (kept._sum.fromStock ?? 0) + 1 }], takeBackKept: false });
+  const kept = await again.jobStock.aggregate({ where: { warehouseId, line: { equipmentId } }, _sum: { quantity: true } });
+  await recordStockCount(ops, { warehouseId, counts: [{ equipmentId, counted: (kept._sum.quantity ?? 0) + 1 }], takeBackKept: false });
   await setJobEquipment(ops, { orderId, equipmentId, quantity: 1 });
 }
 const status = (await orderStatuses(again, [orderId], new Date())).get(orderId)!.key;

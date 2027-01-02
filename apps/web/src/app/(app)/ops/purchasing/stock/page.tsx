@@ -9,7 +9,7 @@ import { ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton 
 import { FilterCheck, FilterSearch, FilterSelect } from '@/components/list-filters';
 import { modelFacts } from '@/components/model-filters';
 import { Badge, Card, CardHeader, EmptyState, Input, Label, LinkButton, PageHeader, Pagination, Stat, buttonClass, cx } from '@/components/ui';
-import { formatDayMonth } from '@/lib/fmt';
+import { clauses, formatDayMonth } from '@/lib/fmt';
 import { one, withParams } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
 import { createWarehouseAction } from '../../actions';
@@ -44,7 +44,7 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
           <ToDo toDo={toDo} onOrder={onOrder} moving={onTheWay} />
           <Card>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-3 border-b border-slate-100 px-5 py-3.5">
-              <Form action={PATH} scroll={false} className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+              <Form action={PATH} scroll={false} className="flex min-w-0 grow basis-full flex-wrap items-center gap-2 xl:basis-0">
                 <FilterSearch id="model-search" name="q" label={t('Search the models')} value={values.q} placeholder={t('Maker or model number')} className="min-w-56 flex-1 sm:max-w-xs" />
                 {warehouses.length > 1 && (
                   <FilterSelect id="stock-warehouse" name="warehouse" label={t('Warehouse')} value={values.warehouse}>
@@ -179,22 +179,20 @@ function NextStep({ item: i }: { item: StockOverviewRow }) {
           <Badge tone={s.kind === 'BRING' ? 'blue' : 'red'} dot>
             {s.kind === 'BRING' ? t('Missing {n}, can be brought over', { n: s.units }) : t('Missing {n}, to be ordered', { n: s.units })}
           </Badge>
-          <p className="mt-1 text-xs break-words text-slate-500">{[t('For {jobs}', { jobs: s.jobs.join(t(', ')) }), s.kind === 'BRING' && places.length > 0 ? t('free: {places}', { places: places.join(t(', ')) }) : ''].filter(Boolean).join(t(', '))}</p>
+          <p className="mt-1 text-xs break-words text-slate-500">{clauses(t('For {jobs}', { jobs: s.jobs.join(t(', ')) }), s.kind === 'BRING' && places.length > 0 ? t('free: {places}', { places: places.join(t(', ')) }) : '')}</p>
         </div>
       ))}
     </div>
   );
 }
 
-/** What of a model is on its way: how many, from when on, and how many of them are for jobs. Empty: nothing. */
-function comingWords({ units, forJobs, firstOn, late }: StockOverviewRow['coming']): string {
-  if (units === 0) return '';
+/** What of a model is on its way: when the first of it comes, and how many of them are for jobs. */
+function comingWords({ units, forJobs, firstOn, late }: StockOverviewRow['coming']): string[] {
+  if (units === 0) return [];
   return [
     !firstOn ? t('no day yet') : late ? t('should have come {date}', { date: formatDayMonth(firstOn) }) : t('from {date}', { date: formatDayMonth(firstOn) }),
     forJobs === 0 ? '' : forJobs === units ? t('all of them for jobs') : t('{n} of them for jobs', { n: forJobs }),
-  ]
-    .filter(Boolean)
-    .join(t(', '));
+  ].filter(Boolean);
 }
 
 /** Under which heading a model stands: its kind, or that the company does not work with it. */
@@ -266,7 +264,7 @@ function Models({ items }: { items: StockOverviewRow[] }) {
                   </Link>
                   {under && <span className="block text-xs break-words text-slate-500">{under}</span>}
                   {i.held !== 0 && <span className="block text-xs text-slate-500 md:hidden">{t('{n} kept for jobs', { n: i.held })}</span>}
-                  {coming && <span className={cx('block text-xs md:hidden', i.coming.late ? 'font-medium text-red-700' : 'text-slate-500')}>{[t('{n} on the way', { n: i.coming.units }), coming].join(t(', '))}</span>}
+                  {coming.length > 0 && <span className={cx('block text-xs md:hidden', i.coming.late ? 'font-medium text-red-700' : 'text-slate-500')}>{clauses(t('{n} on the way', { n: i.coming.units }), ...coming)}</span>}
                   <div className="mt-1.5 empty:hidden lg:hidden">
                     <NextStep item={i} />
                   </div>
@@ -276,7 +274,11 @@ function Models({ items }: { items: StockOverviewRow[] }) {
                 <td className={cx(NUMBER, i.free < 0 ? 'font-semibold text-red-700' : i.free === 0 ? (nothing ? 'text-slate-300' : 'font-semibold text-slate-400') : 'font-semibold text-emerald-700')}>{i.free}</td>
                 <td className={cx(NUMBER, 'hidden md:table-cell', i.coming.units === 0 ? 'text-slate-300' : 'text-slate-900')}>
                   {i.coming.units}
-                  {coming && <span className={cx('block text-xs', i.coming.late ? 'font-medium text-red-700' : 'text-slate-500')}>{coming}</span>}
+                  {coming.map((words, line) => (
+                    <span key={words} className={cx('block text-xs', line === 0 && i.coming.late ? 'font-medium text-red-700' : 'text-slate-500')}>
+                      {words}
+                    </span>
+                  ))}
                 </td>
                 <td className="hidden py-3 pr-5 pl-8 align-top lg:table-cell">
                   <NextStep item={i} />

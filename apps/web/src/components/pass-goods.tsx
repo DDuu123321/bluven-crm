@@ -103,7 +103,7 @@ function PassForm({ id, equipmentId, from }: Passing) {
       </div>
       {exchanged > 0 && (
         <p className="rounded-lg bg-blue-50 px-3.5 py-2.5 text-sm text-blue-800 ring-1 ring-blue-600/20 ring-inset">
-          {t('{n} of them are an exchange: {to} waits for its own, and {from} gets those instead once they come.', { n: exchanged, to: target.orderNo, from: chosen.orderNo })}
+          {t('An exchange for {n}: {to} waits for its own, and {from} gets those instead once they come.', { n: exchanged, to: target.orderNo, from: chosen.orderNo })}
         </p>
       )}
       <FormMessage />

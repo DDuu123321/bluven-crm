@@ -2982,4 +2982,8 @@ export const pages: Catalogue = {
   'No day for the installation yet': '还没约安装',
   // The goods of a job: where they come from, and when all of them are here
   'The electrician is booked once everything is here. A customer who asks before that can be told: the week of {date} at the earliest.': '到齐以后才约电工。客户先问的话，可以说最早{date}那一周。',
+  // The goods of a job: where they come from, and when all of them are here
+  'How it stands|goods': '状态',
+  // The goods of a job: where they come from, and when all of them are here
+  'Some of what is on its way should have been here by now.': '路上有货过了日子还没到。',
 };

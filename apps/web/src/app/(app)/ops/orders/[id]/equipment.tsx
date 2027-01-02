@@ -6,6 +6,7 @@ import {
   STOCK_REASON_LABEL,
   differenceWords,
   keepFreeStock,
+  orderedForJob,
   sourceKey,
   warehouseFor,
   type AcceptedReading,
@@ -157,12 +158,13 @@ function ChangeLine({ orderId, line: l }: { orderId: string; line: JobLine }) {
  */
 function notThisEntryWords(l: JobLine, supply: JobSupplyView): string | undefined {
   const kept = l.kept.length > 0;
-  if (l.ordered === 0 && !kept) return undefined;
+  const ordered = orderedForJob(l) > 0;
+  if (!ordered && !kept) return undefined;
   const goneOut = supply.goneOut.some((g) => g.equipmentId === l.equipmentId);
   if (l.onSite > 0 || goneOut) return undefined;
   return sentences(
     t('Not {name} after all?', { name: l.name }),
-    l.ordered > 0 ? t('What was ordered for this job as {name} stays on its purchase order and comes in for stock.', { name: l.name }) : '',
+    ordered ? t('What was ordered for this job as {name} stays on its purchase order and comes in for stock.', { name: l.name }) : '',
     kept ? t('What it took from stock is free again.') : '',
     l.source === 'QUOTE' ? t('The line stays with the quote’s words, to be matched again.') : t('The line stays on the list, to be matched again.'),
   );
@@ -363,7 +365,7 @@ export function JobListCard({
         <ActionButton
           inMenu="danger"
           action={removeJobLineAction.bind(null, orderId, l.id)}
-          confirm={l.ordered > 0 ? t('Take {name} off this job’s list? What was ordered for this job stays on its purchase order and comes in for stock.', { name: l.name }) : t('Take {name} off this job’s list?', { name: l.name })}
+          confirm={orderedForJob(l) > 0 ? t('Take {name} off this job’s list? What was ordered for this job stays on its purchase order and comes in for stock.', { name: l.name }) : t('Take {name} off this job’s list?', { name: l.name })}
         >
           {t('Remove')}
         </ActionButton>

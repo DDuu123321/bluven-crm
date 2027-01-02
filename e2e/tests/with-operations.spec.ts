@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { E2E } from '../env';
-import { expectSaid, expectStage, jobLine, openMore, readMailboxes, runScript, sentByCrm, shot, signIn, storyLine, writeMessage } from './helpers';
+import { expectNothingCutOff, expectSaid, expectStage, jobLine, openMore, readMailboxes, runScript, sentByCrm, shot, signIn, storyLine, writeMessage } from './helpers';
 
 // What operations does with the customer while an order is theirs: the welcome a customer gets
 // can differ by state, operations connect a mailbox of their own, write from the order and read
@@ -326,7 +326,8 @@ test('what comes onto the shelves is kept for the job that waits, and a person c
 
   // Nothing of it is in stock yet: all fifteen are missing, and the one thing to do is to order them.
   await expect(panels.getByText('15 missing')).toBeVisible();
-  await expect(panels.getByRole('link', { name: 'Order 15' })).toHaveAttribute('href', /\/ops\/purchasing\/new\?need=/);
+  const order = page.locator('#outlook').getByRole('link', { name: 'Order what is missing' });
+  await expect(order).toHaveAttribute('href', /\/ops\/purchasing\/new\?need=/);
   await expect(panels.getByRole('button', { name: /^(Take|Bring) / })).toHaveCount(0);
   await toTheShelves();
   await counted('6');
@@ -344,9 +345,9 @@ test('what comes onto the shelves is kept for the job that waits, and a person c
 
   // The job's line says where its six are, and the job's own timeline that the CRM kept them.
   await page.goto(`${orderUrl}?tab=goods`);
-  await expect(panels.getByText('6 at Main warehouse, kept for this job')).toBeVisible();
+  await expect(panels.getByText('6 on the shelf at Main warehouse')).toBeVisible();
   await expect(panels.getByText('9 missing')).toBeVisible();
-  await expect(panels.getByRole('link', { name: 'Order 9' })).toBeVisible();
+  await expect(order).toBeVisible();
   await expect(panels.getByRole('button', { name: /^(Take|Bring) / })).toHaveCount(0);
   await shot(page, '61-stock-kept-for-the-job');
   await page.goto(`${orderUrl}?tab=history`);
@@ -368,7 +369,7 @@ test('what comes onto the shelves is kept for the job that waits, and a person c
   await expect(shelf().nth(3)).toHaveText('4');
   // The job is told, and eleven are missing.
   await page.goto(`${orderUrl}?tab=goods`);
-  await expect(panels.getByText('4 at Main warehouse, kept for this job')).toBeVisible();
+  await expect(panels.getByText('4 on the shelf at Main warehouse')).toBeVisible();
   await expect(panels.getByText('11 missing')).toBeVisible();
   // The two turn up after all: counted again, they go straight back to the job.
   await toTheShelves();
@@ -378,26 +379,33 @@ test('what comes onto the shelves is kept for the job that waits, and a person c
 
   // A person can take the line into their own hands: four from the shelf, and the CRM leaves it at that.
   await page.goto(`${orderUrl}?tab=goods`);
-  await expect(panels.getByText('6 at Main warehouse, kept for this job')).toBeVisible();
-  await (await openMore(page, 'More on Mono 440W solar panels')).getByRole('button', { name: 'Change' }).click();
+  await expect(panels.getByText('6 on the shelf at Main warehouse')).toBeVisible();
+  await panels.getByRole('button', { name: 'Change source' }).click();
   const change = page.getByRole('dialog');
-  await expect(change.getByLabel('What is free is kept for this job by itself')).toBeChecked();
-  await expect(change.getByLabel('How many', { exact: true })).toBeHidden();
-  await change.getByLabel('I say how many, and from which warehouse').check();
-  await expect(change.getByLabel('Warehouse').locator('option:checked')).toHaveText('Main warehouse (0 free, besides the 6 this job takes)');
-  await change.getByLabel('How many', { exact: true }).fill('4');
+  const byItself = change.getByLabel('What is free is kept for this job by itself');
+  const fromMain = change.getByLabel(/^On the shelf at Main warehouse/);
+  await expect(byItself).toBeChecked();
+  await expect(fromMain).toBeHidden();
+  await change.getByLabel('I say how many, and from where').check();
+  await expect(change.getByText('0 free, besides the 6 this job has')).toBeVisible();
+  await expect(fromMain).toHaveValue('6');
+  await fromMain.fill('4');
+  await expectNothingCutOff(change);
   await shot(page, '72-stock-by-hand');
   await change.getByRole('button', { name: 'Save' }).click();
-  await expect(panels.getByText('4 at Main warehouse, kept for this job')).toBeVisible();
-  const byHand = panels.getByText('What comes from stock was set by hand, so nothing is kept by itself.');
+  await expect(panels.getByText('4 on the shelf at Main warehouse')).toBeVisible();
+  const byHand = panels.getByText('Where they come from was set by hand, so nothing is kept by itself.');
   await expect(byHand).toBeVisible();
   // The two it let go stay free beside it, and one click takes them again.
   await panels.getByRole('button', { name: 'Take 2 from Main warehouse' }).click();
-  await expect(panels.getByText('6 at Main warehouse, kept for this job')).toBeVisible();
+  await expect(panels.getByText('6 on the shelf at Main warehouse')).toBeVisible();
   // Handed back to the CRM, the line follows the stock again.
-  await (await openMore(page, 'More on Mono 440W solar panels')).getByRole('button', { name: 'Keep stock by itself again' }).click();
+  await panels.getByRole('button', { name: 'Change source' }).click();
+  await byItself.check();
+  await change.getByRole('button', { name: 'Save' }).click();
+  await expect(change).toBeHidden();
   await expect(byHand).toHaveCount(0);
-  await expect(panels.getByText('6 at Main warehouse, kept for this job')).toBeVisible();
+  await expect(panels.getByText('6 on the shelf at Main warehouse')).toBeVisible();
   await page.goto('/ops/purchasing');
   const toOrder = page.getByRole('row').filter({ hasText: 'Mono 440W solar panels' }).getByRole('cell').last();
   await expect(toOrder).toHaveText('9');

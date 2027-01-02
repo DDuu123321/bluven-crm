@@ -19,11 +19,11 @@ const sita = { externalId: 'goods-1', firstName: 'Sita', lastName: 'Street', pho
 const bram = { externalId: 'goods-2', firstName: 'Bram', lastName: 'Battery', phone: '0419 300 502', email: 'bram.battery@example.com', address: '8 Sample Way', suburb: 'Fremantle', state: 'WA', postcode: '6160' };
 let job = { orderId: '', orderNo: '' };
 
-/** A day so many days from now, as the business counts its days: the way an input takes it, and the way the CRM writes it. */
-function dayFromNow(days: number): { iso: string; words: string } {
+/** A day so many days from now, as the business counts its days: the way an input takes it, and the ways the CRM writes it, without the year where it is near. */
+function dayFromNow(days: number): { iso: string; words: string; short: string } {
   const iso = new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Sydney' }).format(new Date(Date.now() + days * 86_400_000));
   const words = new Intl.DateTimeFormat('en-AU', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(`${iso}T00:00:00Z`));
-  return { iso, words };
+  return { iso, words, short: words.replace(/ \d{4}$/, '') };
 }
 const today = dayFromNow(0);
 const tomorrow = dayFromNow(1);
@@ -141,7 +141,7 @@ test('what the nearest warehouse has is kept for the job, and the rest is brough
 
   // The one in the west is the job's at once. Of the other two ways only one has to be chosen for the one that is missing.
   const row = battery(page);
-  await expect(row.getByText(`1 at ${WEST}, kept for this job`)).toBeVisible();
+  await expect(row.getByText(`1 on the shelf at ${WEST}`)).toBeVisible();
   await expect(row.getByText('1 missing', { exact: true })).toBeVisible();
   await expectStage(page, 'Not ordered yet');
   await shot(page, '117-one-missing');
@@ -161,7 +161,7 @@ test('what the nearest warehouse has is kept for the job, and the rest is brough
   await shot(page, '118-bring-over');
   await dialog.getByRole('button', { name: 'Send them on their way' }).click();
   await expect(dialog).toBeHidden();
-  await expect(row.getByText(`1 on the way from ${EAST}, expected ${tomorrow.words}`)).toBeVisible();
+  await expect(row.getByText(`1 on the way from ${EAST}, expected ${tomorrow.short}`)).toBeVisible();
   await expect(row.getByText('1 missing', { exact: true })).toHaveCount(0);
   await expectStage(page, 'On the way to the warehouse');
   await expect(detail(page, `Expected ${tomorrow.words}`)).toBeVisible();
@@ -171,14 +171,14 @@ test('what the nearest warehouse has is kept for the job, and the rest is brough
   await shot(page, '119-on-the-way-to-the-warehouse');
   // The stock page says the same: it has left the one shelf and is not on the other.
   await page.goto('/ops/purchasing/stock');
-  await expect(page.locator('section').filter({ has: page.getByRole('heading', { name: 'Brought over, on the way' }) }).getByText(`1 × ${BATTERY}`, { exact: true })).toBeVisible();
+  await expect(page.locator('#brought-over').getByText(`1 × ${BATTERY}`, { exact: true })).toBeVisible();
 
   // It arrives. Both are at the warehouse, and that is not yet with the customer.
   await page.goto(`/ops/orders/${job.orderId}?tab=goods`);
   await coming.getByRole('button', { name: 'Arrived' }).click();
   await dialog.getByRole('button', { name: 'Arrived' }).click();
   await expect(dialog).toBeHidden();
-  await expect(row.getByText(`2 at ${WEST}, kept for this job`)).toBeVisible();
+  await expect(row.getByText(`2 on the shelf at ${WEST}`)).toBeVisible();
   await expect(page.locator('#equipment').getByText('In the warehouse', { exact: true })).toBeVisible();
   await expectStage(page, 'On the way to the customer');
   await expect(detail(page, 'In the warehouse, delivery not arranged yet')).toBeVisible();
@@ -225,7 +225,7 @@ test('goods at a warehouse wait for their delivery, and a person says when they 
   page.once('dialog', (d) => void d.accept());
   await page.locator('#delivery').getByRole('button', { name: 'Not delivered after all' }).click();
   await expectStage(page, 'On the way to the customer');
-  await expect(battery(page).getByText(`2 at ${WEST}, kept for this job`)).toBeVisible();
+  await expect(battery(page).getByText(`2 on the shelf at ${WEST}`)).toBeVisible();
   await page.locator('#delivery').getByRole('button', { name: 'Delivered', exact: true }).click();
   await dialog.getByRole('button', { name: 'Delivered', exact: true }).click();
   await expectStage(page, 'To install, no electrician booked');

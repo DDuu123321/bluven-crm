@@ -1,7 +1,7 @@
 import 'server-only';
 import * as core from '@bluven/core';
 import { chineseDate } from '@bluven/core/i18n';
-import { pageLanguage, retell } from '#i18n';
+import { pageLanguage, retell, t } from '#i18n';
 
 const { getConfig, localDateString, localDateTimeInput } = core;
 
@@ -29,6 +29,8 @@ export const relativeTime = (d: Date, now?: Date) => retell(core.relativeTime(d,
 export const sentenceGap = (): string => (pageLanguage() === 'zh' ? '' : ' ');
 /** Sentences one after another. */
 export const sentences = (...parts: string[]): string => parts.filter(Boolean).join(sentenceGap());
+/** Parts of one sentence. The words of a list have a comma of their own in Chinese, so they are not joined with this. */
+export const clauses = (...parts: string[]): string => parts.filter(Boolean).join(t(', |between clauses'));
 /** The words of a task. One that somebody made says what they wrote; one the CRM made is told in the language of the page. */
 export const taskWords = (task: { kind: string; title: string; notes: string }) => (task.kind === 'MANUAL' ? task : { title: retell(task.title), notes: retell(task.notes) });
 /** Value for <input type="datetime-local">. */

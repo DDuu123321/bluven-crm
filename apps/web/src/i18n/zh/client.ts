@@ -528,6 +528,7 @@ export const client: Catalogue = {
   'The job they go to': '转给哪张工单',
   '{job} can have {most} at most.': '{job} 最多能要 {most} 件。',
   '{job} misses {missing}, and can have {most} at most.': '{job} 缺 {missing} 件，最多能要 {most} 件。',
-  '{n} of them are an exchange: {to} waits for its own, and {from} gets those instead once they come.': '其中 {n} 件是换：{to} 自己的还在路上，到了以后归 {from}。',
+  'An exchange for {n}: {to} waits for its own, and {from} gets those instead once they come.': '其中 {n} 件是换：{to} 自己的还在路上，到了以后归 {from}。',
   'Pass them on': '转过去',
+  ', |between clauses': '，',
 };

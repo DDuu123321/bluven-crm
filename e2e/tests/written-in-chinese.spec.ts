@@ -7,7 +7,7 @@ import { shot, signIn, state } from './helpers';
 // as they are. Runs last, on everything the other files left behind.
 const HAN = /\p{Script=Han}/u;
 /** What reads the same in both languages: names, addresses, abbreviations (the states among them) and the switch itself. */
-const SAME = /^(English|Pylon|Xero|Sunny Side Solar Pty Ltd|API token|NMI|ABN|BSB|\{\{\w+\}\}|[A-Z]{2,3}|[^A-Za-z]*|\S+@\S+|Main warehouse|Schedule store|Models store|Pages store|Undo store|Goods store (west|east|10 kWh battery)|Wes Wiring Electrical|Loose ends store|Loose ends 440 W panel|Lou Send Electrical|Mono 440W solar panels|Backup circuit for the fridge|Freight|(\d+ × )?(Corona 6 kW inverter|Helio 440 W panel))$/;
+const SAME = /^(English|Pylon|Xero|Sunny Side Solar Pty Ltd|API token|NMI|ABN|BSB|\{\{\w+\}\}|[A-Z]{2,3}|[^A-Za-z]*|\S+@\S+|Main warehouse|Schedule store|Models store|Pages store|Undo store|Goods store (west|east|10 kWh battery)|Stock store( 5 kW inverter)?|Wes Wiring Electrical|Loose ends store|Loose ends 440 W panel|Lou Send Electrical|Mono 440W solar panels|Backup circuit for the fridge|Freight|(\d+ × )?(Corona 6 kW inverter|Helio 440 W panel))$/;
 
 const useChinese = (page: Page) => page.context().addCookies([{ name: 'language', value: 'zh', url: E2E.baseURL }]);
 
@@ -93,6 +93,23 @@ test('finance reads the invoice, the cost and the pricing of one order in Chines
     await expect(section).toHaveAttribute('aria-current', 'page');
     expect(await english(page), name).toEqual([]);
   }
+  await context.close();
+});
+
+test('the stock of one model, with everything that came and went, is in Chinese', async ({ browser }) => {
+  const { context, page } = await signIn(browser, 'ops');
+  await useChinese(page);
+  const model = 'Stock store 5 kW inverter';
+  await page.goto(`/ops/purchasing/stock?q=${encodeURIComponent(model)}`);
+  await page.getByRole('row').filter({ hasText: model }).getByRole('link', { name: model }).click();
+  await expect(page.getByRole('heading', { level: 1, name: model })).toBeVisible();
+  expect(await english(page)).toEqual([]);
+  // What a row of the ledger says comes from the services, in English.
+  for (const words of ['盘点', '到货', '其实没到']) await expect(page.locator('#ledger').getByRole('row').filter({ hasText: words }).first()).toBeVisible();
+  // So does the window that passes goods from one job to another.
+  await page.locator('#jobs').getByRole('button', { name: '转给别的工单' }).first().click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  expect(await english(page)).toEqual([]);
   await context.close();
 });
 

@@ -319,18 +319,18 @@ test('a one-click step says why it is refused, and goods that had not left the w
   await add.getByLabel('How many').fill('2');
   await add.getByRole('button', { name: 'Add to this job' }).click();
   await expect(list.getByText(`2 × ${ITEM}`, { exact: true })).toBeVisible();
-  await expect(list.getByText(`2 at ${STORE}, kept for this job`)).toBeVisible();
+  await expect(list.getByText(`2 on the shelf at ${STORE}`)).toBeVisible();
 
   // ---- a person may decide it themselves: then the line says so, and what is free is offered with one click
   const more = () => openMore(page, `More on ${ITEM}`);
-  await (await more()).getByRole('button', { name: 'Change' }).click();
+  await list.getByRole('listitem').filter({ has: page.getByText(`2 × ${ITEM}`, { exact: true }) }).getByRole('button', { name: 'Change source' }).click();
   const change = page.getByRole('dialog');
-  await change.getByLabel('I say how many, and from which warehouse').check();
-  await change.getByRole('textbox', { name: 'How many', exact: true }).fill('0');
+  await change.getByLabel('I say how many, and from where').check();
+  await change.getByRole('textbox', { name: `On the shelf at ${STORE}` }).fill('0');
   await change.getByRole('button', { name: 'Save' }).click();
   await expect(change).toBeHidden();
   await expect(list.getByText('2 missing', { exact: true })).toBeVisible();
-  await expect(list.getByText('What comes from stock was set by hand, so nothing is kept by itself.')).toBeVisible();
+  await expect(list.getByText('Where they come from was set by hand, so nothing is kept by itself.')).toBeVisible();
   const take = list.getByRole('button', { name: `Take 2 from ${STORE}` });
   await expect(take).toBeVisible();
   // The shelf is counted in the meantime and holds nothing: this page is out of date.
@@ -342,7 +342,7 @@ test('a one-click step says why it is refused, and goods that had not left the w
   runScript('count-shelf.ts', [ITEM, STORE, '3']);
   await page.reload();
   await list.getByRole('button', { name: `Take 2 from ${STORE}` }).click();
-  const held = list.getByText(`2 at ${STORE}, kept for this job`);
+  const held = list.getByText(`2 on the shelf at ${STORE}`);
   await expect(held).toBeVisible();
 
   // ---- said to be with the customer already, on the wrong job

@@ -5,17 +5,24 @@ import { t } from '#i18n';
 import { PassGoods, type PassFrom } from '@/components/pass-goods';
 import { unitsWords } from '@/components/stock-places';
 import type { ButtonVariant } from '@/components/ui';
-import { formatDayMonth } from '@/lib/fmt';
+import { clauses, formatDayMonth } from '@/lib/fmt';
 
 /** When a job is installed, in a few words: whoever gives something up first is the one installed last. */
 export const installWords = (job: JobShare): string => (job.installOn ? t('Installation on {date}', { date: formatDayMonth(job.installOn) }) : t('No day for the installation yet'));
 
 const nameOf = (job: JobShare): string => `${job.orderNo} ${job.customerName}`;
 
-/** What there is to choose from: what a job has and who could have it, or what it could have of others. */
+/** Goods on a shelf can be had before those on their way. Then the job that can best wait gives first: without a day, or with the latest one. */
+const giversFirst = (a: PassingChoice, b: PassingChoice): number =>
+  Number(a.place.kind !== 'SHELF') - Number(b.place.kind !== 'SHELF') || (b.from.installOn?.getTime() ?? Infinity) - (a.from.installOn?.getTime() ?? Infinity) || 0;
+
+/**
+ * What there is to choose from: what a job has and who could have it, or what it could have of
+ * others, the one accepted last before the others.
+ */
 export function passFrom(choices: readonly PassingChoice[], of: { from: string } | { to: string }): PassFrom[] {
   const taking = 'to' in of;
-  return choices
+  return (taking ? [...choices].reverse().sort(giversFirst) : choices)
     .filter((c) => taking || c.from.orderId === of.from)
     .map(({ from, place, to }) => ({
       orderId: from.orderId,
@@ -23,10 +30,10 @@ export function passFrom(choices: readonly PassingChoice[], of: { from: string }
       source: sourceKey(place),
       // Where the job is settled, only the place tells one from the other.
       title: taking ? nameOf(from) : unitsWords(place.units, place),
-      detail: taking ? [unitsWords(place.units, place), installWords(from)].join(t(', ')) : '',
+      detail: taking ? clauses(unitsWords(place.units, place), installWords(from)) : '',
       to: to
         .filter((x) => !taking || x.job.orderId === of.to)
-        .map(({ job, most, missing }) => ({ orderId: job.orderId, orderNo: job.orderNo, title: nameOf(job), detail: [missing > 0 ? t('Misses {n}', { n: missing }) : t('Waits for its own'), installWords(job)].join(t(', ')), most, missing })),
+        .map(({ job, most, missing }) => ({ orderId: job.orderId, orderNo: job.orderNo, title: nameOf(job), detail: clauses(missing > 0 ? t('Misses {n}', { n: missing }) : t('Waits for its own'), installWords(job)), most, missing })),
     }))
     .filter((c) => c.to.length > 0);
 }

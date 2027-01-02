@@ -20,7 +20,7 @@ import { FilterSelect } from '@/components/list-filters';
 import { modelFacts } from '@/components/model-filters';
 import { isPast, unitsWords } from '@/components/stock-places';
 import { Badge, Card, CardHeader, LinkButton, PageHeader, Pagination, Table, Td, cx } from '@/components/ui';
-import { formatDateOnly } from '@/lib/fmt';
+import { clauses, formatDayMonth } from '@/lib/fmt';
 import { one, withParams } from '@/lib/params';
 import { pageTitle, requireSession } from '@/lib/session';
 import { PassOn, TakeOver, installWords, passFrom } from '../../../../passing';
@@ -64,7 +64,9 @@ export default async function ModelStockPage({ params, searchParams }: { params:
         description={[t(EQUIPMENT_CATEGORY_LABEL[model.category]), sizeWords(model) ?? '', modelFacts(model, model.equipment)].filter(Boolean).join(' · ')}
         actions={
           <>
-            <LinkButton href={`/ops/purchasing/equipment?q=${encodeURIComponent(model.equipment)}`}>{t('In the catalogue')}</LinkButton>
+            <LinkButton size="sm" href={`/ops/purchasing/equipment?q=${encodeURIComponent(model.equipment)}`}>
+              {t('In the catalogue')}
+            </LinkButton>
             {free.length > 0 && warehouses.length > 1 && (
               <BringOver
                 id="bring-model"
@@ -78,7 +80,7 @@ export default async function ModelStockPage({ params, searchParams }: { params:
               />
             )}
             {short.length > 0 && steps.some((s) => s.kind === 'ORDER') && (
-              <LinkButton variant="primary" href={`/ops/purchasing/new?${short.map((j) => `need=${j.lineId}`).join('&')}`}>
+              <LinkButton variant="primary" size="sm" href={`/ops/purchasing/new?${short.map((j) => `need=${j.lineId}`).join('&')}`}>
                 {t('Order what is missing')}
               </LinkButton>
             )}
@@ -87,7 +89,7 @@ export default async function ModelStockPage({ params, searchParams }: { params:
       />
       <div className="space-y-5">
         <Figures view={view} />
-        <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-2">
+        <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
           <Jobs model={model} jobs={jobs} />
           <Coming coming={coming} />
         </div>
@@ -193,11 +195,11 @@ function Jobs({ model, jobs }: { model: ModelStockView['model']; jobs: JobShare[
   );
 }
 
-/** Whom goods on their way are for: the job they were ordered for, or the jobs that some of the stock on its way is kept for. */
-function forWords(g: ComingGoods): string {
-  if (g.job) return t('for {job}', { job: g.job.orderNo });
-  const kept = g.kept.map((k) => t('{n} for {job}', { n: k.quantity, job: k.orderNo }));
-  return [...kept, kept.length === 0 ? t('for stock') : g.spare > 0 ? t('{n} free', { n: g.spare }) : ''].filter(Boolean).join(t(', '));
+/** Whom goods on their way are for, each on a line of its own: the job they were ordered for, or the jobs that some of the stock on its way is kept for. */
+function forWords(g: ComingGoods): string[] {
+  if (g.job) return [t('for {job}', { job: g.job.orderNo })];
+  if (g.kept.length === 0) return [t('for stock')];
+  return [...g.kept.map((k) => t('{n} for {job}', { n: k.quantity, job: k.orderNo })), ...(g.spare > 0 ? [t('{n} free', { n: g.spare })] : [])];
 }
 
 /** What of the model is on its way, and when it comes. */
@@ -208,7 +210,7 @@ function Coming({ coming }: { coming: ComingGoods[] }) {
       {coming.length === 0 ? (
         <p className="px-5 py-3.5 text-sm text-slate-500">{t('Nothing is on the way.')}</p>
       ) : (
-        <Table head={[t('Comes with'), <span key="n" className="block text-right">{t('Units')}</span>, <span key="d" className="block pl-3">{t('Expected on')}</span>]} widths={['46%', '30%', '24%']} minWidth="26rem">
+        <Table head={[t('Comes with'), <span key="n" className="block text-right">{t('Units')}</span>, <span key="d" className="block pl-3">{t('Expected on')}</span>]} widths={['46%', '30%', '24%']} minWidth="20rem">
           {coming.map((g) => (
             <tr key={sourceKey(g)}>
               <Td className="break-words">
@@ -221,14 +223,18 @@ function Coming({ coming }: { coming: ComingGoods[] }) {
                     {t('From {warehouse}', { warehouse: g.from ?? '' })}
                   </Link>
                 )}
-                <span className="block text-xs text-slate-500">{[g.order?.supplier ?? '', g.toSite ? t('to the customer') : g.warehouse ? t('to {warehouse}', { warehouse: g.warehouse }) : t('nobody has said where to')].filter(Boolean).join(t(', '))}</span>
+                <span className="block text-xs text-slate-500">{clauses(g.order?.supplier ?? '', g.toSite ? t('to the customer') : g.warehouse ? t('to {warehouse}', { warehouse: g.warehouse }) : t('nobody has said where to'))}</span>
               </Td>
               <Td className="text-right text-slate-900 tabular-nums">
                 {g.quantity}
-                <span className="block text-xs break-words text-slate-500">{forWords(g)}</span>
+                {forWords(g).map((words) => (
+                  <span key={words} className="block text-xs whitespace-nowrap text-slate-500">
+                    {words}
+                  </span>
+                ))}
               </Td>
-              <Td className={g.late ? 'font-medium text-red-700' : 'text-slate-700'}>
-                <span className="block pl-3">{g.expectedOn ? formatDateOnly(g.expectedOn) : <span className="text-slate-400">{t('No day yet')}</span>}</span>
+              <Td className={cx('whitespace-nowrap', g.late ? 'font-medium text-red-700' : 'text-slate-700')}>
+                <span className="block pl-3">{g.expectedOn ? formatDayMonth(g.expectedOn) : <span className="text-slate-400">{t('No day yet')}</span>}</span>
               </Td>
             </tr>
           ))}

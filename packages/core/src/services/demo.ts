@@ -1,4 +1,4 @@
-// Sample data for looking around on your own computer: one account per role, twenty-six orders
+// Sample data for looking around on your own computer: one account per role, twenty-seven orders
 // at different points, from a lead in the pool to a job that is installed, paid and closed, with a
 // job at every place operations can have one, what customers asked about after the sale, the visits
 // that came of it, and what customers and electricians said on the pages they are given. It goes
@@ -651,7 +651,7 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
   await markDelivered(as('ops', ago(1, 2)), { orderId: ruby.id, deliveredOn: dateOnly(ago(1, 2)) });
 
   // In another state. The store there has everything but one of her two batteries: it can be brought over from the main
-  // warehouse, which has two free, or ordered.
+  // warehouse, which has some to spare, or ordered.
   const zara = await enquiry(ago(15, 2), { firstName: 'Zara', lastName: 'Collins', phone: '0491 578 957', email: 'zara.collins@example.com', address: '11 Quandong St', suburb: 'Fremantle', state: 'WA', postcode: '6160', components: ['Solar', 'Battery'], monthlyBill: 560 });
   await take(zara, 'sam', ago(15, 1));
   await call(zara, 'sam', ago(14, 2), 'Two electric cars, charged at night. Wants two batteries from the start.');
@@ -671,6 +671,19 @@ export async function createDemoData(db: Db, today: Date = new Date()): Promise<
 
   // Panels for the store in Perth are on the road.
   await startTransfer(as('ops', ago(1, 1)), { equipmentId: panel, quantity: 20, fromWarehouseId: main, to: perth, orderId: null, expectedOn: inDays(3), note: 'With the Monday truck.' });
+
+  // Panels for stock are on order. The job accepted this morning has its goods from where they are: four of its panels from
+  // the shelf and the others from that order, a battery from the main warehouse and a bollard from the store in the north.
+  // Nobody has its inverter, which is to be ordered.
+  const panelsForStock = await createPurchaseOrder(as('ops', ago(2, 1)), { supplierId: southern, poNumber: 'PO-1059', quoteNumber: 'SQ-58811', orderedOn: dateOnly(ago(2, 1)), payBy: null, expectedOn: inDays(6), shipTo: main });
+  await addPurchaseLine(as('ops', ago(2, 1)), { purchaseOrderId: panelsForStock.id, equipmentId: panel, quantity: 40, orderId: null });
+  const leo = await enquiry(ago(12, 4), { firstName: 'Leo', lastName: 'Morgan', phone: '0491 577 644', email: 'leo.morgan@example.com', address: '16 Turpentine Rd', suburb: 'Kellyville', postcode: '2155', components: ['Solar', 'Battery'], monthlyBill: 620 });
+  await take(leo, 'alex', ago(12, 2), 'referral', 'Sophie King, a neighbour');
+  await call(leo, 'alex', ago(11, 3), 'Three phases, a workshop in the garage and a pool. Wants all of it to run from the sun.');
+  await sell(leo, 'alex', 'Leo Morgan', { title: '10.5 kW solar with 13.5 kWh battery, three-phase', kw: 10.56, kwh: 13.5, total: 24_900 }, { quoted: 9, paid: 6, files: 4, pushed: 1 }, 'Three phases. The battery goes on the back wall of the garage, behind a bollard.');
+  await acceptHandoff(as('ops', ago(0, 4)), { orderId: leo, depositReceived: true });
+  await needs(leo, ago(0, 4), [[panel, 24], [hybrid15, 1], [battery, 1], [bollard, 1]]);
+  await updateOpsJob(as('ops', ago(0, 3)), { orderId: leo, caStatus: 'APPLIED', caParty: 'Endeavour Energy', caReference: '2026-119012', stcPlatform: 'formbay', stcReference: '', installerId: '', installDate: null, deliveryMode: '', deliveryEta: null });
 
   // Refused by operations yesterday: the order is back with the salesperson, who sorts it out and pushes it again.
   const george = await enquiry(ago(9, 2), { firstName: 'George', lastName: 'Adams', phone: '0491 575 254', email: 'george.adams@example.com', address: '21 Fern St', suburb: 'Randwick', postcode: '2031', components: ['Solar', 'Battery'], monthlyBill: 360 });

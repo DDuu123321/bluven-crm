@@ -1,6 +1,6 @@
 // The window that says where the units of a line of a job come from: kept by the CRM itself, or as
 // a person says, so many from this shelf and so many of what is on its way.
-import { sourceKey, type JobLine, type NamedSource } from '@bluven/core';
+import { orderedForJob, sourceKey, type JobLine, type NamedSource } from '@bluven/core';
 import { t } from '#i18n';
 import { ActionForm, CancelButton, FieldError, FormMessage, Modal, SubmitButton } from '@/components/client';
 import { placeWords, type UnitsPlace } from '@/components/stock-places';
@@ -38,13 +38,14 @@ const room = (c: Choice): string => (c.mine > 0 ? t('{n} free, besides the {mine
 export function ChangeSources({ orderId, line, sources }: { orderId: string; line: JobLine; sources: readonly NamedSource[] }) {
   const id = `from-${line.id}`;
   const choices = choicesOf(line, sources);
+  const own = orderedForJob(line);
   return (
     <Modal
       trigger={t('Change source')}
       title={t('{equipment}: where they come from', { equipment: line.name })}
       size="sm"
       triggerClassName="text-xs font-medium text-brand-700 underline-offset-2 hover:underline"
-      description={line.ordered > 0 ? t('{n} were ordered for this job itself and stay with it. This is about the others.', { n: line.ordered }) : undefined}
+      description={own > 0 ? t('{n} were ordered for this job itself and stay with it. This is about the others.', { n: own }) : undefined}
     >
       {/* Keyed by what there is: once it has changed, by this form or by itself, the window starts from the new numbers. */}
       <ActionForm key={`${line.stockByHand}|${line.quantity}|${choices.map((c) => `${c.key}:${c.free}:${c.mine}`).join()}`} action={setLineSourcesAction.bind(null, orderId, line.id)} keepValues className="space-y-4">

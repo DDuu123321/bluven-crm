@@ -154,7 +154,8 @@ function Held({ held }: { held: WarehouseView['held'] }) {
       {held.length === 0 ? (
         <p className="px-5 py-3 text-sm text-slate-500">{t('Nothing is kept here for a job.')}</p>
       ) : (
-        <Table head={[t('Goods'), t('Units'), t('Job'), t('Customer')]} widths={['46%', '10%', '20%', '24%']} minWidth="36rem">
+        // The customer stands under the job, so that all of it fits on a telephone.
+        <Table head={[t('Goods'), t('Units'), t('Job')]} widths={['48%', '16%', '36%']} minWidth="20rem">
           {held.map((h) => (
             <tr key={`${h.equipmentId}|${h.orderId}`}>
               <Td className="break-words">
@@ -163,12 +164,12 @@ function Held({ held }: { held: WarehouseView['held'] }) {
                 </Link>
               </Td>
               <Td className="font-medium text-slate-900 tabular-nums">{h.quantity}</Td>
-              <Td>
+              <Td className="break-words">
                 <Link href={`/ops/orders/${h.orderId}?tab=goods#equipment`} className="font-medium text-brand-700 hover:underline">
                   {h.orderNo}
                 </Link>
+                <span className="mt-0.5 block text-xs text-slate-500">{h.customerName}</span>
               </Td>
-              <Td className="text-slate-600">{h.customerName}</Td>
             </tr>
           ))}
         </Table>

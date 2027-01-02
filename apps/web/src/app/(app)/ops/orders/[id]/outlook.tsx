@@ -42,6 +42,7 @@ export function OutlookCard({ orderId, supply, elsewhere, today }: { orderId: st
           <p className="mt-0.5 text-sm text-slate-500">
             {sentences(
               short.length > 0 && toOrder.length === 0 ? t('Another warehouse of ours has what is missing: bring it over below.') : '',
+              bad && outlook.missing > 0 ? t('Some of what is on its way should have been here by now.') : '',
               bad ? t('Ask the supplier, and put the new day on the purchase order.') : '',
               !outlook.weekOf
                 ? t('The electrician is booked once everything is here.')

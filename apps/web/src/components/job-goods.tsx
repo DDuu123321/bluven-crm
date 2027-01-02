@@ -8,7 +8,7 @@ import Link from 'next/link';
 import { ArrowRightLeft, Check, PackageX, ShoppingCart, Truck, UserRound, Warehouse, type LucideIcon } from 'lucide-react';
 import { LINE_KIND_LABEL, comingForLine, goodsPlace, lineKey, needOnSite, supplyLabel, type JobLine, type JobSupplyView } from '@bluven/core';
 import { t } from '#i18n';
-import { formatDateOnly } from '@/lib/fmt';
+import { clauses, formatDateOnly } from '@/lib/fmt';
 import { isPast, unitsWords } from './stock-places';
 import { Badge, cx, type Tone } from './ui';
 
@@ -140,7 +140,7 @@ export function GoodsRows({
           <span>{t('Model|equipment')}</span>
           <span className="text-right">{t('Needs|how many')}</span>
           <span>{t('Where from')}</span>
-          {!supply.closed && <span>{t('How it stands')}</span>}
+          {!supply.closed && <span>{t('How it stands|goods')}</span>}
         </div>
       </div>
       <ul className="divide-y divide-slate-100">
@@ -249,7 +249,7 @@ export function ComingIn({
   );
   const coming = (expectedOn: Date | null, to: string, none: string) => (
     <p className={cx('mt-0.5 text-xs', isPast(expectedOn) ? 'font-medium text-red-700' : 'text-slate-500')}>
-      {[expectedOn ? (isPast(expectedOn) ? t('Should have come {date}', { date: formatDateOnly(expectedOn) }) : t('Expected {date}', { date: formatDateOnly(expectedOn) })) : none, to].filter(Boolean).join(t(', '))}
+      {clauses(expectedOn ? (isPast(expectedOn) ? t('Should have come {date}', { date: formatDateOnly(expectedOn) }) : t('Expected {date}', { date: formatDateOnly(expectedOn) })) : none, to)}
     </p>
   );
   return (

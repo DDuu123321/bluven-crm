@@ -60,6 +60,9 @@ export interface JobLine extends SupplyNeed {
   awaited: number;
 }
 
+/** How many were ordered or are brought over for the job itself. What is kept for it of the goods for stock is not among them. */
+export const orderedForJob = (line: Pick<JobLine, 'ordered' | 'kept'>): number => line.ordered - onTheWay(line.kept);
+
 /**
  * The lines of each of the given jobs, in the order they were put on. A job with nothing listed
  * has no entry. Units on purchase orders count for the job they were ordered for, and so do units

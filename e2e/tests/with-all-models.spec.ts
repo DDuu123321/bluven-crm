@@ -103,7 +103,10 @@ test('a warehouse has all of them at nought, and a count is kept while the list 
   await expect(shelf.nth(4)).toHaveText('12');
   // All warehouses side by side: what is somewhere comes first.
   await page.goto('/ops/purchasing/stock?q=ax48d-695');
-  await expect(page.getByRole('row').filter({ hasText: 'Altair Modules AX48D-695/LR' }).getByRole('cell').last()).toHaveText('7');
+  // On the shelf, kept for jobs, free: nobody has any of them, so all seven are free.
+  const everywhere = page.getByRole('row').filter({ hasText: 'Altair Modules AX48D-695/LR' }).getByRole('cell');
+  await expect(everywhere.nth(1)).toHaveText('7');
+  await expect(everywhere.nth(3)).toHaveText('7');
   await shot(page, '132-stock-of-all-models');
   await context.close();
 });
